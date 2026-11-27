@@ -26,3 +26,6 @@ Genesis 001: 기존 실제 실행 엔진 위에서 새로운 규칙을 탐색하
 - [OPEN_SOURCE_FUSION.md](docs/OPEN_SOURCE_FUSION.md): 오픈소스 네이티브 흡수, Max/TouchDesigner 선택적 확장, 후보 및 라이선스.
 - [PERSONAL_EVOLUTION.md](docs/PERSONAL_EVOLUTION.md): 사용자별 실제 구조 진화, 편의 학습과 창작 개방성 분리.
 - [RENAT_AI_SUBSTRATE.md](docs/RENAT_AI_SUBSTRATE.md): 전용 MCP·Skills·Harness·학습·평가 기반.
+
+## 플러그인 호환 (2026-11-27 사용자 결정)
+- [PLUGIN_HOSTING.md](docs/PLUGIN_HOSTING.md): VST3 악기·이펙터 네이티브 호스팅, 선택적 Max for Live 호환, 공통 그래프·AI·실시간 실행 및 수용조건.
