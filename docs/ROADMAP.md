@@ -51,3 +51,7 @@ G0에 V1 의존성 지도 및 실행 커널 설계, Pd/3D/GPU 내장 비교 실�
 - EVOLUTION: 개인 능력 레지스트리, 편의/창작 학습 분리, EVOLVE-001 사용자 분기 비교.
 - SUBSTRATE: 자체 capability ABI → MCP/CLI/Skills/Harness → 독립 평가 및 학습 루프, HARNESS-001.
 - Fusion/Genesis 실험을 세 트랙과 통합해 실제 신규 모듈 발견·등록·재사용·내보내기를 검증. 초기에는 전체 제품을 갈아엎기보다 작은 공통 실행 경로와 실험을 확보한다.
+
+## 플러그인 호스팅 병렬 트랙 (2026-11-27)
+- G0/P0: V1 호스팅 감사, 공통 PluginCapability 계약과 VST3 악기·이펙터 수직 시제품. P1~P2: 실제 호스팅, AI/다매체 모듈레이션, 상태 복원·PDC·장애 격리. P3: 선택적 Max for Live/amxd~, Ableton DSP/RNBO 호환 연구. P4: Genesis/Fusion과 통합 및 성능·호환성 검증.
+- 상세 설계와 PLUGIN-001/AMXD-001: [PLUGIN_HOSTING.md](PLUGIN_HOSTING.md). 핵심 독립 경로를 유지하며 구현 착수 및 설치·비용은 기존 승인 게이트 적용.
