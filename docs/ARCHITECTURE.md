@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart TD
- H[인간: 직접 조작 / 언어 / 선택적 신경 신호] <--> U[적응형 UI / Diffusion UI 연구]
+ H[인간: 직접 조작 / 언어 / 선택적 신경 신호] <--> U[A2UI 기반 적응형 UI / Diffusion UI 후속]
  U <--> C[인지: 에이전트 / 잠재공간 / 장기 기억 / 자기개선]
  C <--> E[발견: 개방형 진화 / 자율 연구 / 역설계]
  E <--> W[세계: 실제 시뮬레이션 / 월드 모델 / 인공생명]
@@ -36,7 +36,7 @@ flowchart TD
 | 잠재공간 추론 | 다매체 표현·상태 → 관계/후보 구조 | 검증된 임베딩·표현 탐색 → 실제 latent-reasoning 모델 연구. 둘은 동일 기술이 아님 |
 | 역설계 | 원하는 현상·제약 → 생성 구조 후보 | 그래프/파라미터 탐색 → 미분가능 DSP/시뮬레이션 |
 | 뇌 파운데이션 | 동의받은 EEG 등 → 신호 특징·신뢰도 | 기록된 또는 실기기 신호 연동·보정 → 제한적 의도 추정/개인화. 자유로운 생각 읽기를 전제하지 않음 |
-| Diffusion UI | 의도·현재 상태 → 인터페이스 후보 | 스키마 기반 생성형/적응형 UI → 확산/인터페이스 월드 모델 연결. 초기 방식은 진짜 diffusion이 아님 |
+| A2UI / Diffusion UI | 의도·현재 상태 → 검증 가능한 조작 환경 | A2UI와 Renat 전용 카탈로그 우선 → Diffusion UI/인터페이스 월드 모델 공식 공개 및 통합 검증 후 후속 도입. 초기 방식은 실제 diffusion이 아님 |
 | 멀티 에이전트·도구 연결 | 계획·권한 → 실제 실행/관측 | V1 MCP/CLI/Code Mode 및 전문 엔진 감사 → 공통 행동 체계 |
 
 ## 4. 순환 구조
@@ -55,3 +55,6 @@ flowchart TD
 
 ## 추가 통합 계약
 공통 커널 위에 사용자별 버전 관리 개인 능력 계층을 둔다. 프로젝트는 능력 버전과 상태를 고정해 재현한다. Renat AI Substrate의 capability ABI를 UI/MCP/CLI/Code Mode/Harness/실험·학습이 공유한다. Max/TD는 optional adapter이고 기본 실행기에는 의존하지 않는다. 상세: OPEN_SOURCE_FUSION.md, PERSONAL_EVOLUTION.md, RENAT_AI_SUBSTRATE.md.
+
+## 생성형 인터페이스 계약 (2026-11-29)
+A2UI 우선 도입. Creative State의 투영과 capability ABI 기반 로컬 제어를 사용하고 모델 호출을 실시간 경로에서 분리한다. Diffusion UI는 공식 공개 및 통합 가능성 검증 이후 후속 도입한다. 상세: [GENERATIVE_UI.md](GENERATIVE_UI.md).
