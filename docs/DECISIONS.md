@@ -35,3 +35,7 @@
 - PLUGIN-HOST-01: Renat Table V2에서 VST3 악기·이펙터 및 호환 가능한 Max for Live 디바이스를 사용할 수 있도록 설계한다. 공통 그래프, AI 제어, 실험·상태 계약에 편입한다.
 - 기존 OSS-first 원칙 유지: VST3 네이티브 호스팅 우선, Max/amxd~는 선택적 호환 연구 경로. Ableton/Max/TD 설치를 기본 제품에 강제하지 않는다.
 - SDK/프레임워크, 구체 지원 범위, 라이선스, 지연/격리 설계 및 개발 순서는 검증 대상. [PLUGIN_HOSTING.md](PLUGIN_HOSTING.md)의 PLUGIN-001/AMXD-001은 수용조건 초안이며 실제 시험하지 않았다.
+
+## 2026-11-29 사용자 확정 방향 — 생성형 UI
+- GEN-UI-01: A2UI를 V2 초기 생성형 UI 기반으로 우선 도입한다. 기존 Diffusion UI 연구는 폐기하지 않고 공식 공개 및 통합 가능성 검증 후 후속 도입한다. 이 결정은 2026-11-26의 Diffusion UI 도입 순서를 구체화하며, 나머지 기존 방향은 유지한다.
+- 상세 기획: [GENERATIVE_UI.md](GENERATIVE_UI.md). Creative State/ABI 기반 동적 창작 패널, 로컬 실시간 제어, 기본 편집기 보존, 도구화·개인화·검증·복구. 구체 SDK/렌더러 및 UI0~UI4 세부 순서와 UI-001은 검증할 설계안이며 실제 구현·시험은 아직 하지 않았다.
