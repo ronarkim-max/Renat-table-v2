@@ -29,3 +29,6 @@ Genesis 001: 기존 실제 실행 엔진 위에서 새로운 규칙을 탐색하
 
 ## 플러그인 호환 (2026-11-27 사용자 결정)
 - [PLUGIN_HOSTING.md](docs/PLUGIN_HOSTING.md): VST3 악기·이펙터 네이티브 호스팅, 선택적 Max for Live 호환, 공통 그래프·AI·실시간 실행 및 수용조건.
+
+## 생성형 창작 인터페이스 (2026-11-29 사용자 결정)
+- [GENERATIVE_UI.md](docs/GENERATIVE_UI.md): A2UI 우선 도입, Renat 전용 동적 창작 도구·실시간 엔진 연결·개인화, Diffusion UI 공식 공개 및 통합 검증 후 후속 도입.
