@@ -46,3 +46,6 @@ inspect_graph, trace_causal_path, simulate_branch, perturb_rule, compare_observa
 
 ## 첫 구현 단위
 단일 capability registry + typed action + snapshot/transaction, 최소 harness loop + trace, MCP/CLI 어댑터, 스킬 로더/버전 관리, 격리 실행·검증기, 그래프 실험 및 능력 등록 순환. 기존 V1 코드 감사 후 실제 경로와 대응표 작성. 도입/실행/성능 검증은 아직 하지 않았다.
+
+## 2026-12-04 독립 지능 프로젝트와 경계
+[통합 개정 명세](UNIVERSAL_CREATIVE_ENVIRONMENT.md)에 따라 Table의 권위는 capability ABI·실행/관측·상태/편집/검증이다. 독립 RENAT AI의 의도 해석·초학제 창의성·공간/물리/인과 추론·프로그램 합성·연구/기억/학습을 Table 안에 별도 중복 구현하지 않는다. 기존 Harness/Skills/Context 등의 실제 재사용 범위와 단일 책임을 감사한다. 공통 상태와 실행 증거를 AI에게 전달하고 AI가 만든 알고리즘/도구/편집기를 격리 검증 후 실행한다. 비공개 연구 자료는 이 공개 문서로 복제하지 않는다.
