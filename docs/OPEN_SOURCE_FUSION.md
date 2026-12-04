@@ -41,3 +41,6 @@ TOP(영상 텍스처), CHOP(채널·제어), SOP/POP(형상·입자), DAT(구조
 - https://www.unrealengine.com/license ; https://www.unrealengine.com/eula/unreal ; https://www.blender.org/about/license/ ; https://github.com/libpd/libpd/blob/master/LICENSE.txt
 - https://ossia.io/visual-programming.html ; https://ossia.io/score/about.html ; https://github.com/ossia/score ; https://github.com/cables-gl ; https://cables.gl/docs/faq/licence_payment/userlicence/userlicence ; https://github.com/Ar9av/opentouchdesigner
 - 후보는 도입 완료가 아니며 실제 빌드·벤치마크 없음.
+
+## 2026-12-04 기능군 추가
+[통합 개정 명세](UNIVERSAL_CREATIVE_ENVIRONMENT.md)에 맞춰 2D 벡터/래스터/브러시, 강체/관절/전문 유체 솔버, 장면/전시 교환 및 센서·조명·구동기 능력도 기존 라이브러리 후보 감사에 포함한다. Rapier, OpenUSD/glTF/SVG 등은 역할별 후보이며 채택·성능·라이선스 미확정이다. 새 도구를 생성할 수 있는 공통 ABI를 우선하고 모든 엔진이나 포맷을 동시에 도입하지 않는다.
