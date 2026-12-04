@@ -58,3 +58,6 @@ flowchart TD
 
 ## 생성형 인터페이스 계약 (2026-11-29)
 A2UI 우선 도입. Creative State의 투영과 capability ABI 기반 로컬 제어를 사용하고 모델 호출을 실시간 경로에서 분리한다. Diffusion UI는 공식 공개 및 통합 가능성 검증 이후 후속 도입한다. 상세: [GENERATIVE_UI.md](GENERATIVE_UI.md).
+
+## 2026-12-04 공통 세계 및 실행 개정
+[Universal Creative Environment](UNIVERSAL_CREATIVE_ENVIRONMENT.md)를 적용한다. Creative State/IR을 AI와 공유하는 UCR의 실행·편집 표현으로 확장하고 별도 중복 작품 포맷을 만들지 않는다. 2D/3D 공간·좌표·물리 제약/관절·실측/불확실성·장치 및 상태를 포함한다. Native runtime의 멀티레이트와 공통 Capability ABI 위에 신규 연산의 생성/격리 컴파일/검증/채택/관측을 연결한다. 직접 생성 자산 및 외부 엔진은 선택 경계다. AI는 의도/발명/연구/학습을, Table은 실행/직접 편집/실제 관측을 책임지며 세계 예측은 실제 솔버와 구분한다. 가상 전시와 실제 기기 출력은 별도 권한·현장 검증이 필요하다.
