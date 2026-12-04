@@ -33,3 +33,6 @@ V1_INVENTORY.md, MIGRATION_MATRIX.md, V2_EXECUTION_CONTRACT.md, ADR 목록, 테�
 
 ## 추가 이관 기준
 V1 외부 앱 종속 호출을 핵심/호환/선택 기능으로 분류. 오픈소스 대체·공통 IR·실행 증거·직접 편집·원본 보호를 비교한다. V1 스킬·MCP·Code Mode·개발 협업 구현을 자체 capability ABI에 매핑하고 출처·라이선스를 확인한다. 학습 로그의 사용 여부는 동의 및 데이터 정책에 따르며 자동 이관하지 않는다.
+
+## 2026-12-04 유지·축소 기준 개정
+[통합 개정 명세](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 KEEP/ADAPT/DEFER/REPLACE 후보를 실제 V1 최신 SHA의 파일·기능·시험 단위로 감사한다. 노드/모듈·상태/시간·DSP/GPU·Undo/분기·실시간 제어·직접 편집·회귀 시험은 우선 보존하고, 외부 앱별 중복 UI/하네스/전체 기능 복제는 선택 호환 또는 공통 기능으로 전환한다. 대체 경로의 동등성·품질·성능·복구 증거 및 별도 승인 전 삭제하지 않는다.
