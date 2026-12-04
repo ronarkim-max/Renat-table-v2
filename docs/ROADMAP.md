@@ -60,3 +60,6 @@ G0에 V1 의존성 지도 및 실행 커널 설계, Pd/3D/GPU 내장 비교 실�
 - UI0/G0: A2UI 버전·렌더러 감사, capability binding 및 로컬 제어 수직 시제품. UI1/G1: 실제 작품 동적 패널·기본 UI fallback. UI2/G2: 매크로·실험·분기·저장·재사용. UI3/G3: 개인화 및 검증된 신규 도구/컴포넌트 등록.
 - UI4/G4: Diffusion UI / Interface World Model 공식 공개 후 접근성·라이선스·성능·상태 일관성 검증을 거쳐 후속 통합. A2UI 및 기존 편집기는 유지하고 공개를 기다리며 선행 작업을 중단하지 않는다.
 - [GENERATIVE_UI.md](GENERATIVE_UI.md)의 UI-001 수용시험으로 실제 엔진 제어와 실시간 성능·재현·Undo·오프라인 fallback을 검증한다. 현재는 기획 단계다.
+
+## 2026-12-04 UCE 검증 및 우선순위 개정
+[UCE-001~005](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 직접 2D 그림, 바람-기계-음향/빛 물리 세계, 실측 전시 공간, AI 생성 구조 양방향 편집, 신규 연산/매체 등록을 기존 G0–G4의 수용시험에 추가한다. G0 기존 감사 및 공통 실행/복구, G1 수직 실험과 AI 없는 창작, G2 신규 도구 발명·UCR 왕복, G3 RENAT AI 공유 학습·관측, G4 품질/공간/물리/매체 확장과 선택적 의존성 제거. 기존 Genesis/Fusion/UI/Plugin 시험을 보존하고 병행 가능한 연구를 분리한다.
