@@ -40,3 +40,6 @@ L1 작업기억/검색, L2 스킬과 프롬프트·전략의 진화, L3 신규 �
 6. 학습 전후 상태 및 평가 로그 보존, 재현·롤백·내보내기 성공. 장기 성능/1년 변화는 실제 기간의 증거 없이는 미검증.
 
 참고: https://pyribs.org/ ; https://github.com/NousResearch/hermes-agent ; https://github.com/NousResearch/hermes-agent-self-evolution ; https://github.com/gepa-ai/gepa . 구체 구현·벤치마크 미실행.
+
+## 2026-12-04 개방형 능력 확장
+[통합 개정 명세](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 직접 창작, 실제 물리·공간·새 매체 능력을 개인 모듈/작품 계보에 확장한다. 동의된 사용자 수정·실측·실험을 AI의 검증된 학습 후보로 전달하되 독립 지능의 가중치/학습을 Table이 중복 관리하지 않는다. 직접 조작 및 AI 없이 실행하는 작품의 재현성을 유지한다.
