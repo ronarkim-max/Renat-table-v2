@@ -44,3 +44,6 @@ UI4 (G4 또는 병렬 연구): Diffusion UI/Interface World Model 공개 후 공
 - https://a2ui.org/concepts/data-flow/
 - https://a2ui.org/concepts/actions-and-functions/
 기존 Creative State, Native Convergence, Renat AI Substrate, Personal Evolution을 보존한다. 실제 설치·구현·벤치마크는 수행하지 않았다.
+
+## 2026-12-04 직접 창작 및 신규 도구 UI
+[통합 개정 명세](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 2D 캔버스, 공간 뷰포트, 물리 관절·상태, 전시 배치, 생성 알고리즘 내부 편집을 공통 UI 카탈로그로 표현한다. 고정 핵심 조작과 AI가 생성한 편집기/도구를 분리하고 동일 실제 상태에 바인딩한다. 신규 창작 도구는 capability와 실행 시험을 함께 등록한다. AI 미실행 상태에서 직접 그리기·수정·재생·저장·복구가 가능해야 한다.
