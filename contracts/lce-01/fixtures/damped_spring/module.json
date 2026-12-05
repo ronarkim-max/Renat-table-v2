@@ -1,9 +1,9 @@
 {
- "lce": "01-draft.1",
+ "lce": "01-draft.2",
  "module": {
   "id": "fixture.damped_spring",
   "version": "0.1.0",
-  "hash": "77e504f9c522f7059ada45bfda90bb03ee74ebfa650e4214da1a6176e425cffa",
+  "hash": "de20e8fdf320d4b075402ef6060f10e33f96853406b3966a91bfebb1e83f87e6",
   "title": "Mass-spring-damper"
  },
  "source": {

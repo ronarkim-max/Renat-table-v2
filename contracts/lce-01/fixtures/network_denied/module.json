@@ -1,9 +1,9 @@
 {
- "lce": "01-draft.1",
+ "lce": "01-draft.2",
  "module": {
   "id": "fixture.network_denied",
   "version": "0.1.0",
-  "hash": "0e9db2c848de891a588c8986bf14b2fd6ddceae7ccdb616a0ea7352636d33da3",
+  "hash": "8e4966f7d4361f071577398484d2eb2257e047b7d86eb7f9e59f5e89adc22ea4",
   "title": "Isolation: network must be unreachable"
  },
  "source": {

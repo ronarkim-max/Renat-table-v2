@@ -1,0 +1,727 @@
+/**
+ * Workspace UI. Holds no authoritative state: everything is read from the Table host and every change
+ * is a typed command (same path as RENAT AI and tools). Three ways of editing meet here:
+ *   intent (top line) · direct manipulation (stage scrubbing, value scrubbing, mesh view) · structure (graph, code)
+ */
+import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
+import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
+
+const token = document.querySelector<HTMLMetaElement>('meta[name=renat-token]')!.content
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+
+interface View {
+  head: WorkHead
+  content: WorkContent
+  surfaces: Record<string, NodeSurface>
+  palette: { hash: string; id: string; version: string; title: string; runtime: string; trust: string }[]
+  issues: { errors: { code: string; message: string; at?: string }[]; warnings: { code: string; message: string; at?: string }[] }
+  history: { undo: { label: string; origin: string }[]; redo: { label: string; origin: string }[] }
+}
+type SignalOut = { kind: 'signal'; length: number; min: number; max: number; lo: number[]; hi: number[]; last: number }
+type MeshOut = { kind: 'mesh'; vertices: number[][]; faces: number[][] }
+interface RenderView {
+  hash: string
+  clock: { rate_hz: number; duration_s: number; n: number }
+  order: string[]
+  ms: number
+  nodes: Record<string, { status: string; stale: boolean; error?: string; ms: number; runtime: string; isolation: string; outputs: Record<string, SignalOut | MeshOut | { kind: 'value'; value: unknown }> }>
+}
+
+let view: View | null = null
+let render: RenderView | null = null
+let selected: string | null = null
+let selectedEdge: string | null = null
+let t01 = 0 // playhead 0..1
+const meshView = new Map<string, { yaw: number; pitch: number }>()
+
+// ---------------------------------------------------------------- transport to host
+async function api(path: string, body?: unknown): Promise<any> {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-token': token }, body: JSON.stringify(body) })
+  const data = await r.json().catch(() => ({}))
+  return { status: r.status, ...data }
+}
+
+function toast(msg: string, bad = false) {
+  const t = $('toast')
+  t.textContent = msg
+  t.className = 'show' + (bad ? ' bad' : '')
+  clearTimeout((toast as any).timer)
+  ;(toast as any).timer = setTimeout(() => (t.className = ''), bad ? 5200 : 2600)
+}
+
+let seq = 0
+const cid = () => `ui-${Date.now().toString(36)}-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+
+/** Commit ops at the current head; one automatic retry after a stale-revision refresh. */
+async function commit(label: string, ops: Op[], coalesceKey?: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!view) return false
+    const r = await api('/api/commit', { commandId: cid(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label, ops, ...(coalesceKey ? { coalesceKey } : {}) })
+    if (r.ok) { view.head = r.head; scheduleRefresh(); return true }
+    if (r.code === 'stale' && attempt === 0) { await refresh(); continue }
+    toast(r.message ?? 'command rejected', true)
+    await refresh()
+    return false
+  }
+  return false
+}
+
+let refreshTimer: number | undefined
+function scheduleRefresh() {
+  clearTimeout(refreshTimer)
+  refreshTimer = window.setTimeout(refresh, 30)
+}
+
+let refreshing = false, again = false
+async function refresh() {
+  if (refreshing) { again = true; return }
+  refreshing = true
+  try {
+    view = await api('/api/work')
+    drawAll()
+    const r = await api('/api/render')
+    if (r.hash === view!.head.hash || !render) render = r
+    if (r.hash === view!.head.hash) { render = r; drawStage(); drawGraph(); drawInspector() }
+  } finally {
+    refreshing = false
+    if (again) { again = false; refresh() }
+  }
+}
+
+// ---------------------------------------------------------------- header, history
+function drawHeader() {
+  if (!view) return
+  $('rev').textContent = `r${view.head.revision} · ${view.head.hash.slice(0, 7)}`
+  ;($('undo') as HTMLButtonElement).disabled = view.history.undo.length === 0
+  ;($('redo') as HTMLButtonElement).disabled = view.history.redo.length === 0
+  document.title = `${view.content.title} — Renat Table`
+  const ol = $('history')
+  ol.innerHTML = ''
+  const cls = (o: string) => (o === 'human' ? 'human' : o.startsWith('ai:') ? 'ai' : '')
+  for (const h of view.history.undo.slice(-14)) {
+    const li = document.createElement('li')
+    li.className = cls(h.origin)
+    li.textContent = h.label
+    li.title = h.origin
+    ol.append(li)
+  }
+  for (const h of [...view.history.redo].reverse().slice(0, 6)) {
+    const li = document.createElement('li')
+    li.className = 'redo ' + cls(h.origin)
+    li.textContent = h.label
+    ol.append(li)
+  }
+}
+
+// ---------------------------------------------------------------- stage
+function fmt(x: number) {
+  const a = Math.abs(x)
+  return a !== 0 && (a < 1e-3 || a >= 1e5) ? x.toExponential(3) : x.toFixed(a < 1 ? 4 : a < 100 ? 3 : 1)
+}
+
+function drawStage() {
+  const lanes = $('lanes')
+  if (!view) return
+  const clock = view.content.clock
+  $('clock').textContent = `${(t01 * clock.duration_s).toFixed(2)} / ${clock.duration_s} s`
+  if (render) $('render-info').textContent = `${render.order.length}개 노드 · ${render.ms} ms`
+  if (!Object.keys(view.content.nodes).length) {
+    lanes.innerHTML = '<div class="empty">작품이 비어 있습니다. 아래 구조 영역에서 노드를 추가하거나, 위 입력줄에 만들고 싶은 것을 적으세요.</div>'
+    return
+  }
+  if (!render) return
+  const want: { key: string; node: string; port: string; out: any; status: any }[] = []
+  for (const id of render.order) {
+    const n = render.nodes[id]
+    if (!n) continue
+    const outs = Object.entries(n.outputs)
+    if (!outs.length) want.push({ key: `${id}:`, node: id, port: '', out: null, status: n })
+    for (const [port, out] of outs) if (out.kind !== 'value') want.push({ key: `${id}:${port}`, node: id, port, out, status: n })
+  }
+  want.sort((a, b) => Number(b.out?.kind === 'mesh') - Number(a.out?.kind === 'mesh'))
+  // reuse lane elements (keeps canvases stable while scrubbing)
+  const existing = new Map([...lanes.querySelectorAll<HTMLElement>('.lane')].map(e => [e.dataset.key!, e]))
+  lanes.querySelector('.empty')?.remove()
+  const keep = new Set<string>()
+  for (const w of want) {
+    keep.add(w.key)
+    let el = existing.get(w.key)
+    if (!el) {
+      el = document.createElement('div')
+      el.className = 'lane'
+      el.dataset.key = w.key
+      el.innerHTML = '<header><span class="n"></span><span class="v"></span></header><canvas></canvas><div class="why"></div>'
+      wireLane(el)
+      lanes.append(el)
+    }
+    lanes.append(el) // order
+    const label = view.content.nodes[w.node]?.label ?? w.node
+    el.querySelector('.n')!.innerHTML = `<b></b> ${w.port}`
+    el.querySelector('.n b')!.textContent = label
+    el.classList.toggle('mesh', w.out?.kind === 'mesh')
+    el.classList.toggle('failed', w.status.status === 'failed' || w.status.status === 'blocked')
+    el.querySelector('.why')!.textContent = w.status.error ? `${w.status.status === 'blocked' ? '대기' : '실패'}: ${w.status.error}${w.status.stale ? ' (이전 결과 표시 중)' : ''}` : ''
+    ;(el as any).__data = w
+    paintLane(el)
+  }
+  for (const [k, e] of existing) if (!keep.has(k)) e.remove()
+}
+
+function wireLane(el: HTMLElement) {
+  const cv = el.querySelector('canvas')!
+  let drag: { x: number; y: number } | null = null
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId)
+    drag = { x: e.clientX, y: e.clientY }
+    const w = (el as any).__data
+    if (w?.out?.kind === 'signal') setTime((e.offsetX) / cv.clientWidth)
+    if (w) select(w.node)
+  })
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return
+    const w = (el as any).__data
+    if (w?.out?.kind === 'signal') setTime(e.offsetX / cv.clientWidth)
+    else if (w?.out?.kind === 'mesh') {
+      const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+      v.yaw += (e.clientX - drag.x) * 0.01
+      v.pitch = Math.max(-1.5, Math.min(1.5, v.pitch + (e.clientY - drag.y) * 0.01))
+      meshView.set(w.key, v)
+      drag = { x: e.clientX, y: e.clientY }
+      paintLane(el)
+    }
+  })
+  cv.addEventListener('pointerup', () => (drag = null))
+}
+
+function setTime(u: number) {
+  t01 = Math.max(0, Math.min(1, u))
+  ;($('time') as HTMLInputElement).value = String(Math.round(t01 * 1000))
+  if (view) $('clock').textContent = `${(t01 * view.content.clock.duration_s).toFixed(2)} / ${view.content.clock.duration_s} s`
+  for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
+}
+
+function fit(cv: HTMLCanvasElement) {
+  const dpr = window.devicePixelRatio || 1
+  const w = Math.max(10, cv.clientWidth), h = Math.max(10, cv.clientHeight)
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr) }
+  const g = cv.getContext('2d')!
+  g.setTransform(dpr, 0, 0, dpr, 0, 0)
+  g.clearRect(0, 0, w, h)
+  return { g, w, h }
+}
+
+const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+
+function paintLane(el: HTMLElement) {
+  const w = (el as any).__data
+  const cv = el.querySelector('canvas')!
+  const { g, w: W, h: H } = fit(cv)
+  const out = w?.out
+  if (!out) return
+  if (out.kind === 'signal') {
+    const s = out as SignalOut
+    const span = s.max - s.min || 1
+    const y = (v: number) => H - 6 - ((v - s.min) / span) * (H - 12)
+    if (s.min < 0 && s.max > 0) { g.strokeStyle = css('--line'); g.beginPath(); g.moveTo(0, y(0)); g.lineTo(W, y(0)); g.stroke() }
+    g.fillStyle = css('--signal') + '55'
+    g.strokeStyle = css('--signal')
+    const n = s.lo.length
+    g.beginPath()
+    for (let i = 0; i < n; i++) g.lineTo((i / Math.max(1, n - 1)) * W, y(s.hi[i]!))
+    for (let i = n - 1; i >= 0; i--) g.lineTo((i / Math.max(1, n - 1)) * W, y(s.lo[i]!))
+    g.closePath(); g.fill(); g.lineWidth = 1.2; g.stroke()
+    const x = t01 * W
+    g.strokeStyle = css('--text'); g.lineWidth = 1
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke()
+    const i = Math.min(n - 1, Math.round(t01 * (n - 1)))
+    el.querySelector('.v')!.textContent = `${fmt((s.lo[i]! + s.hi[i]!) / 2)}   [${fmt(s.min)} … ${fmt(s.max)}]`
+  } else if (out.kind === 'mesh') {
+    const m = out as MeshOut
+    const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+    const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch)
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+    for (const p of m.vertices) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, p[k]!); hi[k] = Math.max(hi[k]!, p[k]!) }
+    const c = lo.map((l, k) => (l + hi[k]!) / 2), r = Math.max(1e-9, ...hi.map((h, k) => h - lo[k]!)) / 2
+    const proj = m.vertices.map(p => {
+      const x = (p[0]! - c[0]!) / r, yy = (p[1]! - c[1]!) / r, z = (p[2]! - c[2]!) / r
+      const x1 = cy * x - sy * yy, y1 = sy * x + cy * yy
+      return [x1, cp * z - sp * y1, sp * z + cp * y1] // screen x, screen up, depth
+    })
+    const S = Math.min(W, H) * 0.42
+    const faces = m.faces.map(f => ({ f, d: f.reduce((a, i) => a + proj[i]![2]!, 0) / f.length })).sort((a, b) => b.d - a.d)
+    for (const { f, d } of faces) {
+      const t = Math.max(0, Math.min(1, (1 - d) / 2))
+      g.fillStyle = `rgba(127,209,199,${0.12 + 0.5 * t})`
+      g.strokeStyle = `rgba(230,234,241,${0.05 + 0.2 * t})`
+      g.beginPath()
+      for (const i of f) g.lineTo(W / 2 + proj[i]![0]! * S, H / 2 - proj[i]![1]! * S)
+      g.closePath(); g.fill(); g.stroke()
+    }
+    el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · 끌어서 회전`
+  }
+}
+
+// ---------------------------------------------------------------- inspector
+function select(id: string | null) {
+  selected = id
+  selectedEdge = null
+  drawGraph()
+  drawInspector()
+}
+
+function controlValueToSlider(c: ControlSpec, v: number) {
+  if (c.scale === 'log') return Math.log(v / c.min!) / Math.log(c.max! / c.min!)
+  return (v - c.min!) / (c.max! - c.min!)
+}
+function sliderToValue(c: ControlSpec, u: number) {
+  let v = c.scale === 'log' ? c.min! * Math.pow(c.max! / c.min!, u) : c.min! + u * (c.max! - c.min!)
+  if (c.type === 'integer') v = Math.round(v)
+  else v = Number(v.toPrecision(5))
+  return v
+}
+
+let throttle: { timer?: number; pending?: () => void } = {}
+function sendParam(node: string, c: ControlSpec, value: unknown) {
+  throttle.pending = () => commit(`${view?.content.nodes[node]?.label ?? node}: ${c.label} = ${value}`, [{ op: 'setParam', node, param: c.id, value: value as number }], `param:${node}:${c.id}`)
+  if (!throttle.timer) {
+    throttle.timer = window.setTimeout(() => { const p = throttle.pending; throttle = {}; p?.() }, 70)
+  }
+}
+
+function controlEl(node: string, c: ControlSpec): HTMLElement {
+  const row = document.createElement('div')
+  row.className = 'ctl' + (c.protected ? ' locked' : '')
+  const label = document.createElement('label')
+  label.textContent = c.label
+  label.title = `${c.id} · ${c.update === 'live' ? '실시간 반영' : '재시작 필요'}${c.modulatable ? ' · 모듈레이션 가능' : ''}`
+  const lock = document.createElement('button')
+  lock.className = 'lock'
+  lock.textContent = c.protected ? '보호됨' : '보호'
+  lock.title = c.protected ? '보호 해제 (사람만 가능)' : 'AI와 자동화가 바꾸지 못하게 보호'
+  lock.onclick = () => {
+    const n = view!.content.nodes[node]!
+    const next = c.protected ? n.protected.filter(p => p !== c.id) : [...n.protected, c.id]
+    commit(`${n.label}: ${c.label} ${c.protected ? '보호 해제' : '보호'}`, [{ op: 'setProtected', node, params: next }])
+  }
+  if (c.control === 'toggle') {
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = Boolean(c.value)
+    box.disabled = !c.editable
+    box.onchange = () => commit(`${c.label} = ${box.checked}`, [{ op: 'setParam', node, param: c.id, value: box.checked }])
+    row.append(label, box, lock)
+    return row
+  }
+  if (c.control === 'select') {
+    const sel = document.createElement('select')
+    for (const ch of c.choices ?? []) { const o = document.createElement('option'); o.value = String(ch); o.textContent = String(ch); sel.append(o) }
+    sel.value = String(c.value)
+    sel.disabled = !c.editable
+    sel.onchange = () => commit(`${c.label} = ${sel.value}`, [{ op: 'setParam', node, param: c.id, value: sel.value }])
+    row.append(label, sel, lock)
+    return row
+  }
+  const numIn = document.createElement('input')
+  numIn.type = c.control === 'text' ? 'text' : 'number'
+  numIn.value = String(c.value)
+  numIn.disabled = !c.editable
+  if (c.step) numIn.step = String(c.step || 'any')
+  else numIn.step = 'any'
+  numIn.onchange = () => {
+    const v = c.control === 'text' ? numIn.value : Number(numIn.value)
+    commit(`${c.label} = ${v}`, [{ op: 'setParam', node, param: c.id, value: v as number }])
+  }
+  // direct manipulation: drag on the label to scrub the value (Shift = fine)
+  if (c.control !== 'text' && c.editable) {
+    label.classList.add('scrub')
+    label.addEventListener('pointerdown', e => {
+      label.setPointerCapture(e.pointerId)
+      const x0 = e.clientX, v0 = Number(c.value)
+      const span = c.min !== undefined && c.max !== undefined ? c.max - c.min : Math.max(1, Math.abs(v0) * 4)
+      const move = (ev: PointerEvent) => {
+        let v = v0 + ((ev.clientX - x0) / 300) * span * (ev.shiftKey ? 0.1 : 1)
+        if (c.min !== undefined) v = Math.max(c.min, v)
+        if (c.max !== undefined) v = Math.min(c.max, v)
+        v = c.type === 'integer' ? Math.round(v) : Number(v.toPrecision(5))
+        numIn.value = String(v)
+        sendParam(node, c, v)
+      }
+      const up = () => { label.removeEventListener('pointermove', move); label.removeEventListener('pointerup', up) }
+      label.addEventListener('pointermove', move)
+      label.addEventListener('pointerup', up)
+    })
+  }
+  const unit = document.createElement('span')
+  unit.className = 'unit'
+  unit.textContent = c.unit ?? ''
+  label.append(' ', unit)
+  row.append(label, numIn, lock)
+  if (c.control === 'slider') {
+    const r = document.createElement('input')
+    r.type = 'range'
+    r.min = '0'; r.max = '1000'
+    r.value = String(Math.round(controlValueToSlider(c, Number(c.value)) * 1000))
+    r.disabled = !c.editable
+    r.setAttribute('aria-label', c.label)
+    r.oninput = () => {
+      const v = sliderToValue(c, Number(r.value) / 1000)
+      numIn.value = String(v)
+      sendParam(node, c, v)
+    }
+    row.append(r)
+  }
+  return row
+}
+
+function drawPanels(root: HTMLElement) {
+  if (!view) return
+  for (const s of Object.values(view.content.surfaces) as SurfaceDoc[]) {
+    const box = document.createElement('div')
+    box.className = 'panel'
+    box.innerHTML = `<h3></h3>`
+    box.querySelector('h3')!.textContent = `${s.title}`
+    box.title = `만든 주체: ${s.origin}`
+    for (const ctl of s.controls) {
+      if (ctl.kind === 'scope' || ctl.kind === 'xy') continue
+      const surf = view.surfaces[ctl.bind.node]
+      const c = surf?.controls.find(x => x.id === ctl.bind.param)
+      if (c) box.append(controlEl(ctl.bind.node, { ...c, label: ctl.label ?? c.label }))
+    }
+    const rm = document.createElement('button')
+    rm.textContent = '패널 닫기'
+    rm.onclick = () => commit(`패널 ${s.title} 제거`, [{ op: 'removeSurface', id: s.id }])
+    box.append(rm)
+    root.append(box)
+  }
+}
+
+async function drawInspector() {
+  const root = $('inspector')
+  root.innerHTML = ''
+  drawPanels(root)
+  if (!view || !selected || !view.surfaces[selected]) {
+    const p = document.createElement('p')
+    p.className = 'quiet'
+    p.textContent = '노드나 결과를 선택하면 조작 도구가 여기에 생깁니다. 모든 조작 도구는 모듈 명세에서 자동으로 만들어집니다.'
+    root.append(p)
+    root.append(sideInline())
+    return
+  }
+  const s = view.surfaces[selected]!
+  const node = view.content.nodes[selected]!
+  const h = document.createElement('h2')
+  h.textContent = s.title
+  const mod = document.createElement('div')
+  mod.className = 'mod'
+  mod.textContent = `${s.module.id} ${s.module.version} · ${s.module.runtime} · ${s.module.trust}`
+  root.append(h, mod)
+  const rs = render?.nodes[selected]
+  if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
+  for (const c of s.controls) root.append(controlEl(selected, c))
+
+  if (s.state.stateful) {
+    const b = document.createElement('div')
+    b.className = 'block'
+    b.innerHTML = '<h3>상태</h3>'
+    const row = document.createElement('div')
+    row.className = 'state-row'
+    const info = document.createElement('span')
+    info.className = 'quiet'
+    info.textContent = s.state.captured ? `${s.state.captured.at_s.toFixed(2)} s 시점 상태에서 시작` : '처음 상태에서 시작'
+    const cap = document.createElement('button')
+    cap.textContent = '재생 위치의 상태 고정'
+    cap.title = '이 시점의 내부 상태를 작품에 저장해, 다음 실행과 재열기에서 여기서부터 이어갑니다'
+    cap.onclick = async () => {
+      const at = t01 * view!.content.clock.duration_s
+      const r = await api('/api/capture', { node: selected, at_s: at, origin: 'human', expected: { revision: view!.head.revision, hash: view!.head.hash } })
+      if (!r.ok) toast(r.message ?? '상태를 고정하지 못했습니다', true)
+      else toast(`${at.toFixed(2)} s 상태를 고정했습니다`)
+      refresh()
+    }
+    row.append(info, cap)
+    if (s.state.captured) {
+      const clr = document.createElement('button')
+      clr.textContent = '처음 상태로'
+      clr.onclick = () => commit(`${node.label}: 상태 초기화`, [{ op: 'clearState', node: selected! }])
+      row.append(clr)
+    }
+    b.append(row)
+    root.append(b)
+  }
+
+  const ports = document.createElement('div')
+  ports.className = 'block'
+  ports.innerHTML = '<h3>포트</h3>'
+  const ul = document.createElement('ul')
+  ul.className = 'ports'
+  for (const p of [...s.inputs.map(x => ({ ...x, d: '입력' })), ...s.outputs.map(x => ({ ...x, d: '출력' }))]) {
+    const li = document.createElement('li')
+    li.textContent = `${p.d} ${p.id}: ${p.type} [${p.unit}] ${p.domain}${p.optional ? ' (선택)' : ''}`
+    ul.append(li)
+  }
+  ports.append(ul)
+  root.append(ports)
+
+  const prov = document.createElement('div')
+  prov.className = 'block'
+  prov.innerHTML = '<h3>출처와 실행</h3>'
+  const pv = document.createElement('p')
+  pv.className = 'quiet'
+  pv.textContent = `${s.provenance.author} · ${s.provenance.license}. ${s.provenance.provenance}. 실행: ${rs ? `${rs.status}, ${rs.ms} ms, 격리 ${rs.isolation}` : '—'}`
+  const src = document.createElement('button')
+  src.textContent = '소스 보기'
+  const pre = document.createElement('pre')
+  pre.className = 'src'
+  pre.hidden = true
+  src.onclick = async () => {
+    if (!pre.hidden) { pre.hidden = true; return }
+    const m = await api(`/api/module/${s.module.hash}`)
+    pre.textContent = Object.entries(m.files ?? {}).map(([k, v]) => `# ${k}\n${v}`).join('\n\n')
+    pre.hidden = false
+  }
+  const del = document.createElement('button')
+  del.textContent = '노드 삭제'
+  del.onclick = () => commit(`${node.label} 삭제`, [{ op: 'removeNode', id: selected! }]).then(ok => ok && select(null))
+  prov.append(pv, src, ' ', del, pre)
+  root.append(prov)
+  root.append(sideInline())
+}
+
+/** On narrower screens proposals/history live inside the inspector column. */
+function sideInline(): HTMLElement {
+  const d = document.createElement('div')
+  d.className = 'side-inline'
+  if (window.matchMedia('(min-width: 1400px)').matches) return d
+  const p = $('proposals').cloneNode(true) as HTMLElement
+  p.removeAttribute('id')
+  wireProposalButtons(p)
+  const h1 = document.createElement('h2'); h1.textContent = '새 기능 제안'
+  const h2 = document.createElement('h2'); h2.textContent = '기록'
+  const hist = $('history').cloneNode(true) as HTMLElement
+  hist.removeAttribute('id')
+  d.append(h1, p, h2, hist)
+  return d
+}
+
+// ---------------------------------------------------------------- structure graph
+const NW = 168, NH = 46
+function portY(i: number) { return 14 + i * 13 }
+
+function drawGraph() {
+  const svg = $('graph') as unknown as SVGSVGElement
+  if (!view) return
+  const ns = 'http://www.w3.org/2000/svg'
+  svg.innerHTML = ''
+  const surf = view.surfaces
+  const pos = (id: string) => view!.content.nodes[id]!.at
+  const pt = (node: string, port: string, dir: 'in' | 'out') => {
+    const s = surf[node]!
+    const list = dir === 'in' ? s.inputs : s.outputs
+    const i = Math.max(0, list.findIndex(p => p.id === port))
+    const p = pos(node)
+    return { x: p.x + (dir === 'in' ? 0 : NW), y: p.y + portY(i) }
+  }
+  for (const e of Object.values(view.content.edges)) {
+    if (!surf[e.from.node] || !surf[e.to.node]) continue
+    const a = pt(e.from.node, e.from.port, 'out'), b = pt(e.to.node, e.to.port, 'in')
+    const d = `M${a.x},${a.y} C${a.x + 60},${a.y} ${b.x - 60},${b.y} ${b.x},${b.y}`
+    for (const cls of ['gedge hit', 'gedge' + (selectedEdge === e.id ? ' sel' : '')]) {
+      const p = document.createElementNS(ns, 'path')
+      p.setAttribute('d', d)
+      p.setAttribute('class', cls)
+      p.addEventListener('pointerdown', ev => { ev.stopPropagation(); selectedEdge = e.id; selected = null; drawGraph(); drawInspector() })
+      const t = document.createElementNS(ns, 'title'); t.textContent = `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`; p.append(t)
+      svg.append(p)
+    }
+  }
+  const wire = document.createElementNS(ns, 'path')
+  wire.setAttribute('class', 'wire')
+  svg.append(wire)
+  for (const n of Object.values(view.content.nodes)) {
+    const s = surf[n.id]
+    const g = document.createElementNS(ns, 'g')
+    const st = render?.nodes[n.id]?.status
+    g.setAttribute('class', `gnode${selected === n.id ? ' sel' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
+    g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
+    const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
+    const r = document.createElementNS(ns, 'rect')
+    r.setAttribute('width', String(NW)); r.setAttribute('height', String(h)); r.setAttribute('rx', '8')
+    const t = document.createElementNS(ns, 'text')
+    t.setAttribute('x', '12'); t.setAttribute('y', String(h / 2 - 2)); t.textContent = n.label.slice(0, 22)
+    const t2 = document.createElementNS(ns, 'text')
+    t2.setAttribute('x', '12'); t2.setAttribute('y', String(h / 2 + 13)); t2.setAttribute('class', 'sub')
+    t2.textContent = `${s?.module.id.split('.').slice(-1)[0] ?? '?'}${st && st !== 'ok' && st !== 'cached' ? ' · ' + st : ''}`
+    g.append(r, t, t2)
+    s?.inputs.forEach((p, i) => g.append(portDot(ns, 0, portY(i), 'in', n.id, p)))
+    s?.outputs.forEach((p, i) => g.append(portDot(ns, NW, portY(i), 'out', n.id, p)))
+    // drag to move (layout is part of the work: an undoable, coalesced command)
+    g.addEventListener('pointerdown', ev => {
+      if ((ev.target as Element).classList.contains('port')) return
+      ev.stopPropagation()
+      select(n.id)
+      const svgEl = $('graph') as unknown as SVGSVGElement
+      const x0 = ev.clientX, y0 = ev.clientY, a0 = { ...n.at }
+      let last = a0
+      const move = (e: PointerEvent) => {
+        last = { x: a0.x + e.clientX - x0, y: a0.y + e.clientY - y0 }
+        g.setAttribute('transform', `translate(${last.x},${last.y})`)
+      }
+      const up = () => {
+        svgEl.removeEventListener('pointermove', move); svgEl.removeEventListener('pointerup', up)
+        if (last.x !== a0.x || last.y !== a0.y) commit(`${n.label} 이동`, [{ op: 'setNodeMeta', node: n.id, at: last }], `move:${n.id}`)
+      }
+      svgEl.addEventListener('pointermove', move); svgEl.addEventListener('pointerup', up)
+    })
+    svg.append(g)
+  }
+  svg.onpointerdown = () => { selectedEdge = null; select(null) }
+}
+
+let wireFrom: { node: string; port: string } | null = null
+function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: string, p: { id: string; type: string; unit: string; domain: string }) {
+  const c = document.createElementNS(ns, 'circle')
+  c.setAttribute('cx', String(x)); c.setAttribute('cy', String(y)); c.setAttribute('r', '5')
+  c.setAttribute('class', `port ${dir}${p.domain === 'static' ? ' static' : ''}`)
+  const t = document.createElementNS(ns, 'title'); t.textContent = `${p.id}: ${p.type} [${p.unit}] ${p.domain}`; c.append(t)
+  if (dir === 'out') {
+    c.addEventListener('pointerdown', ev => {
+      ev.stopPropagation()
+      wireFrom = { node, port: p.id }
+      const svg = $('graph') as unknown as SVGSVGElement
+      const wire = svg.querySelector('.wire')!
+      const box = svg.getBoundingClientRect()
+      const a = { x: view!.content.nodes[node]!.at.x + x, y: view!.content.nodes[node]!.at.y + y }
+      const move = (e: PointerEvent) => wire.setAttribute('d', `M${a.x},${a.y} L${e.clientX - box.left},${e.clientY - box.top}`)
+      const up = (e: PointerEvent) => {
+        svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up)
+        wire.setAttribute('d', '')
+        const target = (document.elementFromPoint(e.clientX, e.clientY) as Element | null)
+        const tnode = target?.getAttribute('data-node'), tport = target?.getAttribute('data-port')
+        if (wireFrom && tnode && tport) {
+          const replace = Object.values(view!.content.edges).filter(x => x.to.node === tnode && x.to.port === tport)
+          commit(`연결 ${wireFrom.node}.${wireFrom.port} → ${tnode}.${tport}`, [
+            ...replace.map(x => ({ op: 'disconnect' as const, id: x.id })),
+            { op: 'connect', edge: { id: `e${Date.now().toString(36)}`, from: wireFrom, to: { node: tnode, port: tport } } },
+          ])
+        }
+        wireFrom = null
+      }
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up)
+    })
+  } else {
+    c.setAttribute('data-node', node)
+    c.setAttribute('data-port', p.id)
+  }
+  return c
+}
+
+// ---------------------------------------------------------------- proposals
+let proposals: any[] = []
+async function loadProposals() {
+  const r = await api('/api/proposals')
+  proposals = Array.isArray(r) ? r : Object.values(r).filter((x: any) => x && x.id)
+  drawProposals()
+}
+
+function drawProposals() {
+  const root = $('proposals')
+  root.innerHTML = ''
+  if (!proposals.length) { root.innerHTML = '<p class="quiet">아직 제안이 없습니다. 입력줄에 아이디어를 적으면 RENAT AI가 연구해 새 모듈로 제안합니다.</p>'; return }
+  for (const p of [...proposals].reverse()) {
+    const d = document.createElement('div')
+    d.className = `prop ${p.status}`
+    const conf = p.evidence?.conformance
+    const cases = conf ? `${conf.cases.filter((c: any) => c.ok).length}/${conf.cases.length} 시험 통과` : ''
+    d.innerHTML = `<p><b></b></p><p class="intent"></p><p class="ev"></p><div class="acts"></div>`
+    d.querySelector('b')!.textContent = p.module?.title ?? p.module?.id ?? '검증 중'
+    d.querySelector('.intent')!.textContent = `“${p.intent}” — ${p.origin}`
+    d.querySelector('.ev')!.textContent = p.status === 'rejected' ? `거절: ${p.error}` : p.status === 'applied' ? `적용됨 (r${p.appliedAt?.revision})` : `${cases}${p.evidence?.isolation ? ` · 격리 ${p.evidence.isolation}` : ''}${p.evidence?.validate_ms ? ` · ${p.evidence.validate_ms} ms` : ''}`
+    if (p.status === 'validated') {
+      const acts = d.querySelector('.acts')!
+      const a = document.createElement('button'); a.className = 'primary'; a.textContent = '작품에 적용'; a.dataset.apply = p.id
+      const r = document.createElement('button'); r.textContent = '거절'; r.dataset.reject = p.id
+      acts.append(a, r)
+    }
+    root.append(d)
+  }
+  wireProposalButtons(root)
+  if (!window.matchMedia('(min-width: 1400px)').matches) drawInspector()
+}
+
+function wireProposalButtons(root: HTMLElement) {
+  root.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach(b => (b.onclick = async () => {
+    const r = await api(`/api/proposals/${b.dataset.apply}/apply`, { by: 'human', expected: { revision: view!.head.revision, hash: view!.head.hash } })
+    if (r.ok) { toast('새 기능을 작품에 적용했습니다. 되돌리기로 취소할 수 있습니다.'); selected = r.node } else toast(r.message ?? '적용하지 못했습니다', true)
+    await loadProposals(); refresh()
+  }))
+  root.querySelectorAll<HTMLButtonElement>('[data-reject]').forEach(b => (b.onclick = async () => { await api(`/api/proposals/${b.dataset.reject}/reject`, {}); loadProposals() }))
+}
+
+// ---------------------------------------------------------------- wiring
+function drawAll() {
+  drawHeader()
+  drawGraph()
+  drawInspector()
+  drawStage()
+  const pal = $('palette') as HTMLSelectElement
+  if (view && pal.options.length !== view.palette.length) {
+    pal.innerHTML = ''
+    for (const m of view.palette) { const o = document.createElement('option'); o.value = m.hash; o.textContent = `${m.title} (${m.runtime}${m.trust === 'ai-generated' ? ', AI 생성' : ''})`; pal.append(o) }
+  }
+}
+
+$('add').onclick = async () => {
+  if (!view) return
+  const hash = ($('palette') as HTMLSelectElement).value
+  const m = view.palette.find(x => x.hash === hash)!
+  const base = m.id.split('.').slice(-1)[0]!.replace(/[^A-Za-z0-9_]/g, '_')
+  let id = base, k = 2
+  while (view.content.nodes[id]) id = `${base}_${k++}`
+  const n = Object.keys(view.content.nodes).length
+  const ops: Op[] = []
+  if (!view.content.modules[hash]) ops.push({ op: 'pinModule', pin: { id: m.id, version: m.version, hash, runtime: m.runtime as any } })
+  ops.push({ op: 'addNode', node: { id, module: hash, label: m.title, params: {}, seed: 0, protected: [], state: null, at: { x: 40 + (n % 5) * 200, y: 30 + Math.floor(n / 5) * 90 } } })
+  if (await commit(`${m.title} 추가`, ops)) select(id)
+}
+$('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(r.message, true); refresh() }
+$('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(r.message, true); refresh() }
+$('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
+let playing = 0
+$('play').onclick = () => {
+  if (playing) { cancelAnimationFrame(playing); playing = 0; $('play').textContent = '재생'; return }
+  $('play').textContent = '정지'
+  let last = performance.now()
+  const tick = (now: number) => {
+    const d = view?.content.clock.duration_s ?? 1
+    setTime((t01 + (now - last) / 1000 / d) % 1)
+    last = now
+    playing = requestAnimationFrame(tick)
+  }
+  playing = requestAnimationFrame(tick)
+}
+$('intent').addEventListener('submit', async e => {
+  e.preventDefault()
+  const input = $('intent-text') as HTMLInputElement
+  const text = input.value.trim()
+  if (!text) return
+  const r = await api('/api/intent', { text })
+  if (r.ok === false || r.status >= 400) toast(r.message ?? 'RENAT AI에 전달하지 못했습니다', true)
+  else { toast('RENAT AI가 연구를 시작했습니다. 제안이 오면 오른쪽에 표시됩니다.'); input.value = '' }
+})
+window.addEventListener('keydown', e => {
+  const typing = (e.target as HTMLElement).matches('input, select, textarea')
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click() }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); $('redo').click() }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {
+    if (selectedEdge) commit('연결 삭제', [{ op: 'disconnect', id: selectedEdge }]).then(() => (selectedEdge = null))
+    else if (selected) commit(`${view?.content.nodes[selected]?.label} 삭제`, [{ op: 'removeNode', id: selected }]).then(ok => ok && select(null))
+  }
+})
+window.addEventListener('resize', () => drawStage())
+
+const es = new EventSource('/api/events')
+es.addEventListener('change', () => scheduleRefresh())
+es.addEventListener('proposal', () => loadProposals())
+
+refresh()
+loadProposals()

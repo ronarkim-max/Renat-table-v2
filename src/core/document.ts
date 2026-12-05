@@ -1,0 +1,292 @@
+/**
+ * Work document semantics: pure, deterministic op application and validation.
+ * Every editor (direct manipulation, inspector, structure view, AI proposal, CLI) produces the same
+ * typed ops; this is the only place that changes work content.
+ */
+import { createHash } from 'node:crypto'
+import { checkParam, paramSpec, portCompatibility, portSpec, resolveParams } from './contract.ts'
+import { canonical } from './jcs.ts'
+import type { Registry } from './registry.ts'
+import type { Issue, NodeDoc, Op, Origin, SurfaceControl, WorkContent } from './types.ts'
+
+export const WORK_SCHEMA = 'renat.work/0.1' as const
+const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
+
+export function contentHash(c: WorkContent): string {
+  return createHash('sha256').update(canonical(c)).digest('hex')
+}
+
+export function emptyWork(workId: string, title = 'Untitled'): WorkContent {
+  if (!ID.test(workId)) throw new Error('invalid work id')
+  return { schema: WORK_SCHEMA, workId, title, clock: { rate_hz: 100, duration_s: 8 }, modules: {}, nodes: {}, edges: {}, surfaces: {} }
+}
+
+export class OpError extends Error {
+  code: string
+  at: string | undefined
+  constructor(code: string, message: string, at?: string) {
+    super(message)
+    this.code = code
+    this.at = at
+  }
+}
+
+const isHuman = (o: Origin) => o === 'human'
+
+/** Apply ops to a copy. Throws OpError on the first invalid op; the input is never mutated. */
+export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin: Origin): { next: WorkContent; changed: Set<string> } {
+  const c: WorkContent = structuredClone(content)
+  const changed = new Set<string>()
+  const node = (id: string, at: string) => {
+    const n = c.nodes[id]
+    if (!n) throw new OpError('unknown-node', `no node ${id}`, at)
+    return n
+  }
+  const man = (n: NodeDoc) => {
+    const e = reg.get(n.module)
+    if (!e) throw new OpError('unknown-module', `module ${n.module} not in registry`, n.id)
+    return e.manifest
+  }
+  ops.forEach((op, i) => {
+    const at = `ops[${i}]`
+    switch (op.op) {
+      case 'pinModule': {
+        const pin = reg.pinOf(op.pin.hash)
+        if (pin.id !== op.pin.id || pin.version !== op.pin.version) throw new OpError('pin-mismatch', 'pin does not match registry entry', at)
+        c.modules[pin.hash] = pin
+        changed.add(`module:${pin.hash}`)
+        break
+      }
+      case 'unpinModule': {
+        if (Object.values(c.nodes).some(n => n.module === op.hash)) throw new OpError('module-in-use', 'module still used by a node', at)
+        delete c.modules[op.hash]
+        changed.add(`module:${op.hash}`)
+        break
+      }
+      case 'addNode': {
+        const n = op.node
+        if (!ID.test(n.id)) throw new OpError('invalid-id', `invalid node id ${n.id}`, at)
+        if (c.nodes[n.id]) throw new OpError('duplicate-node', `node ${n.id} exists`, at)
+        if (!c.modules[n.module]) throw new OpError('module-not-pinned', `module ${n.module} not pinned in this work`, at)
+        const m = reg.get(n.module)?.manifest
+        if (!m) throw new OpError('unknown-module', `module ${n.module} not in registry`, at)
+        let params
+        try { params = resolveParams(m, n.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
+        if (!Number.isSafeInteger(n.seed)) throw new OpError('invalid-seed', 'seed must be an integer', at)
+        for (const p of n.protected) if (!paramSpec(m, p)) throw new OpError('unknown-param', `cannot protect unknown ${p}`, at)
+        c.nodes[n.id] = { ...structuredClone(n), params, state: null }
+        changed.add(`node:${n.id}`)
+        break
+      }
+      case 'removeNode': {
+        node(op.id, at)
+        delete c.nodes[op.id]
+        for (const [eid, e] of Object.entries(c.edges)) {
+          if (e.from.node === op.id || e.to.node === op.id) { delete c.edges[eid]; changed.add(`edge:${eid}`) }
+        }
+        for (const s of Object.values(c.surfaces)) {
+          s.controls = s.controls.filter(ctl => !controlNodes(ctl).includes(op.id))
+        }
+        changed.add(`node:${op.id}`)
+        break
+      }
+      case 'setParam': {
+        const n = node(op.node, at)
+        const m = man(n)
+        const p = paramSpec(m, op.param)
+        if (!p) throw new OpError('unknown-param', `unknown parameter ${op.param}`, at)
+        if (n.protected.includes(op.param)) throw new OpError('protected', `parameter ${op.param} is protected`, at)
+        const err = checkParam(p, op.value)
+        if (err) throw new OpError('param-invalid', err, at)
+        n.params[op.param] = op.value
+        // a rebuild-class parameter starts a new run: a captured state of the old setup is invalid
+        if (p.update === 'rebuild' && n.state) n.state = null
+        changed.add(`node:${n.id}`)
+        break
+      }
+      case 'setProtected': {
+        if (!isHuman(origin)) throw new OpError('forbidden', 'only a human can change protection', at)
+        const n = node(op.node, at)
+        const m = man(n)
+        for (const p of op.params) if (!paramSpec(m, p)) throw new OpError('unknown-param', `unknown parameter ${p}`, at)
+        n.protected = [...new Set(op.params)].sort()
+        changed.add(`node:${n.id}`)
+        break
+      }
+      case 'setNodeMeta': {
+        const n = node(op.node, at)
+        if (op.label !== undefined) {
+          if (typeof op.label !== 'string' || op.label.length > 120) throw new OpError('invalid-label', 'label too long', at)
+          n.label = op.label
+        }
+        if (op.at) {
+          if (!Number.isFinite(op.at.x) || !Number.isFinite(op.at.y)) throw new OpError('invalid-position', 'bad position', at)
+          n.at = { x: Math.round(op.at.x), y: Math.round(op.at.y) }
+        }
+        changed.add(`layout:${n.id}`)
+        break
+      }
+      case 'setSeed': {
+        const n = node(op.node, at)
+        if (!Number.isSafeInteger(op.seed)) throw new OpError('invalid-seed', 'seed must be an integer', at)
+        n.seed = op.seed
+        n.state = null
+        changed.add(`node:${n.id}`)
+        break
+      }
+      case 'connect': {
+        const e = op.edge
+        if (!ID.test(e.id)) throw new OpError('invalid-id', `invalid edge id ${e.id}`, at)
+        if (c.edges[e.id]) throw new OpError('duplicate-edge', `edge ${e.id} exists`, at)
+        const a = node(e.from.node, at), b = node(e.to.node, at)
+        const pa = portSpec(man(a), e.from.port, 'out'), pb = portSpec(man(b), e.to.port, 'in')
+        if (!pa || !pb) throw new OpError('unknown-port', `unknown port ${!pa ? e.from.port : e.to.port}`, at)
+        const { errors } = portCompatibility(pa, pb)
+        if (errors.length) throw new OpError(errors[0]!.code, errors[0]!.message, at)
+        if (Object.values(c.edges).some(x => x.to.node === e.to.node && x.to.port === e.to.port)) {
+          throw new OpError('input-occupied', `input ${e.to.node}.${e.to.port} already connected (explicit merge node required)`, at)
+        }
+        c.edges[e.id] = structuredClone(e)
+        if (hasCycle(c)) throw new OpError('cycle', 'connection would create a zero-delay cycle', at)
+        changed.add(`edge:${e.id}`)
+        changed.add(`node:${e.to.node}`)
+        break
+      }
+      case 'disconnect': {
+        const e = c.edges[op.id]
+        if (!e) throw new OpError('unknown-edge', `no edge ${op.id}`, at)
+        delete c.edges[op.id]
+        changed.add(`edge:${op.id}`)
+        changed.add(`node:${e.to.node}`)
+        break
+      }
+      case 'captureState': {
+        const n = node(op.node, at)
+        const m = man(n)
+        if (!m.lifecycle.supports.includes('restore')) throw new OpError('stateless', `${m.module.id} cannot restore state`, at)
+        if (op.state.module !== n.module) throw new OpError('state-module', 'state belongs to another module version', at)
+        if (!Number.isFinite(op.state.at_s) || op.state.at_s < 0) throw new OpError('invalid-state', 'bad capture time', at)
+        if (canonical(op.state.value).length > 1_000_000) throw new OpError('state-too-large', 'captured state over 1 MB', at)
+        n.state = structuredClone(op.state)
+        changed.add(`node:${n.id}`)
+        break
+      }
+      case 'clearState': {
+        node(op.node, at).state = null
+        changed.add(`node:${op.node}`)
+        break
+      }
+      case 'replaceModule': {
+        const n = node(op.node, at)
+        if (!c.modules[op.to]) throw new OpError('module-not-pinned', 'target module not pinned', at)
+        const m = reg.get(op.to)?.manifest
+        if (!m) throw new OpError('unknown-module', 'target module not in registry', at)
+        try { n.params = resolveParams(m, op.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
+        n.module = op.to
+        n.state = null // state_migration across versions is opt-in per module; default is a clean start
+        n.protected = n.protected.filter(p => paramSpec(m, p))
+        for (const [eid, e] of Object.entries(c.edges)) {
+          const ok = e.from.node === n.id ? portSpec(m, e.from.port, 'out') : e.to.node === n.id ? portSpec(m, e.to.port, 'in') : true
+          if (!ok) throw new OpError('port-removed', `edge ${eid} uses a port the new version removed; disconnect it first`, at)
+        }
+        changed.add(`node:${n.id}`)
+        break
+      }
+      case 'setClock': {
+        if (!(op.rate_hz > 0 && op.rate_hz <= 48000) || !(op.duration_s > 0 && op.duration_s <= 3600)) throw new OpError('invalid-clock', 'clock out of range', at)
+        if (op.rate_hz * op.duration_s > 2_000_000) throw new OpError('invalid-clock', 'render longer than 2M control samples', at)
+        c.clock = { rate_hz: op.rate_hz, duration_s: op.duration_s }
+        for (const n of Object.values(c.nodes)) n.state = null
+        changed.add('clock')
+        break
+      }
+      case 'setTitle': {
+        if (typeof op.title !== 'string' || op.title.length > 200) throw new OpError('invalid-title', 'bad title', at)
+        c.title = op.title
+        changed.add('title')
+        break
+      }
+      case 'putSurface': {
+        const s = op.surface
+        if (!ID.test(s.id)) throw new OpError('invalid-id', 'invalid surface id', at)
+        for (const ctl of s.controls) checkControl(c, ctl, reg, at)
+        c.surfaces[s.id] = structuredClone({ ...s, origin: s.origin || origin })
+        changed.add(`surface:${s.id}`)
+        break
+      }
+      case 'removeSurface': {
+        if (!c.surfaces[op.id]) throw new OpError('unknown-surface', `no surface ${op.id}`, at)
+        delete c.surfaces[op.id]
+        changed.add(`surface:${op.id}`)
+        break
+      }
+      default:
+        throw new OpError('unknown-op', `unknown op ${(op as { op: string }).op}`, at)
+    }
+  })
+  return { next: c, changed }
+}
+
+function controlNodes(ctl: SurfaceControl): string[] {
+  return ctl.kind === 'xy' ? [ctl.x.node, ctl.y.node] : [ctl.bind.node]
+}
+
+/** Surface controls come from a fixed catalog and must bind to a real parameter or port. */
+function checkControl(c: WorkContent, ctl: SurfaceControl, reg: Registry, at: string): void {
+  const kinds = ['slider', 'knob', 'toggle', 'select', 'xy', 'scope']
+  if (!kinds.includes(ctl.kind)) throw new OpError('surface-catalog', `control kind ${ctl.kind} is not in the catalog`, at)
+  const binds = ctl.kind === 'xy' ? [ctl.x, ctl.y] : [ctl.bind]
+  for (const b of binds) {
+    const n = c.nodes[b.node]
+    if (!n) throw new OpError('surface-binding', `control binds unknown node ${b.node}`, at)
+    const m = reg.get(n.module)!.manifest
+    if ('param' in b) {
+      const p = paramSpec(m, b.param)
+      if (!p) throw new OpError('surface-binding', `control binds unknown parameter ${b.param}`, at)
+      const want = ctl.kind === 'toggle' ? ['boolean'] : ctl.kind === 'select' ? ['enum'] : ['number', 'integer']
+      if (!want.includes(p.type)) throw new OpError('surface-binding', `${ctl.kind} cannot edit a ${p.type} parameter`, at)
+    } else if (!portSpec(m, b.port, 'out')) {
+      throw new OpError('surface-binding', `scope binds unknown output ${b.port}`, at)
+    }
+  }
+}
+
+export function hasCycle(c: WorkContent): boolean {
+  const out = new Map<string, string[]>()
+  for (const e of Object.values(c.edges)) out.set(e.from.node, [...(out.get(e.from.node) ?? []), e.to.node])
+  const state = new Map<string, number>()
+  const visit = (n: string): boolean => {
+    const s = state.get(n)
+    if (s === 1) return true
+    if (s === 2) return false
+    state.set(n, 1)
+    for (const m of out.get(n) ?? []) if (visit(m)) return true
+    state.set(n, 2)
+    return false
+  }
+  return Object.keys(c.nodes).some(visit)
+}
+
+/** Whole-document validation (used on open and after every commit). */
+export function validate(c: WorkContent, reg: Registry): { errors: Issue[]; warnings: Issue[] } {
+  const errors: Issue[] = [], warnings: Issue[] = []
+  if (c.schema !== WORK_SCHEMA) errors.push({ code: 'schema', message: `unsupported work schema ${c.schema}` })
+  for (const n of Object.values(c.nodes)) {
+    const e = reg.get(n.module)
+    if (!c.modules[n.module]) errors.push({ code: 'module-not-pinned', message: `node ${n.id} uses unpinned module`, at: n.id })
+    if (!e) { errors.push({ code: 'module-missing', message: `node ${n.id}: module ${n.module.slice(0, 12)} missing from registry`, at: n.id }); continue }
+    try { resolveParams(e.manifest, n.params) } catch (x) { errors.push({ code: 'param-invalid', message: `${n.id}: ${(x as Error).message}`, at: n.id }) }
+  }
+  for (const e of Object.values(c.edges)) {
+    const a = c.nodes[e.from.node], b = c.nodes[e.to.node]
+    const ma = a && reg.get(a.module)?.manifest, mb = b && reg.get(b.module)?.manifest
+    if (!ma || !mb) { errors.push({ code: 'edge-dangling', message: `edge ${e.id} endpoint missing`, at: e.id }); continue }
+    const pa = portSpec(ma, e.from.port, 'out'), pb = portSpec(mb, e.to.port, 'in')
+    if (!pa || !pb) { errors.push({ code: 'unknown-port', message: `edge ${e.id} port missing`, at: e.id }); continue }
+    const r = portCompatibility(pa, pb)
+    errors.push(...r.errors.map(x => ({ ...x, at: e.id })))
+    warnings.push(...r.warnings.map(x => ({ ...x, at: e.id })))
+  }
+  if (hasCycle(c)) errors.push({ code: 'cycle', message: 'zero-delay cycle' })
+  return { errors, warnings }
+}

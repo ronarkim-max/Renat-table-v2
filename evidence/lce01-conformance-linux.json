@@ -1,0 +1,101 @@
+{
+ "isolation_available": "linux-ns(user,net,pid)+rlimits",
+ "all_table_passed": true,
+ "all_digests_match": true,
+ "rows": [
+  {
+   "fixture": "lce01.damped_spring",
+   "table": {
+    "passed": true,
+    "isolation": [
+     "linux-ns(user,net,pid)+rlimits"
+    ],
+    "fails": [],
+    "wall_ms": [
+     79,
+     68,
+     66
+    ]
+   },
+   "reference": {
+    "passed": true,
+    "isolation": [
+     "none"
+    ],
+    "fails": []
+   },
+   "digests_compared": 3,
+   "digests_match": true
+  },
+  {
+   "fixture": "lce01.helix_mesh",
+   "table": {
+    "passed": true,
+    "isolation": [
+     "linux-ns(user,net,pid)+rlimits"
+    ],
+    "fails": [],
+    "wall_ms": [
+     73,
+     71,
+     67
+    ]
+   },
+   "reference": {
+    "passed": true,
+    "isolation": [
+     "none"
+    ],
+    "fails": []
+   },
+   "digests_compared": 3,
+   "digests_match": true
+  },
+  {
+   "fixture": "lce01.network_denied",
+   "table": {
+    "passed": true,
+    "isolation": [
+     "linux-ns(user,net,pid)+rlimits"
+    ],
+    "fails": [],
+    "wall_ms": [
+     69
+    ]
+   },
+   "reference": {
+    "passed": false,
+    "isolation": [
+     "none"
+    ],
+    "fails": [
+     "fixture requires OS isolation; host ran with isolation=none"
+    ]
+   },
+   "digests_compared": 0,
+   "digests_match": true
+  },
+  {
+   "fixture": "lce01.undeclared_output",
+   "table": {
+    "passed": true,
+    "isolation": [
+     "linux-ns(user,net,pid)+rlimits"
+    ],
+    "fails": [],
+    "wall_ms": [
+     65
+    ]
+   },
+   "reference": {
+    "passed": true,
+    "isolation": [
+     "none"
+    ],
+    "fails": []
+   },
+   "digests_compared": 1,
+   "digests_match": true
+  }
+ ]
+}

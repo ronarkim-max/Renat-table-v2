@@ -1,9 +1,9 @@
 {
- "lce": "01-draft.1",
+ "lce": "01-draft.2",
  "module": {
   "id": "fixture.helix_mesh",
   "version": "0.1.0",
-  "hash": "800fb520508abf2102263bebbbe6e938bccf87bf83488108e6f5041c545962da",
+  "hash": "ca2aea142ebc44e8ea2e8daa701701475cc298f27cb59a57edafc6f6186a884e",
   "title": "Procedural helix tube"
  },
  "source": {

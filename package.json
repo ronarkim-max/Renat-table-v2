@@ -1,0 +1,23 @@
+{
+  "name": "renat-table-v2",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Renat Table V2 — AI-native independent creative execution and editing environment",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/host/server.ts",
+    "build:ui": "node scripts/build-ui.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "conformance": "node src/host/conformance-cli.ts",
+    "check": "npm run typecheck && npm run build:ui && npm test && npm run conformance"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "@types/node": "^24.0.0"
+  }
+}

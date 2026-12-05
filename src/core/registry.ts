@@ -1,0 +1,131 @@
+/**
+ * Capability registry: one content-addressed table of modules, whatever their runtime.
+ * - native primitives come from code (src/core/primitives.ts)
+ * - stored modules live in `<work>/modules/<module.hash>/` (manifest + pinned sources), copied in on
+ *   admission. A work therefore carries every module it uses: reopen needs no network, no RENAT AI
+ *   and no external program. Adding a module never rebuilds or edits the core.
+ */
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { checkManifestShape, ContractError } from './contract.ts'
+import { manifestHash, primitives, type Instance } from './primitives.ts'
+import { PYTHON } from './python-worker.ts'
+import type { Manifest, ModulePin } from './types.ts'
+
+export const CONFORMANCE_TOOL = fileURLToPath(new URL('../../contracts/lce-01/tools/lce_conformance.py', import.meta.url))
+
+export interface ModuleEntry {
+  manifest: Manifest
+  kind: 'native' | 'stored'
+  /** stored modules: directory holding module.json and sources */
+  dir?: string
+  /** native modules: kernel factory */
+  create?: () => Instance
+  source?: string
+}
+
+const sha256File = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex')
+
+/** Verify a stored module directory without Python: JCS manifest hash + every source file hash. */
+export function verifyStored(dir: string): Manifest {
+  const man: Manifest = JSON.parse(readFileSync(join(dir, 'module.json'), 'utf8'))
+  checkManifestShape(man)
+  const root = resolve(dir)
+  for (const f of man.source.files) {
+    const p = resolve(dir, f.path)
+    if (!p.startsWith(root + sep)) throw new ContractError('manifest', `source path escapes module dir: ${f.path}`)
+    if (!existsSync(p) || sha256File(p) !== f.sha256) throw new ContractError('hash', `source file hash mismatch: ${f.path}`)
+  }
+  if (manifestHash(man) !== man.module.hash) throw new ContractError('hash', 'module.hash mismatch (manifest changed after sealing)')
+  return man
+}
+
+/** Full contract validation by the shared tool (JSON Schema + hashes). Returns the error text or null. */
+export function validateWithSharedTool(dir: string): { ok: true; plan: any } | { ok: false; error: string } {
+  const r = spawnSync(PYTHON, ['-I', CONFORMANCE_TOOL, 'plan', dir], { encoding: 'utf8', timeout: 60_000 })
+  if (r.status !== 0) return { ok: false, error: `shared tool failed: ${(r.stderr || String(r.error)).slice(-800)}` }
+  const plan = JSON.parse(r.stdout)
+  if (plan.load_error) return { ok: false, error: plan.load_error }
+  return { ok: true, plan }
+}
+
+export class Registry {
+  private entries = new Map<string, ModuleEntry>()
+
+  readonly storeDir: string | null
+
+  constructor(storeDir: string | null) {
+    this.storeDir = storeDir
+    for (const p of primitives()) {
+      this.entries.set(p.manifest.module.hash, { manifest: p.manifest, kind: 'native', create: p.create, source: p.source })
+    }
+    if (storeDir && existsSync(storeDir)) {
+      for (const h of readdirSync(storeDir)) {
+        if (!/^[0-9a-f]{64}$/.test(h)) continue
+        const dir = join(storeDir, h)
+        const man = verifyStored(dir)
+        if (man.module.hash !== h) throw new ContractError('hash', `module store entry ${h} holds ${man.module.hash}`)
+        this.entries.set(h, { manifest: man, kind: 'stored', dir })
+      }
+    }
+  }
+
+  get(hash: string): ModuleEntry | undefined {
+    return this.entries.get(hash)
+  }
+
+  list(): ModuleEntry[] {
+    return [...this.entries.values()]
+  }
+
+  /** Latest native primitive by module id (for palettes and tests). */
+  native(id: string): ModuleEntry {
+    const e = this.list().find(x => x.kind === 'native' && x.manifest.module.id === id)
+    if (!e) throw new Error(`no native primitive ${id}`)
+    return e
+  }
+
+  pinOf(hash: string): ModulePin {
+    const e = this.get(hash)
+    if (!e) throw new ContractError('unknown-module', `module ${hash} not in registry`)
+    const m = e.manifest
+    return { id: m.module.id, version: m.module.version, hash: m.module.hash, runtime: m.source.runtime }
+  }
+
+  /**
+   * Admit a sealed module directory: shared-tool validation, then a verified copy into the store.
+   * The copy is staged next to the store and renamed into place (no half-written entries).
+   */
+  admit(srcDir: string): ModuleEntry {
+    if (!this.storeDir) throw new Error('registry has no module store')
+    const v = validateWithSharedTool(srcDir)
+    if (!v.ok) throw new ContractError('invalid-module', v.error)
+    const man = verifyStored(srcDir)
+    if (man.source.runtime !== 'python3') throw new ContractError('runtime', `runtime ${man.source.runtime} is not executable by this Table build yet`)
+    const existing = this.get(man.module.hash)
+    if (existing) return existing
+    mkdirSync(this.storeDir, { recursive: true })
+    const tmp = join(this.storeDir, `.admit-${process.pid}-${Date.now()}`)
+    mkdirSync(tmp)
+    try {
+      cpSync(join(srcDir, 'module.json'), join(tmp, 'module.json'))
+      for (const f of man.source.files) {
+        mkdirSync(resolve(tmp, f.path, '..'), { recursive: true })
+        cpSync(join(srcDir, f.path), join(tmp, f.path))
+      }
+      if (existsSync(join(srcDir, 'fixture.json'))) cpSync(join(srcDir, 'fixture.json'), join(tmp, 'fixture.json'))
+      verifyStored(tmp)
+      const final = join(this.storeDir, man.module.hash)
+      renameSync(tmp, final)
+      const entry: ModuleEntry = { manifest: man, kind: 'stored', dir: final }
+      this.entries.set(man.module.hash, entry)
+      return entry
+    } catch (e) {
+      rmSync(tmp, { recursive: true, force: true })
+      throw e
+    }
+  }
+}

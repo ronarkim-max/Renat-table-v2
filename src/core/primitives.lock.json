@@ -1,0 +1,26 @@
+{
+ "oscillator": {
+  "version": "0.1.0",
+  "sha256": "e0f3ae24c0b4624feb4000845a8d302c50fdec727a1b991fefb2cfa22e5602f0"
+ },
+ "noise": {
+  "version": "0.1.0",
+  "sha256": "38c0b7404de99459d1f2c1ed3b193d825e02e9ab5175982c57b7fbc5f8262232"
+ },
+ "math": {
+  "version": "0.1.0",
+  "sha256": "969ed3e9feb6d07d209aac4f7195462b0c259f94d3749a11614fdc45626429b3"
+ },
+ "map_range": {
+  "version": "0.1.0",
+  "sha256": "7fe6d22c8746e0eebd1cf9f03b562108f488cfc7dd76d9e0163d1fd589301fb0"
+ },
+ "integrator": {
+  "version": "0.1.0",
+  "sha256": "21d4edf8311b1d79a4c6ec98275a00bf9e60316cd347c9f2571f1e3d35f6ce50"
+ },
+ "sweep_tube": {
+  "version": "0.1.0",
+  "sha256": "e1073654751b04ca768f8cc78f85e7f0c40590fb8f377e595af157b721dceed1"
+ }
+}

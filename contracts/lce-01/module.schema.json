@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "renat://lce/01-draft.1/module",
+  "$id": "renat://lce/01-draft.2/module",
   "title": "RENAT Module Protocol manifest (LCE-01 §4) — RENAT AI side draft",
   "description": "Logical schema from Renat-table-v2 docs/LIVE_CREATIVE_EXTENSIBILITY.md @4bba523 §4. Extends UCR 0.1 module contract; does not replace it. Version is a DRAFT proposed by RENAT AI and is not pinned until the joint compatibility fixtures pass on both Table V2 and standalone.",
   "type": "object",
   "required": ["lce", "module", "source", "capabilities", "dependencies", "rights", "permissions", "resources", "side_effects", "ports", "parameters", "lifecycle", "tests", "evidence"],
   "additionalProperties": false,
   "properties": {
-    "lce": {"const": "01-draft.1"},
+    "lce": {"const": "01-draft.2"},
     "module": {
       "type": "object", "required": ["id", "version", "hash"], "additionalProperties": false,
       "properties": {

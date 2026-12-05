@@ -1,0 +1,123 @@
+/**
+ * Table-side enforcement of the LCE-01 parameter and port contract.
+ * Manifest schema validation and sealed-file verification stay in the shared Python tool
+ * (contracts/lce-01/tools/lce_conformance.py) — one implementation; this file only enforces what the
+ * editor and the engine need at every edit, and mirrors `resolve_params` exactly (tested on fixtures).
+ */
+import type { Issue, Manifest, ParamSpec, ParamValue, PortSpec } from './types.ts'
+import { unitRelation, UNITS } from './units.ts'
+
+export class ContractError extends Error {
+  code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+export function paramSpec(man: Manifest, id: string): ParamSpec | undefined {
+  return man.parameters.find(p => p.id === id)
+}
+
+export function portSpec(man: Manifest, id: string, direction: 'in' | 'out'): PortSpec | undefined {
+  return man.ports.find(p => p.id === id && p.direction === direction)
+}
+
+/** Validate one value against its parameter spec. Returns an error message or null. */
+export function checkParam(p: ParamSpec, v: unknown): string | null {
+  switch (p.type) {
+    case 'integer':
+      if (typeof v !== 'number' || !Number.isSafeInteger(v)) return `parameter ${p.id} must be integer`
+      break
+    case 'number':
+      if (typeof v !== 'number' || !Number.isFinite(v)) return `parameter ${p.id} must be a finite number`
+      break
+    case 'boolean':
+      if (typeof v !== 'boolean') return `parameter ${p.id} must be boolean`
+      break
+    case 'string':
+      if (typeof v !== 'string') return `parameter ${p.id} must be string`
+      break
+    case 'enum':
+      if (!(p.choices ?? []).some(c => c === v)) return `parameter ${p.id} not in choices`
+      break
+  }
+  if ((p.type === 'number' || p.type === 'integer') && p.range) {
+    const [lo, hi] = p.range
+    const n = v as number
+    if ((lo !== null && n < lo) || (hi !== null && n > hi)) return `parameter ${p.id}=${n} outside [${lo}, ${hi}]`
+  }
+  return null
+}
+
+/** Complete parameter set for init: defaults for missing ids, unknown ids rejected (= resolve_params). */
+export function resolveParams(man: Manifest, given: Record<string, unknown>): Record<string, ParamValue> {
+  const out: Record<string, ParamValue> = {}
+  for (const k of Object.keys(given)) {
+    if (!paramSpec(man, k)) throw new ContractError('unknown-param', `unknown parameter ${k}`)
+  }
+  for (const p of man.parameters) {
+    const v = Object.hasOwn(given, p.id) ? given[p.id] : p.default
+    const err = checkParam(p, v)
+    if (err) throw new ContractError('param-invalid', err)
+    out[p.id] = v as ParamValue
+  }
+  return out
+}
+
+/** Can `from` (an output) feed `to` (an input)? Errors block execution; warnings are shown. */
+export function portCompatibility(from: PortSpec, to: PortSpec): { errors: Issue[]; warnings: Issue[] } {
+  const errors: Issue[] = []
+  const warnings: Issue[] = []
+  if (from.direction !== 'out' || to.direction !== 'in') {
+    errors.push({ code: 'port-direction', message: 'connections run from an output to an input' })
+  }
+  if (from.type !== to.type) {
+    errors.push({ code: 'port-type', message: `type ${from.type} cannot feed ${to.type}; insert an explicit converter` })
+  }
+  const staticIn = to.time_domain === 'static'
+  if (from.time_domain !== to.time_domain && !(from.time_domain === 'static')) {
+    // static values may feed any domain (held constant); a timed signal into a static input is a
+    // whole-history read and must be declared by the input as buffering:"whole".
+    if (!(staticIn && to.buffering === 'whole')) {
+      errors.push({
+        code: 'time-domain',
+        message: `time domain ${from.time_domain} cannot feed ${to.time_domain} without an explicit resampler`,
+      })
+    }
+  }
+  const rel = unitRelation(from.unit, to.unit)
+  const dimFrom = UNITS[from.unit]?.dim
+  const dimTo = UNITS[to.unit]?.dim
+  if (rel.kind === 'mismatch') {
+    if (dimFrom === 'none' || dimTo === 'none') {
+      warnings.push({ code: 'unit-assumed', message: `dimensionless ${dimFrom === 'none' ? 'output' : 'input'} connected to ${dimFrom === 'none' ? to.unit : from.unit}: value passes unchanged` })
+    } else {
+      errors.push({ code: 'unit-mismatch', message: `unit ${from.unit} (${rel.from}) cannot feed ${to.unit} (${rel.to})` })
+    }
+  } else if (rel.kind === 'convert') {
+    errors.push({ code: 'unit-convert-required', message: `unit ${from.unit} → ${to.unit} needs an explicit ×${Number(rel.factor.toPrecision(6))} conversion node` })
+  } else if (rel.kind === 'unknown') {
+    warnings.push({ code: 'unit-unknown', message: `unit relation ${from.unit} → ${to.unit} unknown: value passes unchanged` })
+  }
+  return { errors, warnings }
+}
+
+/** Structural checks the engine relies on (the Python tool does the full schema). */
+export function checkManifestShape(man: Manifest): void {
+  if (!man?.module?.id || !/^[0-9a-f]{64}$/.test(man.module.hash ?? '')) throw new ContractError('manifest', 'manifest without module id/hash')
+  const seen = new Set<string>()
+  for (const p of man.ports) {
+    const k = `${p.id}:${p.direction}`
+    if (seen.has(k)) throw new ContractError('manifest', `duplicate port ${k}`)
+    seen.add(k)
+  }
+  const pids = new Set<string>()
+  for (const p of man.parameters) {
+    if (pids.has(p.id)) throw new ContractError('manifest', `duplicate parameter ${p.id}`)
+    pids.add(p.id)
+    const err = checkParam(p, p.default)
+    if (err) throw new ContractError('manifest', `default invalid: ${err}`)
+  }
+  if (!man.lifecycle.supports.includes('init')) throw new ContractError('manifest', 'lifecycle must support init')
+}

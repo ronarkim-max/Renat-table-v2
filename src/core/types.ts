@@ -1,0 +1,186 @@
+/**
+ * Shared types: LCE-01 module manifest (contracts/lce-01/module.schema.json is the authority),
+ * the Table work document (UCR execution/editing form) and the typed command vocabulary.
+ * Pure types — imported by host, core and UI alike.
+ */
+
+// ------------------------------------------------------------------ LCE-01 manifest
+export type TimeDomain = 'static' | 'control' | 'audio' | 'frame' | 'event' | 'physics'
+export type Buffering = 'whole' | 'block' | 'stream'
+export type Runtime = 'python3' | 'native' | 'wasm' | 'worker-external'
+export type Lifecycle = 'init' | 'step' | 'event' | 'reset' | 'cancel' | 'health' | 'dispose' | 'snapshot' | 'restore'
+
+export interface PortSpec {
+  id: string
+  direction: 'in' | 'out'
+  /** signal | event | tensor | texture | geometry.mesh | geometry.points | geometry.curve | field | graph | table | state | custom:* */
+  type: string
+  shape?: (number | string)[]
+  unit: string
+  range?: [number | null, number | null]
+  coordinate?: string
+  time_domain: TimeDomain
+  rate_hz?: number | null
+  timestamp?: 'none' | 'sample-index' | 'seconds'
+  latency_s: number
+  buffering: Buffering
+  optional?: boolean
+}
+
+export interface ParamSpec {
+  id: string
+  type: 'number' | 'integer' | 'boolean' | 'enum' | 'string'
+  default: unknown
+  range?: [number | null, number | null]
+  choices?: unknown[]
+  unit?: string
+  update: 'live' | 'rebuild'
+  modulatable?: boolean
+  smoothing_s?: number
+  validation?: string
+}
+
+export interface Manifest {
+  lce: string
+  module: { id: string; version: string; hash: string; title?: string }
+  source: { files: { path: string; sha256: string }[]; entrypoint: string; runtime: Runtime; abi: string }
+  capabilities: string[]
+  project_revision?: string | null
+  dependencies: { lock: { name: string; version: string; platform: string; sha256?: string | null; license?: string }[] }
+  assets?: { id: string; sha256: string; rights: unknown }[]
+  rights: { license: string; author: string; provenance: string; trust: 'first-party' | 'ai-generated' | 'third-party' | 'untrusted' }
+  permissions: { network: boolean; filesystem: 'none' | 'scratch' | 'project-read'; subprocess: boolean; devices: string[] }
+  resources: { cpu_s: number; mem_mb: number; wall_s: number; gpu?: boolean }
+  side_effects: string[]
+  ports: PortSpec[]
+  parameters: ParamSpec[]
+  lifecycle: {
+    supports: Lifecycle[]
+    modes: ('offline' | 'batch' | 'realtime')[]
+    deterministic: boolean
+    seed: string
+    state_migration: 'none' | 'reset' | 'migrate'
+    state_schema?: Record<string, unknown>
+  }
+  ui_hint?: Record<string, unknown>
+  tests: { id: string; kind: string }[]
+  evidence: { kind: string; result: unknown; at: string }[]
+}
+
+// ------------------------------------------------------------------ work document
+export type NodeId = string
+export type EdgeId = string
+export type ModuleHash = string
+export type ParamValue = number | boolean | string
+
+export interface ModulePin {
+  id: string
+  version: string
+  hash: ModuleHash
+  runtime: Runtime
+}
+
+export interface CapturedState {
+  /** Opaque module snapshot (lifecycle `snapshot` output) restored before the next run. */
+  value: unknown
+  /** Timeline position the snapshot was taken at, seconds. */
+  at_s: number
+  /** Module hash the snapshot belongs to; a different module version may not restore it. */
+  module: ModuleHash
+}
+
+export interface NodeDoc {
+  id: NodeId
+  module: ModuleHash
+  label: string
+  params: Record<string, ParamValue>
+  seed: number
+  /** Parameters no command may change until a human unprotects them. */
+  protected: string[]
+  state: CapturedState | null
+  /** Structural-view placement; part of the work so layouts survive reopen. */
+  at: { x: number; y: number }
+}
+
+export interface EdgeDoc {
+  id: EdgeId
+  from: { node: NodeId; port: string }
+  to: { node: NodeId; port: string }
+}
+
+/** A generated or user-made editing surface. Never authoritative: every control binds to a param or port. */
+export interface SurfaceDoc {
+  id: string
+  title: string
+  origin: string
+  controls: SurfaceControl[]
+}
+
+export type SurfaceControl =
+  | { kind: 'slider' | 'knob'; id: string; label?: string; bind: { node: NodeId; param: string } }
+  | { kind: 'toggle'; id: string; label?: string; bind: { node: NodeId; param: string } }
+  | { kind: 'select'; id: string; label?: string; bind: { node: NodeId; param: string } }
+  | { kind: 'xy'; id: string; label?: string; x: { node: NodeId; param: string }; y: { node: NodeId; param: string } }
+  | { kind: 'scope'; id: string; label?: string; bind: { node: NodeId; port: string } }
+
+export interface WorkContent {
+  schema: 'renat.work/0.1'
+  workId: string
+  title: string
+  clock: { rate_hz: number; duration_s: number }
+  modules: Record<ModuleHash, ModulePin>
+  nodes: Record<NodeId, NodeDoc>
+  edges: Record<EdgeId, EdgeDoc>
+  surfaces: Record<string, SurfaceDoc>
+}
+
+export interface WorkHead {
+  workId: string
+  branch: string
+  revision: number
+  hash: string
+}
+
+// ------------------------------------------------------------------ commands
+export type Op =
+  | { op: 'pinModule'; pin: ModulePin }
+  | { op: 'unpinModule'; hash: ModuleHash }
+  | { op: 'addNode'; node: NodeDoc }
+  | { op: 'removeNode'; id: NodeId }
+  | { op: 'setParam'; node: NodeId; param: string; value: ParamValue }
+  | { op: 'setProtected'; node: NodeId; params: string[] }
+  | { op: 'setNodeMeta'; node: NodeId; label?: string; at?: { x: number; y: number } }
+  | { op: 'setSeed'; node: NodeId; seed: number }
+  | { op: 'connect'; edge: EdgeDoc }
+  | { op: 'disconnect'; id: EdgeId }
+  | { op: 'captureState'; node: NodeId; state: CapturedState }
+  | { op: 'clearState'; node: NodeId }
+  | { op: 'replaceModule'; node: NodeId; to: ModuleHash; params: Record<string, ParamValue> }
+  | { op: 'setClock'; rate_hz: number; duration_s: number }
+  | { op: 'setTitle'; title: string }
+  | { op: 'putSurface'; surface: SurfaceDoc }
+  | { op: 'removeSurface'; id: string }
+
+/** `human`, `ai:<agent>` (RENAT AI or a replaceable development planner) or `tool:<name>`. */
+export type Origin = string
+
+export interface Command {
+  commandId: string
+  expectedRevision: number
+  expectedHash: string
+  origin: Origin
+  label: string
+  ops: Op[]
+  /** Consecutive commands with the same key from the same origin merge into one undo step (knob drags). */
+  coalesceKey?: string
+}
+
+export interface Issue {
+  code: string
+  message: string
+  at?: string
+}
+
+export type CommitResult =
+  | { ok: true; head: WorkHead; changed: string[]; reused?: boolean }
+  | { ok: false; code: string; message: string; issues?: Issue[]; head: WorkHead }

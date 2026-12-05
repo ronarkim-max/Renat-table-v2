@@ -1,0 +1,269 @@
+/**
+ * Session: one open work = store + engine + capability proposals. Every client (workspace UI, RENAT AI,
+ * CLI, tests) goes through these methods, so human and AI edits share validation, history and undo.
+ */
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, normalize, sep } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
+import { Engine, type RenderResult } from '../core/engine.ts'
+import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
+import { WorkStore } from '../core/store.ts'
+import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
+import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
+
+export interface ProposalInput {
+  intent: string
+  origin: string
+  /** module.json, sources, fixture.json — text files, paths relative to the module root */
+  files: Record<string, string>
+  rationale?: string
+  /** what the proposer suggests doing with it; the human (or an approved policy) decides */
+  suggest?: {
+    node?: { id?: string; label?: string; params?: Record<string, ParamValue>; at?: { x: number; y: number } }
+    connect?: { from: { node: string; port: string }; to: { node: string; port: string } }[]
+    replace?: string
+    surface?: Omit<SurfaceDoc, 'origin'>
+  }
+}
+
+export interface Proposal {
+  id: string
+  status: 'validating' | 'validated' | 'rejected' | 'applied'
+  intent: string
+  origin: string
+  rationale?: string
+  module?: { id: string; version: string; hash: string; title?: string; runtime: string; trust: string }
+  manifest?: Manifest
+  suggest?: ProposalInput['suggest']
+  evidence: { shared_tool?: string; conformance?: ConformanceReport; isolation?: string; validate_ms?: number }
+  error?: string
+  created: string
+  appliedAt?: { revision: number; node: string }
+  preview?: NodeSurface
+}
+
+const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
+
+export class Session extends EventEmitter {
+  readonly store: WorkStore
+  readonly engine: Engine
+  readonly proposals = new Map<string, Proposal>()
+  private lastRender: { hash: string; result: RenderResult } | null = null
+  private rendering: Promise<RenderResult> | null = null
+
+  private constructor(store: WorkStore) {
+    super()
+    this.store = store
+    this.engine = new Engine(store.registry)
+  }
+
+  static open(dir: string): Session {
+    return new Session(WorkStore.open(dir))
+  }
+
+  static create(dir: string, workId: string, title?: string): Session {
+    return new Session(WorkStore.create(dir, workId, title))
+  }
+
+  close(): void {
+    this.engine.dispose()
+    this.store.close()
+  }
+
+  /** What any editor needs: head, content, generated surfaces, issues and history. */
+  view() {
+    const { head, content } = this.store.current
+    const surfaces: Record<string, NodeSurface> = {}
+    for (const n of Object.values(content.nodes)) {
+      const e = this.store.registry.get(n.module)
+      if (e) surfaces[n.id] = nodeSurface(e.manifest, n)
+    }
+    const palette = this.store.registry.list().map(e => ({
+      hash: e.manifest.module.hash, id: e.manifest.module.id, version: e.manifest.module.version,
+      title: e.manifest.module.title ?? e.manifest.module.id, runtime: e.manifest.source.runtime,
+      capabilities: e.manifest.capabilities, trust: e.manifest.rights.trust,
+    }))
+    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history() }
+  }
+
+  commit(cmd: Command): CommitResult {
+    const r = this.store.commit(cmd)
+    if (r.ok && !r.reused) this.emit('change', { head: r.head, origin: cmd.origin, label: cmd.label, changed: r.changed })
+    return r
+  }
+
+  undo(origin = 'human'): CommitResult {
+    const r = this.store.undo(origin)
+    if (r.ok) this.emit('change', { head: r.head, origin, label: 'undo', changed: ['*'] })
+    return r
+  }
+
+  redo(origin = 'human'): CommitResult {
+    const r = this.store.redo(origin)
+    if (r.ok) this.emit('change', { head: r.head, origin, label: 'redo', changed: ['*'] })
+    return r
+  }
+
+  /** Render the current head (deduplicated; cached per head hash). */
+  async render(): Promise<RenderResult> {
+    const { head, content } = this.store.current
+    if (this.lastRender?.hash === head.hash) return this.lastRender.result
+    if (this.rendering) await this.rendering.catch(() => undefined)
+    if (this.lastRender?.hash === head.hash) return this.lastRender.result
+    this.rendering = this.engine.render(content).then(r => ({ ...r, hash: head.hash }))
+    try {
+      const result = await this.rendering
+      if (this.store.current.head.hash === head.hash) this.lastRender = { hash: head.hash, result }
+      return result
+    } finally {
+      this.rendering = null
+    }
+  }
+
+  /**
+   * Freeze a stateful node's state at a timeline position into the work. The next run (and every
+   * reopen) restores from it: the part of the process before `at_s` becomes the new starting point.
+   */
+  async captureState(node: string, at_s: number, origin: string, expected: { revision: number; hash: string }): Promise<CommitResult> {
+    const { head, content } = this.store.current
+    if (expected.revision !== head.revision || expected.hash !== head.hash) {
+      return { ok: false, code: 'stale', message: 'work changed; re-read before capturing', head }
+    }
+    const n = content.nodes[node]
+    if (!n) return { ok: false, code: 'unknown-node', message: `no node ${node}`, head }
+    const r = await this.engine.render(content, { capture: { node, at_s } })
+    const res = r.nodes[node]
+    if (!res?.captured) return { ok: false, code: 'capture-failed', message: res?.error ?? 'module produced no snapshot', head }
+    return this.commit({
+      commandId: `capture-${randomUUID()}`, expectedRevision: head.revision, expectedHash: head.hash, origin,
+      label: `capture ${n.label || node} state at ${res.captured.at_s.toFixed(2)} s`,
+      ops: [{ op: 'captureState', node, state: { value: res.captured.value, at_s: res.captured.at_s, module: n.module } }],
+    })
+  }
+
+  // ---------------------------------------------------------------- capability proposals (LCE)
+  private stagingDir(id: string): string {
+    return join(this.store.dir, 'staging', id)
+  }
+
+  /** Stage → shared-tool validation → Table-runtime conformance. Never touches the work content. */
+  async propose(input: ProposalInput): Promise<Proposal> {
+    const id = `p-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
+    const p: Proposal = {
+      id, status: 'validating', intent: String(input.intent ?? '').slice(0, 2000), origin: String(input.origin ?? 'ai:unknown'),
+      ...(input.rationale ? { rationale: String(input.rationale).slice(0, 4000) } : {}),
+      ...(input.suggest ? { suggest: input.suggest } : {}),
+      evidence: {}, created: new Date().toISOString(),
+    }
+    this.proposals.set(id, p)
+    this.emit('proposal', p)
+    const t0 = performance.now()
+    const dir = this.stagingDir(id)
+    try {
+      if (!p.origin.startsWith('ai:') && !p.origin.startsWith('human')) throw new Error('origin must be ai:<agent> or human')
+      const files = input.files ?? {}
+      if (!files['module.json']) throw new Error('bundle has no module.json')
+      if (!files['fixture.json']) throw new Error('bundle has no fixture.json: a generated module must carry its own tests')
+      if (Object.keys(files).length > 64) throw new Error('bundle has too many files')
+      for (const [path, text] of Object.entries(files)) {
+        if (!SAFE_PATH.test(path) || path.includes('..') || normalize(path).startsWith(sep)) throw new Error(`unsafe path ${path}`)
+        if (typeof text !== 'string' || text.length > 2_000_000) throw new Error(`file ${path} too large or not text`)
+        mkdirSync(join(dir, path, '..'), { recursive: true })
+        writeFileSync(join(dir, path), text)
+      }
+      const shared = validateWithSharedTool(dir)
+      if (!shared.ok) throw new Error(shared.error)
+      p.evidence.shared_tool = 'schema+hash ok'
+      const man = verifyStored(dir)
+      if (man.source.runtime !== 'python3') throw new Error(`runtime ${man.source.runtime} not executable by this Table build`)
+      if (man.permissions.network || man.permissions.subprocess || man.permissions.devices.length) {
+        throw new Error('module asks for network/subprocess/device permissions: needs a separate human approval record')
+      }
+      p.manifest = man
+      p.module = { id: man.module.id, version: man.module.version, hash: man.module.hash, runtime: man.source.runtime, trust: man.rights.trust, ...(man.module.title ? { title: man.module.title } : {}) }
+      const rep = await tableConformance(dir)
+      p.evidence.conformance = rep
+      p.evidence.isolation = [...new Set(rep.cases.map(c => c.isolation))].join(',')
+      if (!rep.passed) throw new Error(`module failed its own fixture: ${rep.cases.flatMap(c => c.fails).slice(0, 3).join('; ') || rep.load_error}`)
+      p.preview = nodeSurface(man, { id: 'preview', module: man.module.hash, label: man.module.title ?? man.module.id, params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } })
+      p.status = 'validated'
+    } catch (e) {
+      p.status = 'rejected'
+      p.error = (e as Error).message
+    }
+    p.evidence.validate_ms = Math.round(performance.now() - t0)
+    this.emit('proposal', p)
+    return p
+  }
+
+  /**
+   * Apply a validated proposal as ONE undoable transaction: admit (copy into the work's module store),
+   * pin, add or replace a node, make the suggested connections and surface. Requires an explicit
+   * decision (`by`), recorded in the history label.
+   */
+  apply(id: string, by: string, expected: { revision: number; hash: string }, overrides: { nodeId?: string; connect?: boolean; surface?: boolean } = {}): CommitResult & { node?: string } {
+    const p = this.proposals.get(id)
+    const head = this.store.current.head
+    if (!p || p.status !== 'validated' || !p.manifest) return { ok: false, code: 'not-applicable', message: 'proposal is not validated', head }
+    const entry = this.store.registry.admit(this.stagingDir(id))
+    const hash = entry.manifest.module.hash
+    const content = this.store.current.content
+    const s = p.suggest ?? {}
+    const ops: Op[] = []
+    if (!content.modules[hash]) ops.push({ op: 'pinModule', pin: this.store.registry.pinOf(hash) })
+    let nodeId: string
+    if (s.replace && content.nodes[s.replace]) {
+      nodeId = s.replace
+      const keep = Object.fromEntries(Object.entries(content.nodes[nodeId]!.params).filter(([k]) => entry.manifest.parameters.some(x => x.id === k)))
+      ops.push({ op: 'replaceModule', node: nodeId, to: hash, params: { ...keep, ...(s.node?.params ?? {}) } })
+    } else {
+      const base = (overrides.nodeId ?? s.node?.id ?? entry.manifest.module.id.split('.').at(-1) ?? 'node').replace(/[^A-Za-z0-9_-]/g, '_')
+      nodeId = /^[A-Za-z]/.test(base) ? base : `n_${base}`
+      let k = 2
+      while (content.nodes[nodeId]) nodeId = `${base}_${k++}`
+      const node: NodeDoc = {
+        id: nodeId, module: hash, label: s.node?.label ?? entry.manifest.module.title ?? nodeId,
+        params: s.node?.params ?? {}, seed: 0, protected: [], state: null, at: s.node?.at ?? { x: 80, y: 80 },
+      }
+      ops.push({ op: 'addNode', node })
+    }
+    if (overrides.connect !== false) {
+      for (const [i, c] of (s.connect ?? []).entries()) {
+        const map = (x: { node: string; port: string }) => ({ node: x.node === '$new' ? nodeId : x.node, port: x.port })
+        const to = map(c.to)
+        for (const [eid, e] of Object.entries(content.edges)) {
+          if (e.to.node === to.node && e.to.port === to.port) ops.push({ op: 'disconnect', id: eid })
+        }
+        const edge: EdgeDoc = { id: `e_${nodeId}_${i}_${Date.now().toString(36)}`, from: map(c.from), to }
+        ops.push({ op: 'connect', edge })
+      }
+    }
+    if (overrides.surface !== false && s.surface) {
+      const surf = JSON.parse(JSON.stringify(s.surface).replaceAll('"$new"', JSON.stringify(nodeId)))
+      ops.push({ op: 'putSurface', surface: { ...surf, origin: p.origin } })
+    }
+    const r = this.commit({
+      commandId: `apply-${id}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: p.origin,
+      label: `${p.module?.title ?? p.module?.id}: ${p.intent.slice(0, 60)} (approved by ${by})`, ops,
+    })
+    if (r.ok) {
+      p.status = 'applied'
+      p.appliedAt = { revision: r.head.revision, node: nodeId }
+      this.emit('proposal', p)
+      rmSync(this.stagingDir(id), { recursive: true, force: true })
+    }
+    return { ...r, node: nodeId }
+  }
+
+  reject(id: string): boolean {
+    const p = this.proposals.get(id)
+    if (!p || p.status === 'applied') return false
+    p.status = 'rejected'
+    p.error = p.error ?? 'declined'
+    if (existsSync(this.stagingDir(id))) rmSync(this.stagingDir(id), { recursive: true, force: true })
+    this.emit('proposal', p)
+    return true
+  }
+}

@@ -1,4 +1,4 @@
-"""LCE-01 shared conformance tooling (draft 01-draft.1) — ONE implementation for both projects.
+"""LCE-01 shared conformance tooling (draft 01-draft.2) — ONE implementation for both projects.
 
 Used unchanged by RENAT AI (genesis.modules imports this file) and intended for Renat Table V2.
 Dependencies: Python 3.10+, numpy, jsonschema. No RENAT AI internals.
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-LCE_VERSION = "01-draft.1"
+LCE_VERSION = "01-draft.2"
 HERE = Path(__file__).resolve().parent
 SCHEMA_PATH = HERE.parent / "module.schema.json"
 HOST = HERE / "modhost.py"
@@ -36,8 +36,87 @@ class LCEError(ValueError):
 
 
 # ---------------------------------------------------------------- canonical encoding and hashes
+# 01-draft.2: RFC 8785 (JCS) canonical JSON, so every runtime language (Python, TypeScript/JS, Rust)
+# produces the same bytes. 01-draft.1 used Python json.dumps, whose float spelling ("1e-06",
+# "1000000.0") a JS runtime cannot reproduce after parsing.
+def _jcs_number(v) -> str:
+    if isinstance(v, bool):
+        raise TypeError("bool is not a number")
+    if isinstance(v, int):
+        if abs(v) <= 2**53:
+            return str(v)
+        # JCS numbers are IEEE-754 doubles: a large integer literal means its nearest double, exactly as
+        # a JS/Rust JSON parser reads it. Contract data must not rely on integers beyond 2**53.
+        v = float(v)
+    import math
+    f = float(v)
+    if not math.isfinite(f):
+        raise LCEError("non-finite number")
+    if f == 0:
+        return "0"
+    sign = "-" if f < 0 else ""
+    r = repr(abs(f))  # shortest round-trip digits, same digit choice as ECMAScript Number::toString
+    mant, _, exp = r.partition("e")
+    exp = int(exp) if exp else 0
+    if "." in mant:
+        ip, fp = mant.split(".")
+    else:
+        ip, fp = mant, ""
+    digits = (ip + fp).lstrip("0")
+    lead_zeros = len(ip + fp) - len((ip + fp).lstrip("0"))
+    n = len(ip) - lead_zeros + exp  # value = 0.digits * 10^n
+    digits = digits.rstrip("0") or "0"
+    k = len(digits)
+    if k <= n <= 21:
+        out = digits + "0" * (n - k)
+    elif 0 < n <= 21:
+        out = digits[:n] + "." + digits[n:]
+    elif -6 < n <= 0:
+        out = "0." + "0" * (-n) + digits
+    else:
+        e = n - 1
+        out = digits[0] + ("." + digits[1:] if k > 1 else "") + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+    return sign + out
+
+
+def _jcs(obj, out: list) -> None:
+    if obj is None:
+        out.append("null")
+    elif obj is True:
+        out.append("true")
+    elif obj is False:
+        out.append("false")
+    elif isinstance(obj, (int, float)):
+        out.append(_jcs_number(obj))
+    elif isinstance(obj, str):
+        out.append(json.dumps(obj, ensure_ascii=False))
+    elif isinstance(obj, (list, tuple)):
+        out.append("[")
+        for i, v in enumerate(obj):
+            if i:
+                out.append(",")
+            _jcs(v, out)
+        out.append("]")
+    elif isinstance(obj, dict):
+        out.append("{")
+        # JCS orders keys by UTF-16 code units
+        for i, k in enumerate(sorted(obj, key=lambda s: s.encode("utf-16-be"))):
+            if not isinstance(k, str):
+                raise LCEError("object keys must be strings")
+            if i:
+                out.append(",")
+            out.append(json.dumps(k, ensure_ascii=False))
+            out.append(":")
+            _jcs(obj[k], out)
+        out.append("}")
+    else:
+        raise LCEError(f"cannot canonicalize {type(obj).__name__}")
+
+
 def canonical(obj) -> str:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    out: list = []
+    _jcs(obj, out)
+    return "".join(out)
 
 
 def sha256_obj(obj) -> str:
@@ -285,45 +364,102 @@ def conformance(module_dir, execute=None, host_label: str = "lce.modhost/referen
     report["module"] = man["module"]
     for case in fx["cases"]:
         try:
-            ops = case["ops"] if "ops" in case else step_ops(man, case.get("params", {}), case.get("seed", 0),
-                                                              case.get("inputs", {}), case.get("n", 1), case.get("rate_hz", 0))
+            ops = case_ops(man, case)
             res = run_session(d, ops, execute)
         except LCEError as e:
             res = {"fatal": str(e), "results": []}
-        fails = []
-        if fx.get("requires_isolation") and res.get("isolation") in (None, "none"):
-            fails.append("fixture requires OS isolation; host ran with isolation=none")
-        if res.get("fatal"):
-            fails.append(res["fatal"])
-        results = res.get("results", [])
-        expect_err = case.get("expect_error")
-        digest = None
-        if expect_err:
-            if not any((not r["ok"]) and expect_err in r.get("error", "") for r in results):
-                fails.append(f"expected error containing {expect_err!r}")
-        else:
-            fails += [f"{r['op']}: {r['error']}" for r in results if not r["ok"]]
-            if not fails:
-                steps = [r["value"] for r in results if r["op"] == "step"]
-                last = steps[-1] if steps else {}
-                for port, spec in case.get("expect", {}).items():
-                    if port == "@resume_equals_uninterrupted":
-                        a = np.asarray(steps[spec["a"]][spec["port"]])
-                        b = np.concatenate([np.asarray(steps[i][spec["port"]]) for i in spec["b"]])
-                        if not np.allclose(a, b, atol=spec["atol"], rtol=0):
-                            fails.append("snapshot/restore resume differs from uninterrupted run")
-                    elif port not in last:
-                        fails.append(f"missing output {port}")
-                    else:
-                        fails += check(port, last[port], spec)
-                digest = {p: output_digest(v) for p, v in last.items()}
-        report["cases"].append({"id": case["id"], "ok": not fails, "fails": fails, "isolation": res.get("isolation"),
-                                "wall_ms": res.get("wall_ms"), "op_ms": [r.get("ms") for r in results], "digest": digest})
-        report["passed"] &= not fails
+        report["cases"].append(score_case(fx, case, res))
+        report["passed"] &= report["cases"][-1]["ok"]
     return report
 
 
+def case_ops(man: dict, case: dict) -> list[dict]:
+    """The lifecycle ops a fixture case runs. Runtimes other than the reference host execute exactly these."""
+    if "ops" in case:
+        return case["ops"]
+    return step_ops(man, case.get("params", {}), case.get("seed", 0), case.get("inputs", {}),
+                    case.get("n", 1), case.get("rate_hz", 0))
+
+
+def score_case(fx: dict, case: dict, res: dict) -> dict:
+    """Checks and digests for one executed case. `res` = {results:[op records], isolation, fatal?, wall_ms?}.
+
+    This is the single scoring implementation: the reference host and any other runtime (Renat Table's
+    persistent worker) are compared by the output of this function, not by re-implemented checks.
+    """
+    fails = []
+    if fx.get("requires_isolation") and res.get("isolation") in (None, "none"):
+        fails.append("fixture requires OS isolation; host ran with isolation=none")
+    if res.get("fatal"):
+        fails.append(res["fatal"])
+    results = res.get("results", [])
+    expect_err = case.get("expect_error")
+    digest = None
+    if expect_err:
+        if not any((not r["ok"]) and expect_err in r.get("error", "") for r in results):
+            fails.append(f"expected error containing {expect_err!r}")
+    else:
+        fails += [f"{r['op']}: {r['error']}" for r in results if not r["ok"]]
+        if not fails:
+            steps = [r["value"] for r in results if r["op"] == "step"]
+            last = steps[-1] if steps else {}
+            for port, spec in case.get("expect", {}).items():
+                if port == "@resume_equals_uninterrupted":
+                    a = np.asarray(steps[spec["a"]][spec["port"]])
+                    b = np.concatenate([np.asarray(steps[i][spec["port"]]) for i in spec["b"]])
+                    if not np.allclose(a, b, atol=spec["atol"], rtol=0):
+                        fails.append("snapshot/restore resume differs from uninterrupted run")
+                elif port not in last:
+                    fails.append(f"missing output {port}")
+                else:
+                    fails += check(port, last[port], spec)
+            digest = {p: output_digest(v) for p, v in last.items()}
+    return {"id": case["id"], "ok": not fails, "fails": fails, "isolation": res.get("isolation"),
+            "wall_ms": res.get("wall_ms"), "op_ms": [r.get("ms") for r in results], "digest": digest}
+
+
+def score_runs(module_dir, runs: dict, host_label: str, load_error: str | None = None) -> dict:
+    """Score cases executed by another runtime. runs = {case_id: res}. Same report shape as conformance()."""
+    d = Path(module_dir)
+    fx = json.loads((d / "fixture.json").read_text(encoding="utf-8"))
+    report = {"lce": LCE_VERSION, "fixture": fx["id"], "cases": [], "host": host_label, "passed": True}
+    if load_error is not None or fx.get("expect_load_error") is not None:
+        ok = fx.get("expect_load_error") is not None and load_error is not None and fx["expect_load_error"] in load_error
+        report.update(passed=ok, load_error=load_error)
+        return report
+    report["module"] = load(d)["module"]
+    for case in fx["cases"]:
+        res = runs.get(case["id"], {"fatal": "case not executed by runtime", "results": []})
+        report["cases"].append(score_case(fx, case, res))
+        report["passed"] &= report["cases"][-1]["ok"]
+    return report
+
+
+def plan(module_dir) -> dict:
+    """What a foreign runtime must execute: verified manifest summary + ops per case (or the load error)."""
+    d = Path(module_dir)
+    fx = json.loads((d / "fixture.json").read_text(encoding="utf-8"))
+    try:
+        man = load(d)
+    except LCEError as e:
+        return {"fixture": fx["id"], "load_error": str(e)}
+    return {"fixture": fx["id"], "module_dir": str(d.resolve()), "module": man["module"],
+            "entrypoint": man["source"]["entrypoint"], "supports": man["lifecycle"]["supports"],
+            "declared": {"in": [p["id"] for p in ports(man, "in")], "out": [p["id"] for p in ports(man, "out")]},
+            "requires_isolation": bool(fx.get("requires_isolation")),
+            "cases": [{"id": c["id"], "ops": case_ops(man, c)} for c in fx["cases"]]}
+
+
 def _main(argv: list[str]) -> int:
+    # Foreign-runtime protocol: `plan DIR` prints the ops to run; `score DIR RUNS.json --host LABEL` scores them.
+    if argv[:1] == ["plan"]:
+        print(json.dumps(plan(argv[1]), allow_nan=False))
+        return 0
+    if argv[:1] == ["score"]:
+        runs = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+        label = argv[argv.index("--host") + 1] if "--host" in argv else "foreign"
+        print(json.dumps(score_runs(argv[1], runs.get("runs", {}), label, runs.get("load_error")), allow_nan=False))
+        return 0
     out = None
     if "--out" in argv:
         i = argv.index("--out")

@@ -1,9 +1,9 @@
 {
- "lce": "01-draft.1",
+ "lce": "01-draft.2",
  "module": {
   "id": "fixture.undeclared_output",
   "version": "0.1.0",
-  "hash": "f3d9a1538eae720d17d3b78dec41ebeb30e8bd9d21546ea1459177b77e41c394",
+  "hash": "ea38a6de8c8b5fb91fb59262baa0ea13936e73296409d3d54dd13c96476db995",
   "title": "Negative: undeclared output"
  },
  "source": {
