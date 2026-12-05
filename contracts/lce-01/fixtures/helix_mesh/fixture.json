@@ -1,0 +1,82 @@
+{
+ "id": "lce01.helix_mesh",
+ "description": "Static geometry generator: counts, index validity, analytic arc length; knob change = rebuild param.",
+ "cases": [
+  {
+   "id": "defaults",
+   "params": {},
+   "expect": {
+    "mesh": [
+     {
+      "check": "mesh_counts",
+      "vertices": 1152,
+      "faces": 2280
+     },
+     {
+      "check": "mesh_indices_valid"
+     }
+    ],
+    "length": [
+     {
+      "check": "approx",
+      "value": [
+       18.909144836274773
+      ],
+      "atol": 1e-09
+     }
+    ]
+   }
+  },
+  {
+   "id": "knob_radius_turns",
+   "params": {
+    "radius": 2.5,
+    "turns": 7.0,
+    "segments": 200,
+    "sides": 8
+   },
+   "expect": {
+    "mesh": [
+     {
+      "check": "mesh_counts",
+      "vertices": 1600,
+      "faces": 3184
+     },
+     {
+      "check": "mesh_indices_valid"
+     }
+    ],
+    "length": [
+     {
+      "check": "approx",
+      "value": [
+       110.01143300282232
+      ],
+      "atol": 1e-09
+     }
+    ]
+   }
+  },
+  {
+   "id": "undeclared_lifecycle_rejected",
+   "ops": [
+    {
+     "op": "init",
+     "params": {
+      "radius": 1,
+      "pitch": 0.5,
+      "turns": 3,
+      "tube_radius": 0.1,
+      "segments": 96,
+      "sides": 12
+     },
+     "seed": 0
+    },
+    {
+     "op": "snapshot"
+    }
+   ],
+   "expect_error": "not declared"
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "id": "lce01.undeclared_output",
+ "cases": [
+  {
+   "id": "rejected",
+   "params": {},
+   "n": 8,
+   "rate_hz": 200,
+   "expect_error": "undeclared output ports"
+  }
+ ]
+}
