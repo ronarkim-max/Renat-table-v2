@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { checkManifestShape, ContractError } from './contract.ts'
 import { manifestHash, primitives, type Instance } from './primitives.ts'
 import { parseStrict } from './jcs.ts'
-import { PYTHON } from './python-worker.ts'
+import { runTool } from './python-worker.ts'
 import type { Manifest, ModulePin } from './types.ts'
 
 export const CONFORMANCE_TOOL = fileURLToPath(new URL('../../contracts/lce-01/tools/lce_conformance.py', import.meta.url))
@@ -57,7 +57,7 @@ export function verifyStored(dir: string): Manifest {
 
 /** Full contract validation by the shared tool (JSON Schema + hashes). Returns the error text or null. */
 export function validateWithSharedTool(dir: string): { ok: true; plan: any } | { ok: false; error: string } {
-  const r = spawnSync(PYTHON, ['-I', CONFORMANCE_TOOL, 'plan', dir], { encoding: 'utf8', timeout: 60_000 })
+  const r = runTool('plan', [dir])
   if (r.status !== 0) return { ok: false, error: `shared tool failed: ${(r.stderr || String(r.error)).slice(-800)}` }
   const plan = JSON.parse(r.stdout)
   if (plan.load_error) return { ok: false, error: plan.load_error }

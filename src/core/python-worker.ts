@@ -96,6 +96,23 @@ export function shippedHashes(): Set<string> {
 export const MODHOST = fileURLToPath(new URL('../../contracts/lce-01/tools/modhost.py', import.meta.url))
 export const PYTHON = process.env.RENAT_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 
+/**
+ * Run the trusted shared contract tool (lce_conformance.py). Windows: inside WSL2 with Table's venv, so
+ * Windows needs no Python of its own; path arguments are passed through WSLENV with /p translation.
+ * The tool is Table's own code (not module code) and runs unsandboxed but with a clean environment.
+ */
+export function runTool(cmd: string, paths: string[], extra: string[] = [], timeout = 120_000) {
+  const tool = fileURLToPath(new URL('../../contracts/lce-01/tools/lce_conformance.py', import.meta.url))
+  if (!WSL) return spawnSync(process.env.RENAT_PYTHON ?? 'python3', ['-I', '-B', tool, cmd, ...paths, ...extra], { encoding: 'utf8', timeout })
+  const env: Record<string, string> = { SYSTEMROOT: process.env.SYSTEMROOT ?? 'C:\\Windows', PATH: process.env.PATH ?? '', RT_TOOL: tool }
+  const names = ['RT_TOOL']
+  paths.forEach((p, i) => { env[`RT_P${i}`] = resolve(p); names.push(`RT_P${i}`) })
+  env.WSLENV = names.map(n => `${n}/p`).join(':')
+  const refs = paths.map((_, i) => `"$RT_P${i}"`).join(' ')
+  const script = `V="\${RENAT_VENV:-$HOME/.renat-table/py}"; exec env -i PATH=/usr/bin:/bin "$V/bin/python3" -I -B "$RT_TOOL" ${JSON.stringify(cmd)} ${refs} "$@"`
+  return spawnSync('wsl.exe', [...wslPrefix().slice(1), 'sh', '-c', script, 'sh', ...extra], { encoding: 'utf8', timeout, env, windowsHide: true })
+}
+
 export interface OpRecord { op: string | null; ok: boolean; value?: any; error?: string; ms?: number }
 
 /**

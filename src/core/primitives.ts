@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { canonical } from './jcs.ts'
 import type { Manifest, ParamSpec, PortSpec } from './types.ts'
+import { KERNELS, type RtKernel } from './kernels.ts'
+import * as K from './kernels.ts'
 
 export type Value = Float64Array | number[] | Record<string, unknown> | unknown
 export interface Instance {
@@ -31,129 +33,52 @@ const sig = (id: string, direction: 'in' | 'out', unit = '1', extra: Partial<Por
 const num = (id: string, def: number, range: [number | null, number | null], unit = '1', update: 'live' | 'rebuild' = 'live'): ParamSpec =>
   ({ id, type: 'number', default: def, range, unit, update, modulatable: true, smoothing_s: 0 })
 
-function input(inputs: Record<string, any>, id: string, n: number, fallback: number): Float64Array {
-  const v = inputs[id]
-  if (v === undefined) return new Float64Array(n).fill(fallback)
-  if (v.length !== n) throw new Error(`input ${id} block length ${v.length} != ${n}`)
-  return v instanceof Float64Array ? v : Float64Array.from(v)
-}
+/** Batch adapter: an RtKernel seen through the LCE-01 lifecycle (init/step/snapshot/restore). */
+export class KernelInstance implements Instance {
+  private k: RtKernel | null = null
+  private params: Record<string, unknown> = {}
+  private seed = 0
+  private pending: unknown = null
+  private rate = 0
+  readonly ctor: new () => RtKernel
+  readonly ins: string[]
+  readonly outs: string[]
+  readonly inRate: ((outRate: number) => number) | undefined
 
-// ------------------------------------------------------------------ kernels
-class Oscillator implements Instance {
-  p: any = {}
-  phase = 0
-  init(params: any) { this.p = params; this.phase = params.phase; return { ready: true } }
-  step(inputs: any, n: number, rate: number) {
-    if (rate <= 0) throw new Error('rate_hz required')
-    const fm = input(inputs, 'freq_mod', n, 0)
-    const out = new Float64Array(n)
-    const { freq, amp, offset, shape } = this.p
-    for (let i = 0; i < n; i++) {
-      const x = this.phase - Math.floor(this.phase)
-      const w = shape === 'sine' ? Math.sin(2 * Math.PI * x)
-        : shape === 'saw' ? 2 * x - 1
-          : shape === 'square' ? (x < 0.5 ? 1 : -1)
-            : 1 - 4 * Math.abs(x - 0.5)
-      out[i] = offset + amp * w
-      this.phase += Math.max(0, freq + fm[i]!) / rate
+  constructor(ctor: new () => RtKernel, ins: string[], outs: string[], inRate?: (outRate: number) => number) {
+    this.ctor = ctor
+    this.ins = ins
+    this.outs = outs
+    this.inRate = inRate
+  }
+
+  init(params: Record<string, unknown>, seed: number) {
+    this.params = params; this.seed = seed; this.k = null; this.pending = null
+    return { ready: true }
+  }
+  private kernel(rate: number, n: number): RtKernel {
+    if (!this.k || this.rate !== rate) {
+      this.k = new this.ctor()
+      this.k.init(this.params, this.seed, rate, Math.max(1, n), this.inRate?.(rate))
+      this.rate = rate
+      if (this.pending !== null) { this.k.restore?.(this.pending); this.pending = null }
     }
-    this.phase -= Math.floor(this.phase)
-    return { out }
+    return this.k
   }
-  snapshot() { return { phase: this.phase } }
-  restore(s: any) { this.phase = Number(s.phase); return { restored: true } }
-  reset() { this.phase = this.p.phase; return { reset: true } }
+  step(inputs: Record<string, any>, n: number, rate_hz: number) {
+    if (!(rate_hz > 0)) throw new Error('rate_hz required')
+    const k = this.kernel(rate_hz, n)
+    const ins = this.ins.map(id => { const v = inputs[id]; return v === undefined ? null : v instanceof Float64Array ? v : Float64Array.from(v) })
+    const inN = ins.map(v => (v ? v.length : 0))
+    const outs = this.outs.map(() => new Float64Array(n))
+    k.process(ins, inN, outs, n)
+    return Object.fromEntries(this.outs.map((id, i) => [id, outs[i]!]))
+  }
+  snapshot() { return this.k?.snapshot?.() ?? null }
+  restore(s: any) { if (this.k) this.k.restore?.(s); else this.pending = s; return { restored: true } }
+  reset() { this.k?.reset?.(); return { reset: true } }
 }
 
-/** Seeded smooth value noise (mulberry32 + cosine interpolation). Deterministic per seed. */
-class Noise implements Instance {
-  p: any = {}
-  seed = 0
-  t = 0
-  init(params: any, seed: number) { this.p = params; this.seed = seed >>> 0; this.t = 0; return { ready: true } }
-  rand(k: number) {
-    let a = (this.seed ^ Math.imul(k, 0x9e3779b1)) >>> 0
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296 * 2 - 1
-  }
-  step(_inputs: any, n: number, rate: number) {
-    if (rate <= 0) throw new Error('rate_hz required')
-    const out = new Float64Array(n)
-    for (let i = 0; i < n; i++) {
-      const k = Math.floor(this.t), f = this.t - k
-      const u = (1 - Math.cos(Math.PI * f)) / 2
-      out[i] = this.p.amp * (this.rand(k) * (1 - u) + this.rand(k + 1) * u)
-      this.t += this.p.rate / rate
-    }
-    return { out }
-  }
-  snapshot() { return { t: this.t } }
-  restore(s: any) { this.t = Number(s.t); return { restored: true } }
-  reset() { this.t = 0; return { reset: true } }
-}
-
-class MathOp implements Instance {
-  p: any = {}
-  init(params: any) { this.p = params; return { ready: true } }
-  step(inputs: any, n: number) {
-    const a = input(inputs, 'a', n, 0), b = input(inputs, 'b', n, this.p.b)
-    const out = new Float64Array(n)
-    const op = this.p.op
-    for (let i = 0; i < n; i++) {
-      const x = a[i]! * this.p.scale_a, y = b[i]!
-      out[i] = op === 'add' ? x + y : op === 'sub' ? x - y : op === 'mul' ? x * y
-        : op === 'div' ? (y === 0 ? 0 : x / y) : op === 'min' ? Math.min(x, y)
-          : op === 'max' ? Math.max(x, y) : Math.pow(Math.abs(x), y) * Math.sign(x)
-    }
-    return { out }
-  }
-}
-
-class MapRange implements Instance {
-  p: any = {}
-  init(params: any) { this.p = params; return { ready: true } }
-  step(inputs: any, n: number) {
-    const x = input(inputs, 'in', n, 0)
-    const { in_min, in_max, out_min, out_max, clamp, curve } = this.p
-    const span = in_max - in_min || 1
-    const out = new Float64Array(n)
-    for (let i = 0; i < n; i++) {
-      let u = (x[i]! - in_min) / span
-      if (clamp) u = Math.min(1, Math.max(0, u))
-      const c = Math.sign(u) * Math.pow(Math.abs(u), curve)
-      out[i] = out_min + c * (out_max - out_min)
-    }
-    return { out }
-  }
-}
-
-/** Stateful leaky integrator: y' = gain·x − leak·y. Native counterpart of a stateful module. */
-class Integrator implements Instance {
-  p: any = {}
-  y = 0
-  init(params: any) { this.p = params; this.y = params.initial; return { ready: true } }
-  step(inputs: any, n: number, rate: number) {
-    if (rate <= 0) throw new Error('rate_hz required')
-    const x = input(inputs, 'in', n, 0)
-    const dt = 1 / rate
-    const out = new Float64Array(n)
-    for (let i = 0; i < n; i++) {
-      this.y += (this.p.gain * x[i]! - this.p.leak * this.y) * dt
-      out[i] = this.y
-    }
-    return { out }
-  }
-  snapshot() { return { y: this.y } }
-  restore(s: any) { this.y = Number(s.y); return { restored: true } }
-  reset() { this.y = this.p.initial; return { reset: true } }
-}
-
-/**
- * Sweep a circular section along a parametric spiral/line and read a whole signal history as the
- * section radius: a time → form mapping usable by any stateful process (physics, noise, audio env).
- */
 class SweepTube implements Instance {
   p: any = {}
   init(params: any) { this.p = params; return { ready: true } }
@@ -198,7 +123,8 @@ class SweepTube implements Instance {
 interface Def {
   name: string
   title: string
-  kernel: Ctor
+  /** Instance class (batch-only, e.g. geometry) or the name of a realtime kernel in kernels.ts */
+  kernel: Ctor | string
   capabilities: string[]
   ports: PortSpec[]
   parameters: ParamSpec[]
@@ -206,45 +132,88 @@ interface Def {
   state_schema?: Record<string, string>
 }
 
+const ENUM = (id: string, def: string, choices: string[]): ParamSpec => ({ id, type: 'enum', default: def, choices, update: 'live', modulatable: false })
+/** Signal primitives may run at control or audio rate: the node chooses (NodeDoc.domain). */
+const POLY = 'signal.domain-polymorphic'
+const audio = (id: string, d: 'in' | 'out', unit = '1', extra: Partial<PortSpec> = {}) => sig(id, d, unit, { time_domain: 'audio', ...extra })
+
 const DEFS: Def[] = [
   {
-    name: 'oscillator', title: 'Oscillator', kernel: Oscillator, capabilities: ['signal.generate', 'signal.periodic'], stateful: true,
+    name: 'oscillator', title: 'Oscillator', kernel: 'Oscillator', capabilities: ['signal.generate', 'signal.periodic', POLY], stateful: true,
     state_schema: { phase: 'cycles' },
     ports: [sig('freq_mod', 'in', 'Hz', { optional: true }), sig('out', 'out')],
     parameters: [
       num('freq', 0.5, [0, 20000], 'Hz'), num('amp', 1, [null, null]), num('offset', 0, [null, null]),
-      num('phase', 0, [0, 1], '1', 'rebuild'),
-      { id: 'shape', type: 'enum', default: 'sine', choices: ['sine', 'triangle', 'saw', 'square'], update: 'live', modulatable: false },
+      num('phase', 0, [0, 1], '1', 'rebuild'), ENUM('shape', 'sine', ['sine', 'triangle', 'saw', 'square']),
+      { id: 'bandlimit', type: 'boolean', default: false, update: 'live', modulatable: false },
     ],
   },
   {
-    name: 'noise', title: 'Smooth noise', kernel: Noise, capabilities: ['signal.generate', 'signal.random'], stateful: true,
-    state_schema: { t: 'cells' },
+    name: 'noise', title: 'Noise', kernel: 'Noise', capabilities: ['signal.generate', 'signal.random', POLY], stateful: true,
+    state_schema: { t: 'cells', k: 'samples' },
     ports: [sig('out', 'out')],
-    parameters: [num('rate', 2, [0, 20000], 'Hz'), num('amp', 1, [null, null])],
+    parameters: [num('rate', 2, [0, 20000], 'Hz'), num('amp', 1, [null, null]), ENUM('kind', 'smooth', ['smooth', 'white'])],
   },
   {
-    name: 'math', title: 'Math', kernel: MathOp, capabilities: ['signal.combine'], stateful: false,
+    name: 'math', title: 'Math', kernel: 'MathOp', capabilities: ['signal.combine', POLY], stateful: false,
     ports: [sig('a', 'in', '1', { optional: true }), sig('b', 'in', '1', { optional: true }), sig('out', 'out')],
-    parameters: [
-      { id: 'op', type: 'enum', default: 'mul', choices: ['add', 'sub', 'mul', 'div', 'min', 'max', 'pow'], update: 'live', modulatable: false },
-      num('scale_a', 1, [null, null]), num('b', 1, [null, null]),
-    ],
+    parameters: [ENUM('op', 'mul', ['add', 'sub', 'mul', 'div', 'min', 'max', 'pow']), num('scale_a', 1, [null, null]), num('b', 1, [null, null])],
   },
   {
-    name: 'map_range', title: 'Map range', kernel: MapRange, capabilities: ['signal.map'], stateful: false,
+    name: 'map_range', title: 'Map range', kernel: 'MapRange', capabilities: ['signal.map', POLY], stateful: false,
     ports: [sig('in', 'in', '1', { optional: true }), sig('out', 'out')],
     parameters: [
       num('in_min', -1, [null, null]), num('in_max', 1, [null, null]), num('out_min', 0, [null, null]), num('out_max', 1, [null, null]),
-      num('curve', 1, [0.01, 100]),
-      { id: 'clamp', type: 'boolean', default: true, update: 'live', modulatable: false },
+      num('curve', 1, [0.01, 100]), { id: 'clamp', type: 'boolean', default: true, update: 'live', modulatable: false },
     ],
   },
   {
-    name: 'integrator', title: 'Leaky integrator', kernel: Integrator, capabilities: ['signal.state', 'signal.integrate'], stateful: true,
+    name: 'integrator', title: 'Leaky integrator', kernel: 'Integrator', capabilities: ['signal.state', 'signal.integrate', POLY], stateful: true,
     state_schema: { y: 'output units' },
     ports: [sig('in', 'in', '1', { optional: true }), sig('out', 'out')],
     parameters: [num('gain', 1, [null, null]), num('leak', 0.5, [0, 1e6], 'Hz'), num('initial', 0, [null, null], '1', 'rebuild')],
+  },
+  {
+    name: 'filter', title: 'Filter (biquad)', kernel: 'Biquad', capabilities: ['signal.filter', 'dsp.biquad', POLY], stateful: true,
+    state_schema: { s: 'x1,x2,y1,y2' },
+    ports: [sig('in', 'in', '1', { optional: true }), sig('cutoff_mod', 'in', 'octave', { optional: true }), sig('out', 'out')],
+    parameters: [
+      ENUM('type', 'lowpass', ['lowpass', 'highpass', 'bandpass', 'notch', 'peak', 'lowshelf', 'highshelf']),
+      num('freq', 1000, [0.001, 24000], 'Hz'), num('q', 0.7071, [0.01, 100]), num('gain_db', 0, [-48, 48], 'dB'),
+    ],
+  },
+  {
+    name: 'delay', title: 'Delay', kernel: 'Delay', capabilities: ['signal.delay', 'dsp.echo', POLY], stateful: true,
+    state_schema: { w: 'write index', buf: 'samples' },
+    ports: [sig('in', 'in', '1', { optional: true }), sig('time_mod', 'in', 's', { optional: true }), sig('out', 'out')],
+    parameters: [num('delay_s', 0.25, [0, 60], 's'), num('max_delay_s', 2, [0.001, 60], 's', 'rebuild'), num('feedback', 0.4, [-0.999, 0.999]), num('mix', 0.5, [0, 1])],
+  },
+  {
+    name: 'envelope', title: 'Envelope (ADSR)', kernel: 'Adsr', capabilities: ['signal.envelope', POLY], stateful: true,
+    state_schema: { v: 'level', stage: 'stage', gate: 'gate' },
+    ports: [sig('gate', 'in', '1', { optional: true }), sig('out', 'out')],
+    parameters: [num('attack_s', 0.01, [0, 60], 's'), num('decay_s', 0.2, [0, 60], 's'), num('sustain', 0.6, [0, 1]), num('release_s', 0.5, [0, 60], 's')],
+  },
+  {
+    name: 'shaper', title: 'Waveshaper', kernel: 'Shaper', capabilities: ['signal.nonlinear', POLY], stateful: false,
+    ports: [sig('in', 'in', '1', { optional: true }), sig('out', 'out')],
+    parameters: [ENUM('mode', 'soft', ['soft', 'hard', 'fold']), num('drive', 1, [0, 1000]), num('level', 1, [null, null])],
+  },
+  {
+    name: 'slew', title: 'Slew / lag', kernel: 'Slew', capabilities: ['signal.smooth', POLY], stateful: true,
+    state_schema: { y: 'output units' },
+    ports: [sig('in', 'in', '1', { optional: true }), sig('out', 'out')],
+    parameters: [num('time_s', 0.05, [0, 60], 's')],
+  },
+  {
+    name: 'to_audio', title: 'Control → audio', kernel: 'ToAudio', capabilities: ['signal.rate-convert'], stateful: true,
+    ports: [sig('in', 'in', '1', { optional: true }), audio('out', 'out')],
+    parameters: [],
+  },
+  {
+    name: 'to_control', title: 'Audio → control', kernel: 'ToControl', capabilities: ['signal.rate-convert', 'signal.analyse'], stateful: false,
+    ports: [audio('in', 'in', '1', { optional: true }), sig('out', 'out')],
+    parameters: [ENUM('mode', 'rms', ['rms', 'peak', 'mean'])],
   },
   {
     name: 'sweep_tube', title: 'Sweep tube', kernel: SweepTube, capabilities: ['geometry.mesh', 'geometry.sweep', 'map.time-to-form'], stateful: false,
@@ -263,7 +232,8 @@ const DEFS: Def[] = [
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 /** The exact executed text: shared helper + kernel class. */
-export const kernelSource = (d: { kernel: Ctor }) => input.toString() + '\n' + d.kernel.toString()
+export const kernelSource = (d: { kernel: Ctor | string }) =>
+  typeof d.kernel === 'string' ? K.blep.toString() + '\n' + KERNELS[d.kernel]!.toString() : d.kernel.toString()
 /**
  * The pinned source hash comes from primitives.lock.json, not from the live text, so bundling or a
  * different TS stripper cannot silently change project pins. test/primitives.test.ts fails when a
@@ -281,7 +251,7 @@ function manifestFor(d: Def): Manifest {
   const man: Manifest = {
     lce: '01-draft.2',
     module: { id: `renat.prim.${d.name}`, version: LOCK[d.name]?.version ?? '0.0.0', hash: '0'.repeat(64), title: d.title },
-    source: { files: [{ path: `native/${d.name}.js`, sha256: lockedSha(d) }], entrypoint: `native:${d.kernel.name}`, runtime: 'native', abi: 'renat-native/0' },
+    source: { files: [{ path: `native/${d.name}.js`, sha256: lockedSha(d) }], entrypoint: `native:${typeof d.kernel === 'string' ? d.kernel : d.kernel.name}`, runtime: 'native', abi: 'renat-native/0' },
     capabilities: d.capabilities,
     project_revision: null,
     dependencies: { lock: [] },
@@ -320,7 +290,15 @@ export interface NativeModule {
   create(): Instance
 }
 
-export const PRIMITIVE_DEFS: readonly { name: string; kernel: Ctor }[] = DEFS
+export const PRIMITIVE_DEFS: readonly { name: string; kernel: Ctor | string }[] = DEFS
+
+function instanceOf(d: Def): Instance {
+  if (typeof d.kernel !== 'string') return new d.kernel()
+  const ins = d.ports.filter(p => p.direction === 'in').map(p => p.id)
+  const outs = d.ports.filter(p => p.direction === 'out').map(p => p.id)
+  const ctor = KERNELS[d.kernel]!
+  return new KernelInstance(ctor, ins, outs)
+}
 
 let cache: NativeModule[] | null = null
 /** All native primitives (manifests built on first use from primitives.lock.json). */
@@ -328,7 +306,7 @@ export function primitives(): NativeModule[] {
   cache ??= DEFS.map(d => ({
     manifest: manifestFor(d),
     source: kernelSource(d),
-    create: () => new d.kernel(),
+    create: () => instanceOf(d),
   }))
   return cache
 }

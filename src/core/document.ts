@@ -4,7 +4,7 @@
  * typed ops; this is the only place that changes work content.
  */
 import { createHash } from 'node:crypto'
-import { checkParam, paramSpec, portCompatibility, portSpec, resolveParams } from './contract.ts'
+import { checkParam, domainRate, effectiveManifest, paramSpec, POLYMORPHIC, portCompatibility, portSpec, resolveParams } from './contract.ts'
 import { canonical } from './jcs.ts'
 import type { Registry } from './registry.ts'
 import type { Issue, NodeDoc, Op, Origin, SurfaceControl, WorkContent } from './types.ts'
@@ -45,7 +45,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
   const man = (n: NodeDoc) => {
     const e = reg.get(n.module)
     if (!e) throw new OpError('unknown-module', `module ${n.module} not in registry`, n.id)
-    return e.manifest
+    return effectiveManifest(e.manifest, n)
   }
   ops.forEach((op, i) => {
     const at = `ops[${i}]`
@@ -72,6 +72,9 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!Array.isArray(n.protected) || n.protected.some(p => typeof p !== 'string')) throw new OpError('invalid-op', 'protected must be a list of parameter ids', at)
         if (!n.params || typeof n.params !== 'object' || Array.isArray(n.params)) throw new OpError('invalid-op', 'params must be an object', at)
         if (n.protected.length && !isHuman(origin)) throw new OpError('forbidden', 'only a human can protect parameters', at)
+        if (n.domain !== undefined && (!['control', 'audio'].includes(n.domain) || !reg.get(n.module)?.manifest.capabilities.includes(POLYMORPHIC))) {
+          throw new OpError('invalid-domain', 'only domain-polymorphic signal modules take a domain (control|audio)', at)
+        }
         if (c.nodes[n.id]) throw new OpError('duplicate-node', `node ${n.id} exists`, at)
         if (!c.modules[n.module]) throw new OpError('module-not-pinned', `module ${n.module} not pinned in this work`, at)
         const m = reg.get(n.module)?.manifest
@@ -81,6 +84,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!Number.isSafeInteger(n.seed)) throw new OpError('invalid-seed', 'seed must be an integer', at)
         for (const p of n.protected) if (!paramSpec(m, p)) throw new OpError('unknown-param', `cannot protect unknown ${p}`, at)
         c.nodes[n.id] = { ...structuredClone(n), params, state: null }
+        if (n.domain === undefined) delete c.nodes[n.id]!.domain
         changed.add(`node:${n.id}`)
         break
       }
@@ -151,6 +155,11 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!pa || !pb) throw new OpError('unknown-port', `unknown port ${!pa ? e.from.port : e.to.port}`, at)
         const { errors } = portCompatibility(pa, pb)
         if (errors.length) throw new OpError(errors[0]!.code, errors[0]!.message, at)
+        if (e.delay !== undefined) {
+          const maxD = Math.round(domainRate(c.clock, pa.time_domain) * 60)
+          if (!Number.isSafeInteger(e.delay) || e.delay < 1 || e.delay > maxD) throw new OpError('invalid-delay', `delay must be an integer 1..${maxD} samples`, at)
+          if (pa.type !== 'signal' || pa.time_domain === 'static') throw new OpError('invalid-delay', 'only timed signal edges can be delayed', at)
+        }
         if (Object.values(c.edges).some(x => x.to.node === e.to.node && x.to.port === e.to.port)) {
           throw new OpError('input-occupied', `input ${e.to.node}.${e.to.port} already connected (explicit merge node required)`, at)
         }
@@ -205,10 +214,22 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         changed.add(`node:${n.id}`)
         break
       }
+      case 'setDomain': {
+        const n = node(op.node, at)
+        if (!['control', 'audio'].includes(op.domain) || !reg.get(n.module)?.manifest.capabilities.includes(POLYMORPHIC)) throw new OpError('invalid-domain', 'node is not domain-polymorphic', at)
+        n.domain = op.domain
+        n.state = null
+        changed.add(`node:${n.id}`)
+        break
+      }
       case 'setClock': {
         if (!(op.rate_hz > 0 && op.rate_hz <= 48000) || !(op.duration_s > 0 && op.duration_s <= 3600)) throw new OpError('invalid-clock', 'clock out of range', at)
         if (op.rate_hz * op.duration_s > 2_000_000) throw new OpError('invalid-clock', 'render longer than 2M control samples', at)
-        c.clock = { rate_hz: op.rate_hz, duration_s: op.duration_s }
+        const ah = op.audio_hz ?? c.clock.audio_hz, fh = op.frame_hz ?? c.clock.frame_hz
+        if (ah !== undefined && (!Number.isInteger(ah) || ah < 8000 || ah > 192000)) throw new OpError('invalid-clock', 'audio_hz must be an integer 8000..192000', at)
+        if (fh !== undefined && !(fh > 0 && fh <= 1000)) throw new OpError('invalid-clock', 'frame_hz out of range', at)
+        if ((ah ?? 48000) * op.duration_s > 60_000_000) throw new OpError('invalid-clock', 'audio render longer than 60M samples', at)
+        c.clock = { rate_hz: op.rate_hz, duration_s: op.duration_s, ...(ah !== undefined ? { audio_hz: ah } : {}), ...(fh !== undefined ? { frame_hz: fh } : {}) }
         for (const n of Object.values(c.nodes)) n.state = null
         changed.add('clock')
         break
@@ -266,7 +287,8 @@ function checkControl(c: WorkContent, ctl: SurfaceControl, reg: Registry, at: st
 
 export function hasCycle(c: WorkContent): boolean {
   const out = new Map<string, string[]>()
-  for (const e of Object.values(c.edges)) out.set(e.from.node, [...(out.get(e.from.node) ?? []), e.to.node])
+  // delayed edges break cycles: only zero-delay loops are errors
+  for (const e of Object.values(c.edges)) if (!e.delay) out.set(e.from.node, [...(out.get(e.from.node) ?? []), e.to.node])
   const state = new Map<string, number>()
   const visit = (n: string): boolean => {
     const s = state.get(n)
@@ -292,7 +314,7 @@ export function validate(c: WorkContent, reg: Registry): { errors: Issue[]; warn
   }
   for (const e of Object.values(c.edges)) {
     const a = c.nodes[e.from.node], b = c.nodes[e.to.node]
-    const ma = a && reg.get(a.module)?.manifest, mb = b && reg.get(b.module)?.manifest
+    const ma = a && reg.get(a.module) && effectiveManifest(reg.get(a.module)!.manifest, a), mb = b && reg.get(b.module) && effectiveManifest(reg.get(b.module)!.manifest, b)
     if (!ma || !mb) { errors.push({ code: 'edge-dangling', message: `edge ${e.id} endpoint missing`, at: e.id }); continue }
     const pa = portSpec(ma, e.from.port, 'out'), pb = portSpec(mb, e.to.port, 'in')
     if (!pa || !pb) { errors.push({ code: 'unknown-port', message: `edge ${e.id} port missing`, at: e.id }); continue }

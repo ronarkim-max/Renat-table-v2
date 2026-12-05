@@ -7,14 +7,14 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PythonWorker, PYTHON, WorkerError } from './python-worker.ts'
+import { PythonWorker, PYTHON, runTool, WorkerError } from './python-worker.ts'
 import { CONFORMANCE_TOOL, verifyStored } from './registry.ts'
 
 export const TABLE_HOST_LABEL = 'renat-table-v2/python-worker(serve)'
 
-function tool(args: string[]): any {
-  const r = spawnSync(PYTHON, ['-I', CONFORMANCE_TOOL, ...args], { encoding: 'utf8', timeout: 120_000 })
-  if (r.status !== 0) throw new Error(`shared tool ${args[0]} failed: ${(r.stderr || String(r.error)).slice(-800)}`)
+function tool(cmd: string, paths: string[], extra: string[] = []): any {
+  const r = runTool(cmd, paths, extra)
+  if (r.status !== 0) throw new Error(`shared tool ${cmd} failed: ${(r.stderr || String(r.error)).slice(-800)}`)
   return JSON.parse(r.stdout)
 }
 
@@ -28,7 +28,7 @@ export interface ConformanceReport {
 }
 
 export async function tableConformance(moduleDir: string): Promise<ConformanceReport> {
-  const plan = tool(['plan', moduleDir])
+  const plan = tool('plan', [moduleDir])
   const runs: Record<string, any> = {}
   let loadError: string | null = plan.load_error ?? null
   if (!loadError) {
@@ -37,7 +37,7 @@ export async function tableConformance(moduleDir: string): Promise<ConformanceRe
       const t0 = performance.now()
       let w: PythonWorker | null = null
       try {
-        w = new PythonWorker(plan.module_dir, man)
+        w = new PythonWorker(moduleDir, man)
         await w.start()
         const results = []
         for (const op of c.ops) results.push(await w.call(op))
@@ -53,7 +53,7 @@ export async function tableConformance(moduleDir: string): Promise<ConformanceRe
   const dir = mkdtempSync(join(tmpdir(), 'renat-conf-'))
   try {
     writeFileSync(join(dir, 'runs.json'), JSON.stringify({ runs, load_error: loadError }))
-    return tool(['score', moduleDir, join(dir, 'runs.json'), '--host', TABLE_HOST_LABEL])
+    return tool('score', [moduleDir, join(dir, 'runs.json')], ['--host', TABLE_HOST_LABEL])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

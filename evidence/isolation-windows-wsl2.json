@@ -1,0 +1,29 @@
+{
+ "platform": "win32",
+ "release": "10.0.26300",
+ "node": "v24.22.1",
+ "isolation": "wsl2+linux-ns(user,net,pid,mount)+ro-root+rlimits",
+ "checks": {
+  "win_drive": "blocked",
+  "win_ini": "blocked",
+  "user_profile": "blocked",
+  "work_token": "blocked",
+  "home": "blocked",
+  "wsl_interop_socket": "blocked",
+  "run_windows_exe": "blocked",
+  "exec_from_tmp": "blocked",
+  "network_route": "blocked",
+  "loopback_host": "blocked",
+  "unix_socket_fs": "blocked",
+  "foreign_processes": "blocked",
+  "env_secrets": "blocked",
+  "write_module_dir": "blocked",
+  "write_system": "blocked",
+  "spawn_limit": "blocked"
+ },
+ "start_ms": 455,
+ "step_ms": 98,
+ "passed": true,
+ "commit": "c47d060",
+ "machine": "user PC (Windows 11 build 26300, WSL2 Ubuntu 26.04, kernel 6.18.58.1-microsoft-standard-WSL2, non-root user)"
+}

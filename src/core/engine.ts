@@ -13,7 +13,7 @@
  * this file may run inside one.
  */
 import { createHash } from 'node:crypto'
-import { resolveParams } from './contract.ts'
+import { domainRate, effectiveManifest, nodeDomain, resolveParams } from './contract.ts'
 import { canonical } from './jcs.ts'
 import type { Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
@@ -51,10 +51,12 @@ export interface RenderOptions {
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
+/** Topological order over zero-delay edges (delayed edges may close loops). */
 export function topoOrder(c: WorkContent): string[] {
   const indeg = new Map<string, number>(Object.keys(c.nodes).map(k => [k, 0]))
   const out = new Map<string, string[]>()
   for (const e of Object.values(c.edges)) {
+    if (e.delay) continue
     indeg.set(e.to.node, (indeg.get(e.to.node) ?? 0) + 1)
     out.set(e.from.node, [...(out.get(e.from.node) ?? []), e.to.node])
   }
@@ -68,8 +70,57 @@ export function topoOrder(c: WorkContent): string[] {
       if (indeg.get(m) === 0) { ready.push(m); ready.sort() }
     }
   }
-  if (order.length !== indeg.size) throw new Error('cycle in graph')
+  if (order.length !== indeg.size) throw new Error('zero-delay cycle in graph')
   return order
+}
+
+/**
+ * Execution units: strongly connected components over ALL edges (delayed ones included), in an order
+ * where every unit comes after the units it reads from. A unit of one node without a self-loop runs its
+ * whole span in one step; a feedback loop runs block-wise with block ≤ its shortest delay, so every
+ * delayed read refers to samples already produced.
+ */
+export function executionUnits(c: WorkContent): string[][] {
+  const zero = topoOrder(c) // validates zero-delay acyclicity; also the in-unit order
+  const rank = new Map(zero.map((id, i) => [id, i]))
+  const adj = new Map<string, string[]>(Object.keys(c.nodes).map(k => [k, []]))
+  for (const e of Object.values(c.edges)) adj.get(e.from.node)!.push(e.to.node)
+  // Tarjan
+  let idx = 0
+  const index = new Map<string, number>(), low = new Map<string, number>(), on = new Set<string>(), st: string[] = [], comps: string[][] = []
+  const visit = (v: string) => {
+    index.set(v, idx); low.set(v, idx); idx++; st.push(v); on.add(v)
+    for (const w of adj.get(v)!) {
+      if (!index.has(w)) { visit(w); low.set(v, Math.min(low.get(v)!, low.get(w)!)) }
+      else if (on.has(w)) low.set(v, Math.min(low.get(v)!, index.get(w)!))
+    }
+    if (low.get(v) === index.get(v)) {
+      const comp: string[] = []
+      let w: string
+      do { w = st.pop()!; on.delete(w); comp.push(w) } while (w !== v)
+      comps.push(comp.sort((x, y) => rank.get(x)! - rank.get(y)!))
+    }
+  }
+  for (const v of zero) if (!index.has(v)) visit(v)
+  // Tarjan emits sinks first; order units by dependency (reverse), ties by first member's rank
+  const unitOf = new Map<string, number>()
+  comps.forEach((cmp, i) => cmp.forEach(n => unitOf.set(n, i)))
+  const deps = comps.map(() => new Set<number>())
+  for (const e of Object.values(c.edges)) {
+    const a = unitOf.get(e.from.node)!, b = unitOf.get(e.to.node)!
+    if (a !== b) deps[b]!.add(a)
+  }
+  const done = new Set<number>(), order: string[][] = []
+  const ready = () => comps.map((_, i) => i).filter(i => !done.has(i) && [...deps[i]!].every(d => done.has(d))).sort((x, y) => rank.get(comps[x]![0]!)! - rank.get(comps[y]![0]!)!)
+  for (let r = ready(); r.length; r = ready()) { done.add(r[0]!); order.push(comps[r[0]!]!) }
+  return order
+}
+
+/** Value of a delayed edge: the source signal shifted right by d samples (zeros before the start). */
+function delayed(src: Float64Array, d: number, from = 0, to = src.length): Float64Array {
+  const out = new Float64Array(to - from)
+  for (let t = from; t < to; t++) out[t - from] = t - d >= 0 ? src[t - d]! : 0
+  return out
 }
 
 function toSignal(v: unknown, n: number, port: string): Float64Array {
@@ -126,10 +177,24 @@ export class Engine {
 
   private async renderNow(c: WorkContent, opts: RenderOptions): Promise<RenderResult> {
     const t0 = performance.now()
-    const order = topoOrder(c)
-    const n = Math.round(c.clock.rate_hz * c.clock.duration_s)
+    const units = executionUnits(c)
+    const order = units.flat()
+    const nControl = Math.round(c.clock.rate_hz * c.clock.duration_s)
     const nodes: Record<string, NodeResult> = {}
-    for (const id of order) {
+    const manOf = (id: string) => {
+      const e = this.registry.get(c.nodes[id]!.module)
+      return e ? effectiveManifest(e.manifest, c.nodes[id]!) : null
+    }
+    const span = (id: string) => {
+      const m = manOf(id)
+      const d = m ? nodeDomain(m) : 'control'
+      const rate = domainRate(c.clock, d)
+      return { domain: d, rate, n: Math.round(rate * c.clock.duration_s) }
+    }
+    for (const unit of units) {
+      const loop = unit.length > 1 || Object.values(c.edges).some(e => e.from.node === unit[0] && e.to.node === unit[0])
+      if (loop) { await this.runLoop(c, unit, nodes, manOf, span); continue }
+      const id = unit[0]!
       const node = c.nodes[id]!
       const entry = this.registry.get(node.module)
       const prev = this.cache.get(id)
@@ -143,8 +208,9 @@ export class Engine {
         const r = nodes[e.from.node]
         if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) { blockedBy = e.from.node; continue }
         if (r.stale) upstreamStale = true
-        inputs[e.to.port] = r.outputs[e.from.port]
-        upstream[e.to.port] = `${r.key}:${e.from.port}`
+        const v = r.outputs[e.from.port]
+        inputs[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
+        upstream[e.to.port] = `${r.key}:${e.from.port}${e.delay ? `@${e.delay}` : ''}`
       }
       if (!entry) {
         nodes[id] = { status: 'failed', outputs: {}, stale: false, error: 'module missing from registry', ms: 0, runtime, isolation: 'n/a', key: '' }
@@ -161,12 +227,14 @@ export class Engine {
         continue
       }
       const t = performance.now()
+      const man = manOf(id)!
+      const { rate, n } = span(id)
       try {
         const run = entry.kind === 'native'
-          ? this.runNative(entry.create!(), entry.manifest, node, inputs, c.clock.rate_hz, n, wantCapture)
-          : await this.runPython(id, entry.dir!, entry.manifest, node, inputs, c.clock.rate_hz, n, wantCapture)
+          ? this.runNative(entry.create!(), man, node, inputs, rate, n, wantCapture)
+          : await this.runPython(id, entry.dir!, man, node, inputs, rate, n, wantCapture)
         const res: NodeResult = {
-          status: 'ok', outputs: checkOutputs(entry.manifest, run.outputs, n), stale: upstreamStale,
+          status: 'ok', outputs: checkOutputs(man, run.outputs, n), stale: upstreamStale,
           ms: performance.now() - t, runtime, isolation: run.isolation, key,
           ...(run.captured ? { captured: run.captured } : {}),
         }
@@ -185,7 +253,92 @@ export class Engine {
     for (const [id, w] of [...this.workers]) {
       if (!c.nodes[id] || c.nodes[id]!.module !== w.man.module.hash) { w.kill(); this.workers.delete(id) }
     }
-    return { hash: '', clock: { ...c.clock, n }, order, nodes, ms: performance.now() - t0 }
+    return { hash: '', clock: { ...c.clock, n: nControl }, order, nodes, ms: performance.now() - t0 }
+  }
+
+  /**
+   * A feedback loop: every member steps block by block (block ≤ shortest delay in the loop, ≤ 4096),
+   * members in zero-delay order inside each block. All members must share one time domain.
+   */
+  private async runLoop(c: WorkContent, unit: string[], nodes: Record<string, NodeResult>,
+    manOf: (id: string) => Manifest | null, span: (id: string) => { domain: string; rate: number; n: number }): Promise<void> {
+    const t = performance.now()
+    const members = new Set(unit)
+    const fail = (msg: string, status: NodeStatus = 'failed') => { for (const id of unit) nodes[id] = { status, outputs: {}, stale: false, error: msg, ms: 0, runtime: 'loop', isolation: 'n/a', key: '' } }
+    const doms = new Set(unit.map(id => span(id).domain))
+    if (unit.some(id => !manOf(id))) return fail('module missing from registry')
+    if (doms.size !== 1) return fail(`a feedback loop must stay in one time domain (found ${[...doms].join(', ')}); convert outside the loop`)
+    const inner = Object.values(c.edges).filter(e => members.has(e.to.node) && members.has(e.from.node))
+    const delays = inner.filter(e => e.delay).map(e => e.delay!)
+    if (!delays.length) return fail('zero-delay loop')
+    const { rate, n } = span(unit[0]!)
+    const B = Math.min(4096, ...delays)
+    // external inputs and the cache key of the whole loop
+    const extIn: Record<string, Record<string, Float64Array | unknown>> = {}
+    const up: Record<string, unknown> = {}
+    let stale = false
+    for (const e of Object.values(c.edges)) {
+      if (!members.has(e.to.node) || members.has(e.from.node)) continue
+      const r = nodes[e.from.node]
+      if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) return fail(`waiting for ${e.from.node}`, 'blocked')
+      stale ||= r.stale
+      const v = r.outputs[e.from.port]
+      ;(extIn[e.to.node] ??= {})[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
+      up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${e.delay ?? 0}`
+    }
+    const key = sha(canonical({ loop: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
+    const prev = this.cache.get(unit[0]!)
+    if (prev && prev.key === key && (prev.status === 'ok' || prev.status === 'cached')) {
+      for (const id of unit) nodes[id] = { ...this.cache.get(id)!, status: 'cached', ms: 0, stale }
+      return
+    }
+    try {
+      // start every member
+      const steppers = new Map<string, (ins: Record<string, unknown>, m: number) => Promise<Record<string, unknown>>>()
+      for (const id of unit) {
+        const node = c.nodes[id]!, entry = this.registry.get(node.module)!, man = manOf(id)!
+        if (entry.kind === 'native') {
+          const inst = entry.create!()
+          inst.init(resolveParams(man, node.params), node.seed)
+          if (node.state) inst.restore?.(structuredClone(node.state.value))
+          steppers.set(id, async (ins, m) => inst.step(ins, m, rate) as Record<string, unknown>)
+        } else {
+          const w = await this.worker(id, entry.dir!, man)
+          const must = async (op: Record<string, unknown>) => { const r = await w.call(op); if (!r.ok) throw new Error(`${id} ${r.op}: ${r.error}`); return r.value }
+          await must({ op: 'init', params: resolveParams(man, node.params), seed: node.seed })
+          if (node.state) await must({ op: 'restore', state: node.state.value })
+          steppers.set(id, async (ins, m) => must({ op: 'step', inputs: Object.fromEntries(Object.entries(ins).map(([k, v]) => [k, v instanceof Float64Array ? Array.from(v) : v])), n: m, rate_hz: rate }))
+        }
+      }
+      const outs = new Map<string, Record<string, Float64Array>>(unit.map(id => [id, {}]))
+      for (let t0 = 0; t0 < n; t0 += B) {
+        const t1 = Math.min(n, t0 + B), m = t1 - t0
+        for (const id of unit) {
+          const ins: Record<string, unknown> = {}
+          for (const [port, v] of Object.entries(extIn[id] ?? {})) ins[port] = v instanceof Float64Array && v.length === n ? v.subarray(t0, t1) : v
+          for (const e of inner) {
+            if (e.to.node !== id) continue
+            const src = outs.get(e.from.node)![e.from.port] ?? new Float64Array(n)
+            ins[e.to.port] = e.delay ? delayed(src, e.delay, t0, t1) : src.subarray(t0, t1)
+          }
+          const res = await steppers.get(id)!(ins, m)
+          const o = outs.get(id)!
+          for (const [port, v] of Object.entries(res)) {
+            const arr = v instanceof Float64Array ? v : Float64Array.from(v as number[])
+            if (arr.length !== m) throw new Error(`${id}.${port}: ${arr.length} samples for a block of ${m}`)
+            ;(o[port] ??= new Float64Array(n)).set(arr, t0)
+          }
+        }
+      }
+      const ms = performance.now() - t
+      for (const id of unit) {
+        const r: NodeResult = { status: 'ok', outputs: checkOutputs(manOf(id)!, outs.get(id)!, n), stale, ms, runtime: `loop(block ${B})`, isolation: this.registry.get(c.nodes[id]!.module)!.kind === 'native' ? 'in-process' : 'worker', key }
+        nodes[id] = r
+        this.cache.set(id, r)
+      }
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e))
+    }
   }
 
   private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }) {

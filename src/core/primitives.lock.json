@@ -1,26 +1,54 @@
 {
  "oscillator": {
   "version": "0.1.0",
-  "sha256": "e0f3ae24c0b4624feb4000845a8d302c50fdec727a1b991fefb2cfa22e5602f0"
+  "sha256": "70960cf3d31764362015836f6e0208749652ae5a1212d1d4c94c5045ff84ddbd"
  },
  "noise": {
   "version": "0.1.0",
-  "sha256": "38c0b7404de99459d1f2c1ed3b193d825e02e9ab5175982c57b7fbc5f8262232"
+  "sha256": "a21f15b9671c917c9c697fbaf7d13b69ccaf89f76870946ba41f5de93547ec09"
  },
  "math": {
   "version": "0.1.0",
-  "sha256": "969ed3e9feb6d07d209aac4f7195462b0c259f94d3749a11614fdc45626429b3"
+  "sha256": "2cb6ec599b2fa1559391ae86511587987fe96f6a71afc0cf80d48bc09cba0862"
  },
  "map_range": {
   "version": "0.1.0",
-  "sha256": "7fe6d22c8746e0eebd1cf9f03b562108f488cfc7dd76d9e0163d1fd589301fb0"
+  "sha256": "edf8fd98b4f52d2e28598b9437d3c8c7647eace28a16c495f95ec580b5a36040"
  },
  "integrator": {
   "version": "0.1.0",
-  "sha256": "21d4edf8311b1d79a4c6ec98275a00bf9e60316cd347c9f2571f1e3d35f6ce50"
+  "sha256": "298992616a7365c4a0d14abc2d27b6c89c1c78ad60e97ce25b7809d1259b8c9c"
+ },
+ "filter": {
+  "version": "0.1.0",
+  "sha256": "70d7d5c228bc4b2725d2fbf5ef7728704d2f86e2b6739ceea39576706b279a45"
+ },
+ "delay": {
+  "version": "0.1.0",
+  "sha256": "6f83880bcbc61933ecc5d4760d6c5dc23b0afa2a541b294ca8ae320c9bf1659e"
+ },
+ "envelope": {
+  "version": "0.1.0",
+  "sha256": "3599e72d0d3bf8fc58c46c694b97b9d717adbcb214121a66303ec41ffa262a60"
+ },
+ "shaper": {
+  "version": "0.1.0",
+  "sha256": "f5cad33aed179221e20808fea0a120f55e83759049e090ec7795511c79e1ba81"
+ },
+ "slew": {
+  "version": "0.1.0",
+  "sha256": "f5ab61b089412e94ac1b3b5bbaca9ad68f7ff0fb6fa8a02dc2d4ccd023611020"
+ },
+ "to_audio": {
+  "version": "0.1.0",
+  "sha256": "06b1f126f9e0f703ec1bce3e7f9dec9307bb433943478773f37abb388ef9eedc"
+ },
+ "to_control": {
+  "version": "0.1.0",
+  "sha256": "5e540aa4f4001980811977d86e17aafa2047b803774ac0cb704b07087cb36f02"
  },
  "sweep_tube": {
   "version": "0.1.0",
-  "sha256": "e1073654751b04ca768f8cc78f85e7f0c40590fb8f377e595af157b721dceed1"
+  "sha256": "7a2ca7a2bb3222109213dd10c0083f1a1a49a98a282bc6d829d3dcfc48abcb5a"
  }
 }

@@ -100,12 +100,16 @@ export interface NodeDoc {
   state: CapturedState | null
   /** Structural-view placement; part of the work so layouts survive reopen. */
   at: { x: number; y: number }
+  /** Rate for domain-polymorphic signal primitives (capability signal.domain-polymorphic); default: manifest's */
+  domain?: 'control' | 'audio'
 }
 
 export interface EdgeDoc {
   id: EdgeId
   from: { node: NodeId; port: string }
   to: { node: NodeId; port: string }
+  /** Feedback/delay edge: the target reads the source `delay` samples late (≥1, in the shared domain). Breaks cycles. */
+  delay?: number
 }
 
 /** A generated or user-made editing surface. Never authoritative: every control binds to a param or port. */
@@ -127,7 +131,8 @@ export interface WorkContent {
   schema: 'renat.work/0.1'
   workId: string
   title: string
-  clock: { rate_hz: number; duration_s: number }
+  /** one timeline; each time domain samples it at its own rate (control rate_hz, audio audio_hz, frames frame_hz) */
+  clock: { rate_hz: number; duration_s: number; audio_hz?: number; frame_hz?: number }
   modules: Record<ModuleHash, ModulePin>
   nodes: Record<NodeId, NodeDoc>
   edges: Record<EdgeId, EdgeDoc>
@@ -156,7 +161,8 @@ export type Op =
   | { op: 'captureState'; node: NodeId; state: CapturedState }
   | { op: 'clearState'; node: NodeId }
   | { op: 'replaceModule'; node: NodeId; to: ModuleHash; params: Record<string, ParamValue> }
-  | { op: 'setClock'; rate_hz: number; duration_s: number }
+  | { op: 'setClock'; rate_hz: number; duration_s: number; audio_hz?: number; frame_hz?: number }
+  | { op: 'setDomain'; node: NodeId; domain: 'control' | 'audio' }
   | { op: 'setTitle'; title: string }
   | { op: 'putSurface'; surface: SurfaceDoc }
   | { op: 'removeSurface'; id: string }

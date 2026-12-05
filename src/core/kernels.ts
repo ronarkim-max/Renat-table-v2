@@ -1,0 +1,340 @@
+/**
+ * Native signal kernels — Table's own DSP / control primitives. Pure TypeScript with no imports, so the
+ * very same code runs in the host (batch/offline render) and in the AudioWorklet (realtime), giving
+ * one implementation and directly comparable output.
+ *
+ * Realtime contract: all memory is allocated in init(); process() and set() never allocate, block,
+ * do I/O or call out. A kernel works at whatever rate its node runs (control or audio); `rate` is given
+ * at init. Rate converters (to_audio / to_control) see both rates.
+ */
+export interface RtKernel {
+  /** allocate state for blocks of up to maxBlock output samples */
+  init(params: Record<string, any>, seed: number, rate: number, maxBlock: number, inRate?: number): void
+  /** live parameter change (update:"live"); must not allocate */
+  set(id: string, v: any): void
+  /** ins[k] is null when that input is unconnected; inN[k] = samples available on input k this block */
+  process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number): void
+  snapshot?(): Record<string, unknown>
+  restore?(s: any): void
+  reset?(): void
+}
+
+const TAU = 2 * Math.PI
+
+/** PolyBLEP residual for band-limited saw/square at audio rate (cheap; exact enough for synthesis). */
+export function blep(t: number, dt: number): number {
+  if (t < dt) { const x = t / dt; return x + x - x * x - 1 }
+  if (t > 1 - dt) { const x = (t - 1) / dt; return x * x + x + x + 1 }
+  return 0
+}
+
+export class Oscillator implements RtKernel {
+  p: any = {}
+  phase = 0
+  rate = 1
+  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.rate = rate; this.phase = p.phase }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _inN: number[], outs: Float64Array[], n: number) {
+    const fm = ins[0], out = outs[0]!
+    const { freq, amp, offset, shape } = this.p
+    const blepOn = this.p.bandlimit === true
+    for (let i = 0; i < n; i++) {
+      const x = this.phase - Math.floor(this.phase)
+      const dt = Math.max(0, freq + (fm ? fm[i]! : 0)) / this.rate
+      let w: number
+      if (shape === 'sine') w = Math.sin(TAU * x)
+      else if (shape === 'saw') w = 2 * x - 1 - (blepOn ? blep(x, dt) : 0)
+      else if (shape === 'square') w = (x < 0.5 ? 1 : -1) + (blepOn ? blep(x, dt) - blep((x + 0.5) % 1, dt) : 0)
+      else w = 1 - 4 * Math.abs(x - 0.5)
+      out[i] = offset + amp * w
+      this.phase += dt
+    }
+    this.phase -= Math.floor(this.phase)
+  }
+  snapshot() { return { phase: this.phase } }
+  restore(s: any) { this.phase = Number(s.phase) }
+  reset() { this.phase = this.p.phase }
+}
+
+/** Seeded noise: `smooth` (cosine-interpolated value noise at `rate` Hz) or `white` (per sample). */
+export class Noise implements RtKernel {
+  p: any = {}
+  seed = 0
+  t = 0
+  rate = 1
+  k = 0
+  init(p: any, seed: number, rate: number) { this.p = { ...p }; this.seed = seed >>> 0; this.t = 0; this.k = 0; this.rate = rate }
+  set(id: string, v: any) { this.p[id] = v }
+  rand(k: number) {
+    let a = (this.seed ^ Math.imul(k, 0x9e3779b1)) >>> 0
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296 * 2 - 1
+  }
+  process(_i: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const out = outs[0]!
+    if (this.p.kind === 'white') {
+      for (let i = 0; i < n; i++) out[i] = this.p.amp * this.rand(this.k++)
+      return
+    }
+    for (let i = 0; i < n; i++) {
+      const k = Math.floor(this.t), f = this.t - k
+      const u = (1 - Math.cos(Math.PI * f)) / 2
+      out[i] = this.p.amp * (this.rand(k) * (1 - u) + this.rand(k + 1) * u)
+      this.t += this.p.rate / this.rate
+    }
+  }
+  snapshot() { return { t: this.t, k: this.k } }
+  restore(s: any) { this.t = Number(s.t); this.k = Number(s.k ?? 0) }
+  reset() { this.t = 0; this.k = 0 }
+}
+
+export class MathOp implements RtKernel {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const a = ins[0], b = ins[1], out = outs[0]!
+    const { op, scale_a: sa } = this.p
+    const bc = this.p.b
+    for (let i = 0; i < n; i++) {
+      const x = (a ? a[i]! : 0) * sa, y = b ? b[i]! : bc
+      out[i] = op === 'add' ? x + y : op === 'sub' ? x - y : op === 'mul' ? x * y
+        : op === 'div' ? (y === 0 ? 0 : x / y) : op === 'min' ? Math.min(x, y)
+          : op === 'max' ? Math.max(x, y) : Math.pow(Math.abs(x), y) * Math.sign(x)
+    }
+  }
+}
+
+export class MapRange implements RtKernel {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], out = outs[0]!
+    const { in_min, in_max, out_min, out_max, clamp, curve } = this.p
+    const span = in_max - in_min || 1
+    for (let i = 0; i < n; i++) {
+      let u = ((x ? x[i]! : 0) - in_min) / span
+      if (clamp) u = Math.min(1, Math.max(0, u))
+      out[i] = out_min + Math.sign(u) * Math.pow(Math.abs(u), curve) * (out_max - out_min)
+    }
+  }
+}
+
+/** Leaky integrator y' = gain·x − leak·y (stateful). */
+export class Integrator implements RtKernel {
+  p: any = {}
+  y = 0
+  dt = 1
+  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.y = p.initial; this.dt = 1 / rate }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], out = outs[0]!
+    for (let i = 0; i < n; i++) {
+      this.y += (this.p.gain * (x ? x[i]! : 0) - this.p.leak * this.y) * this.dt
+      out[i] = this.y
+    }
+  }
+  snapshot() { return { y: this.y } }
+  restore(s: any) { this.y = Number(s.y) }
+  reset() { this.y = this.p.initial }
+}
+
+/** RBJ biquad (Audio EQ Cookbook). Coefficients recomputed on set; cutoff input modulates per sample when connected. */
+export class Biquad implements RtKernel {
+  p: any = {}
+  rate = 48000
+  b0 = 1; b1 = 0; b2 = 0; a1 = 0; a2 = 0
+  x1 = 0; x2 = 0; y1 = 0; y2 = 0
+  lastF = -1
+  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.rate = rate; this.coef(p.freq) }
+  set(id: string, v: any) { this.p[id] = v; this.coef(this.p.freq) }
+  coef(f0: number) {
+    const { type, q } = this.p
+    const f = Math.min(Math.max(f0, 1e-3), this.rate * 0.499)
+    this.lastF = f0
+    const w = TAU * f / this.rate, cw = Math.cos(w), sw = Math.sin(w)
+    const A = Math.pow(10, this.p.gain_db / 40), al = sw / (2 * Math.max(q, 1e-4))
+    let b0, b1, b2, a0, a1, a2
+    switch (type) {
+      case 'highpass': b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; break
+      case 'bandpass': b0 = al; b1 = 0; b2 = -al; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; break
+      case 'notch': b0 = 1; b1 = -2 * cw; b2 = 1; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; break
+      case 'peak': b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A; break
+      case 'lowshelf': { const s = 2 * Math.sqrt(A) * al
+        b0 = A * ((A + 1) - (A - 1) * cw + s); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - s)
+        a0 = (A + 1) + (A - 1) * cw + s; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - s; break }
+      case 'highshelf': { const s = 2 * Math.sqrt(A) * al
+        b0 = A * ((A + 1) + (A - 1) * cw + s); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - s)
+        a0 = (A + 1) - (A - 1) * cw + s; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - s; break }
+      default: b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al
+    }
+    this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0; this.a1 = a1 / a0; this.a2 = a2 / a0
+  }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], fm = ins[1], out = outs[0]!
+    for (let i = 0; i < n; i++) {
+      if (fm) { const f = this.p.freq * Math.pow(2, fm[i]!); if (f !== this.lastF) this.coef(f) }
+      const xi = x ? x[i]! : 0
+      const y = this.b0 * xi + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2
+      this.x2 = this.x1; this.x1 = xi; this.y2 = this.y1; this.y1 = y
+      out[i] = y
+    }
+  }
+  snapshot() { return { s: [this.x1, this.x2, this.y1, this.y2] } }
+  restore(st: any) { [this.x1, this.x2, this.y1, this.y2] = st.s.map(Number) }
+  reset() { this.x1 = this.x2 = this.y1 = this.y2 = 0 }
+}
+
+/** Fractional delay line with internal feedback and dry/wet mix; buffer sized once from max_delay_s. */
+export class Delay implements RtKernel {
+  p: any = {}
+  buf = new Float64Array(1)
+  w = 0
+  rate = 1
+  init(p: any, _s: number, rate: number) {
+    this.p = { ...p }; this.rate = rate
+    this.buf = new Float64Array(Math.max(4, Math.ceil(p.max_delay_s * rate) + 4)); this.w = 0
+  }
+  set(id: string, v: any) { if (id !== 'max_delay_s') this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], tm = ins[1], out = outs[0]!, L = this.buf.length
+    const { feedback, mix } = this.p
+    const maxD = L - 3
+    for (let i = 0; i < n; i++) {
+      const d = Math.min(maxD, Math.max(1, (this.p.delay_s + (tm ? tm[i]! : 0)) * this.rate))
+      let r = this.w - d
+      while (r < 0) r += L
+      const k = Math.floor(r), f = r - k
+      const a = this.buf[k]!, b = this.buf[(k + 1) % L]!
+      const wet = a + (b - a) * f
+      const xi = x ? x[i]! : 0
+      this.buf[this.w] = xi + feedback * wet
+      this.w = (this.w + 1) % L
+      out[i] = (1 - mix) * xi + mix * wet
+    }
+  }
+  snapshot() { return { w: this.w, buf: Array.from(this.buf) } }
+  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.w = s.w } }
+  reset() { this.buf.fill(0); this.w = 0 }
+}
+
+/** ADSR envelope driven by a gate input (> 0.5 = on). */
+export class Adsr implements RtKernel {
+  p: any = {}
+  v = 0
+  stage = 0 // 0 idle/release, 1 attack, 2 decay/sustain
+  gate = false
+  dt = 1
+  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.v = 0; this.stage = 0; this.gate = false; this.dt = 1 / rate }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const g = ins[0], out = outs[0]!
+    const { attack_s: a, decay_s: d, sustain: s, release_s: r } = this.p
+    for (let i = 0; i < n; i++) {
+      const on = g ? g[i]! > 0.5 : false
+      if (on && !this.gate) this.stage = 1
+      if (!on && this.gate) this.stage = 0
+      this.gate = on
+      if (this.stage === 1) { this.v += this.dt / Math.max(a, 1e-6); if (this.v >= 1) { this.v = 1; this.stage = 2 } }
+      else if (this.stage === 2) { this.v += (s - this.v) * Math.min(1, this.dt / Math.max(d, 1e-6) * 5) }
+      else this.v -= this.v * Math.min(1, this.dt / Math.max(r, 1e-6) * 5)
+      out[i] = this.v
+    }
+  }
+  snapshot() { return { v: this.v, stage: this.stage, gate: this.gate } }
+  restore(s: any) { this.v = Number(s.v); this.stage = Number(s.stage); this.gate = Boolean(s.gate) }
+  reset() { this.v = 0; this.stage = 0; this.gate = false }
+}
+
+/** Waveshaper: soft (tanh), hard clip or fold, with drive and output level. */
+export class Shaper implements RtKernel {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], out = outs[0]!
+    const { mode, drive, level } = this.p
+    for (let i = 0; i < n; i++) {
+      const u = (x ? x[i]! : 0) * drive
+      let y: number
+      if (mode === 'hard') y = Math.max(-1, Math.min(1, u))
+      else if (mode === 'fold') { const t = (u + 1) / 4; y = 4 * Math.abs(t - Math.floor(t + 0.5)) - 1 }
+      else y = Math.tanh(u)
+      out[i] = level * y
+    }
+  }
+}
+
+/** One-pole lag (slew limiter by time constant). */
+export class Slew implements RtKernel {
+  p: any = {}
+  y = 0
+  dt = 1
+  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.y = 0; this.dt = 1 / rate }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], out = outs[0]!
+    const k = 1 - Math.exp(-this.dt / Math.max(this.p.time_s, 1e-9))
+    for (let i = 0; i < n; i++) { this.y += ((x ? x[i]! : 0) - this.y) * k; out[i] = this.y }
+  }
+  snapshot() { return { y: this.y } }
+  restore(s: any) { this.y = Number(s.y) }
+  reset() { this.y = 0 }
+}
+
+/** Control → audio: linear interpolation between control samples (explicit rate conversion node). */
+export class ToAudio implements RtKernel {
+  last = 0
+  prev = 0
+  init() { this.last = 0; this.prev = 0 }
+  set() {}
+  process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], m = inN[0] ?? 0, out = outs[0]!
+    if (!x || m === 0) { for (let i = 0; i < n; i++) out[i] = this.last; return }
+    // m control samples span this block of n audio samples; interpolate from the previous value
+    for (let i = 0; i < n; i++) {
+      const pos = ((i + 1) * m) / n - 1
+      const k = Math.floor(pos), f = pos - k
+      const a = k < 0 ? this.last : x[k]!, b = x[Math.min(m - 1, k + 1)]!
+      out[i] = a + (b - a) * f
+    }
+    this.last = x[m - 1]!
+  }
+  snapshot() { return { last: this.last } }
+  restore(s: any) { this.last = Number(s.last) }
+  reset() { this.last = 0 }
+}
+
+/** Audio → control: mean, peak or RMS of the audio samples falling in each control sample period. */
+export class ToControl implements RtKernel {
+  p: any = {}
+  acc = 0
+  cnt = 0
+  ratio = 1
+  init(p: any, _s: number, rate: number, _mb: number, inRate?: number) { this.p = { ...p }; this.acc = 0; this.cnt = 0; this.ratio = (inRate ?? rate) / rate }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], m = inN[0] ?? 0, out = outs[0]!
+    const mode = this.p.mode
+    let j = 0
+    for (let i = 0; i < n; i++) {
+      // the audio samples belonging to control sample i of this block
+      const end = Math.round(((i + 1) * m) / Math.max(1, n))
+      let acc = 0, peak = 0, cnt = 0
+      for (; j < end; j++) {
+        const v = x ? x[j]! : 0
+        acc += mode === 'rms' ? v * v : v
+        if (Math.abs(v) > peak) peak = Math.abs(v)
+        cnt++
+      }
+      out[i] = cnt === 0 ? (i > 0 ? out[i - 1]! : 0) : mode === 'peak' ? peak : mode === 'rms' ? Math.sqrt(acc / cnt) : acc / cnt
+    }
+  }
+}
+
+export const KERNELS: Record<string, new () => RtKernel> = {
+  Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl,
+}

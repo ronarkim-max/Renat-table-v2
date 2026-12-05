@@ -23,6 +23,25 @@ export function portSpec(man: Manifest, id: string, direction: 'in' | 'out'): Po
   return man.ports.find(p => p.id === id && p.direction === direction)
 }
 
+export const POLYMORPHIC = 'signal.domain-polymorphic'
+
+/** The manifest as this node runs it: polymorphic signal primitives move their control ports to node.domain. */
+export function effectiveManifest(man: Manifest, node: { domain?: 'control' | 'audio' }): Manifest {
+  if (!node.domain || !man.capabilities.includes(POLYMORPHIC)) return man
+  const d = node.domain
+  return { ...man, ports: man.ports.map(p => (p.type === 'signal' && p.time_domain === 'control' ? { ...p, time_domain: d } : p)) }
+}
+
+export function domainRate(clock: { rate_hz: number; audio_hz?: number; frame_hz?: number }, d: string): number {
+  return d === 'audio' ? clock.audio_hz ?? 48000 : d === 'frame' ? clock.frame_hz ?? 60 : clock.rate_hz
+}
+
+/** The node's running domain: its first timed signal output (or input), else control. */
+export function nodeDomain(man: Manifest): string {
+  const p = man.ports.find(x => x.direction === 'out' && x.time_domain !== 'static') ?? man.ports.find(x => x.time_domain !== 'static')
+  return p?.time_domain ?? 'control'
+}
+
 /** Validate one value against its parameter spec. Returns an error message or null. */
 export function checkParam(p: ParamSpec, v: unknown): string | null {
   switch (p.type) {
