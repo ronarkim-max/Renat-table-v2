@@ -1,9 +1,12 @@
 # Renat Table V2
-**Open-Ended Creative Intelligence System / 개방형 창작 지능 시스템**
+**AI-native 독자 실행 창작 환경**
 
 상태: 초기 기획·연구 설계. 코드 구현 완료나 기존 V1 이관 완료를 의미하지 않는다.
 
 Renat Table V2는 인간, AI, 작품, 창작 도구가 상호작용하며 새로운 창작 가능성을 발견하고 발전시키는 독립형 다매체 창작 지능 시스템이다. V1의 정밀 편집과 실제 생성 구조 추적을 보존하면서, 발견→실험→이해→도구화→재투입의 순환을 지원한다.
+
+## 현행 설계
+[UCE · AI-native 독자 실행 설계](docs/UNIVERSAL_CREATIVE_ENVIRONMENT.md) · [V2-NATIVE-01 결정](docs/DECISIONS.md#v2-native-01--2026-12-05--사용자-확정). Table은 공통 작품 상태와 직접 편집·독자 실행을 소유한다. RENAT AI는 연구·능력 합성·개방형 진화·역설계와 학습을 담당한다.
 
 ## 문서
 - [VISION.md](docs/VISION.md): 정체성과 철학
@@ -31,7 +34,7 @@ Genesis 001: 기존 실제 실행 엔진 위에서 새로운 규칙을 탐색하
 - [PLUGIN_HOSTING.md](docs/PLUGIN_HOSTING.md): VST3 악기·이펙터 네이티브 호스팅, 선택적 Max for Live 호환, 공통 그래프·AI·실시간 실행 및 수용조건.
 
 ## 생성형 창작 인터페이스 (2026-11-29 사용자 결정)
-- [GENERATIVE_UI.md](docs/GENERATIVE_UI.md): A2UI 우선 도입, Renat 전용 동적 창작 도구·실시간 엔진 연결·개인화, Diffusion UI 공식 공개 및 통합 검증 후 후속 도입.
+- [GENERATIVE_UI.md](docs/GENERATIVE_UI.md): Renat 전용 적응형 편집과 기본 UI. A2UI는 첫 비교 후보이며 Diffusion UI와 Gestalt는 검증 조건부 연구 후보.
 
 ## 핵심 사용자 경험 — Live Creative Extensibility (2026-12-05)
 [공통 확장 계약 LCE-01](docs/LIVE_CREATIVE_EXTENSIBILITY.md): 창작 도중 새로운 기술을 RENAT AI가 연구·합성·통합하고, Table에서 즉시 조작·반복 편집한다. V2는 독립 실행 환경이며 RENAT AI가 지능의 주체다. LCE-001은 G0/G1 선행 검증이다. 구현 완료 아님.

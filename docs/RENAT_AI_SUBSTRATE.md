@@ -1,5 +1,7 @@
 # Renat Intelligence Substrate — 자체 AI 네이티브 기반
 
+[AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 역할 구분을 적용한다. Table의 관측·실행·UI를 공통 계약으로 제공하고 개방형 진화·역설계·도구 합성은 RENAT AI의 기존 루프에 둔다.
+
 ## 목표
 Renat Table 전용 MCP, Skills, Harness 등 AI 실행 기술을 개발한다. 외부 에이전트 프레임워크를 그대로 여럿 얹는 대신 검증된 원리·허용된 코드·평가를 흡수하고 Renat의 공통 상태·시간·실험·권한·능력 계약에 맞춘다. 독자적 연구 및 자체 모델 학습도 별도 트랙으로 수행한다.
 

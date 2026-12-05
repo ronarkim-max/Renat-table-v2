@@ -1,12 +1,14 @@
 # Live Creative Extensibility — RENAT AI × Renat Table V2
+
+**V2-NATIVE-01 적용:** [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)가 제품 범위를 정의한다. 이 문서가 공통 계약의 유일한 정본이다. 외부 전문 앱 없이 실행되는 핵심 경로를 실증하며 A2UI·Diffusion UI·Gestalt는 [후보 검증](GENERATIVE_UI.md)을 거친다. 기존 계약 필드와 시험 목표는 유지하며 구체 스키마 버전은 공동 시험 후 고정한다.
 2026-12-05 · LCE-01 · 사용자 승인 설계 방향. 구현·성능 실측은 아직 미검증.
-이 문서는 두 제품이 공유하는 확장 계약의 정본이다. 기존 Creative State/Typed Creative IR, Capability ABI, UCR, Native Convergence, A2UI, 거래/Undo 및 개인 능력 레지스트리를 확장하며 대체하거나 복제하지 않는다. 구체 스키마/백엔드는 공동 호환 시험 후 버전 고정한다.
+이 문서는 두 제품이 공유하는 확장 계약의 정본이다. 기존 Creative State/Typed Creative IR, Capability ABI, UCR, Native Convergence, 내부 UISurfaceSpec, 거래/Undo 및 개인 능력 레지스트리를 확장하며 대체하거나 복제하지 않는다. 구체 스키마/백엔드는 공동 호환 시험 후 버전 고정한다.
 
 ## 1. 목적과 사용자 경험
-Creative Universality: 미리 내장하지 않은 창작 방법도 대화와 직접 편집을 오가며 구현한다. 사람이 아이디어를 제시하면 RENAT AI가 원리·방법·한계를 설명하고, 사용자가 선택하면 승인 범위 내 기술 설치/코드 작성/어댑터/포트/파라미터/노드/UI/검증/현재 작품 삽입까지 수행한다. 사용자는 AI 없이도 편집·실행·복원할 수 있다. 후속 요청은 모듈의 정의와 연결을 함께 증분 변경한다. 예: Brian 2 신경 동역학 모델 → 신호와 이벤트를 소리·영상에 연결 → 실제 EEG 입력 추가. 특정 감정의 과학적 재현이나 실제 감정 경험을 보장하지 않는다. 이 사례를 하드코딩하지 않는다. 임의 아이디어의 물리적·계산적 실현 가능성은 별도 판단한다.
+Creative Universality: 미리 내장하지 않은 창작 방법도 대화와 직접 편집을 오가며 구현한다. 사람이 아이디어를 제시하면 RENAT AI가 원리·방법·한계를 설명하고, 사용자가 선택하면 승인 범위 내 기술 설치/코드 작성/어댑터/포트/파라미터/노드/UI/검증/현재 작품 삽입까지 수행한다. 사용자는 AI 없이도 편집·실행·복원할 수 있다. 후속 요청은 모듈의 정의와 연결을 함께 증분 변경한다. 예시: 곡선·변환·메시 조합으로 절차적 형상 → 실제 포트/노브 바인딩 → 모듈 후속 변경 및 직접 편집. [이전 신경 동역학·EEG 사례](https://github.com/ronarkim-max/Renat-table-v2/blob/119b0c7dfa74e8b96115ecaef43b3b07966cfb5b/docs/LIVE_CREATIVE_EXTENSIBILITY.md#1-목적과-사용자-경험)는 선택적 연구 예시로 보존한다. 임의 아이디어의 물리적·계산적 실현 가능성은 별도 판단한다.
 
 ## 2. 책임과 최소 구성
-- RENAT AI: 단일 지능/정책 주체. 의도 분석, 연구, 기술 선택, 코드·명세 합성, 실행 관측에 기반한 수정, 미학적 공동 탐색, 경험 학습. 기존 Genesis Intelligence Core/Creative World/Experience & Evolution/Adaptive Compute에 흡수. 별도 상시 에이전트 조직, 중복 기억/모델 라우터/하네스 금지. 외부 교사·모델은 선택적이고 교체 가능한 지원이며 실제 독자 능력과 구분.
+- RENAT AI: 단일 지능/정책 주체. 의도 분석, 연구, 기술 선택, 코드·명세 합성, 개방형 진화의 탐색·후보 계획과 역설계, 실행 관측에 기반한 수정, 미학적 공동 탐색, 경험 학습. 기존 Genesis Intelligence Core/Creative World/Experience & Evolution/Adaptive Compute에 흡수. 별도 상시 에이전트 조직, 중복 기억/모델 라우터/하네스 금지. 외부 교사·모델은 선택적이고 교체 가능한 지원이며 실제 독자 능력과 구분.
 - Table: Creative State/작품 revision의 정본. 공통 ABI/IR·그래프·다중 속도 시간/상태/자원·노드/UI·실행·권한·거래·복구의 결정론적 담당. 독립 실행과 Table이 동일 모듈 규격 및 시험 fixture를 공유한다. 별도 모듈 버스/스케줄러/레지스트리/편집기를 중복 개발하지 않는다.
 - 외부 기술: AI가 직접 선택하는 연산 라이브러리/패키지/컴파일러 등 실행 자원. 설치 및 권리·호환성 확인 후 선택적으로 사용. 외부 에이전트 프레임워크를 필수 의존성으로 삼지 않는다. 외부 앱 없이 핵심 창작 경로 작동; 작품별 신규 라이브러리는 허용. 불투명한 엔진은 opaque island로 표시하며 내부 제어를 과장하지 않는다.
 
@@ -19,7 +21,7 @@ A 기존 능력 재조합, B 직접 코드/수식/DSP 합성, C 외부 라이브
 - 포트 stable ID/direction/type/shape/unit/coordinate/time domain/rate/timestamp/latency/buffering; signal/event/tensor/texture/geometry/field/graph/table/state/custom typed payload. 고유 구조 보존, handle 기반 전송 및 검증된 변환기; 자동 손실 변환 금지.
 - parameter stable ID/type/default/range/unit/update mode(live/rebuild)/modulatable/smoothing/validation. parameter는 기존 모듈레이션 입력과 동일 경로. 재구성 필요 파라미터와 실시간 제어 구분.
 - lifecycle init/process-or-step/event/reset/cancel/health/dispose; snapshot/restore 및 state migration 가능 범위, deterministic/seed, offline/realtime/batch 지원. 모든 모듈이 모든 lifecycle을 지원한다고 가정하지 않는다.
-- UI는 schema 기반 기본 노드/컨트롤 자동 생성, 기존 A2UI/UISurfaceSpec 및 카탈로그에서 필요에 따라 커스텀 패널. UI는 정본이 아니며 typed command/transaction으로 편집. 모든 기능은 기본 UI/코드에서도 접근 가능.
+- UI는 schema 기반 기본 노드/컨트롤 자동 생성, 기존 UISurfaceSpec 및 카탈로그에서 필요에 따라 커스텀 패널. UI는 정본이 아니며 typed command/transaction으로 편집. 모든 기능은 기본 UI/코드에서도 접근 가능.
 - AI 생성물은 source/manifest/lock/tests/evidence를 프로젝트 또는 개인 registry에 저장. 프로젝트별 version pin, 변경 preview, protected range, 원자적 graph diff·undo/redo·부분 채택·분기·export/reopen/rollback. 호환되지 않는 state 변경은 안전한 reset/새 분기 및 사용자 통제. concurrent edit는 revision 비교 후 충돌 해결; 조용히 덮어쓰지 않는다.
 
 ## 5. 실행과 품질
@@ -34,3 +36,6 @@ ToolMaker/ToolRosella(저장소→도구), Repo2Run/Graph2Env(환경 복구), Fu
 L0: 기존 코드/IR/ABI/시간/권한/UI/Code Mode 및 V1 자산 감사; 양쪽 구현 브랜치의 계약 버전 및 fixture 고정. L1: 외부 Python 함수/상태ful step 모듈을 수동 최소 명세로 등록, 자동 UI, 직접 연결, 재열기/undo/rollback; 본체 재빌드 없음. L2: RENAT AI 자연어→새 모듈 실제 설치/생성/검증/적용, 후속 포트 변경, live/offline 경로. L3: 여러 속도·매체 간 양방향 연결, crash 격리, 증분 검증·캐시·예산·DSP 후보 비교. L4: 사전 미지 분야 holdout 및 인간 직접 편집, AI 단절/교체, cold/warm 비교, 실패 포함. L5: 경험 재사용/추상화·학습으로 시간·성공률 개선; 공용 등록은 독립 검증 후.
 시간 목표(실측 전): 재사용 <=10s; 기본 UI 생성 <=1s; 단순 기능/포트 <=1min; 일반 호환 라이브러리 창작 가능 통합 5–10min(장기 5min); 복잡한 초기 통합 <=60min 목표, 불가능한 사례 별도. 완전 연구/다운로드/고성능 최적화에 일률 시간 보장 없음.
 벤치마크: 사전등록 미지 패키지/분야(신경과학, 경제, 생태, 물리, 기하, DSP, 센서, 가상 법칙), 미리 작성한 adapter 금지. 고정 하드웨어·모델·네트워크·예산·평가, cold/warm/재사용 구분. 대화 후 승인된 실행 시작부터 실제 유효 노드/출력/편집 성공까지 wall time, 최초 preview와 creative-ready 분리, 설치/추론/빌드/검증 breakdown, 실패율 및 p50/p90/p95·토큰/비용/자원, 원본 일치·재현·사용자 편집/AI 없는 replay, 오디오 dropout 및 코어 재빌드 횟수(목표 0). 동일 모델로 공통 기반 유무 대조, 동일 하네스에서 모델 비교. 잠금 시험/권리/안전/원본 보호/회귀 실패는 시간 이점으로 상쇄 불가. 수치는 목표이며 결과 미실측.
+
+### 독자 실행 및 양쪽 호환 확인
+Table에 저장한 대표 작품을 외부 전문 앱이 설치되지 않은 환경에서 재열고 실행·수동 편집·저장·Undo·rollback한다. AI를 끊고 같은 출력·상태를 재현하며, 지원하는 모듈은 standalone과 같은 계약·시험 자료로 결과를 비교한다. 모듈 실패, stale revision, 누락된 선택적 의존성을 따로 시험한다. UI 후보를 제거한 기본 경로도 확인한다. 통과 여부와 허용 오차는 실제 증거로 기록한다.
