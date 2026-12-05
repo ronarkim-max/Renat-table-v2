@@ -1,0 +1,172 @@
+{
+ "lce": "01-draft.1",
+ "module": {
+  "id": "fixture.damped_spring",
+  "version": "0.1.0",
+  "hash": "77e504f9c522f7059ada45bfda90bb03ee74ebfa650e4214da1a6176e425cffa",
+  "title": "Mass-spring-damper"
+ },
+ "source": {
+  "files": [
+   {
+    "path": "module.py",
+    "sha256": "4c567d43b73c4e274b6011623fb823630e0cfd66f7cd250feb374717b3a6da6a"
+   }
+  ],
+  "entrypoint": "module:DampedSpring",
+  "runtime": "python3",
+  "abi": "renat-module-py/0"
+ },
+ "capabilities": [
+  "physics.oscillator"
+ ],
+ "project_revision": null,
+ "dependencies": {
+  "lock": [
+   {
+    "name": "numpy",
+    "version": ">=1.26",
+    "platform": "any",
+    "sha256": null,
+    "license": "BSD-3-Clause"
+   }
+  ]
+ },
+ "rights": {
+  "license": "LicenseRef-owner-pending (copyright ronarkim-max; no open license granted yet)",
+  "author": "RENAT AI Genesis",
+  "provenance": "written for LCE-01 joint fixtures",
+  "trust": "first-party"
+ },
+ "permissions": {
+  "network": false,
+  "filesystem": "none",
+  "subprocess": false,
+  "devices": []
+ },
+ "resources": {
+  "cpu_s": 10,
+  "mem_mb": 512,
+  "wall_s": 30
+ },
+ "side_effects": [],
+ "ports": [
+  {
+   "id": "force",
+   "direction": "in",
+   "type": "signal",
+   "unit": "N",
+   "time_domain": "control",
+   "rate_hz": null,
+   "timestamp": "sample-index",
+   "latency_s": 0,
+   "buffering": "block",
+   "optional": true
+  },
+  {
+   "id": "position",
+   "direction": "out",
+   "type": "signal",
+   "unit": "m",
+   "time_domain": "control",
+   "rate_hz": null,
+   "timestamp": "sample-index",
+   "latency_s": 0,
+   "buffering": "block"
+  },
+  {
+   "id": "velocity",
+   "direction": "out",
+   "type": "signal",
+   "unit": "m/s",
+   "time_domain": "control",
+   "rate_hz": null,
+   "timestamp": "sample-index",
+   "latency_s": 0,
+   "buffering": "block"
+  }
+ ],
+ "parameters": [
+  {
+   "id": "mass",
+   "type": "number",
+   "default": 1.0,
+   "range": [
+    1e-06,
+    1000000.0
+   ],
+   "unit": "kg",
+   "update": "live",
+   "modulatable": true,
+   "smoothing_s": 0
+  },
+  {
+   "id": "stiffness",
+   "type": "number",
+   "default": 40.0,
+   "range": [
+    0,
+    1000000000.0
+   ],
+   "unit": "N/m",
+   "update": "live",
+   "modulatable": true,
+   "smoothing_s": 0
+  },
+  {
+   "id": "damping",
+   "type": "number",
+   "default": 2.0,
+   "range": [
+    0,
+    1000000000.0
+   ],
+   "unit": "N*s/m",
+   "update": "live",
+   "modulatable": true,
+   "smoothing_s": 0
+  },
+  {
+   "id": "x0",
+   "type": "number",
+   "default": 0.0,
+   "range": [
+    null,
+    null
+   ],
+   "unit": "m",
+   "update": "rebuild",
+   "modulatable": false
+  }
+ ],
+ "lifecycle": {
+  "supports": [
+   "init",
+   "step",
+   "reset",
+   "snapshot",
+   "restore",
+   "health",
+   "dispose"
+  ],
+  "modes": [
+   "offline",
+   "batch",
+   "realtime"
+  ],
+  "deterministic": true,
+  "seed": "unused",
+  "state_migration": "reset",
+  "state_schema": {
+   "x": "m",
+   "v": "m/s"
+  }
+ },
+ "tests": [
+  {
+   "id": "fixture.json",
+   "kind": "conformance"
+  }
+ ],
+ "evidence": []
+}

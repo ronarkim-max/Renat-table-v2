@@ -1,0 +1,87 @@
+{
+ "lce": "01-draft.1",
+ "module": {
+  "id": "fixture.network_denied",
+  "version": "0.1.0",
+  "hash": "0e9db2c848de891a588c8986bf14b2fd6ddceae7ccdb616a0ea7352636d33da3",
+  "title": "Isolation: network must be unreachable"
+ },
+ "source": {
+  "files": [
+   {
+    "path": "module.py",
+    "sha256": "8b8859b7d7e73bdaf677f915ffcd84469b607cc82601742dd2eba2b5b9458ae6"
+   }
+  ],
+  "entrypoint": "module:NetProbe",
+  "runtime": "python3",
+  "abi": "renat-module-py/0"
+ },
+ "capabilities": [
+  "test.isolation"
+ ],
+ "project_revision": null,
+ "dependencies": {
+  "lock": [
+   {
+    "name": "numpy",
+    "version": ">=1.26",
+    "platform": "any",
+    "sha256": null,
+    "license": "BSD-3-Clause"
+   }
+  ]
+ },
+ "rights": {
+  "license": "LicenseRef-owner-pending (copyright ronarkim-max; no open license granted yet)",
+  "author": "RENAT AI Genesis",
+  "provenance": "written for LCE-01 joint fixtures",
+  "trust": "first-party"
+ },
+ "permissions": {
+  "network": false,
+  "filesystem": "none",
+  "subprocess": false,
+  "devices": []
+ },
+ "resources": {
+  "cpu_s": 10,
+  "mem_mb": 512,
+  "wall_s": 30
+ },
+ "side_effects": [],
+ "ports": [
+  {
+   "id": "reached",
+   "direction": "out",
+   "type": "signal",
+   "unit": "ratio",
+   "time_domain": "static",
+   "rate_hz": null,
+   "timestamp": "sample-index",
+   "latency_s": 0,
+   "buffering": "whole"
+  }
+ ],
+ "parameters": [],
+ "lifecycle": {
+  "supports": [
+   "init",
+   "step"
+  ],
+  "modes": [
+   "offline",
+   "batch"
+  ],
+  "deterministic": true,
+  "seed": "unused",
+  "state_migration": "none"
+ },
+ "tests": [
+  {
+   "id": "fixture.json",
+   "kind": "conformance"
+  }
+ ],
+ "evidence": []
+}

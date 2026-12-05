@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "renat://lce/01-draft.1/module",
+  "title": "RENAT Module Protocol manifest (LCE-01 §4) — RENAT AI side draft",
+  "description": "Logical schema from Renat-table-v2 docs/LIVE_CREATIVE_EXTENSIBILITY.md @4bba523 §4. Extends UCR 0.1 module contract; does not replace it. Version is a DRAFT proposed by RENAT AI and is not pinned until the joint compatibility fixtures pass on both Table V2 and standalone.",
+  "type": "object",
+  "required": ["lce", "module", "source", "capabilities", "dependencies", "rights", "permissions", "resources", "side_effects", "ports", "parameters", "lifecycle", "tests", "evidence"],
+  "additionalProperties": false,
+  "properties": {
+    "lce": {"const": "01-draft.1"},
+    "module": {
+      "type": "object", "required": ["id", "version", "hash"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "title": {"type": "string"}
+      }
+    },
+    "source": {
+      "type": "object", "required": ["files", "entrypoint", "runtime", "abi"], "additionalProperties": false,
+      "properties": {
+        "files": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["path", "sha256"], "additionalProperties": false,
+          "properties": {"path": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./-]*$"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+        "entrypoint": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*:[A-Za-z_][A-Za-z0-9_]*$"},
+        "runtime": {"enum": ["python3", "native", "wasm", "worker-external"]},
+        "abi": {"type": "string"}
+      }
+    },
+    "capabilities": {"type": "array", "items": {"type": "string"}},
+    "project_revision": {"type": ["string", "null"]},
+    "dependencies": {
+      "type": "object", "required": ["lock"], "additionalProperties": false,
+      "properties": {"lock": {"type": "array", "items": {"type": "object", "required": ["name", "version", "platform"],
+        "properties": {"name": {"type": "string"}, "version": {"type": "string"}, "platform": {"type": "string"}, "sha256": {"type": ["string", "null"]}, "license": {"type": "string"}}}}}
+    },
+    "assets": {"type": "array", "items": {"type": "object", "required": ["id", "sha256", "rights"]}},
+    "rights": {
+      "type": "object", "required": ["license", "author", "provenance", "trust"],
+      "properties": {"trust": {"enum": ["first-party", "ai-generated", "third-party", "untrusted"]}}
+    },
+    "permissions": {
+      "type": "object", "required": ["network", "filesystem", "subprocess", "devices"], "additionalProperties": false,
+      "properties": {"network": {"type": "boolean"}, "filesystem": {"enum": ["none", "scratch", "project-read"]},
+        "subprocess": {"type": "boolean"}, "devices": {"type": "array", "items": {"type": "string"}}}
+    },
+    "resources": {
+      "type": "object", "required": ["cpu_s", "mem_mb", "wall_s"],
+      "properties": {"cpu_s": {"type": "number", "exclusiveMinimum": 0}, "mem_mb": {"type": "integer", "minimum": 64},
+        "wall_s": {"type": "number", "exclusiveMinimum": 0}, "gpu": {"type": "boolean"}}
+    },
+    "side_effects": {"type": "array", "items": {"type": "string"}},
+    "ports": {"type": "array", "items": {"$ref": "#/$defs/port"}},
+    "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
+    "lifecycle": {
+      "type": "object", "required": ["supports", "modes", "deterministic", "seed", "state_migration"], "additionalProperties": false,
+      "properties": {
+        "supports": {"type": "array", "items": {"enum": ["init", "step", "event", "reset", "cancel", "health", "dispose", "snapshot", "restore"]}, "contains": {"const": "init"}},
+        "modes": {"type": "array", "minItems": 1, "items": {"enum": ["offline", "batch", "realtime"]}},
+        "deterministic": {"type": "boolean"},
+        "seed": {"type": "string"},
+        "state_migration": {"enum": ["none", "reset", "migrate"]},
+        "state_schema": {"type": "object"}
+      }
+    },
+    "ui_hint": {"type": "object", "description": "Optional proposal only. Table generates UI from ports/parameters with its own UISurfaceSpec catalog; this is never authoritative."},
+    "tests": {"type": "array", "items": {"type": "object", "required": ["id", "kind"]}},
+    "evidence": {"type": "array", "items": {"type": "object", "required": ["kind", "result", "at"]}}
+  },
+  "$defs": {
+    "port": {
+      "type": "object", "required": ["id", "direction", "type", "unit", "time_domain", "latency_s", "buffering"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$"},
+        "direction": {"enum": ["in", "out"]},
+        "type": {"type": "string", "pattern": "^(signal|event|tensor|texture|geometry\\.mesh|geometry\\.points|geometry\\.curve|field|graph|table|state|custom:[a-z0-9_.-]+)$"},
+        "shape": {"type": "array", "items": {"type": ["integer", "string"]}},
+        "unit": {"type": "string"},
+        "range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}},
+        "coordinate": {"type": "string"},
+        "time_domain": {"enum": ["static", "control", "audio", "frame", "event", "physics"]},
+        "rate_hz": {"type": ["number", "null"]},
+        "timestamp": {"enum": ["none", "sample-index", "seconds"]},
+        "latency_s": {"type": "number", "minimum": 0},
+        "buffering": {"enum": ["whole", "block", "stream"]},
+        "optional": {"type": "boolean"}
+      }
+    },
+    "parameter": {
+      "type": "object", "required": ["id", "type", "default", "update"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$"},
+        "type": {"enum": ["number", "integer", "boolean", "enum", "string"]},
+        "default": {},
+        "range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}},
+        "choices": {"type": "array"},
+        "unit": {"type": "string"},
+        "update": {"enum": ["live", "rebuild"]},
+        "modulatable": {"type": "boolean"},
+        "smoothing_s": {"type": "number", "minimum": 0},
+        "validation": {"type": "string"}
+      }
+    }
+  }
+}

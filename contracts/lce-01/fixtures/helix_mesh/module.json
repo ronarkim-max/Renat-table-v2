@@ -1,0 +1,188 @@
+{
+ "lce": "01-draft.1",
+ "module": {
+  "id": "fixture.helix_mesh",
+  "version": "0.1.0",
+  "hash": "800fb520508abf2102263bebbbe6e938bccf87bf83488108e6f5041c545962da",
+  "title": "Procedural helix tube"
+ },
+ "source": {
+  "files": [
+   {
+    "path": "module.py",
+    "sha256": "5bec1c111cf1378dd72585f18f28ecb0c1c59d0928c5f8c5c72471630265cbe5"
+   }
+  ],
+  "entrypoint": "module:HelixMesh",
+  "runtime": "python3",
+  "abi": "renat-module-py/0"
+ },
+ "capabilities": [
+  "geometry.generate"
+ ],
+ "project_revision": null,
+ "dependencies": {
+  "lock": [
+   {
+    "name": "numpy",
+    "version": ">=1.26",
+    "platform": "any",
+    "sha256": null,
+    "license": "BSD-3-Clause"
+   }
+  ]
+ },
+ "rights": {
+  "license": "LicenseRef-owner-pending (copyright ronarkim-max; no open license granted yet)",
+  "author": "RENAT AI Genesis",
+  "provenance": "written for LCE-01 joint fixtures",
+  "trust": "first-party"
+ },
+ "permissions": {
+  "network": false,
+  "filesystem": "none",
+  "subprocess": false,
+  "devices": []
+ },
+ "resources": {
+  "cpu_s": 10,
+  "mem_mb": 512,
+  "wall_s": 30
+ },
+ "side_effects": [],
+ "ports": [
+  {
+   "id": "mesh",
+   "direction": "out",
+   "type": "geometry.mesh",
+   "unit": "m",
+   "coordinate": "right-handed, z-up",
+   "time_domain": "static",
+   "rate_hz": null,
+   "timestamp": "none",
+   "latency_s": 0,
+   "buffering": "whole"
+  },
+  {
+   "id": "length",
+   "direction": "out",
+   "type": "signal",
+   "shape": [
+    1
+   ],
+   "unit": "m",
+   "range": [
+    0,
+    null
+   ],
+   "time_domain": "static",
+   "rate_hz": null,
+   "timestamp": "none",
+   "latency_s": 0,
+   "buffering": "whole"
+  }
+ ],
+ "parameters": [
+  {
+   "id": "radius",
+   "type": "number",
+   "default": 1.0,
+   "range": [
+    0.001,
+    1000
+   ],
+   "unit": "m",
+   "update": "rebuild",
+   "modulatable": false
+  },
+  {
+   "id": "pitch",
+   "type": "number",
+   "default": 0.5,
+   "range": [
+    0,
+    1000
+   ],
+   "unit": "m/turn",
+   "update": "rebuild",
+   "modulatable": false
+  },
+  {
+   "id": "turns",
+   "type": "number",
+   "default": 3.0,
+   "range": [
+    0.1,
+    200
+   ],
+   "unit": "turn",
+   "update": "rebuild",
+   "modulatable": false
+  },
+  {
+   "id": "tube_radius",
+   "type": "number",
+   "default": 0.1,
+   "range": [
+    0.0001,
+    100
+   ],
+   "unit": "m",
+   "update": "rebuild",
+   "modulatable": false
+  },
+  {
+   "id": "segments",
+   "type": "integer",
+   "default": 96,
+   "range": [
+    4,
+    20000
+   ],
+   "unit": "count",
+   "update": "rebuild",
+   "modulatable": false
+  },
+  {
+   "id": "sides",
+   "type": "integer",
+   "default": 12,
+   "range": [
+    3,
+    256
+   ],
+   "unit": "count",
+   "update": "rebuild",
+   "modulatable": false
+  }
+ ],
+ "lifecycle": {
+  "supports": [
+   "init",
+   "step",
+   "health",
+   "dispose"
+  ],
+  "modes": [
+   "offline",
+   "batch"
+  ],
+  "deterministic": true,
+  "seed": "unused",
+  "state_migration": "none"
+ },
+ "ui_hint": {
+  "knobs": [
+   "radius",
+   "turns"
+  ],
+  "note": "proposal only; Table generates the UI"
+ },
+ "tests": [
+  {
+   "id": "fixture.json",
+   "kind": "conformance"
+  }
+ ],
+ "evidence": []
+}
