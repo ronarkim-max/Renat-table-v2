@@ -51,11 +51,18 @@ def _to_jsonable(v):
 
 
 def _load(module_dir: str, entrypoint: str):
+    """Load the entry class from the module SOURCE bytes (never a cached .pyc: the sealed hash covers
+    the source only, so bytecode beside it must not be able to substitute other code)."""
+    import types
+    sys.dont_write_bytecode = True
     mod_name, cls_name = entrypoint.split(":")
     path = f"{module_dir}/{mod_name}.py"
-    spec = importlib.util.spec_from_file_location(f"renat_module_{mod_name}", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    with open(path, "rb") as f:
+        code = compile(f.read(), path, "exec", dont_inherit=True)
+    mod = types.ModuleType(f"renat_module_{mod_name}")
+    mod.__file__ = path
+    sys.modules[mod.__name__] = mod
+    exec(code, mod.__dict__)
     return getattr(mod, cls_name)()
 
 
@@ -148,6 +155,8 @@ def serve(stdin, stdout) -> int:
     alive across edits instead of paying interpreter + numpy start-up per batch.
     """
     global _ARRAY_DIR
+    # module code may print: it gets stderr, the protocol keeps its own handle to the real stdout
+    sys.stdout = sys.stderr
     line = stdin.readline()
     if not line:
         return 2

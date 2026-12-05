@@ -40,6 +40,16 @@ export function verifyStored(dir: string): Manifest {
     if (!existsSync(p) || sha256File(p) !== f.sha256) throw new ContractError('hash', `source file hash mismatch: ${f.path}`)
   }
   if (manifestHash(man) !== man.module.hash) throw new ContractError('hash', 'module.hash mismatch (manifest changed after sealing)')
+  // nothing executable may sit beside the sealed files (e.g. a planted __pycache__/*.pyc)
+  const allowed = new Set(['module.json', 'fixture.json', ...man.source.files.map(f => f.path)])
+  const walk = (rel: string) => {
+    for (const ent of readdirSync(join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${ent.name}` : ent.name
+      if (ent.isDirectory()) walk(r)
+      else if (!allowed.has(r)) throw new ContractError('unlisted', `unlisted file in module dir: ${r}`)
+    }
+  }
+  walk('')
   return man
 }
 

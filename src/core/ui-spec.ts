@@ -38,12 +38,17 @@ export interface NodeSurface {
 
 export interface PortView { id: string; type: string; unit: string; domain: string; optional: boolean }
 
-const label = (id: string) => id.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+/** "base_hz" with unit Hz → "Base" (the unit is shown separately, never twice). */
+const label = (id: string, unit?: string) => {
+  const parts = id.split('_')
+  if (parts.length > 1 && unit && parts.at(-1)!.toLowerCase() === unit.toLowerCase()) parts.pop()
+  return parts.join(' ').replace(/^./, c => c.toUpperCase())
+}
 
 function control(p: ParamSpec, n: NodeDoc): ControlSpec {
   const isProt = n.protected.includes(p.id)
   const base = {
-    id: p.id, label: label(p.id), type: p.type, value: n.params[p.id] ?? p.default, default: p.default,
+    id: p.id, label: label(p.id, p.unit), type: p.type, value: n.params[p.id] ?? p.default, default: p.default,
     editable: !isProt, protected: isProt, update: p.update, modulatable: Boolean(p.modulatable),
     ...(p.unit && p.unit !== '1' ? { unit: p.unit } : {}),
   }

@@ -12,6 +12,8 @@ export function canonical(value: unknown): string {
       if (!Number.isFinite(value)) throw new Error('non-finite number cannot be canonicalized')
       return JSON.stringify(value) // ECMAScript Number::toString == JCS number form
     case 'string':
+      // RFC 8785: strings must be valid Unicode; lone surrogates are rejected (as Python's tool does)
+      if (!value.isWellFormed()) throw new Error('string with a lone surrogate cannot be canonicalized')
       return JSON.stringify(value)
     case 'object': {
       if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
@@ -19,6 +21,7 @@ export function canonical(value: unknown): string {
       const obj = value as Record<string, unknown>
       // JS string comparison is by UTF-16 code units, exactly what JCS requires.
       const keys = Object.keys(obj).filter(k => obj[k] !== undefined).sort()
+      for (const k of keys) if (!k.isWellFormed()) throw new Error('key with a lone surrogate cannot be canonicalized')
       return '{' + keys.map(k => JSON.stringify(k) + ':' + canonical(obj[k])).join(',') + '}'
     }
     default:

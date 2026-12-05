@@ -1,5 +1,5 @@
 {
- "isolation_available": "linux-ns(user,net,pid)+rlimits",
+ "isolation_available": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
  "all_table_passed": true,
  "all_digests_match": true,
  "rows": [
@@ -8,13 +8,13 @@
    "table": {
     "passed": true,
     "isolation": [
-     "linux-ns(user,net,pid)+rlimits"
+     "linux-ns(user,net,pid,mount)+ro-root+rlimits"
     ],
     "fails": [],
     "wall_ms": [
-     79,
-     68,
-     66
+     243,
+     102,
+     101
     ]
    },
    "reference": {
@@ -32,13 +32,13 @@
    "table": {
     "passed": true,
     "isolation": [
-     "linux-ns(user,net,pid)+rlimits"
+     "linux-ns(user,net,pid,mount)+ro-root+rlimits"
     ],
     "fails": [],
     "wall_ms": [
-     73,
-     71,
-     67
+     107,
+     108,
+     111
     ]
    },
    "reference": {
@@ -56,11 +56,11 @@
    "table": {
     "passed": true,
     "isolation": [
-     "linux-ns(user,net,pid)+rlimits"
+     "linux-ns(user,net,pid,mount)+ro-root+rlimits"
     ],
     "fails": [],
     "wall_ms": [
-     69
+     101
     ]
    },
    "reference": {
@@ -80,11 +80,11 @@
    "table": {
     "passed": true,
     "isolation": [
-     "linux-ns(user,net,pid)+rlimits"
+     "linux-ns(user,net,pid,mount)+ro-root+rlimits"
     ],
     "fails": [],
     "wall_ms": [
-     65
+     97
     ]
    },
    "reference": {

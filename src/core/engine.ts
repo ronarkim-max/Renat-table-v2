@@ -115,7 +115,16 @@ export class Engine {
     return sha(canonical({ m: n.module, p: n.params, s: n.seed, st: n.state, clk: c.clock, up: upstream }))
   }
 
-  async render(c: WorkContent, opts: RenderOptions = {}): Promise<RenderResult> {
+  private queue: Promise<unknown> = Promise.resolve()
+
+  /** Renders are serialized: workers are stateful, two runs must never interleave their ops. */
+  render(c: WorkContent, opts: RenderOptions = {}): Promise<RenderResult> {
+    const run = this.queue.then(() => this.renderNow(c, opts))
+    this.queue = run.catch(() => undefined)
+    return run
+  }
+
+  private async renderNow(c: WorkContent, opts: RenderOptions): Promise<RenderResult> {
     const t0 = performance.now()
     const order = topoOrder(c)
     const n = Math.round(c.clock.rate_hz * c.clock.duration_s)
@@ -128,10 +137,12 @@ export class Engine {
       const inputs: Record<string, unknown> = {}
       const upstream: Record<string, string> = {}
       let blockedBy: string | null = null
+      let upstreamStale = false
       for (const e of Object.values(c.edges)) {
         if (e.to.node !== id) continue
         const r = nodes[e.from.node]
         if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) { blockedBy = e.from.node; continue }
+        if (r.stale) upstreamStale = true
         inputs[e.to.port] = r.outputs[e.from.port]
         upstream[e.to.port] = `${r.key}:${e.from.port}`
       }
@@ -146,7 +157,7 @@ export class Engine {
       const key = this.nodeKey(c, node, upstream)
       const wantCapture = opts.capture?.node === id ? opts.capture : undefined
       if (prev && prev.key === key && (prev.status === 'ok' || prev.status === 'cached') && !wantCapture) {
-        nodes[id] = { ...prev, status: 'cached', ms: 0 }
+        nodes[id] = { ...prev, status: 'cached', ms: 0, stale: upstreamStale }
         continue
       }
       const t = performance.now()
@@ -155,7 +166,7 @@ export class Engine {
           ? this.runNative(entry.create!(), entry.manifest, node, inputs, c.clock.rate_hz, n, wantCapture)
           : await this.runPython(id, entry.dir!, entry.manifest, node, inputs, c.clock.rate_hz, n, wantCapture)
         const res: NodeResult = {
-          status: 'ok', outputs: checkOutputs(entry.manifest, run.outputs, n), stale: false,
+          status: 'ok', outputs: checkOutputs(entry.manifest, run.outputs, n), stale: upstreamStale,
           ms: performance.now() - t, runtime, isolation: run.isolation, key,
           ...(run.captured ? { captured: run.captured } : {}),
         }
@@ -171,6 +182,9 @@ export class Engine {
       }
     }
     for (const id of [...this.cache.keys()]) if (!c.nodes[id]) this.cache.delete(id)
+    for (const [id, w] of [...this.workers]) {
+      if (!c.nodes[id] || c.nodes[id]!.module !== w.man.module.hash) { w.kill(); this.workers.delete(id) }
+    }
     return { hash: '', clock: { ...c.clock, n }, order, nodes, ms: performance.now() - t0 }
   }
 

@@ -127,27 +127,46 @@ test('proposals without tests, failing their tests, asking for network, or tampe
   assert.equal(s.store.registry.list().filter(e => e.kind === 'stored').length, 0, 'nothing admitted')
 })
 
-test('host API: localhost only, token required for changes, same command path', async t => {
+test('host API: two principals — launch-link human vs token agent; agents cannot act as human', async t => {
   const s = Session.create(tmp(t), 'live3')
-  const { server, token, url } = startServer(s, 0)
-  await new Promise(r => server.once('listening', r))
-  const port = (server.address() as any).port
-  const base = `http://127.0.0.1:${port}`
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base, launch } = await ready
+  const port = Number(new URL(base).port)
   t.after(() => { server.close(); s.close() })
-  assert.ok(url)
-  const work = await (await fetch(`${base}/api/work`)).json()
-  const body = JSON.stringify({ commandId: 'x1', expectedRevision: work.head.revision, expectedHash: work.head.hash, origin: 'human', label: 'title', ops: [{ op: 'setTitle', title: 'Hello' }] })
-  assert.equal((await fetch(`${base}/api/commit`, { method: 'POST', body })).status, 403)
+  const head = () => s.store.current.head
+  const cmdBody = (origin: string, ops: unknown[], id: string) => JSON.stringify({ commandId: id, expectedRevision: head().revision, expectedHash: head().hash, origin, label: 'x', ops })
+  const agent = { 'x-renat-token': token, 'content-type': 'application/json' }
+
+  assert.equal((await fetch(`${base}/api/work`)).status, 401, 'reads need a principal too (renders run code)')
+  assert.equal((await fetch(`${base}/`)).status, 401, 'the page is not served without the launch link')
+  assert.equal((await fetch(`${base}/api/commit`, { method: 'POST', body: cmdBody('human', [{ op: 'setTitle', title: 'A' }], 'a1') })).status, 401)
+  // DNS rebinding
   const rebinding = await new Promise<number>((resolve, reject) => {
-    const rq = request({ host: '127.0.0.1', port, path: '/api/commit', method: 'POST', headers: { host: 'evil.example', 'x-renat-token': token } }, res => { res.resume(); resolve(res.statusCode!) })
+    const rq = request({ host: '127.0.0.1', port, path: '/api/work', headers: { host: 'evil.example', 'x-renat-token': token } }, res => { res.resume(); resolve(res.statusCode!) })
     rq.on('error', reject)
-    rq.end(body)
+    rq.end()
   })
-  assert.equal(rebinding, 421, 'DNS-rebinding Host header refused')
-  assert.equal(s.store.current.content.title, 'Untitled')
-  const ok = await fetch(`${base}/api/commit`, { method: 'POST', body, headers: { 'x-renat-token': token } })
+  assert.equal(rebinding, 421)
+  // agent: must name itself; claiming "human" is refused; cannot apply/reject
+  assert.equal((await fetch(`${base}/api/commit`, { method: 'POST', headers: agent, body: cmdBody('human', [{ op: 'setTitle', title: 'B' }], 'a2') })).status, 403)
+  const ok = await fetch(`${base}/api/commit`, { method: 'POST', headers: agent, body: cmdBody('ai:test', [{ op: 'setTitle', title: 'C' }], 'a3') })
   assert.equal(ok.status, 200)
+  assert.equal(s.store.history().undo.at(-1)!.origin, 'ai:test')
+  assert.equal((await fetch(`${base}/api/proposals/p-x/apply`, { method: 'POST', headers: agent, body: '{}' })).status, 403)
+  assert.equal((await fetch(`${base}/api/capture`, { method: 'POST', headers: agent, body: '{"node":"n","at_s":1,"origin":"ai:t"}' })).status, 400)
+  // human: launch link → cookie; origin forced to human whatever is claimed; needs the custom header
+  const l = await fetch(launch, { redirect: 'manual' })
+  assert.equal(l.status, 303)
+  const cookie = l.headers.get('set-cookie')!.split(';')[0]!
+  assert.match(l.headers.get('set-cookie')!, /HttpOnly; SameSite=Strict/)
+  assert.equal((await fetch(`${base}/`, { headers: { cookie } })).status, 200)
+  assert.equal((await fetch(`${base}/api/commit`, { method: 'POST', headers: { cookie }, body: cmdBody('human', [{ op: 'setTitle', title: 'D' }], 'h0') })).status, 403, 'custom header required (CSRF)')
+  const h = await fetch(`${base}/api/commit`, { method: 'POST', headers: { cookie, 'x-renat-human': '1' }, body: cmdBody('ai:pretend', [{ op: 'setTitle', title: 'Hello' }], 'h1') })
+  assert.equal(h.status, 200)
+  assert.equal(s.store.history().undo.at(-1)!.origin, 'human')
   assert.equal(s.store.current.content.title, 'Hello')
-  const intent = await fetch(`${base}/api/intent`, { method: 'POST', body: '{"text":"hi"}', headers: { 'x-renat-token': token } })
+  // an agent may not undo the human's step
+  assert.equal((await fetch(`${base}/api/undo`, { method: 'POST', headers: agent, body: '{"origin":"ai:test"}' })).status, 409)
+  const intent = await fetch(`${base}/api/intent`, { method: 'POST', headers: { cookie, 'x-renat-human': '1' }, body: '{"text":"hi"}' })
   assert.equal(intent.status, 503, 'no AI connected is an explicit state, not a failure of the work')
 })

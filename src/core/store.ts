@@ -9,7 +9,10 @@
  * Every accepted command is durable before it is acknowledged. Undo is a new revision whose content
  * is an earlier snapshot, so undo/redo survive reopen and AI and human edits share one history.
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { canonical } from './jcs.ts'
 import { join } from 'node:path'
 import { applyOps, contentHash, emptyWork, OpError, validate } from './document.ts'
 import { Registry } from './registry.ts'
@@ -24,9 +27,14 @@ export interface JournalEntry {
   origin: string
   label: string
   commandId?: string
+  /** sha256 of the command's ops/origin/label: a reused commandId must carry the same payload */
+  commandHash?: string
   coalesceKey?: string
   changed?: string[]
 }
+
+/** Work directories open in this process (the pid lock cannot tell two opens in one process apart). */
+const OPEN = new Set<string>()
 
 interface Step { from: string; to: string; label: string; origin: string; coalesceKey?: string; lastSeq: number }
 
@@ -80,17 +88,30 @@ export class WorkStore {
     const s = new WorkStore(dir)
     s.lock()
     try {
-      const lines = readFileSync(join(dir, 'journal.jsonl'), 'utf8').split('\n')
+      const jp = join(dir, 'journal.jsonl')
+      const raw = readFileSync(jp, 'utf8')
+      const lines = raw.split('\n')
+      let goodBytes = 0
       for (const [i, line] of lines.entries()) {
-        if (!line.trim()) continue
+        if (!line.trim()) { goodBytes += Buffer.byteLength(line) + (i < lines.length - 1 ? 1 : 0); continue }
+        let e: JournalEntry
         try {
-          s.replay(JSON.parse(line))
-        } catch (e) {
-          // a torn final line (crash mid-append) is dropped; anything earlier is corruption
-          if (i >= lines.length - 2) break
-          throw e
+          e = JSON.parse(line)
+        } catch (err) {
+          // a torn final line (crash mid-append) was never acknowledged: cut it off so later appends
+          // start on a clean line; a bad line anywhere earlier is corruption
+          if (i === lines.length - 1 || (i === lines.length - 2 && lines[lines.length - 1] === '')) break
+          throw err
         }
+        s.replay(e)
+        goodBytes += Buffer.byteLength(line) + 1
       }
+      if (goodBytes < Buffer.byteLength(raw)) {
+        const fd = openSync(jp, 'r+')
+        try { ftruncateSync(fd, goodBytes); fsyncSync(fd) } finally { closeSync(fd) }
+      }
+      // every revision the history can return to must exist and verify, not only the head
+      for (const e of s.journal) s.load(e.to)
       const last = s.journal.at(-1)
       if (!last) throw new Error('empty journal')
       const c = s.load(last.to)
@@ -104,6 +125,8 @@ export class WorkStore {
   }
 
   private lock(): void {
+    const key = resolve(this.dir)
+    if (OPEN.has(key)) throw new Error('work is already open in this process')
     try {
       writeFileSync(this.lockPath, String(process.pid), { flag: 'wx' })
     } catch {
@@ -113,9 +136,11 @@ export class WorkStore {
       if (alive) throw new Error(`work is open in process ${pid}`)
       writeFileSync(this.lockPath, String(process.pid))
     }
+    OPEN.add(key)
   }
 
   close(): void {
+    OPEN.delete(resolve(this.dir))
     rmSync(this.lockPath, { force: true })
   }
 
@@ -211,7 +236,11 @@ export class WorkStore {
     if (typeof cmd.commandId !== 'string' || !/^[A-Za-z0-9_.:-]{1,80}$/.test(cmd.commandId)) {
       return { ok: false, code: 'invalid-command', message: 'commandId required', head: this.current.head }
     }
+    const commandHash = createHash('sha256').update(canonical({ ops: cmd.ops, origin: cmd.origin, label: cmd.label })).digest('hex')
     const seen = this.byCommand.get(cmd.commandId)
+    if (seen && seen.commandHash && seen.commandHash !== commandHash) {
+      return { ok: false, code: 'command-id-reused', message: 'commandId was already used for a different command', head: this.current.head }
+    }
     if (seen) {
       // retried delivery of an accepted command: same result, no second application
       return { ok: true, head: { ...this.head, revision: seen.seq, hash: seen.to }, changed: seen.changed ?? [], reused: true }
@@ -222,7 +251,7 @@ export class WorkStore {
     const seq = this.head.revision + 1
     this.append({
       seq, kind: 'commit', from: this.head.hash, to, at: new Date().toISOString(), origin: cmd.origin, label: cmd.label,
-      commandId: cmd.commandId, ...(cmd.coalesceKey ? { coalesceKey: cmd.coalesceKey } : {}), changed: p.changed,
+      commandId: cmd.commandId, commandHash, ...(cmd.coalesceKey ? { coalesceKey: cmd.coalesceKey } : {}), changed: p.changed,
     })
     this.head = { ...this.head, revision: seq, hash: to }
     this.writeHead()
@@ -236,7 +265,11 @@ export class WorkStore {
     const from = kind === 'undo' ? s.to : s.from
     const to = kind === 'undo' ? s.from : s.to
     if (from !== this.head.hash) return { ok: false, code: 'history-mismatch', message: 'head is not the history top', head: this.current.head }
-    this.load(to) // must exist and verify
+    // an AI or tool may only undo/redo its own step; a human may undo anything
+    if (origin !== 'human' && s.origin !== origin) {
+      return { ok: false, code: 'forbidden', message: `only a human or ${s.origin} can ${kind} "${s.label}"`, head: this.current.head }
+    }
+    try { this.load(to) } catch (e) { return { ok: false, code: 'snapshot-corrupt', message: (e as Error).message, head: this.current.head } }
     const seq = this.head.revision + 1
     this.append({ seq, kind, from, to, at: new Date().toISOString(), origin, label: `${kind}: ${s.label}` })
     this.head = { ...this.head, revision: seq, hash: to }

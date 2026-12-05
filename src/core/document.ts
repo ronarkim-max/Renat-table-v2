@@ -65,7 +65,13 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
       }
       case 'addNode': {
         const n = op.node
-        if (!ID.test(n.id)) throw new OpError('invalid-id', `invalid node id ${n.id}`, at)
+        if (!n || typeof n !== 'object') throw new OpError('invalid-op', 'addNode needs a node', at)
+        if (typeof n.id !== 'string' || !ID.test(n.id)) throw new OpError('invalid-id', `invalid node id ${n.id}`, at)
+        if (typeof n.label !== 'string' || n.label.length > 120) throw new OpError('invalid-label', 'label must be a string ≤120 chars', at)
+        if (!n.at || !Number.isFinite(n.at.x) || !Number.isFinite(n.at.y)) throw new OpError('invalid-position', 'bad position', at)
+        if (!Array.isArray(n.protected) || n.protected.some(p => typeof p !== 'string')) throw new OpError('invalid-op', 'protected must be a list of parameter ids', at)
+        if (!n.params || typeof n.params !== 'object' || Array.isArray(n.params)) throw new OpError('invalid-op', 'params must be an object', at)
+        if (n.protected.length && !isHuman(origin)) throw new OpError('forbidden', 'only a human can protect parameters', at)
         if (c.nodes[n.id]) throw new OpError('duplicate-node', `node ${n.id} exists`, at)
         if (!c.modules[n.module]) throw new OpError('module-not-pinned', `module ${n.module} not pinned in this work`, at)
         const m = reg.get(n.module)?.manifest
@@ -79,7 +85,8 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         break
       }
       case 'removeNode': {
-        node(op.id, at)
+        const rn = node(op.id, at)
+        if (rn.protected.length && !isHuman(origin)) throw new OpError('protected', `node ${op.id} has protected parameters; only a human can remove it`, at)
         delete c.nodes[op.id]
         for (const [eid, e] of Object.entries(c.edges)) {
           if (e.from.node === op.id || e.to.node === op.id) { delete c.edges[eid]; changed.add(`edge:${eid}`) }
@@ -106,6 +113,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
       }
       case 'setProtected': {
         if (!isHuman(origin)) throw new OpError('forbidden', 'only a human can change protection', at)
+        if (!Array.isArray(op.params) || op.params.some(p => typeof p !== 'string')) throw new OpError('invalid-op', 'params must be a list', at)
         const n = node(op.node, at)
         const m = man(n)
         for (const p of op.params) if (!paramSpec(m, p)) throw new OpError('unknown-param', `unknown parameter ${p}`, at)
@@ -181,7 +189,12 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!c.modules[op.to]) throw new OpError('module-not-pinned', 'target module not pinned', at)
         const m = reg.get(op.to)?.manifest
         if (!m) throw new OpError('unknown-module', 'target module not in registry', at)
-        try { n.params = resolveParams(m, op.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
+        let np
+        try { np = resolveParams(m, op.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
+        for (const p of n.protected) {
+          if (!isHuman(origin) && (!paramSpec(m, p) || np[p] !== n.params[p])) throw new OpError('protected', `replacing the module would change protected ${p}`, at)
+        }
+        n.params = np
         n.module = op.to
         n.state = null // state_migration across versions is opt-in per module; default is a clean start
         n.protected = n.protected.filter(p => paramSpec(m, p))

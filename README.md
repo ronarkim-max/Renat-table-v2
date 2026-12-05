@@ -9,7 +9,7 @@ Node.js 22.18 이상, Python 3.10+ 와 numpy(python 모듈용).
 npm install
 npm run build:ui
 node scripts/make-example-work.ts work-example   # 예시 작품(선택)
-npm start -- work-example                         # http://127.0.0.1:4870
+npm start -- work-example                         # 터미널에 출력된 실행 링크를 브라우저로 연다
 npm run check                                     # 타입검사 + UI 빌드 + 시험 + LCE-01 공동 호환 시험
 ```
 새 작품: `node src/host/server.ts <dir> --create <workId> --title "제목"`. RENAT AI는 `<dir>/.table-session.json`으로 같은 로컬 API에 연결한다.

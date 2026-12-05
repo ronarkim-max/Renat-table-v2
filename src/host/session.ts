@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
 import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
+import { LIMITS } from '../core/python-worker.ts'
 import { WorkStore } from '../core/store.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
 import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
@@ -178,6 +179,10 @@ export class Session extends EventEmitter {
       p.evidence.shared_tool = 'schema+hash ok'
       const man = verifyStored(dir)
       if (man.source.runtime !== 'python3') throw new Error(`runtime ${man.source.runtime} not executable by this Table build`)
+      const r = man.resources
+      if (r.wall_s > LIMITS.wall_s || r.cpu_s > LIMITS.cpu_s || r.mem_mb > LIMITS.mem_mb) {
+        throw new Error(`module asks for more than Table's limits (wall ${LIMITS.wall_s} s, cpu ${LIMITS.cpu_s} s, ${LIMITS.mem_mb} MB)`)
+      }
       if (man.permissions.network || man.permissions.subprocess || man.permissions.devices.length) {
         throw new Error('module asks for network/subprocess/device permissions: needs a separate human approval record')
       }
@@ -192,6 +197,7 @@ export class Session extends EventEmitter {
     } catch (e) {
       p.status = 'rejected'
       p.error = (e as Error).message
+      rmSync(dir, { recursive: true, force: true })
     }
     p.evidence.validate_ms = Math.round(performance.now() - t0)
     this.emit('proposal', p)

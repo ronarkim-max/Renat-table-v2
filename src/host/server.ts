@@ -55,12 +55,23 @@ async function body(req: IncomingMessage): Promise<any> {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
 }
 
+/**
+ * Two principals, never inferred from what a client claims:
+ *   human — the person at the workspace. Gets a session cookie (HttpOnly, SameSite=Strict) only by opening
+ *           the one-time launch link printed by the host; POSTs must also carry `x-renat-human: 1`.
+ *   agent — RENAT AI / tools, via the token in <work>/.table-session.json. Origins must be `ai:` or `tool:`;
+ *           agents cannot apply or reject proposals, change protection or act as a human.
+ * Every /api call (GET included, since a render runs module code) needs one of the two.
+ */
 export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
-  const token = randomBytes(18).toString('base64url')
+  const token = randomBytes(24).toString('base64url')
+  const launchKey = randomBytes(24).toString('base64url')
+  const humanSessions = new Set<string>()
   const clients = new Set<ServerResponse>()
   const send = (type: string, data: unknown) => { for (const c of clients) c.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }
   session.on('change', e => send('change', e))
   session.on('proposal', p => send('proposal', { ...p, manifest: undefined }))
+  const cookieOf = (req: IncomingMessage) => /(?:^|;\s*)renat_h=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]
 
   const server = createServer(async (req, res) => {
     const json = (status: number, data: unknown) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)) }
@@ -69,16 +80,33 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostHdr)) return json(421, { error: 'host not allowed' })
       const url = new URL(req.url ?? '/', 'http://localhost')
       const p = url.pathname
+      const isHuman = humanSessions.has(cookieOf(req) ?? '')
       if (!p.startsWith('/api/')) {
+        if (p === '/' || p === '/index.html') {
+          if (url.searchParams.get('k') === launchKey) {
+            const sid = randomBytes(24).toString('base64url')
+            humanSessions.add(sid)
+            res.writeHead(303, { location: '/', 'set-cookie': `renat_h=${sid}; HttpOnly; SameSite=Strict; Path=/`, 'cache-control': 'no-store' })
+            return res.end()
+          }
+          if (!isHuman) { res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Open the launch link printed by the Renat Table host.') }
+        }
         const file = p === '/' ? 'index.html' : p.slice(1)
         const full = resolve(UI_DIR, file)
         if (!full.startsWith(UI_DIR + sep) || !existsSync(full)) { res.writeHead(404); return res.end('not found') }
-        let data: Buffer | string = readFileSync(full)
-        if (file === 'index.html') data = data.toString('utf8').replace('__RENAT_TOKEN__', token)
         res.writeHead(200, { 'content-type': TYPES[extname(full)] ?? 'application/octet-stream', 'cache-control': 'no-store' })
-        return res.end(data)
+        return res.end(readFileSync(full))
       }
-      if (req.method !== 'GET' && req.headers['x-renat-token'] !== token) return json(403, { error: 'missing or wrong session token' })
+      const isAgent = req.headers['x-renat-token'] === token
+      if (!isHuman && !isAgent) return json(401, { error: 'not authorised: open the launch link (human) or use the session token (agent)' })
+      if (req.method === 'POST' && isHuman && !isAgent && req.headers['x-renat-human'] !== '1') return json(403, { error: 'missing x-renat-human header' })
+      const principal: 'human' | 'agent' = isHuman && !isAgent ? 'human' : 'agent'
+      /** origin for this request: humans are always "human"; agents must name themselves ai:/tool: */
+      const originOf = (claimed: unknown): string => {
+        if (principal === 'human') return 'human'
+        if (typeof claimed === 'string' && /^(ai|tool):[\w().:@ -]{1,80}$/.test(claimed)) return claimed
+        throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
+      }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
       if (req.method === 'GET' && p === '/api/render') return json(200, renderView(await session.render()))
       if (req.method === 'GET' && p === '/api/events') {
@@ -99,35 +127,50 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method !== 'POST') return json(404, { error: 'not found' })
       const b = await body(req)
-      if (p === '/api/commit') { const r = session.commit(b); return json(r.ok ? 200 : 409, r) }
-      if (p === '/api/preview') return json(200, session.store.preview(b))
-      if (p === '/api/undo') { const r = session.undo(b.origin ?? 'human'); return json(r.ok ? 200 : 409, r) }
-      if (p === '/api/redo') { const r = session.redo(b.origin ?? 'human'); return json(r.ok ? 200 : 409, r) }
-      if (p === '/api/capture') { const r = await session.captureState(b.node, Number(b.at_s), b.origin ?? 'human', b.expected); return json(r.ok ? 200 : 409, r) }
-      if (p === '/api/proposals') { const r = await session.propose(b); return json(200, { ...r, manifest: undefined }) }
+      if (!b || typeof b !== 'object') return json(400, { error: 'JSON object expected' })
+      const expected = (x: any) => {
+        if (!x || !Number.isSafeInteger(x.revision) || typeof x.hash !== 'string') throw Object.assign(new Error('expected {revision, hash} required'), { status: 400 })
+        return { revision: x.revision, hash: x.hash }
+      }
+      if (p === '/api/commit') { const r = session.commit({ ...b, origin: originOf(b.origin) }); return json(r.ok ? 200 : 409, r) }
+      if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
+      if (p === '/api/undo') { const r = session.undo(originOf(b.origin)); return json(r.ok ? 200 : 409, r) }
+      if (p === '/api/redo') { const r = session.redo(originOf(b.origin)); return json(r.ok ? 200 : 409, r) }
+      if (p === '/api/capture') {
+        if (typeof b.node !== 'string' || !Number.isFinite(Number(b.at_s))) return json(400, { error: 'node and at_s required' })
+        const r = await session.captureState(b.node, Number(b.at_s), originOf(b.origin), expected(b.expected))
+        return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/proposals') { const r = await session.propose({ ...b, origin: principal === 'human' ? 'human' : originOf(b.origin) }); return json(200, { ...r, manifest: undefined }) }
       const m = p.match(/^\/api\/proposals\/([\w-]+)\/(apply|reject)$/)
       if (m) {
+        if (principal !== 'human') return json(403, { error: 'applying or rejecting a capability is a human decision' })
         if (m[2] === 'reject') return json(200, { ok: session.reject(m[1]!) })
-        const r = session.apply(m[1]!, b.by ?? 'human', b.expected, b.overrides ?? {})
+        const r = session.apply(m[1]!, 'human', expected(b.expected), b.overrides ?? {})
         return json(r.ok ? 200 : 409, r)
       }
       if (p === '/api/intent') {
         const ai = process.env.RENAT_AI_URL
         if (!ai) return json(503, { ok: false, code: 'ai-offline', message: 'RENAT AI is not connected. The work stays fully editable by hand; set RENAT_AI_URL to connect.' })
-        const r = await fetch(ai, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intent: b.text, table: `http://${host}:${port}`, work: session.view().head }), signal: AbortSignal.timeout(15_000) })
+        const r = await fetch(ai, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intent: String(b.text ?? '').slice(0, 4000), table: `http://${host}:${port}`, work: session.view().head }), signal: AbortSignal.timeout(15_000) })
         return json(r.status, await r.json().catch(() => ({ ok: false })))
       }
       return json(404, { error: 'not found' })
     } catch (e) {
       const err = e as Error & { status?: number }
-      return json(err.status ?? 500, { error: err.message })
+      return json(err.status ?? (e instanceof SyntaxError ? 400 : 500), { error: err.message })
     }
   })
   server.listen(port, host)
   const info = join(session.store.dir, '.table-session.json')
-  writeFileSync(info, JSON.stringify({ url: `http://${host}:${port}`, token, pid: process.pid }), { mode: 0o600 })
+  const ready = new Promise<{ url: string; launch: string }>(r => server.once('listening', () => {
+    const real = (server.address() as { port: number }).port
+    const u = `http://${host}:${real}`
+    writeFileSync(info, JSON.stringify({ url: u, token, pid: process.pid }), { mode: 0o600 })
+    r({ url: u, launch: `${u}/?k=${launchKey}` })
+  }))
   server.on('close', () => rmSync(info, { force: true }))
-  return { server, token, url: `http://${host}:${port}` }
+  return { server, token, launchKey, ready }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -135,8 +178,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const dir = resolve(args[0] ?? 'work')
   const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined }
   const session = opt('--create') ? Session.create(dir, opt('--create')!, opt('--title')) : Session.open(dir)
-  const { url } = startServer(session, Number(opt('--port') ?? 4870))
-  console.log(`Renat Table V2 — ${url}  (work: ${dir})`)
+  const { ready } = startServer(session, Number(opt('--port') ?? 4870))
+  ready.then(({ launch }) => console.log(`Renat Table V2 — open ${launch}  (work: ${dir})`))
   const stop = () => { session.close(); process.exit(0) }
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)

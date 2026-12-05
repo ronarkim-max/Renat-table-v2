@@ -6,7 +6,6 @@
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
-const token = document.querySelector<HTMLMetaElement>('meta[name=renat-token]')!.content
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 interface View {
@@ -36,7 +35,7 @@ const meshView = new Map<string, { yaw: number; pitch: number }>()
 
 // ---------------------------------------------------------------- transport to host
 async function api(path: string, body?: unknown): Promise<any> {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-token': token }, body: JSON.stringify(body) })
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-human': '1' }, body: JSON.stringify(body) })
   const data = await r.json().catch(() => ({}))
   return { status: r.status, ...data }
 }

@@ -89,6 +89,8 @@ def _jcs(obj, out: list) -> None:
     elif isinstance(obj, (int, float)):
         out.append(_jcs_number(obj))
     elif isinstance(obj, str):
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in obj):
+            raise LCEError("string with a lone surrogate cannot be canonicalized")
         out.append(json.dumps(obj, ensure_ascii=False))
     elif isinstance(obj, (list, tuple)):
         out.append("[")
@@ -282,7 +284,7 @@ def run_session(module_dir, ops: list[dict], execute=None) -> dict:
                "supports": man["lifecycle"]["supports"], "array_dir": str(wd),
                "ops": [_externalize(op, wd, i) for i, op in enumerate(ops)]}
     (wd / "session.json").write_text(json.dumps(session, allow_nan=False), encoding="utf-8")
-    argv = [sys.executable, "-I", str(HOST), str(wd / "session.json"), str(wd / "result.json")]
+    argv = [sys.executable, "-I", "-B", str(HOST), str(wd / "session.json"), str(wd / "result.json")]
     t0 = time.perf_counter()
     try:
         r = (execute or execute_unisolated)(argv, wd, d, man)
