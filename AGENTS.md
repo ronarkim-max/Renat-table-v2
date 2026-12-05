@@ -1,5 +1,9 @@
 # Renat Table V2 — 에이전트 운영 지침 (초안)
 
+## 현행 제품 설계와 ICP
+- [V2-NATIVE-01](docs/DECISIONS.md#v2-native-01--2026-12-05--사용자-확정), [UCE](docs/UNIVERSAL_CREATIVE_ENVIRONMENT.md), [LCE-01](docs/LIVE_CREATIVE_EXTENSIBILITY.md)을 함께 적용한다. 공통 상태·실행·데이터를 공유하고 재사용 및 필요한 능력의 선택적 활성화를 우선한다.
+- ICP는 본질적 복잡성을 보존하고 우발적 중복을 줄이며 실측 이점이 있는 생산적 복잡성을 허용한다. 동일 입력의 창작 자유·품질·실시간 성능·V1 회귀·복구를 독립 검증한다. 회사 정본은 Obsidian → AgentOS / Company / ICP 지능적 복잡성 원칙. [기존 ICP 검토 브랜치](https://github.com/ronarkim-max/Renat-table-v2/blob/3771eb901cd67e4361eefb9d10faeebe26dc4df7/AGENTS.md).
+
 1. README와 docs/VISION, ARCHITECTURE, V1_MIGRATION, ROADMAP, DECISIONS 전문을 읽는다. 각 작업 시작 시 관련 원문과 최신 결정을 확인한다.
 2. 첫 업무는 V1 코드·정본·PR·시험 증거 감사와 공통 계약 제안이다. V1의 실제 코드와 최신 브랜치를 확인하기 전 기존 기능 구현 상태를 추정하지 않는다.
 3. Claude는 구현·자체 검증, Codex/GPT는 총괄·독립 검토 역할을 권장한다. 실제 독립 에이전트 호출 및 실행 증거 없이 검토했다고 주장하지 않는다.

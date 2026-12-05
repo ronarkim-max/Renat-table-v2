@@ -4,18 +4,16 @@
 
 ## 1. 시스템 구성
 
-```mermaid
+~~~mermaid
 flowchart TD
- H[인간: 직접 조작 / 언어 / 선택적 신경 신호] <--> U[A2UI 기반 적응형 UI / Diffusion UI 후속]
- U <--> C[인지: RENAT AI / 잠재공간 / 장기 기억 / 자기개선]
- C <--> E[발견: 개방형 진화 / 자율 연구 / 역설계]
- E <--> W[세계: 실제 시뮬레이션 / 월드 모델 / 인공생명]
- W <--> R[실행: DSP / GPU / Blender / Pd / TD 등]
- R <--> S[공통 그래프 / 상태 / 시간 / 계보 / 실험 증거]
- C <--> S
- E <--> S
- U <--> S
-```
+ H[사람의 직접 편집과 창작 의도] <--> UI[기본 편집기와 적응형 패널]
+ H <--> AI[RENAT AI · 연구 / 합성 / 개방형 진화 / 역설계]
+ AI <-->|공통 LCE 모듈·행동·관측 계약| S[Table · Creative State / UCR / Typed IR]
+ UI <-->|검증된 명령과 상태 투영| S
+ S <--> R[Table Runtime · 멀티레이트 실행 / 관측 / 복구]
+ R <--> C[원시 연산 / 조합 / 전문 라이브러리 / 작품 모듈]
+ R -. 선택적 호환 .-> X[외부 전문 앱과 플러그인]
+~~~
 
 ## 2. 공통 기반 (정본)
 - Creative State: 타입화된 그래프·포트·단위·시간축·노드 ID·코드·외부 자산·상태·권한·버전. 렌더 결과와 실제 구조를 연결한다. 외부 도구의 상태는 provenance와 동기화 한계를 표시한다.
@@ -24,20 +22,8 @@ flowchart TD
 - Knowledge/Capability Registry: 발견된 원리·증거·반례·재사용 가능한 모듈/스킬·입출력 계약·시험·라이선스·버전·신뢰도를 연결한다. 지식, 절차, 실행 코드, 모델 파라미터는 분리한다.
 - Evolution Runtime: 기존 Branch/Shadow Runtime을 감사해 병렬·격리·재현 실험으로 확장한다. 실제 엔진이 결과의 최종 검증자이며 예측은 별도 표시한다.
 
-## 3. 기술별 역할과 연결 계약
-| 기술 | 입력 → 출력 | 초기 구현 → 연구 목표 |
-|---|---|---|
-| 개방형 진화 | 규칙·계보·특징 → 다양한 후보 분기 | 변이·재조합·novelty/QD archive → 열린 과제/규칙 생성 |
-| 인공생명 | 국소 상태·규칙·환경 → 자율 현상 | CA/입자/에이전트 → 신경 세포자동자·적응 생태계 |
-| 자율적 과학 발견 | 관측·가설 → 개입 실험·증거·반례 | 실제 실행기 실험 → 원리·새 알고리즘 도구화 |
-| 월드 모델 | 상태·행동 → 미래 상태와 불확실성 | 정확한 시뮬레이터와 분야별 예측 모델 병행 → 학습형 다매체 세계 예측 |
-| 자기개선 | 과제·오류·실험 증거 → 전략/도구 변경 후보 | 프롬프트·스킬·계획 개선 → 격리된 메타 개선 및 승인된 학습 |
-| 지속학습 | 경험·피드백 → 갱신된 지식/능력 | 구조화 기억·검색·스킬 → 선택적 어댑터 학습/TTT 실험 |
-| 잠재공간 추론 | 다매체 표현·상태 → 관계/후보 구조 | 검증된 임베딩·표현 탐색 → 실제 latent-reasoning 모델 연구. 둘은 동일 기술이 아님 |
-| 역설계 | 원하는 현상·제약 → 생성 구조 후보 | 그래프/파라미터 탐색 → 미분가능 DSP/시뮬레이션 |
-| 뇌 파운데이션 | 동의받은 EEG 등 → 신호 특징·신뢰도 | 기록된 또는 실기기 신호 연동·보정 → 제한적 의도 추정/개인화. 자유로운 생각 읽기를 전제하지 않음 |
-| A2UI / Diffusion UI | 의도·현재 상태 → 검증 가능한 조작 환경 | A2UI와 Renat 전용 카탈로그 우선 → Diffusion UI/인터페이스 월드 모델 공식 공개 및 통합 검증 후 후속 도입. 초기 방식은 실제 diffusion이 아님 |
-| RENAT AI·도구 연결 | 계획·권한 → 실제 실행/관측 | V1 MCP/CLI/Code Mode 및 전문 엔진 감사 → 공통 행동 체계 |
+## 3. 책임과 구성 단위
+[AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 계층 구분을 적용한다. RENAT AI는 의도·후보·연구·합성·실험 전략·학습을 맡고 Table은 그래프·멀티레이트 실행·실측·편집·상태의 권위를 맡는다. 원시 연산은 조합의 단위이며 복잡한 전문 알고리즘은 검증된 라이브러리/모듈 단위로 사용할 수 있다. 인공생명·뇌 시뮬레이션·신경신호·학습형 월드 모델은 분야별 또는 후속 연구 후보로 관리한다. [이전 기술별 가설](https://github.com/ronarkim-max/Renat-table-v2/blob/119b0c7dfa74e8b96115ecaef43b3b07966cfb5b/docs/ARCHITECTURE.md#3-기술별-역할과-연결-계약).
 
 ## 4. 순환 구조
 작품의 진화(규칙 변이와 현상) → 지능의 진화(실험과 원리 발견) → 도구의 진화(모듈/스킬/인터페이스 생성) → 새로운 작품·세계에 재투입. 인간은 모든 단계에 개입하거나 특정 단계만 사용한다.
@@ -57,7 +43,7 @@ flowchart TD
 공통 커널 위에 사용자별 버전 관리 개인 능력 계층을 둔다. 프로젝트는 능력 버전과 상태를 고정해 재현한다. Renat AI Substrate의 capability ABI를 UI/MCP/CLI/Code Mode/Harness/실험·학습이 공유한다. Max/TD는 optional adapter이고 기본 실행기에는 의존하지 않는다. 상세: OPEN_SOURCE_FUSION.md, PERSONAL_EVOLUTION.md, RENAT_AI_SUBSTRATE.md.
 
 ## 생성형 인터페이스 계약 (2026-11-29)
-A2UI 우선 도입. Creative State의 투영과 capability ABI 기반 로컬 제어를 사용하고 모델 호출을 실시간 경로에서 분리한다. Diffusion UI는 공식 공개 및 통합 가능성 검증 이후 후속 도입한다. 상세: [GENERATIVE_UI.md](GENERATIVE_UI.md).
+Table의 기본 편집기와 UISurfaceSpec을 기준으로 Creative State를 투영한다. 모델 호출은 실시간 경로에서 분리한다. A2UI는 첫 호환 후보이며 Diffusion UI와 Gestalt는 검증 조건부 연구 후보다. 상세: [GENERATIVE_UI.md](GENERATIVE_UI.md).
 
 ## 2026-12-05 공통 확장 계약 (현행 우선)
-[Live Creative Extensibility](LIVE_CREATIVE_EXTENSIBILITY.md)를 Creative State/Capability ABI/UCR/UISurfaceSpec에 통합한다. RENAT AI 단일 지능이 연구·합성·실험·학습을 수행하고 Table은 typed graph/state/time/transaction 및 dynamic runtime/UI를 소유한다. Module Protocol은 ABI/IR 확장이며 별도 데이터 버스나 스케줄러가 아니다. 기존 MCP/CLI/Code Mode는 동일 명령의 표면; 중복 에이전트 하네스/기억 금지. 기존 실행기 선택, 격리 worker, 모듈 핫교체와 캐시/증분 검증을 LCE-001로 검증한다. 기존 A2UI/네이티브 융합과 공존.
+[Live Creative Extensibility](LIVE_CREATIVE_EXTENSIBILITY.md)를 Creative State/Capability ABI/UCR/UISurfaceSpec에 통합한다. RENAT AI 단일 지능이 연구·합성·실험·학습을 수행하고 Table은 typed graph/state/time/transaction 및 dynamic runtime/UI를 소유한다. Module Protocol은 ABI/IR 확장이며 별도 데이터 버스나 스케줄러가 아니다. 기존 MCP/CLI/Code Mode는 동일 명령의 표면; 중복 에이전트 하네스/기억 금지. 기존 실행기 선택, 격리 worker, 모듈 핫교체와 캐시/증분 검증을 LCE-001로 검증한다. 기존 네이티브 융합 및 내부 UI 계약과 함께 사용한다.
