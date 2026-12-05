@@ -1,0 +1,18 @@
+{
+  "schema": "lce-preview/0.1",
+  "projectId": "affine-example",
+  "revision": 0,
+  "module": {
+    "id": "renat.affine",
+    "version": "0.1.0",
+    "sha256": "fbd54b862cda70641c94d0105b2c233e5732735c4919703b967360f082e160e0"
+  },
+  "input": 5,
+  "parameters": {
+    "gain": 2,
+    "offset": 1
+  },
+  "protectedParameters": [
+    "offset"
+  ]
+}

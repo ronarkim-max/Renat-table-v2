@@ -4,6 +4,8 @@
 2026-12-05 · LCE-01 · 사용자 승인 설계 방향. 구현·성능 실측은 아직 미검증.
 이 문서는 두 제품이 공유하는 확장 계약의 정본이다. 기존 Creative State/Typed Creative IR, Capability ABI, UCR, Native Convergence, 내부 UISurfaceSpec, 거래/Undo 및 개인 능력 레지스트리를 확장하며 대체하거나 복제하지 않는다. 구체 스키마/백엔드는 공동 호환 시험 후 버전 고정한다.
 
+구현 브랜치의 [실행 명세·수용 시험](V2_EXECUTION_CONTRACT.md)과 [L0 수직 시제품](../lce/README.md).
+
 ## 1. 목적과 사용자 경험
 Creative Universality: 미리 내장하지 않은 창작 방법도 대화와 직접 편집을 오가며 구현한다. 사람이 아이디어를 제시하면 RENAT AI가 원리·방법·한계를 설명하고, 사용자가 선택하면 승인 범위 내 기술 설치/코드 작성/어댑터/포트/파라미터/노드/UI/검증/현재 작품 삽입까지 수행한다. 사용자는 AI 없이도 편집·실행·복원할 수 있다. 후속 요청은 모듈의 정의와 연결을 함께 증분 변경한다. 예시: 곡선·변환·메시 조합으로 절차적 형상 → 실제 포트/노브 바인딩 → 모듈 후속 변경 및 직접 편집. [이전 신경 동역학·EEG 사례](https://github.com/ronarkim-max/Renat-table-v2/blob/119b0c7dfa74e8b96115ecaef43b3b07966cfb5b/docs/LIVE_CREATIVE_EXTENSIBILITY.md#1-목적과-사용자-경험)는 선택적 연구 예시로 보존한다. 임의 아이디어의 물리적·계산적 실현 가능성은 별도 판단한다.
 
