@@ -229,6 +229,18 @@ def _close(a, b, atol: float) -> bool:
         return a == b
 
 
+def _summary(value) -> str:
+    """Short observed-value summary for failure messages (so an author can tell a wrong test from wrong code)."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {_summary(v)}" for k, v in list(value.items())[:4]) + "}"
+    try:
+        arr = np.asarray(value, dtype=float).ravel()
+    except (TypeError, ValueError):
+        return repr(value)[:80]
+    head = ", ".join(f"{x:.6g}" for x in arr[:4])
+    return f"[{head}{', ...' if arr.size > 4 else ''}] (n={arr.size}, last={arr[-1]:.6g})" if arr.size else "[]"
+
+
 def check(name: str, value, spec: list) -> list[str]:
     fails = []
     for chk in spec:
@@ -243,7 +255,7 @@ def check(name: str, value, spec: list) -> list[str]:
                 fails.append(f"{name}: face index out of range")
         elif kind == "approx":
             if not _close(value, chk["value"], chk["atol"]):
-                fails.append(f"{name}: value !~ {chk['value']} (atol {chk['atol']})")
+                fails.append(f"{name}: observed {_summary(value)} but expected {chk['value']} (atol {chk['atol']})")
         elif kind == "final_approx":
             last = float(np.asarray(value, dtype=float).ravel()[-1])
             if abs(last - chk["value"]) > chk["atol"]:
@@ -251,7 +263,7 @@ def check(name: str, value, spec: list) -> list[str]:
         elif kind == "bounds":
             arr = np.asarray(value, dtype=float)
             if arr.min() < chk["min"] or arr.max() > chk["max"]:
-                fails.append(f"{name}: outside [{chk['min']}, {chk['max']}]")
+                fails.append(f"{name}: observed {_summary(value)} outside [{chk['min']}, {chk['max']}]")
         elif kind == "finite":
             if not np.all(np.isfinite(np.asarray(value, dtype=float))):
                 fails.append(f"{name}: non-finite")
