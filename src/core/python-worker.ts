@@ -53,7 +53,9 @@ mkdir -p "$R/proc" "$R/dev" "$R/tmp"
 mount -t proc -o nosuid,nodev,noexec proc "$R/proc"
 mount -t tmpfs -o size=64m,nosuid,nodev,noexec tmpfs "$R/tmp"
 for n in null zero urandom random; do touch "$R/dev/$n"; mount --bind "/dev/$n" "$R/dev/$n"; done
-exec chroot "$R" "$@"
+# nothing from the launching environment crosses (WSL itself injects WSL_INTEROP, WSL_DISTRO_NAME, ...)
+exec env -i PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/tmp LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 \\
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 chroot "$R" "$@"
 `
 
 /** Windows: workers run in WSL2 (distro from RENAT_WSL_DISTRO, else the default one). */
