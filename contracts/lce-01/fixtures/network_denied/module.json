@@ -3,7 +3,7 @@
  "module": {
   "id": "fixture.network_denied",
   "version": "0.1.0",
-  "hash": "8e4966f7d4361f071577398484d2eb2257e047b7d86eb7f9e59f5e89adc22ea4",
+  "hash": "10c91503b022f64176d91f4976ee0c8f9dcdbcf9b2f60039682c1ee922ea6c4e",
   "title": "Isolation: network must be unreachable"
  },
  "source": {
@@ -33,7 +33,7 @@
   ]
  },
  "rights": {
-  "license": "LicenseRef-owner-pending (copyright ronarkim-max; no open license granted yet)",
+  "license": "Apache-2.0",
   "author": "RENAT AI Genesis",
   "provenance": "written for LCE-01 joint fixtures",
   "trust": "first-party"

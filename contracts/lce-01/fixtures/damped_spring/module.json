@@ -3,7 +3,7 @@
  "module": {
   "id": "fixture.damped_spring",
   "version": "0.1.0",
-  "hash": "de20e8fdf320d4b075402ef6060f10e33f96853406b3966a91bfebb1e83f87e6",
+  "hash": "aa15bcc5b933e2d053cbae9c2545c9fabb5e072ac99fd3c3bdecd53567105ca1",
   "title": "Mass-spring-damper"
  },
  "source": {
@@ -33,7 +33,7 @@
   ]
  },
  "rights": {
-  "license": "LicenseRef-owner-pending (copyright ronarkim-max; no open license granted yet)",
+  "license": "Apache-2.0",
   "author": "RENAT AI Genesis",
   "provenance": "written for LCE-01 joint fixtures",
   "trust": "first-party"

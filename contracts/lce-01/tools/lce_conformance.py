@@ -115,6 +115,31 @@ def _jcs(obj, out: list) -> None:
         raise LCEError(f"cannot canonicalize {type(obj).__name__}")
 
 
+def _no_dup_pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise LCEError(f"duplicate key {k!r}")
+        out[k] = v
+    return out
+
+
+def _no_constant(name):
+    raise LCEError(f"non-standard JSON constant {name}")
+
+
+def loads_strict(text: str):
+    """I-JSON parse (RFC 7493, required by RFC 8785): duplicate names, NaN/Infinity and lone surrogates
+    are errors. The plain json module keeps the last duplicate silently."""
+    v = json.loads(text, object_pairs_hook=_no_dup_pairs, parse_constant=_no_constant)
+    canonical(v)  # rejects lone surrogates and out-of-range numbers
+    return v
+
+
+def read_json(path):
+    return loads_strict(Path(path).read_text(encoding="utf-8"))
+
+
 def canonical(obj) -> str:
     out: list = []
     _jcs(obj, out)
@@ -181,7 +206,7 @@ def validate_manifest(man: dict) -> None:
 def seal(module_dir) -> dict:
     """Author-side: recompute source file hashes and module.hash in place."""
     d = Path(module_dir)
-    man = json.loads((d / "module.json").read_text(encoding="utf-8"))
+    man = read_json(d / "module.json")
     for f in man["source"]["files"]:
         f["sha256"] = sha256_file(d / f["path"])
     man["module"]["hash"] = "0" * 64
@@ -194,7 +219,7 @@ def seal(module_dir) -> dict:
 def load(module_dir) -> dict:
     """Load and verify: schema, every source file hash, module.hash. Raises LCEError on mismatch."""
     d = Path(module_dir)
-    man = json.loads((d / "module.json").read_text(encoding="utf-8"))
+    man = read_json(d / "module.json")
     validate_manifest(man)
     for f in man["source"]["files"]:
         p = (d / f["path"]).resolve()
@@ -355,7 +380,7 @@ def output_digest(value) -> str:
 
 def conformance(module_dir, execute=None, host_label: str = "lce.modhost/reference") -> dict:
     d = Path(module_dir)
-    fx = json.loads((d / "fixture.json").read_text(encoding="utf-8"))
+    fx = read_json(d / "fixture.json")
     report = {"lce": LCE_VERSION, "fixture": fx["id"], "cases": [], "host": host_label, "passed": True}
     try:
         man = load(d)
@@ -423,7 +448,7 @@ def score_case(fx: dict, case: dict, res: dict) -> dict:
 def score_runs(module_dir, runs: dict, host_label: str, load_error: str | None = None) -> dict:
     """Score cases executed by another runtime. runs = {case_id: res}. Same report shape as conformance()."""
     d = Path(module_dir)
-    fx = json.loads((d / "fixture.json").read_text(encoding="utf-8"))
+    fx = read_json(d / "fixture.json")
     report = {"lce": LCE_VERSION, "fixture": fx["id"], "cases": [], "host": host_label, "passed": True}
     if load_error is not None or fx.get("expect_load_error") is not None:
         ok = fx.get("expect_load_error") is not None and load_error is not None and fx["expect_load_error"] in load_error
@@ -440,7 +465,7 @@ def score_runs(module_dir, runs: dict, host_label: str, load_error: str | None =
 def plan(module_dir) -> dict:
     """What a foreign runtime must execute: verified manifest summary + ops per case (or the load error)."""
     d = Path(module_dir)
-    fx = json.loads((d / "fixture.json").read_text(encoding="utf-8"))
+    fx = read_json(d / "fixture.json")
     try:
         man = load(d)
     except LCEError as e:

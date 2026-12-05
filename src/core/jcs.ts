@@ -28,3 +28,92 @@ export function canonical(value: unknown): string {
       throw new Error(`cannot canonicalize ${typeof value}`)
   }
 }
+
+/**
+ * Strict JSON parse for contract data (I-JSON, RFC 7493, as RFC 8785 requires): duplicate object
+ * names, lone surrogates (raw or escaped) and non-finite numbers are errors. JSON.parse would keep the
+ * last duplicate silently, so two runtimes could hash different documents from the same bytes.
+ */
+export function parseStrict(text: string): unknown {
+  let i = 0
+  const fail = (m: string): never => { throw new SyntaxError(`strict JSON: ${m} at ${i}`) }
+  const ws = () => { while (i < text.length && ' \t\n\r'.includes(text[i]!)) i++ }
+  const str = (): string => {
+    if (text[i] !== '"') fail('string expected')
+    let j = ++i
+    let out = ''
+    for (;;) {
+      if (i >= text.length) fail('unterminated string')
+      const c = text.charCodeAt(i)
+      if (c === 0x22) { out += text.slice(j, i); i++; break }
+      if (c < 0x20) fail('control character in string')
+      if (c === 0x5c) {
+        out += text.slice(j, i)
+        const e = text[i + 1]
+        const map: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+        if (e === 'u') {
+          const h = text.slice(i + 2, i + 6)
+          if (!/^[0-9a-fA-F]{4}$/.test(h)) fail('bad \\u escape')
+          out += String.fromCharCode(parseInt(h, 16))
+          i += 6
+        } else if (e !== undefined && map[e] !== undefined) { out += map[e]; i += 2 } else fail('bad escape')
+        j = i
+        continue
+      }
+      i++
+    }
+    if (!out.isWellFormed()) fail('lone surrogate')
+    return out
+  }
+  const val = (): unknown => {
+    ws()
+    const c = text[i]
+    if (c === '{') {
+      i++
+      const o: Record<string, unknown> = Object.create(null)
+      ws()
+      if (text[i] === '}') { i++; return { ...o } }
+      for (;;) {
+        ws()
+        const k = str()
+        if (Object.prototype.hasOwnProperty.call(o, k)) fail(`duplicate key ${JSON.stringify(k)}`)
+        ws()
+        if (text[i++] !== ':') fail('":" expected')
+        o[k] = val()
+        ws()
+        if (text[i] === ',') { i++; continue }
+        if (text[i] === '}') { i++; break }
+        fail('"," or "}" expected')
+      }
+      return { ...o }
+    }
+    if (c === '[') {
+      i++
+      const a: unknown[] = []
+      ws()
+      if (text[i] === ']') { i++; return a }
+      for (;;) {
+        a.push(val())
+        ws()
+        if (text[i] === ',') { i++; continue }
+        if (text[i] === ']') { i++; break }
+        fail('"," or "]" expected')
+      }
+      return a
+    }
+    if (c === '"') return str()
+    for (const [lit, v] of [['true', true], ['false', false], ['null', null]] as const) {
+      if (text.startsWith(lit, i)) { i += lit.length; return v }
+    }
+    const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(text.slice(i, i + 400))
+    if (!m) fail('value expected')
+    i += m![0].length
+    const n = Number(m![0])
+    if (!Number.isFinite(n)) fail('number out of range')
+    return n
+  }
+  const v = val()
+  ws()
+  if (i !== text.length) fail('trailing data')
+  return v
+}

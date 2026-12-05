@@ -12,6 +12,7 @@ import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkManifestShape, ContractError } from './contract.ts'
 import { manifestHash, primitives, type Instance } from './primitives.ts'
+import { parseStrict } from './jcs.ts'
 import { PYTHON } from './python-worker.ts'
 import type { Manifest, ModulePin } from './types.ts'
 
@@ -31,7 +32,8 @@ const sha256File = (p: string) => createHash('sha256').update(readFileSync(p)).d
 
 /** Verify a stored module directory without Python: JCS manifest hash + every source file hash. */
 export function verifyStored(dir: string): Manifest {
-  const man: Manifest = JSON.parse(readFileSync(join(dir, 'module.json'), 'utf8'))
+  let man: Manifest
+  try { man = parseStrict(readFileSync(join(dir, 'module.json'), 'utf8')) as Manifest } catch (e) { throw new ContractError('manifest', (e as Error).message) }
   checkManifestShape(man)
   const root = resolve(dir)
   for (const f of man.source.files) {

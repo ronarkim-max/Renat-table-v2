@@ -11,7 +11,7 @@
     "start": "node src/host/server.ts",
     "build:ui": "node scripts/build-ui.ts",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\" && python3 -m pytest -q contracts/lce-01/tools",
     "conformance": "node src/host/conformance-cli.ts",
     "check": "npm run typecheck && npm run build:ui && npm test && npm run conformance"
   },

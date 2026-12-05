@@ -43,4 +43,4 @@ python tools/lce_conformance.py fixtures/damped_spring --out report.json
 A Table runtime should replace the reference executor with its own runtime and isolation, run the same `fixture.json` cases, and publish the report. The two reports are compared by `passed`, per-case `fails` and `digest`.
 
 ## Rights
-The fixtures and tools are synthetic code written for this contract: they contain no model weights, training data, private research or evaluation sets. Copyright belongs to the repository owner, and **no open-source license has been granted yet** (`LicenseRef-owner-pending`). The owner decides the license before any reuse outside these two projects.
+Apache License 2.0 for this directory only (`LICENSE`, `NOTICE`; owner direction 2026-12-05). The fixtures and tools are synthetic code written for this contract; they contain no model weights, training data, private research or evaluation sets. `vectors/rfc8785/` is third-party Apache-2.0 material (see `vectors/rfc8785/SOURCE.md`).

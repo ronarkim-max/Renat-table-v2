@@ -3,7 +3,7 @@
  "module": {
   "id": "fixture.helix_mesh",
   "version": "0.1.0",
-  "hash": "ca2aea142ebc44e8ea2e8daa701701475cc298f27cb59a57edafc6f6186a884e",
+  "hash": "5b7b759a8dabeda1f8607bc13ff7399bf4b5fb97f9519d77d8a28ab534cfd5b3",
   "title": "Procedural helix tube"
  },
  "source": {
@@ -33,7 +33,7 @@
   ]
  },
  "rights": {
-  "license": "LicenseRef-owner-pending (copyright ronarkim-max; no open license granted yet)",
+  "license": "Apache-2.0",
   "author": "RENAT AI Genesis",
   "provenance": "written for LCE-01 joint fixtures",
   "trust": "first-party"

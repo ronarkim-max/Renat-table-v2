@@ -1,0 +1,15 @@
+RENAT LCE-01 Module Protocol — shared contract, tools and synthetic fixtures
+Copyright 2026 ronarkim-max
+
+Licensed under the Apache License, Version 2.0 (see LICENSE in this directory).
+Scope: everything under contracts/lce-01/ in Renat-table-v2 and its pinned copy in RENAT-AI.
+Nothing else in either repository is covered by this notice.
+
+Provenance (checked 2026-12-05): module.schema.json, tools/*.py and fixtures/* were written for this
+contract by coding agents working for the owner (git authors "Claude (Genesis)", "Claude (RENAT AI
+Genesis)", "Claude (Renat Table V2)"); they contain no third-party code, no model weights, no training
+data, no private research and no evaluation sets.
+
+This directory includes third-party material:
+  vectors/rfc8785/*  — test vectors from https://github.com/cyberphone/json-canonicalization
+                       Copyright 2018 Anders Rundgren, Apache License 2.0 (vectors/rfc8785/LICENSE).
