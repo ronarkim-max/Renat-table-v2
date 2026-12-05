@@ -4,6 +4,7 @@
  *   intent (top line) · direct manipulation (stage scrubbing, value scrubbing, mesh view) · structure (graph, code)
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
+import { MeshRenderer } from './gpu.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -215,9 +216,27 @@ const css = (v: string) => getComputedStyle(document.documentElement).getPropert
 function paintLane(el: HTMLElement) {
   const w = (el as any).__data
   const cv = el.querySelector('canvas')!
-  const { g, w: W, h: H } = fit(cv)
   const out = w?.out
   if (!out) return
+  if (out.kind === 'mesh') {
+    // GPU first (WebGPU); the 2D painter is the fallback when the browser has no adapter
+    const st = (el as any).__gpu as MeshRenderer | null | 'pending' | undefined
+    if (st === undefined) {
+      (el as any).__gpu = 'pending'
+      MeshRenderer.create(cv).then(r => { (el as any).__gpu = r; paintLane(el) })
+      return
+    }
+    if (st === 'pending') return
+    if (st) {
+      const m = out as MeshOut
+      if ((el as any).__meshRef !== m) { st.setMesh(m.vertices, m.faces); (el as any).__meshRef = m }
+      const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+      st.draw(v.yaw, v.pitch)
+      el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`
+      return
+    }
+  }
+  const { g, w: W, h: H } = fit(cv)
   if (out.kind === 'signal') {
     const s = out as SignalOut
     const span = s.max - s.min || 1
