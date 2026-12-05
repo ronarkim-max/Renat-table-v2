@@ -13,6 +13,7 @@
  * this file may run inside one.
  */
 import { createHash } from 'node:crypto'
+import { CLOCK_HINT } from './primitives.ts'
 import { domainRate, effectiveManifest, nodeDomain, resolveParams } from './contract.ts'
 import { canonical } from './jcs.ts'
 import type { Instance } from './primitives.ts'
@@ -177,6 +178,8 @@ export class Engine {
 
   private async renderNow(c: WorkContent, opts: RenderOptions): Promise<RenderResult> {
     const t0 = performance.now()
+    CLOCK_HINT.audio = domainRate(c.clock, 'audio')
+    CLOCK_HINT.control = c.clock.rate_hz
     const units = executionUnits(c)
     const order = units.flat()
     const nControl = Math.round(c.clock.rate_hz * c.clock.duration_s)

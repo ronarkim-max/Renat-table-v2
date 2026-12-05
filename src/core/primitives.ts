@@ -216,6 +216,11 @@ const DEFS: Def[] = [
     parameters: [ENUM('mode', 'rms', ['rms', 'peak', 'mean'])],
   },
   {
+    name: 'audio_out', title: 'Audio out', kernel: 'AudioOut', capabilities: ['io.audio-output'], stateful: false,
+    ports: [audio('left', 'in', '1', { optional: true }), audio('right', 'in', '1', { optional: true }), audio('out_left', 'out'), audio('out_right', 'out')],
+    parameters: [num('gain', 0.5, [0, 4]), { id: 'mute', type: 'boolean', default: false, update: 'live', modulatable: false }],
+  },
+  {
     name: 'sweep_tube', title: 'Sweep tube', kernel: SweepTube, capabilities: ['geometry.mesh', 'geometry.sweep', 'map.time-to-form'], stateful: false,
     ports: [
       { ...sig('profile', 'in', '1', { optional: true }), time_domain: 'static', buffering: 'whole' },
@@ -297,8 +302,17 @@ function instanceOf(d: Def): Instance {
   const ins = d.ports.filter(p => p.direction === 'in').map(p => p.id)
   const outs = d.ports.filter(p => p.direction === 'out').map(p => p.id)
   const ctor = KERNELS[d.kernel]!
-  return new KernelInstance(ctor, ins, outs)
+  // rate converters need the other side's rate: it is the clock of the other domain
+  const other = d.kernel === 'ToAudio' ? (r: number) => (r === CLOCK_HINT.audio ? CLOCK_HINT.control : CLOCK_HINT.control)
+    : d.kernel === 'ToControl' ? () => CLOCK_HINT.audio : undefined
+  return new KernelInstance(ctor, ins, outs, other)
 }
+
+/**
+ * Rates of the work being rendered, for kernels that convert between domains. Set by the engine before a
+ * render (the engine is serialized, so this is not shared across concurrent renders).
+ */
+export const CLOCK_HINT = { audio: 48000, control: 100 }
 
 let cache: NativeModule[] | null = null
 /** All native primitives (manifests built on first use from primitives.lock.json). */

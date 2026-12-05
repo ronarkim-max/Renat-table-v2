@@ -81,6 +81,7 @@ async function refresh() {
     const r = await api('/api/render')
     if (r.hash === view!.head.hash || !render) render = r
     if (r.hash === view!.head.hash) { render = r; drawStage(); drawGraph(); drawInspector() }
+    if (audio && view && planHead !== view.head.hash) loadPlan()
   } finally {
     refreshing = false
     if (again) { again = false; refresh() }
@@ -279,9 +280,58 @@ function sliderToValue(c: ControlSpec, u: number) {
   return v
 }
 
+// ---------------------------------------------------------------- realtime audio (AudioWorklet)
+let audio: { ctx: AudioContext; node: AudioWorkletNode } | null = null
+let planHead = ''
+
+async function loadPlan() {
+  if (!audio || !view) return
+  const plan = await api('/api/realtime-plan')
+  if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
+  if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
+  audio.node.port.postMessage({ type: 'plan', plan })
+  planHead = view.head.hash
+  if (!plan.outputs.length) toast('Audio out 노드를 연결하면 소리가 납니다')
+}
+
+async function startAudio() {
+  const plan = await api('/api/realtime-plan')
+  if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
+  const ctx = new AudioContext({ sampleRate: plan.audio_hz, latencyHint: 'interactive' })
+  await ctx.audioWorklet.addModule('worklet.js')
+  const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
+  node.connect(ctx.destination)
+  node.port.onmessage = e => {
+    if (e.data.type === 'time' && view) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
+    else if (e.data.type === 'error') toast(e.data.message, true)
+  }
+  audio = { ctx, node }
+  node.port.postMessage({ type: 'plan', plan })
+  planHead = view?.head.hash ?? ''
+  $('sound').textContent = '소리 끄기'
+  $('sound').setAttribute('aria-pressed', 'true')
+  if (!plan.outputs.length) toast('Audio out 노드를 연결하면 소리가 납니다')
+}
+
+async function stopAudio() {
+  if (!audio) return
+  await audio.ctx.close()
+  audio = null
+  $('sound').textContent = '소리 켜기'
+  $('sound').setAttribute('aria-pressed', 'false')
+}
+
+/** A live parameter of a native node reaches the audio thread at once; the command follows. */
+function liveToAudio(node: string, c: ControlSpec, value: unknown): boolean {
+  if (!audio || !view || c.update !== 'live' || view.surfaces[node]?.module.runtime !== 'native') return false
+  audio.node.port.postMessage({ type: 'param', node, id: c.id, value })
+  return true
+}
+
 let throttle: { timer?: number; pending?: () => void } = {}
 function sendParam(node: string, c: ControlSpec, value: unknown) {
-  throttle.pending = () => commit(`${view?.content.nodes[node]?.label ?? node}: ${c.label} = ${value}`, [{ op: 'setParam', node, param: c.id, value: value as number }], `param:${node}:${c.id}`)
+  const live = liveToAudio(node, c, value)
+  throttle.pending = () => commit(`${view?.content.nodes[node]?.label ?? node}: ${c.label} = ${value}`, [{ op: 'setParam', node, param: c.id, value: value as number }], `param:${node}:${c.id}`).then(ok => { if (ok && live && view) planHead = view.head.hash })
   if (!throttle.timer) {
     throttle.timer = window.setTimeout(() => { const p = throttle.pending; throttle = {}; p?.() }, 70)
   }
@@ -684,6 +734,7 @@ $('add').onclick = async () => {
 }
 $('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(r.message, true); refresh() }
 $('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(r.message, true); refresh() }
+$('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
 let playing = 0
 $('play').onclick = () => {

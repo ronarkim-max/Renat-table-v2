@@ -40,12 +40,16 @@
   "sha256": "f5ab61b089412e94ac1b3b5bbaca9ad68f7ff0fb6fa8a02dc2d4ccd023611020"
  },
  "to_audio": {
-  "version": "0.1.0",
-  "sha256": "06b1f126f9e0f703ec1bce3e7f9dec9307bb433943478773f37abb388ef9eedc"
+  "version": "0.1.2",
+  "sha256": "b0504981e5ca5b39fa3bf64984bfa1b715259b0063d6306272f609efca23d77e"
  },
  "to_control": {
+  "version": "0.1.1",
+  "sha256": "0630fc9dc402d9e9fbc778dbd38087b7e3f0d58bb58422066683d5684b8af266"
+ },
+ "audio_out": {
   "version": "0.1.0",
-  "sha256": "5e540aa4f4001980811977d86e17aafa2047b803774ac0cb704b07087cb36f02"
+  "sha256": "5c258b9a3288ca016a333d7b27ee10f8271164d041831155ee56d4b1d623b5cf"
  },
  "sweep_tube": {
   "version": "0.1.0",

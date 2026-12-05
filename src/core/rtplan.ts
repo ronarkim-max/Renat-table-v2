@@ -1,0 +1,43 @@
+/**
+ * Build the realtime plan for the current work: every native signal node becomes a kernel in RtGraph;
+ * every other node (python worker, geometry) contributes its last rendered outputs as pre-rendered
+ * buffers. Audio reaches the device only through `audio_out` nodes.
+ */
+import { domainRate, effectiveManifest, nodeDomain, resolveParams } from './contract.ts'
+import { topoOrder, type RenderResult } from './engine.ts'
+import type { Registry } from './registry.ts'
+import type { RtPlan } from './rtgraph.ts'
+import type { WorkContent } from './types.ts'
+
+export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResult | null, loop = true): RtPlan {
+  const plan: RtPlan = { audio_hz: domainRate(c.clock, 'audio'), control_hz: c.clock.rate_hz, duration_s: c.clock.duration_s, loop, nodes: [], edges: [], externals: [], outputs: [] }
+  const native = new Set<string>()
+  for (const id of topoOrder(c)) {
+    const n = c.nodes[id]!
+    const e = reg.get(n.module)
+    if (!e) continue
+    const man = effectiveManifest(e.manifest, n)
+    const d = nodeDomain(man)
+    const kernel = e.kind === 'native' ? e.manifest.source.entrypoint.replace(/^native:/, '') : ''
+    const signal = man.ports.every(p => p.type === 'signal' && p.time_domain !== 'static')
+    if (e.kind === 'native' && signal && (d === 'audio' || d === 'control')) {
+      native.add(id)
+      plan.nodes.push({ id, kernel, params: resolveParams(man, n.params), seed: n.seed, state: n.state?.value ?? null, domain: d,
+        ins: man.ports.filter(p => p.direction === 'in').map(p => p.id), outs: man.ports.filter(p => p.direction === 'out').map(p => p.id) })
+      if (e.manifest.module.id === 'renat.prim.audio_out') {
+        plan.outputs.push({ node: id, port: 'out_left', channel: 0, gain: 1 }, { node: id, port: 'out_right', channel: 1, gain: 1 })
+      }
+    }
+  }
+  for (const e of Object.values(c.edges)) {
+    if (!native.has(e.to.node)) continue
+    plan.edges.push({ from: e.from.node, fromPort: e.from.port, to: e.to.node, toPort: e.to.port, delay: e.delay ?? 0 })
+    if (!native.has(e.from.node)) {
+      const out = rendered?.nodes[e.from.node]?.outputs[e.from.port]
+      const src = c.nodes[e.from.node]!, m = reg.get(src.module)
+      const dom = m ? nodeDomain(effectiveManifest(m.manifest, src)) : 'control'
+      if (out instanceof Float64Array && (dom === 'audio' || dom === 'control')) plan.externals.push({ node: e.from.node, port: e.from.port, domain: dom, data: out })
+    }
+  }
+  return plan
+}

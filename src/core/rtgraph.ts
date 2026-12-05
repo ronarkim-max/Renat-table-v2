@@ -1,0 +1,163 @@
+/**
+ * Realtime graph: runs native kernels block by block on the common timeline. Pure (no imports but the
+ * kernels), so it runs in the AudioWorklet and — for verification — in Node. All buffers are allocated
+ * in the constructor; process() allocates nothing, blocks on nothing and calls nothing outside.
+ *
+ * Domains: audio nodes run at the device rate; control nodes run at the work's control rate, their
+ * samples falling on the shared timeline (a control sample k happens at k / control_hz). Delayed edges
+ * read from ring buffers, so feedback loops close with the declared delay (sub-blocks are shortened to
+ * the smallest delay so a delayed read never reaches samples not yet produced).
+ * Nodes whose module is not realtime-capable (python workers, geometry) are fed in as pre-rendered
+ * "external" buffers indexed by timeline position (LCE-01 §5: precompute/cache), never called live.
+ */
+import { KERNELS, type RtKernel } from './kernels.ts'
+
+export interface RtNodePlan {
+  id: string
+  kernel: string
+  params: Record<string, unknown>
+  seed: number
+  state: unknown | null
+  domain: 'audio' | 'control'
+  ins: string[]
+  outs: string[]
+}
+
+export interface RtEdgePlan { from: string; fromPort: string; to: string; toPort: string; delay: number }
+
+export interface RtPlan {
+  audio_hz: number
+  control_hz: number
+  duration_s: number
+  loop: boolean
+  nodes: RtNodePlan[] // in zero-delay topological order
+  edges: RtEdgePlan[]
+  /** pre-rendered outputs of non-realtime nodes: node -> port -> samples in that node's domain */
+  externals: { node: string; port: string; domain: 'audio' | 'control'; data: ArrayLike<number> }[]
+  /** which audio signals reach the device (summed per channel) */
+  outputs: { node: string; port: string; channel: number; gain: number }[]
+}
+
+interface Ring { buf: Float64Array; w: number }
+interface NodeRt {
+  plan: RtNodePlan
+  k: RtKernel
+  outs: Float64Array[]
+  ins: (Float64Array | null)[]
+  inN: number[]
+  /** for each input: [source, outIndex, delay, ring, scratch] */
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string }[]
+  produced: number
+}
+
+export class RtGraph {
+  readonly plan: RtPlan
+  private n: NodeRt[] = []
+  private index = new Map<string, number>()
+  private sub: number
+  private t = 0 // audio samples rendered
+  private ctlTmp: Float64Array
+  readonly maxBlock: number
+
+  constructor(plan: RtPlan, maxBlock = 128) {
+    this.plan = plan
+    this.maxBlock = maxBlock
+    const minDelay = Math.min(maxBlock, ...plan.edges.filter(e => e.delay > 0).map(e => e.delay))
+    this.sub = Math.max(1, minDelay)
+    const ratio = plan.control_hz / plan.audio_hz
+    const ctlMax = Math.ceil(maxBlock * ratio) + 2
+    this.ctlTmp = new Float64Array(ctlMax)
+    plan.nodes.forEach((p, i) => this.index.set(p.id, i))
+    for (const p of plan.nodes) {
+      const Ctor = KERNELS[p.kernel]
+      if (!Ctor) throw new Error(`no realtime kernel ${p.kernel}`)
+      const k = new Ctor()
+      const rate = p.domain === 'audio' ? plan.audio_hz : plan.control_hz
+      const mb = p.domain === 'audio' ? maxBlock : ctlMax
+      k.init({ ...p.params }, p.seed, rate, mb, p.kernel === 'ToControl' ? plan.audio_hz : undefined)
+      if (p.state) k.restore?.(p.state)
+      this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0 })
+    }
+    for (const node of this.n) {
+      node.feeds = node.plan.ins.map(port => {
+        const e = plan.edges.find(x => x.to === node.plan.id && x.toPort === port)
+        const scratch = new Float64Array(Math.max(maxBlock, ctlMax))
+        if (!e) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
+        const ext = plan.externals.find(x => x.node === e.from && x.port === e.fromPort)
+        if (ext) return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain }
+        const si = this.index.get(e.from)
+        if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
+        const src = this.n[si]!
+        const sp = src.plan.outs.indexOf(e.fromPort)
+        const ring = e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : null
+        return { src: si, srcPort: sp, delay: e.delay, ring, scratch, ext: null, extDomain: '' }
+      })
+    }
+  }
+
+  setParam(node: string, id: string, v: unknown): void {
+    const i = this.index.get(node)
+    if (i !== undefined) this.n[i]!.k.set(id, v)
+  }
+
+  get time_s(): number { return this.t / this.plan.audio_hz }
+
+  /** Render `frames` audio samples into the given channel buffers (Float32Array from the worklet). */
+  process(out: Float32Array[], frames: number): void {
+    for (const ch of out) ch.fill(0, 0, frames)
+    let done = 0
+    while (done < frames) {
+      const m = Math.min(this.sub, frames - done)
+      this.step(m)
+      for (const o of this.plan.outputs) {
+        const ch = out[o.channel]
+        const node = this.n[this.index.get(o.node)!]
+        if (!ch || !node) continue
+        const buf = node.outs[node.plan.outs.indexOf(o.port)]!
+        for (let i = 0; i < m; i++) ch[done + i]! += buf[i]! * o.gain
+      }
+      done += m
+      this.t += m
+      if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    }
+  }
+
+  /** Advance the whole graph by m audio samples (and the matching control samples). */
+  private step(m: number): void {
+    const ar = this.plan.audio_hz, cr = this.plan.control_hz
+    // control sample k belongs to the block holding time k/cr: indices ceil(t·cr/ar) .. ceil((t+m)·cr/ar)-1
+    const cStart = Math.ceil((this.t * cr) / ar - 1e-9), cEnd = Math.ceil(((this.t + m) * cr) / ar - 1e-9)
+    const counts = { audio: m, control: cEnd - cStart }
+    for (const node of this.n) {
+      const n = counts[node.plan.domain]
+      for (let k = 0; k < node.feeds.length; k++) {
+        const f = node.feeds[k]!
+        if (f.ext) {
+          const len = f.extDomain === 'audio' ? m : counts.control
+          const start = f.extDomain === 'audio' ? this.t : cStart
+          for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < f.ext.length ? f.ext[j]! : 0 }
+          node.ins[k] = f.scratch; node.inN[k] = len
+          continue
+        }
+        if (f.src < 0) { node.ins[k] = null; node.inN[k] = 0; continue }
+        const src = this.n[f.src]!
+        const sn = counts[src.plan.domain]
+        if (!f.ring) { node.ins[k] = src.outs[f.srcPort]!; node.inN[k] = sn; continue }
+        // delayed: read sn samples written f.delay samples ago (the ring holds the producer's history)
+        const L = f.ring.buf.length
+        for (let i = 0; i < sn; i++) { let r = f.ring.w - f.delay + i; r = ((r % L) + L) % L; f.scratch[i] = f.ring.buf[r]! }
+        node.ins[k] = f.scratch; node.inN[k] = sn
+      }
+      if (n > 0) node.k.process(node.ins, node.inN, node.outs, n)
+    }
+    // feed delayed rings after every node produced its block
+    for (const node of this.n) {
+      for (const f of node.feeds) {
+        if (!f.ring) continue
+        const src = this.n[f.src]!, sn = counts[src.plan.domain], o = src.outs[f.srcPort]!, L = f.ring.buf.length
+        for (let i = 0; i < sn; i++) { f.ring.buf[f.ring.w] = o[i]!; f.ring.w = (f.ring.w + 1) % L }
+      }
+    }
+    void this.ctlTmp
+  }
+}

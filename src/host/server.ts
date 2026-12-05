@@ -12,6 +12,7 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { Session } from './session.ts'
 import type { RenderResult } from '../core/engine.ts'
+import { buildRtPlan } from '../core/rtplan.ts'
 
 const UI_DIR = fileURLToPath(new URL('../../dist/ui', import.meta.url))
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json' }
@@ -115,6 +116,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         clients.add(res)
         req.on('close', () => clients.delete(res))
         return
+      }
+      if (req.method === 'GET' && p === '/api/realtime-plan') {
+        const r = await session.render()
+        const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
+        return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
       if (req.method === 'GET' && p === '/api/proposals') return json(200, [...session.proposals.values()].map(x => ({ ...x, manifest: undefined })))
       if (req.method === 'GET' && p.startsWith('/api/module/')) {

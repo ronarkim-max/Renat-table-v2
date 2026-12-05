@@ -285,56 +285,90 @@ export class Slew implements RtKernel {
   reset() { this.y = 0 }
 }
 
-/** Control → audio: linear interpolation between control samples (explicit rate conversion node). */
+/**
+ * Control → audio on the shared timeline: audio sample A sits at control position c = A·cr/ar and takes
+ * the ramp from control sample ⌊c⌋−1 to ⌊c⌋ (one control period of latency, causal, chunk-independent).
+ */
 export class ToAudio implements RtKernel {
-  last = 0
-  prev = 0
-  init() { this.last = 0; this.prev = 0 }
+  ar = 48000
+  cr = 100
+  ai = 0 // absolute audio samples produced
+  cBase = 0 // control samples consumed before this call
+  last = 0 // value of control sample cBase-1
+  before = 0 // value of control sample cBase-2
+  init(_p: any, _s: number, rate: number, _mb: number, inRate?: number) { this.ar = rate; this.cr = inRate ?? 100; this.ai = 0; this.cBase = 0; this.last = 0; this.before = 0 }
   set() {}
   process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
-    const x = ins[0], m = inN[0] ?? 0, out = outs[0]!
-    if (!x || m === 0) { for (let i = 0; i < n; i++) out[i] = this.last; return }
-    // m control samples span this block of n audio samples; interpolate from the previous value
+    const x = ins[0], m = x ? inN[0] ?? 0 : 0, out = outs[0]!
+    const at = (k: number) => (k < this.cBase ? (k === this.cBase - 1 ? this.last : this.before) : k - this.cBase < m ? x![k - this.cBase]! : (m ? x![m - 1]! : this.last))
     for (let i = 0; i < n; i++) {
-      const pos = ((i + 1) * m) / n - 1
-      const k = Math.floor(pos), f = pos - k
-      const a = k < 0 ? this.last : x[k]!, b = x[Math.min(m - 1, k + 1)]!
-      out[i] = a + (b - a) * f
+      const c = ((this.ai + i) * this.cr) / this.ar
+      const k = Math.floor(c), f = c - k
+      const a = k - 1 < 0 ? 0 : at(k - 1), b = at(k)
+      out[i] = k === 0 ? b * f : a + (b - a) * f
     }
-    this.last = x[m - 1]!
+    this.ai += n
+    if (m) { this.before = m >= 2 ? x![m - 2]! : this.last; this.last = x![m - 1]!; this.cBase += m }
   }
-  snapshot() { return { last: this.last } }
-  restore(s: any) { this.last = Number(s.last) }
-  reset() { this.last = 0 }
+  snapshot() { return { ai: this.ai, cBase: this.cBase, last: this.last, before: this.before } }
+  restore(s: any) { this.ai = Number(s.ai); this.cBase = Number(s.cBase); this.last = Number(s.last); this.before = Number(s.before ?? s.last) }
+  reset() { this.ai = 0; this.cBase = 0; this.last = 0; this.before = 0 }
 }
 
-/** Audio → control: mean, peak or RMS of the audio samples falling in each control sample period. */
+/**
+ * Audio → control on the shared timeline: control sample k summarises the audio samples A with
+ * (k−1)·ar/cr ≤ A < k·ar/cr (mean, peak or RMS). Partial windows carry over between calls.
+ */
 export class ToControl implements RtKernel {
   p: any = {}
-  acc = 0
-  cnt = 0
-  ratio = 1
-  init(p: any, _s: number, rate: number, _mb: number, inRate?: number) { this.p = { ...p }; this.acc = 0; this.cnt = 0; this.ratio = (inRate ?? rate) / rate }
+  ar = 48000
+  cr = 100
+  k = 0 // next control index
+  ai = 0 // absolute index of the next unread audio sample
+  acc = 0; peak = 0; cnt = 0
+  held = 0
+  init(p: any, _s: number, rate: number, _mb: number, inRate?: number) { this.p = { ...p }; this.cr = rate; this.ar = inRate ?? 48000; this.k = 0; this.ai = 0; this.acc = 0; this.peak = 0; this.cnt = 0; this.held = 0 }
   set(id: string, v: any) { this.p[id] = v }
   process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
-    const x = ins[0], m = inN[0] ?? 0, out = outs[0]!
-    const mode = this.p.mode
+    const x = ins[0], m = x ? inN[0] ?? 0 : 0, out = outs[0]!, mode = this.p.mode
     let j = 0
-    for (let i = 0; i < n; i++) {
-      // the audio samples belonging to control sample i of this block
-      const end = Math.round(((i + 1) * m) / Math.max(1, n))
-      let acc = 0, peak = 0, cnt = 0
-      for (; j < end; j++) {
-        const v = x ? x[j]! : 0
-        acc += mode === 'rms' ? v * v : v
-        if (Math.abs(v) > peak) peak = Math.abs(v)
-        cnt++
+    for (let i = 0; i < n; i++, this.k++) {
+      const end = Math.ceil((this.k * this.ar) / this.cr) // audio samples strictly before control time k
+      while (this.ai < end && j < m) {
+        const v = x![j++]!
+        this.acc += mode === 'rms' ? v * v : v
+        if (Math.abs(v) > this.peak) this.peak = Math.abs(v)
+        this.cnt++; this.ai++
       }
-      out[i] = cnt === 0 ? (i > 0 ? out[i - 1]! : 0) : mode === 'peak' ? peak : mode === 'rms' ? Math.sqrt(acc / cnt) : acc / cnt
+      if (this.cnt > 0) this.held = mode === 'peak' ? this.peak : mode === 'rms' ? Math.sqrt(this.acc / this.cnt) : this.acc / this.cnt
+      out[i] = this.held
+      this.acc = 0; this.peak = 0; this.cnt = 0
     }
+    // audio beyond the last control boundary starts the next window
+    while (j < m) {
+      const v = x![j++]!
+      this.acc += mode === 'rms' ? v * v : v
+      if (Math.abs(v) > this.peak) this.peak = Math.abs(v)
+      this.cnt++; this.ai++
+    }
+  }
+  snapshot() { return { k: this.k, ai: this.ai, acc: this.acc, peak: this.peak, cnt: this.cnt, held: this.held } }
+  restore(s: any) { Object.assign(this, { k: +s.k, ai: +s.ai, acc: +s.acc, peak: +s.peak, cnt: +s.cnt, held: +s.held }) }
+  reset() { this.k = 0; this.ai = 0; this.acc = 0; this.peak = 0; this.cnt = 0; this.held = 0 }
+}
+
+/** Device output: passes left/right through with a gain; the realtime driver routes these to the speakers. */
+export class AudioOut implements RtKernel {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const l = ins[0], r = ins[1] ?? ins[0], g = this.p.mute ? 0 : this.p.gain
+    const L = outs[0]!, R = outs[1]!
+    for (let i = 0; i < n; i++) { L[i] = (l ? l[i]! : 0) * g; R[i] = (r ? r[i]! : 0) * g }
   }
 }
 
 export const KERNELS: Record<string, new () => RtKernel> = {
-  Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl,
 }
