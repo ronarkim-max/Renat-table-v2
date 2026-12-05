@@ -22,7 +22,7 @@ const r = s.commit({
     node('wind', noise, 'Gust', [30, 110], { rate: 1.5, amp: 12 }),
     node('sum', math, 'Push + gust', [240, 60], { op: 'add', b: 0 }),
     node('spring', spring, 'Spring', [450, 60], { stiffness: 30, damping: 1.2 }),
-    node('form', tube, 'Form', [660, 60], { turns: 4, depth: 3 }),
+    node('form', tube, 'Form', [660, 60], { turns: 4, depth: 0.9 }),
     edge('e1', 'push', 'out', 'sum', 'a'), edge('e2', 'wind', 'out', 'sum', 'b'),
     edge('e3', 'sum', 'out', 'spring', 'force'), edge('e4', 'spring', 'position', 'form', 'profile')],
 })

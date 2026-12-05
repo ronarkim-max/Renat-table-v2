@@ -1,7 +1,18 @@
 # Renat Table V2
 **AI-native 독자 실행 창작 환경**
 
-상태: 초기 기획·연구 설계. 코드 구현 완료나 기존 V1 이관 완료를 의미하지 않는다.
+상태: 첫 수직 기능 구현(브랜치 `claude/v2-core-vertical-01`). 상태 있는 동적 모듈·직접 편집·Undo·저장/복원·실행 중 능력 추가가 Linux에서 실행·시험됐다. Windows 실행, 실시간 오디오, GPU는 아직이다. [구현 현황](docs/IMPLEMENTATION_STATUS.md).
+
+## 실행
+Node.js 22.18 이상, Python 3.10+ 와 numpy(python 모듈용).
+```bash
+npm install
+npm run build:ui
+node scripts/make-example-work.ts work-example   # 예시 작품(선택)
+npm start -- work-example                         # http://127.0.0.1:4870
+npm run check                                     # 타입검사 + UI 빌드 + 시험 + LCE-01 공동 호환 시험
+```
+새 작품: `node src/host/server.ts <dir> --create <workId> --title "제목"`. RENAT AI는 `<dir>/.table-session.json`으로 같은 로컬 API에 연결한다.
 
 Renat Table V2는 인간, AI, 작품, 창작 도구가 상호작용하며 새로운 창작 가능성을 발견하고 발전시키는 독립형 다매체 창작 지능 시스템이다. V1의 정밀 편집과 실제 생성 구조 추적을 보존하면서, 발견→실험→이해→도구화→재투입의 순환을 지원한다.
 

@@ -1,8 +1,8 @@
-# LCE-01 Module Protocol — executable draft `01-draft.1`
+# LCE-01 Module Protocol — executable draft `01-draft.2`
 
 Shared by **Renat Table V2** and **RENAT AI**. The prose contract is `docs/LIVE_CREATIVE_EXTENSIBILITY.md` (Table V2, §4); this directory is its executable form. Neither project keeps a separate spec: both use these exact files, and a copy in either repository must match the file hashes in `UPSTREAM.json`.
 
-Status: **draft, not pinned.** The version is fixed only after the same fixtures pass in Table V2's runtime and in the RENAT AI standalone host, with matching digests. Until then, nothing here means "Table compatible".
+Status: **draft, not pinned.** First joint measurement (2026-12-05, Linux container): all four fixtures pass in Table V2's runtime (isolated worker) and output digests match the reference host on every comparable case (`evidence/lce01-conformance-linux.json`). Pinning still needs the owner's decision and a Windows run.
 
 ## Contents
 | Path | Purpose |
@@ -14,8 +14,14 @@ Status: **draft, not pinned.** The version is fixed only after the same fixtures
 
 Fixtures: `helix_mesh` is static geometry with knob-like parameters. `damped_spring` is a stateful step with snapshot, restore and reset. `undeclared_output` and `network_denied` are negative and isolation cases.
 
+## Changes in `01-draft.2` (2026-12-05, Table V2 core vertical 01)
+- **Canonical encoding is RFC 8785 (JCS)**, not Python `json.dumps`. `01-draft.1` hashes could not be reproduced by a non-Python runtime (`1e-06`, `1000000.0` spellings are lost after parsing). Table's TypeScript `canonical()` and this tool now produce identical bytes (randomised cross-check in Table `test/contract.test.ts`; 25k-number check against Node). Numbers are IEEE-754 doubles; integers beyond 2^53 are not contract data.
+- **`modhost.py --serve`**: persistent session over JSON lines (same op semantics as the batch session). `init` may be called again on the same instance to start a new run and must fully re-initialise.
+- **`lce_conformance.py plan` / `score`**: a foreign runtime executes the planned ops with its own process model and isolation, and is judged by the single shared scorer (checks + digests are never re-implemented).
+- Fixtures resealed with `lce: 01-draft.2`.
+
 ## Rules (draft)
-- `module.hash = sha256(canonical(manifest without module.hash and evidence))`, where canonical = `json.dumps(sort_keys=True, ensure_ascii=False, separators=(",",":"), allow_nan=False)`. Every source file is pinned by sha256. Any change requires re-sealing.
+- `module.hash = sha256(JCS(manifest without module.hash and evidence))`. Every source file is pinned by sha256. Any change requires re-sealing.
 - Port and parameter IDs are stable and case-sensitive: `^[A-Za-z][A-Za-z0-9_]*$`. *Direction: adopt.*
 - `time_domain` includes `static` for outputs without a time axis. *Direction: adopt.*
 - **Pending joint verification:**
@@ -27,6 +33,10 @@ Fixtures: `helix_mesh` is static geometry with knob-like parameters. `damped_spr
 
 ## Run
 ```bash
+# Table runtime vs reference host on every fixture (Table repo root)
+npm run conformance
+python tools/lce_conformance.py plan fixtures/damped_spring     # ops a foreign runtime must execute
+python tools/lce_conformance.py score fixtures/damped_spring runs.json --host my-runtime
 python tools/lce_conformance.py                 # all fixtures, reference host, unisolated
 python tools/lce_conformance.py fixtures/damped_spring --out report.json
 ```

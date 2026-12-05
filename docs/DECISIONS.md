@@ -53,3 +53,18 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 적응형 UI를 기본 설계로 채택한다. A2UI는 첫 비교 후보, Diffusion UI와 Gestalt 등은 검증 조건부 후보다. Table의 기본 편집기, 내부 UI 명세 및 로컬 명령이 기준이다. [UI 검증](GENERATIVE_UI.md).
 - UCE가 제품 범위를, LCE-01이 양쪽 실행 계약을 정의한다. 두 프로젝트는 초기부터 동일 버전·시험 자료로 통합 검증한다. [UCE 현행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md) · [LCE 계약](LIVE_CREATIVE_EXTENSIBILITY.md).
 - 언어·런타임·라이브러리, V1 항목별 이관, UI 후보 채택, 스키마·호환 버전, 수용 기준 수치 및 실제 제품 성능은 미확정이다. 이 기록은 제품 구현 또는 설치·지출·권한 변경 승인이 아니다.
+
+## V2-IMPL-01 · 2026-12-05 · 구현 결정 (실측 근거)
+
+이미 승인된 범위 안의 기술 선택이다. 근거·대안·재검토 조건을 함께 기록하며, 결과는 [구현 현황](IMPLEMENTATION_STATUS.md)에 있다.
+
+- **코어 언어: TypeScript, Node 22.18+ 내장 type stripping으로 빌드 없이 실행.** 이유: 실행 중 모듈 추가가 언어 차원에서 공짜(코어 재빌드 0), V1의 TS 모델(units·commands·history)을 ADAPT 가능, 동일 코드가 UI·호스트·향후 Electron에서 돈다. 대안 Rust 코어는 상태·편집 계층에서 실측 이점이 아직 없다. 실시간 오디오·GPU 커널은 별도 경로(AudioWorklet/wasm 또는 네이티브)로 두고 L3 실측에서 재검토한다. 의존성: 개발용 `typescript`, `esbuild`만.
+- **저장·Undo·revision·복구 = 하나의 메커니즘**(내용 주소 스냅샷 + fsync 저널). Undo는 이전 스냅샷을 가리키는 새 revision이라 재열기 후에도 유지되고, AI와 사람이 한 기록을 공유한다. 분기는 같은 스냅샷 저장소 위에 추가한다.
+- **LCE-01 `01-draft.2`**: 해시 정규화를 RFC 8785(JCS)로 교체. `01-draft.1`은 Python `json.dumps` 표기(`1e-06`, `1000000.0`)에 묶여 다른 언어 런타임이 해시를 재현할 수 없었다. 영속 worker(`--serve`)와 `plan/score` 분리를 추가해 검사·digest 구현은 하나만 둔다. RENAT AI와 같은 파일을 해시 고정으로 공유한다.
+- **python3 모듈은 공유 참조 호스트(`modhost.py`)를 Table의 관리 worker로 그대로 쓴다.** 두 번째 호스트를 만들지 않는다. 노드당 영속 프로세스(첫 기동 약 70 ms, 이후 ms 단위). 격리는 플랫폼별로 결과에 기록하고, 격리가 없으면 first-party만 실행한다.
+- **내장 primitive도 같은 manifest·lifecycle을 쓰는 일반 모듈**이다. 소스 고정은 `primitives.lock.json`(커널 텍스트 해시)으로 하여 번들링 방식이 작품 pin을 바꾸지 않게 한다.
+- **단위 정책**: 같은 차원 다른 단위(ms→s)는 명시적 변환 노드 요구, 다른 차원은 거부, 무차원(`1`)은 경고와 함께 허용. V1 TYPE-01/CW-307 규칙을 확장.
+- **제안된 모듈은 자기 fixture 시험을 반드시 포함**하고, Table 격리 런타임에서 통과해야 적용 후보가 된다. 네트워크·subprocess·장치 권한 요청은 별도 사람 승인 기록이 필요해 자동 거부한다. 적용은 사람 결정만 가능하다(`by`가 기록에 남음).
+- **UI 기준: 내부 SurfaceDoc(카탈로그 제한, 파라미터·포트 바인딩)이 정본.** A2UI 1.0은 같은 성격(선언형·카탈로그 기반)의 교환 규격이므로 렌더러를 들여오지 않고 어댑터로 비교한다. Diffusion UI·Gestalt는 이번에 평가하지 않았다.
+- **`lce/`(lce-preview/0.1, 로컬 커밋 51ecfa5)는 대체됨.** 그 규칙(expectedRevision·해시, 보호 파라미터, 불변 revision, 재열기)은 코어 store와 `test/work.test.ts`로 이관했다. 원본은 git 기록에 보존한다.
+- 미결정(승인 필요): Windows에서 OS 격리 없이 AI 생성 모듈을 실행할지(모듈별 승인 등), 계약 버전 고정 시점, 공유 계약 파일의 라이선스.

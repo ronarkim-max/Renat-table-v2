@@ -62,6 +62,9 @@ RENAT AI는 재조합 → 직접 합성 → 라이브러리 흡수 → 신규 �
 
 L3의 첫 오디오 대조는 같은 48 kHz 입력으로 64/128/256 프레임을 각각 시험한다. 128프레임 콜백의 물리 기한은 약 2.667 ms다. 실제 장치에서 10분 재생, 후보 취소·교체·실패 동안 xrun 0을 첫 시험 목표로 두고 p95/p99/최대 시간과 사용 하드웨어를 기록한다. 비트 일치 경로는 그대로 비교하고, 전문 라이브러리 근사의 절대/상대 오차는 입력·출력 단위와 함께 시험 전에 결정한다. L4에서는 호환 라이브러리 5~10분, 복잡한 초기 통합 60분, 재사용 10초, 기본 UI 생성 1초, 단순 변경 1분이라는 기존 목표를 기록한다. 안전·권리·원본 보호 실패는 속도 개선과 별개로 실패다.
 
-## 6. 실제 시제품 wire 형식
+## 6. 실제 시제품 wire 형식 (대체됨 — 2026-12-05 V2-IMPL-01)
+
+아래 `lce-preview/0.1` 형식은 코어 구현으로 대체되었다. 현행 wire 형식은 `src/core/types.ts`의 `Command`/`Op`와 `contracts/lce-01`(`01-draft.2`)이며 구현 현황은 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). 아래는 기록으로 보존한다.
+
 
 Table의 `lce/affine.json`에 내장된 선언형 정수 모듈만 시제품에서 허용한다. `lce/project.fixture.json`은 스키마, 작품 ID, revision, 모듈 ID/버전/JSON 정규화 해시, 입력, 파라미터, 보호 파라미터를 기록한다. Table `inspect`는 스키마, ID, revision, revision hash, 출력과 컨트롤을 반환한다. `set-parameter`는 같은 스키마와 ID, expectedRevision, expectedRevisionHash, parameter, value를 보낸다. `preview`는 메모리에서 검증·실행, `apply`와 수동 `edit`는 새로운 스냅샷으로 저장한다. 이전 파일을 다시 열어 복귀할 수 있다. 각각의 저장 파일은 immutable revision이며 전체 편집기 undo 저널은 L1 범위다.
