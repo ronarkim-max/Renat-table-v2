@@ -14,7 +14,7 @@ Renat Table V2는 인간, AI, 작품, 창작 도구가 상호작용하며 새로
 - [AGENTS.md](AGENTS.md): 에이전트 작업 지침
 
 ## V1과의 관계
-원본: https://github.com/ronarkim-max/creative-workstation (비공개). V1은 독립적으로 보존하고 진행 중인 안정화 작업을 무단 중단하지 않는다. V2는 별도 저장소이며, V1의 검증된 자산을 감사 후 이관한다. 이 초기 문서에는 V1 소스 코드나 비밀 정보가 포함되지 않는다.
+원본: https://github.com/ronarkim-max/creative-workstation (현재 공개). V1은 독립적으로 보존하고 진행 중인 안정화 작업을 무단 중단하지 않는다. V2는 별도 저장소이며, V1의 검증된 자산을 감사 후 이관한다. 이 초기 문서에는 V1 소스 코드나 비밀 정보가 포함되지 않는다.
 
 ## 첫 번째 목표
 Genesis 001: 기존 실제 실행 엔진 위에서 새로운 규칙을 탐색하고, 현상을 발견하고, 원인을 검증하며, 실제 생성 구조를 추출해 새로운 모듈로 만들고, 다시 실험 세계에 투입하는 종단 순환을 검증한다. 특정 작품 예제에 하드코딩하지 않는다.
@@ -32,3 +32,6 @@ Genesis 001: 기존 실제 실행 엔진 위에서 새로운 규칙을 탐색하
 
 ## 생성형 창작 인터페이스 (2026-11-29 사용자 결정)
 - [GENERATIVE_UI.md](docs/GENERATIVE_UI.md): A2UI 우선 도입, Renat 전용 동적 창작 도구·실시간 엔진 연결·개인화, Diffusion UI 공식 공개 및 통합 검증 후 후속 도입.
+
+## 핵심 사용자 경험 — Live Creative Extensibility (2026-12-05)
+[공통 확장 계약 LCE-01](docs/LIVE_CREATIVE_EXTENSIBILITY.md): 창작 도중 새로운 기술을 RENAT AI가 연구·합성·통합하고, Table에서 즉시 조작·반복 편집한다. V2는 독립 실행 환경이며 RENAT AI가 지능의 주체다. LCE-001은 G0/G1 선행 검증이다. 구현 완료 아님.

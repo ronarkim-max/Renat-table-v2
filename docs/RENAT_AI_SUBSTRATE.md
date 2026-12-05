@@ -46,3 +46,6 @@ inspect_graph, trace_causal_path, simulate_branch, perturb_rule, compare_observa
 
 ## 첫 구현 단위
 단일 capability registry + typed action + snapshot/transaction, 최소 harness loop + trace, MCP/CLI 어댑터, 스킬 로더/버전 관리, 격리 실행·검증기, 그래프 실험 및 능력 등록 순환. 기존 V1 코드 감사 후 실제 경로와 대응표 작성. 도입/실행/성능 검증은 아직 하지 않았다.
+
+## 2026-12-05 책임 재정의 (현행 우선)
+[공통 LCE 계약](LIVE_CREATIVE_EXTENSIBILITY.md). 위 Harness/Model router/Context/Agent/Learning은 논리 역할이며 별도 Table 내 지능 시스템을 구축하지 않는다. RENAT AI의 단일 Genesis 코어/Capability Synthesis Loop와 기존 경험 루프가 이를 수행한다. Table은 공통 Capability ABI, 실행/관측, 권한/transaction, UI와 독립 검증의 경계를 제공한다. 작업별 필요 시 독립 worker 병렬 실행은 허용하나 여러 외부 추론 프레임워크나 상시 조직은 기본 구성에서 제외. HARNESS-001에 LCE-001을 연계한다. MCP/CLI/Code Mode는 공통 typed action의 표면이며 별도 registry가 아니다.

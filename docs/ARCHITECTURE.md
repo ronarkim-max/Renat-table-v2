@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TD
  H[인간: 직접 조작 / 언어 / 선택적 신경 신호] <--> U[A2UI 기반 적응형 UI / Diffusion UI 후속]
- U <--> C[인지: 에이전트 / 잠재공간 / 장기 기억 / 자기개선]
+ U <--> C[인지: RENAT AI / 잠재공간 / 장기 기억 / 자기개선]
  C <--> E[발견: 개방형 진화 / 자율 연구 / 역설계]
  E <--> W[세계: 실제 시뮬레이션 / 월드 모델 / 인공생명]
  W <--> R[실행: DSP / GPU / Blender / Pd / TD 등]
@@ -37,7 +37,7 @@ flowchart TD
 | 역설계 | 원하는 현상·제약 → 생성 구조 후보 | 그래프/파라미터 탐색 → 미분가능 DSP/시뮬레이션 |
 | 뇌 파운데이션 | 동의받은 EEG 등 → 신호 특징·신뢰도 | 기록된 또는 실기기 신호 연동·보정 → 제한적 의도 추정/개인화. 자유로운 생각 읽기를 전제하지 않음 |
 | A2UI / Diffusion UI | 의도·현재 상태 → 검증 가능한 조작 환경 | A2UI와 Renat 전용 카탈로그 우선 → Diffusion UI/인터페이스 월드 모델 공식 공개 및 통합 검증 후 후속 도입. 초기 방식은 실제 diffusion이 아님 |
-| 멀티 에이전트·도구 연결 | 계획·권한 → 실제 실행/관측 | V1 MCP/CLI/Code Mode 및 전문 엔진 감사 → 공통 행동 체계 |
+| RENAT AI·도구 연결 | 계획·권한 → 실제 실행/관측 | V1 MCP/CLI/Code Mode 및 전문 엔진 감사 → 공통 행동 체계 |
 
 ## 4. 순환 구조
 작품의 진화(규칙 변이와 현상) → 지능의 진화(실험과 원리 발견) → 도구의 진화(모듈/스킬/인터페이스 생성) → 새로운 작품·세계에 재투입. 인간은 모든 단계에 개입하거나 특정 단계만 사용한다.
@@ -58,3 +58,6 @@ flowchart TD
 
 ## 생성형 인터페이스 계약 (2026-11-29)
 A2UI 우선 도입. Creative State의 투영과 capability ABI 기반 로컬 제어를 사용하고 모델 호출을 실시간 경로에서 분리한다. Diffusion UI는 공식 공개 및 통합 가능성 검증 이후 후속 도입한다. 상세: [GENERATIVE_UI.md](GENERATIVE_UI.md).
+
+## 2026-12-05 공통 확장 계약 (현행 우선)
+[Live Creative Extensibility](LIVE_CREATIVE_EXTENSIBILITY.md)를 Creative State/Capability ABI/UCR/UISurfaceSpec에 통합한다. RENAT AI 단일 지능이 연구·합성·실험·학습을 수행하고 Table은 typed graph/state/time/transaction 및 dynamic runtime/UI를 소유한다. Module Protocol은 ABI/IR 확장이며 별도 데이터 버스나 스케줄러가 아니다. 기존 MCP/CLI/Code Mode는 동일 명령의 표면; 중복 에이전트 하네스/기억 금지. 기존 실행기 선택, 격리 worker, 모듈 핫교체와 캐시/증분 검증을 LCE-001로 검증한다. 기존 A2UI/네이티브 융합과 공존.

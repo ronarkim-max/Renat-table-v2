@@ -41,3 +41,6 @@ TOP(영상 텍스처), CHOP(채널·제어), SOP/POP(형상·입자), DAT(구조
 - https://www.unrealengine.com/license ; https://www.unrealengine.com/eula/unreal ; https://www.blender.org/about/license/ ; https://github.com/libpd/libpd/blob/master/LICENSE.txt
 - https://ossia.io/visual-programming.html ; https://ossia.io/score/about.html ; https://github.com/ossia/score ; https://github.com/cables-gl ; https://cables.gl/docs/faq/licence_payment/userlicence/userlicence ; https://github.com/Ar9av/opentouchdesigner
 - 후보는 도입 완료가 아니며 실제 빌드·벤치마크 없음.
+
+## 2026-12-05 창작 중 선택적 기술 흡수
+[LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)의 AI 주도 합성 루프로 기존 흡수 파이프라인을 실행한다. 원리/권리 허용 코드 선별, 프로젝트별 설치/lock/adapter, 일반 UI 자동 생성, 실행 증거. 전문 라이브러리의 핵심을 무조건 재작성하거나 외부 에이전트 프레임워크를 다수 설치하지 않는다. 핵심 독립 실행과 선택적 작품 확장은 양립한다.

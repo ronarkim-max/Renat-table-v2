@@ -40,3 +40,6 @@ L1 작업기억/검색, L2 스킬과 프롬프트·전략의 진화, L3 신규 �
 6. 학습 전후 상태 및 평가 로그 보존, 재현·롤백·내보내기 성공. 장기 성능/1년 변화는 실제 기간의 증거 없이는 미검증.
 
 참고: https://pyribs.org/ ; https://github.com/NousResearch/hermes-agent ; https://github.com/NousResearch/hermes-agent-self-evolution ; https://github.com/gepa-ai/gepa . 구체 구현·벤치마크 미실행.
+
+## 2026-12-05 능력 합성과 추상화
+[LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)에 따라 임시 모듈은 작품에 version pin, 반복적으로 검증된 능력만 개인/공용 registry 승격. RENAT AI Experience/Dreaming에서 성공·실패·반복 코드를 추출하고 독립 holdout에서 재사용 효율을 검증한다. 중복 Table 학습 시스템 금지. AI 가중치 학습은 RENAT AI의 권리·검증·승격 경로에 따르고, 단순 도구 축적과 구분한다.

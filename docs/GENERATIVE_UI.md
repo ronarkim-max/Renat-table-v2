@@ -44,3 +44,6 @@ UI4 (G4 또는 병렬 연구): Diffusion UI/Interface World Model 공개 후 공
 - https://a2ui.org/concepts/data-flow/
 - https://a2ui.org/concepts/actions-and-functions/
 기존 Creative State, Native Convergence, Renat AI Substrate, Personal Evolution을 보존한다. 실제 설치·구현·벤치마크는 수행하지 않았다.
+
+## 2026-12-05 모듈 정의로부터 자동 UI
+[LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)의 Module Protocol metadata를 기존 UISurfaceSpec/카탈로그에 매핑하여 노드, port, parameter, 기본 편집 UI를 자동 구성한다. AI가 필요할 때만 복합 패널 생성; A2UI 우선 방침 유지. 파라미터는 실제 local binding 및 modulation, live/rebuild update policy, stable ID/version/revision, 타입/단위/범위 검증을 공유한다. 포트 추가·UI 수정은 증분 diff, preview/commit/undo; 사용자 직접 편집 및 AI 없는 실행 유지. UI-001과 LCE-001 연계; 기본 UI 생성 1초 목표는 실측 전 가설.

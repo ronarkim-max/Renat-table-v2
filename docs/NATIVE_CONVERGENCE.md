@@ -57,3 +57,6 @@ F5: 품질·호환·실측 게이트를 통과한 기능만 이관 완료 선언
 
 ## 사용자 추가 결정
 오픈소스 우선 융합, Max/TD 선택적 확장, 개인별 구조 진화 및 자체 AI 기반을 포함한다. 관련 상세는 OPEN_SOURCE_FUSION.md, PERSONAL_EVOLUTION.md, RENAT_AI_SUBSTRATE.md 참조. 개인별 변형과 공통 커널의 실행 계약을 분리하며, 모델 및 라이브러리 도입은 검증 후 결정한다.
+
+## 2026-12-05 동적 융합
+[LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)의 Module Protocol은 기존 typed IR/Capability ABI의 확장. 창작 중 관리되는 external worker도 공통 상태·시간·편집·관측과 정확한 한계를 제공하면 초기 통합으로 허용한다. 더 깊은 네이티브 최적화는 실제 요구·실측 병목에 따라 선택. 코어 재빌드 없이 프로젝트 모듈 추가, 안전 경계 전환·실패 rollback, 기존 재생 유지. LCE-001은 F1~F4에 걸쳐 검증한다.
