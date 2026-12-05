@@ -14,8 +14,7 @@
  * Resource requests are clamped to Table's ceilings, whatever the manifest asks for.
  */
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { readdirSync, readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Manifest } from './types.ts'
@@ -23,32 +22,63 @@ import type { Manifest } from './types.ts'
 /** Ceilings no manifest can exceed. */
 export const LIMITS = { wall_s: 600, cpu_s: 600, mem_mb: 8192 }
 
-const SANDBOX_SH = `set -e
-R="$1"; shift
-mount -t tmpfs -o size=64m,mode=755 tmpfs "$R"
-bindro() { [ -e "$1" ] || return 0; mkdir -p "$R$2"; mount --rbind "$1" "$R$2"; mount -o remount,bind,ro "$R$2" 2>/dev/null || true; }
+/**
+ * The one sandbox script, used as-is on Linux and inside WSL2 on Windows. Runs as mapped root inside
+ * fresh user/net/pid/mount namespaces. Fails closed: if any read-only remount fails, the worker does
+ * not start (and the isolation probe reports none).
+ *   /            tmpfs (noexec,nosuid,nodev): only mount points
+ *   system       /usr /lib* /bin /sbin /etc read-only (+ the interpreter prefix if outside /usr)
+ *   /module      the module directory, read-only + noexec;  /host  the shared reference host, ditto
+ *   /venv        Table's own Python environment if present ($HOME/.renat-table/py), read-only
+ *   /tmp         private tmpfs, noexec;  /proc  of the new pid namespace;  /dev  null/zero/urandom
+ * Not visible: the work directory and its token, $HOME, Windows drives (/mnt/c...), WSL interop
+ * sockets (/run/WSL), any other process.
+ */
+export const SANDBOX_SH = `set -eu
+R=/tmp/.renat-sandbox-root
+mkdir -p "$R"
+mount -t tmpfs -o size=16m,mode=755,nosuid,nodev,noexec tmpfs "$R"
+bindro() { [ -e "$1" ] || return 0; mkdir -p "$R$2"; mount --rbind "$1" "$R$2"; mount -o remount,bind,ro\${3:-} "$R$2"; }
 for d in /usr /lib /lib64 /lib32 /bin /sbin /etc; do bindro "$d" "$d"; done
 while [ "$1" != "--" ]; do bindro "$1" "$1"; shift; done; shift
-bindro "$MODULE_DIR" /module
-bindro "$HOST_DIR" /host
+[ -d "$MODULE_DIR" ] || { echo "module dir missing: $MODULE_DIR" >&2; exit 3; }
+bindro "$MODULE_DIR" /module ,nosuid,nodev,noexec
+bindro "$HOST_DIR" /host ,nosuid,nodev,noexec
+# interpreter: a Table-owned venv (bound at /venv) when present, else the system python3
+VENV="\${RENAT_VENV:-\${HOME:-/nonexistent}/.renat-table/py}"
+PYBIN=python3
+if [ -x "$VENV/bin/python3" ]; then bindro "$VENV" /venv; PYBIN=/venv/bin/python3; fi
+for a; do shift; [ "$a" = "@PYTHON@" ] && a="$PYBIN"; set -- "$@" "$a"; done
 mkdir -p "$R/proc" "$R/dev" "$R/tmp"
-mount -t proc proc "$R/proc"
-mount -t tmpfs -o size=64m tmpfs "$R/tmp"
+mount -t proc -o nosuid,nodev,noexec proc "$R/proc"
+mount -t tmpfs -o size=64m,nosuid,nodev,noexec tmpfs "$R/tmp"
 for n in null zero urandom random; do touch "$R/dev/$n"; mount --bind "/dev/$n" "$R/dev/$n"; done
 exec chroot "$R" "$@"
 `
 
+/** Windows: workers run in WSL2 (distro from RENAT_WSL_DISTRO, else the default one). */
+const WSL = process.platform === 'win32'
+const WSL_DISTRO = process.env.RENAT_WSL_DISTRO
+const wslPrefix = (): string[] => ['wsl.exe', ...(WSL_DISTRO ? ['-d', WSL_DISTRO] : []), '--exec']
+/** Python inside the sandbox: on Windows the WSL distro's python3, never the Windows interpreter. */
+const SANDBOX_PYTHON = '@PYTHON@'
+
 let pyPaths: string[] | null = null
-/** Interpreter prefixes outside /usr (venvs, user installs) that must be visible read-only. */
+/** Interpreter prefixes outside the system dirs (venvs, user installs) that must be visible read-only. */
 function pythonPaths(): string[] {
   if (pyPaths) return pyPaths
-  const r = spawnSync(PYTHON, ['-I', '-c', 'import sys,json,site;print(json.dumps(sorted({sys.prefix,sys.base_prefix,sys.exec_prefix,*site.getsitepackages()})))'], { encoding: 'utf8', timeout: 10_000 })
+  if (WSL) return (pyPaths = []) // WSL uses the Table-owned venv bound at /venv
+  const q = 'import sys,json,site;print(json.dumps(sorted({sys.prefix,sys.base_prefix,sys.exec_prefix,*site.getsitepackages()})))'
+  const [cmd, ...args] = [process.env.RENAT_PYTHON ?? 'python3', '-I', '-c', q]
+  const r = spawnSync(cmd!, args, { encoding: 'utf8', timeout: 20_000, windowsHide: true })
   const all: string[] = r.status === 0 ? JSON.parse(r.stdout) : []
-  pyPaths = all.filter(p => existsSync(p) && !['/usr', '/lib', '/lib64', '/bin', '/etc'].some(d => p === d || p.startsWith(d + '/')))
+  const sys = ['/usr', '/lib', '/lib64', '/bin', '/etc']
+  pyPaths = all.filter(p => p.startsWith('/') && !p.startsWith('/mnt/') && !sys.some(d => p === d || p.startsWith(d + '/')) && (WSL || existsSync(p)))
   return pyPaths
 }
 
 const HOST_DIR = fileURLToPath(new URL('../../contracts/lce-01/tools', import.meta.url))
+const TABLE_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const SHIPPED_FIXTURES = fileURLToPath(new URL('../../contracts/lce-01/fixtures', import.meta.url))
 let shipped: Set<string> | null = null
 /** Module hashes Table ships itself; the only ones allowed to run without OS isolation. */
@@ -66,26 +96,50 @@ export const PYTHON = process.env.RENAT_PYTHON ?? (process.platform === 'win32' 
 
 export interface OpRecord { op: string | null; ok: boolean; value?: any; error?: string; ms?: number }
 
+/**
+ * Full command + environment for a sandboxed command. Linux: unshare directly. Windows: the same
+ * unshare+script inside WSL2; MODULE_DIR/HOST_DIR travel through WSLENV with path translation (/p),
+ * nothing else of the Windows environment crosses.
+ */
+export function sandboxCommand(inner: string[], moduleDir: string, limits: { mem_mb: number; cpu_s: number } | null): { cmd: string; args: string[]; env: Record<string, string> } {
+  const rl = limits ? [`--as=${limits.mem_mb * 1024 * 1024}`, `--cpu=${Math.ceil(limits.cpu_s)}`, '--nofile=256', '--nproc=64'] : ['--nofile=64']
+  const ns = ['unshare', '--user', '--map-root-user', '--net', '--pid', '--mount', '--fork', '--kill-child',
+    'sh', '-c', SANDBOX_SH, 'sandbox', ...pythonPaths(), '--', 'prlimit', ...rl, ...inner]
+  const env: Record<string, string> = { MODULE_DIR: resolve(moduleDir), HOST_DIR }
+  if (WSL) {
+    Object.assign(env, { SYSTEMROOT: process.env.SYSTEMROOT ?? 'C:\\Windows', PATH: process.env.PATH ?? '', WSLENV: 'MODULE_DIR/p:HOST_DIR/p' })
+    const [cmd, ...pre] = wslPrefix()
+    return { cmd: cmd!, args: [...pre, ...ns], env }
+  }
+  env.PATH = process.env.PATH ?? ''
+  return { cmd: ns[0]!, args: ns.slice(1), env }
+}
+
 let isolationProbe: string | null = null
-/** Which OS isolation this machine can give a worker. Probed once (actually spawns a namespaced process). */
+/**
+ * Which OS isolation this machine can give a worker. Probed once by running the real sandbox and
+ * checking from inside that the Table checkout, /home and Windows drives are invisible, the network is
+ * unreachable and numpy imports.
+ */
 export function isolationLevel(): string {
   if (isolationProbe !== null) return isolationProbe
   isolationProbe = 'none'
-  if (process.platform === 'linux' && process.env.RENAT_ISOLATION !== 'none') {
-    const root = mkdtempSync(join(tmpdir(), 'renat-probe-'))
-    try {
-      // the probe runs the real sandbox and checks that the host filesystem is not visible
-      const r = spawnSync('unshare', ['--user', '--map-root-user', '--net', '--pid', '--mount', '--fork', '--kill-child',
-        'sh', '-c', SANDBOX_SH, 'sandbox', root, ...pythonPaths(), '--', 'prlimit', '--nofile=64',
-        PYTHON, '-I', '-c', `import os,numpy; assert not os.path.exists(${JSON.stringify(fileURLToPath(new URL('../..', import.meta.url)))}) and not os.path.exists("/home")`],
-      { timeout: 15_000, env: { PATH: process.env.PATH ?? '', MODULE_DIR: HOST_DIR, HOST_DIR } })
-      if (r.status === 0) isolationProbe = 'linux-ns(user,net,pid,mount)+ro-root+rlimits'
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  }
+  if (process.env.RENAT_ISOLATION === 'none' || !(process.platform === 'linux' || WSL)) return isolationProbe
+  const check = [
+    'import os, socket, numpy',
+    `assert not os.path.exists(${JSON.stringify(WSL ? '/mnt/c' : TABLE_ROOT)})`,
+    'assert not os.path.exists("/home") and not os.path.exists("/mnt") and not os.path.exists("/run/WSL")',
+    's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)',
+    'try:\n    s.connect(("192.0.2.1", 9)); raise SystemExit("network reachable")\nexcept OSError: pass',
+  ].join('\n')
+  const c = sandboxCommand([SANDBOX_PYTHON, '-I', '-c', check], HOST_DIR, null)
+  const r = spawnSync(c.cmd, c.args, { timeout: 30_000, env: c.env, windowsHide: true, encoding: 'utf8' })
+  if (r.status === 0) isolationProbe = (WSL ? 'wsl2+' : '') + 'linux-ns(user,net,pid,mount)+ro-root+rlimits'
+  else isolationFailure = (r.stderr || String(r.error ?? '')).slice(-600)
   return isolationProbe
 }
+/** Why the probe failed (shown to the user; e.g. WSL not installed, python3/numpy missing in WSL). */
+export let isolationFailure = ''
 
 export class WorkerError extends Error {
   code: string
@@ -119,23 +173,12 @@ export class PythonWorker {
     }
   }
 
-  private sandboxRoot: string | null = null
-
   /** Effective limits: the manifest's request clamped to Table's ceilings. */
   get limits() {
     const r = this.man.resources
     return { wall_s: Math.min(LIMITS.wall_s, r.wall_s), cpu_s: Math.min(LIMITS.cpu_s, r.cpu_s), mem_mb: Math.max(256, Math.min(LIMITS.mem_mb, r.mem_mb)) }
   }
 
-  private argv(): string[] {
-    if (this.isolation === 'none') return [PYTHON, '-I', '-B', MODHOST, '--serve']
-    const l = this.limits
-    this.sandboxRoot = mkdtempSync(join(tmpdir(), 'renat-sbx-'))
-    return ['unshare', '--user', '--map-root-user', '--net', '--pid', '--mount', '--fork', '--kill-child',
-      'sh', '-c', SANDBOX_SH, 'sandbox', this.sandboxRoot, ...pythonPaths(), '--',
-      'prlimit', `--as=${l.mem_mb * 1024 * 1024}`, `--cpu=${Math.ceil(l.cpu_s)}`, '--nofile=256', '--nproc=64',
-      PYTHON, '-I', '-B', '/host/modhost.py', '--serve']
-  }
 
   start(): Promise<void> {
     const run = this.chain.then(() => this.startNow())
@@ -144,14 +187,18 @@ export class PythonWorker {
   }
 
   private async startNow(): Promise<void> {
-    const [cmd, ...args] = this.argv()
-    const env: Record<string, string> = {
-      PATH: process.env.PATH ?? '', PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0',
-      MODULE_DIR: resolve(this.moduleDir), HOST_DIR,
-      OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
+    let cmd: string, args: string[], env: Record<string, string>
+    if (this.isolation === 'none') {
+      cmd = PYTHON
+      args = ['-I', '-B', MODHOST, '--serve']
+      env = { PATH: process.env.PATH ?? '', ...(process.platform === 'win32' ? { SYSTEMROOT: process.env.SYSTEMROOT ?? '' } : {}) }
+    } else {
+      ({ cmd, args, env } = sandboxCommand([SANDBOX_PYTHON, '-I', '-B', '/host/modhost.py', '--serve'], this.moduleDir, this.limits))
     }
-    if (process.platform === 'win32') Object.assign(env, { SYSTEMROOT: process.env.SYSTEMROOT ?? '' })
-    this.proc = spawn(cmd!, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    // module code sees no inherited secrets; threads pinned for predictable cost
+    Object.assign(env, { PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', MKL_NUM_THREADS: '1' })
+    if (WSL) env.WSLENV += ':PYTHONDONTWRITEBYTECODE:PYTHONHASHSEED:OMP_NUM_THREADS:OPENBLAS_NUM_THREADS:MKL_NUM_THREADS'
+    this.proc = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.proc.stdout.setEncoding('utf8')
     this.proc.stdout.on('data', (d: string) => {
       this.buf += d
@@ -166,7 +213,6 @@ export class PythonWorker {
     this.proc.stderr.on('data', (d: string) => { this.stderr = (this.stderr + d).slice(-4000) })
     this.proc.on('exit', () => {
       this.dead = true
-      if (this.sandboxRoot) { rmSync(this.sandboxRoot, { recursive: true, force: true }); this.sandboxRoot = null }
       if (this.waiting) { const w = this.waiting; this.waiting = null; w(null) }
     })
     this.proc.on('error', () => { this.dead = true })

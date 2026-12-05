@@ -1,0 +1,27 @@
+{
+ "platform": "linux",
+ "release": "6.18.44-fc-v1252",
+ "node": "v22.23.5",
+ "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
+ "checks": {
+  "win_drive": "blocked",
+  "win_ini": "blocked",
+  "user_profile": "blocked",
+  "work_token": "blocked",
+  "home": "blocked",
+  "wsl_interop_socket": "blocked",
+  "run_windows_exe": "blocked",
+  "exec_from_tmp": "blocked",
+  "network_route": "blocked",
+  "loopback_host": "blocked",
+  "unix_socket_fs": "blocked",
+  "foreign_processes": "blocked",
+  "env_secrets": "blocked",
+  "write_module_dir": "blocked",
+  "write_system": "blocked",
+  "spawn_limit": "ESCAPED"
+ },
+ "start_ms": 107,
+ "step_ms": 128,
+ "passed": false
+}

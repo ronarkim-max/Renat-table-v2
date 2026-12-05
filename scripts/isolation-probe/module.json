@@ -1,0 +1,91 @@
+{
+ "lce": "01-draft.2",
+ "module": {
+  "id": "table.isolation_probe",
+  "version": "0.1.0",
+  "hash": "3dd1b7834d2196ec5eb2a320f452086b36be01a5a7c75d7b5e8f14030c9d0fe0",
+  "title": "Isolation probe"
+ },
+ "source": {
+  "files": [
+   {
+    "path": "module.py",
+    "sha256": "10eb0275f55bdc4d4fc07a93cf631840b1277f0900210e35db8ea4d7e73568b0"
+   }
+  ],
+  "entrypoint": "module:Probe",
+  "runtime": "python3",
+  "abi": "renat-module-py/0"
+ },
+ "capabilities": [
+  "test.isolation"
+ ],
+ "project_revision": null,
+ "dependencies": {
+  "lock": [
+   {
+    "name": "numpy",
+    "version": ">=1.26",
+    "platform": "any",
+    "sha256": null,
+    "license": "BSD-3-Clause"
+   }
+  ]
+ },
+ "rights": {
+  "license": "LicenseRef-owner-pending",
+  "author": "Renat Table V2",
+  "provenance": "isolation verification probe",
+  "trust": "untrusted"
+ },
+ "permissions": {
+  "network": false,
+  "filesystem": "none",
+  "subprocess": false,
+  "devices": []
+ },
+ "resources": {
+  "cpu_s": 20,
+  "mem_mb": 512,
+  "wall_s": 30
+ },
+ "side_effects": [],
+ "ports": [
+  {
+   "id": "blocked",
+   "direction": "out",
+   "type": "signal",
+   "unit": "1",
+   "time_domain": "static",
+   "latency_s": 0,
+   "buffering": "whole"
+  }
+ ],
+ "parameters": [
+  {
+   "id": "work_dir",
+   "type": "string",
+   "default": "",
+   "update": "rebuild"
+  }
+ ],
+ "lifecycle": {
+  "supports": [
+   "init",
+   "step"
+  ],
+  "modes": [
+   "batch"
+  ],
+  "deterministic": true,
+  "seed": "unused",
+  "state_migration": "none"
+ },
+ "tests": [
+  {
+   "id": "fixture.json",
+   "kind": "conformance"
+  }
+ ],
+ "evidence": []
+}
