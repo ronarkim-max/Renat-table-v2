@@ -1,0 +1,36 @@
+# LCE-01 Module Protocol — executable draft `01-draft.1`
+
+Shared by **Renat Table V2** and **RENAT AI**. The prose contract is `docs/LIVE_CREATIVE_EXTENSIBILITY.md` (Table V2, §4); this directory is its executable form. Neither project keeps a separate spec: both use these exact files, and a copy in either repository must match the file hashes in `UPSTREAM.json`.
+
+Status: **draft, not pinned.** The version is fixed only after the same fixtures pass in Table V2's runtime and in the RENAT AI standalone host, with matching digests. Until then, nothing here means "Table compatible".
+
+## Contents
+| Path | Purpose |
+|---|---|
+| `module.schema.json` | Manifest schema (module id/version/hash, source files, dependency lock, rights, permissions, resources, typed ports, parameters, lifecycle, tests, evidence) |
+| `tools/lce_conformance.py` | Hash rule, manifest validation, sealed-file verification, parameter contract, batch session protocol, checks, digests, CLI. Depends on Python ≥3.10, numpy and jsonschema |
+| `tools/modhost.py` | Reference batch host (stdlib + numpy). One session per process |
+| `fixtures/*/` | Synthetic first-party fixtures: `module.json` (sealed), `module.py`, `fixture.json` |
+
+Fixtures: `helix_mesh` is static geometry with knob-like parameters. `damped_spring` is a stateful step with snapshot, restore and reset. `undeclared_output` and `network_denied` are negative and isolation cases.
+
+## Rules (draft)
+- `module.hash = sha256(canonical(manifest without module.hash and evidence))`, where canonical = `json.dumps(sort_keys=True, ensure_ascii=False, separators=(",",":"), allow_nan=False)`. Every source file is pinned by sha256. Any change requires re-sealing.
+- Port and parameter IDs are stable and case-sensitive: `^[A-Za-z][A-Za-z0-9_]*$`. *Direction: adopt.*
+- `time_domain` includes `static` for outputs without a time axis. *Direction: adopt.*
+- **Pending joint verification:**
+  - geometry payload: `geometry.mesh = {vertices:[[x,y,z]], faces:[[i,j,k]]}`, units and coordinates declared on the port
+  - state restore: `restore.from_op` within a session
+  - serialization: `.npy` handles for arrays of 4096 elements or more
+  - numeric comparison: 1e-9 quantized digest plus per-fixture `atol`
+- Isolation is the runner's job. The reference CLI runs unisolated and reports `isolation: none`. `network_denied` must fail in that mode and pass only under real OS isolation. Its probe sends no packets: it attempts a UDP route lookup to 192.0.2.1.
+
+## Run
+```bash
+python tools/lce_conformance.py                 # all fixtures, reference host, unisolated
+python tools/lce_conformance.py fixtures/damped_spring --out report.json
+```
+A Table runtime should replace the reference executor with its own runtime and isolation, run the same `fixture.json` cases, and publish the report. The two reports are compared by `passed`, per-case `fails` and `digest`.
+
+## Rights
+The fixtures and tools are synthetic code written for this contract: they contain no model weights, training data, private research or evaluation sets. Copyright belongs to the repository owner, and **no open-source license has been granted yet** (`LicenseRef-owner-pending`). The owner decides the license before any reuse outside these two projects.

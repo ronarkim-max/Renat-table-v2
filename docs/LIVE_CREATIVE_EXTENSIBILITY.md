@@ -23,6 +23,7 @@ A 기존 능력 재조합, B 직접 코드/수식/DSP 합성, C 외부 라이브
 - lifecycle init/process-or-step/event/reset/cancel/health/dispose; snapshot/restore 및 state migration 가능 범위, deterministic/seed, offline/realtime/batch 지원. 모든 모듈이 모든 lifecycle을 지원한다고 가정하지 않는다.
 - UI는 schema 기반 기본 노드/컨트롤 자동 생성, 기존 UISurfaceSpec 및 카탈로그에서 필요에 따라 커스텀 패널. UI는 정본이 아니며 typed command/transaction으로 편집. 모든 기능은 기본 UI/코드에서도 접근 가능.
 - AI 생성물은 source/manifest/lock/tests/evidence를 프로젝트 또는 개인 registry에 저장. 프로젝트별 version pin, 변경 preview, protected range, 원자적 graph diff·undo/redo·부분 채택·분기·export/reopen/rollback. 호환되지 않는 state 변경은 안전한 reset/새 분기 및 사용자 통제. concurrent edit는 revision 비교 후 충돌 해결; 조용히 덮어쓰지 않는다.
+- 실행 가능한 초안(`01-draft.1`, 미고정): [contracts/lce-01](../contracts/lce-01/README.md)의 스키마·공통 conformance 도구·합성 fixture를 Table과 RENAT AI가 같은 파일로 사용한다. 양쪽 실행 보고서가 일치하기 전에는 호환 완료로 표시하지 않는다.
 
 ## 5. 실행과 품질
 기존 UCR에 native realtime, 격리 script/worker, GPU, optional external API/CLI의 실행 방식을 선택적 추가. Python은 프로젝트별 환경 및 캐시(uv 후보), 실제 보안 격리는 OS 권한·파일/네트워크 제한·CPU/GPU/RAM/시간 한도. 임의 설치 스크립트/공급망, 출처·라이선스·SBOM·플랫폼 확인. 신뢰된 API introspection은 격리 환경에서 수행하고 서명만으로 의미·안전·단위를 추정하지 않는다. 외부 문서/코드는 비신뢰 데이터. 비밀/개인 데이터 외부 전송 및 비용·권한 확대는 별도 승인.
