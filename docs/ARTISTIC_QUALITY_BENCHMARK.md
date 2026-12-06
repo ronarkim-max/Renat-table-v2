@@ -1,4 +1,10 @@
 # AQB-001 — Artistic Quality Benchmark
+
+## VEP and initial vertical paths (2026-12-06)
+The shared [development order](ROADMAP.md) supersedes earlier scheduling, not locked test criteria. A (real-time audio/visual) must first run/edit/save/reopen without AI; P2 ACS/LCE evaluated in real creation, P3 professional quality. B (procedural geometry, physics, optics, materials, light, final render) at P4 must reuse the same graph/time/ABI/edit contract, record exceptions and reuse evidence. No hardcoded demos. Test sample accuracy, anti-aliasing/oversampling, routing/mix/PDC/spatial sound, scene-linear color/HDR/tone mapping/compositing, geometry/material/light/optics/solver stability, non-destructive localized overrides and preservation on regeneration. ACES/OCIO, Cycles, libpd/Faust, GPU/solver libraries are candidates, not selected dependencies. Fixed-time matched same-creator/counterbalanced comparisons and quality ceiling are separate; blinded independent assessment of craft, expression, novelty and technical quality separately; expertise/familiarity confounds reported. VEP does not permanently restrict depth to A/B, and Q5 novelty cannot compensate for lower professional quality. No measured parity claimed.
+
+---
+
 2026-12-06. User-approved requirement: professional artwork output quality is a release criterion, not merely successful execution. Protocol proposed for preregistration; no measured result, thresholds not yet ratified.
 
 ## Scope and ownership

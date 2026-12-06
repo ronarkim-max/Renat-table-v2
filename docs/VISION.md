@@ -1,5 +1,11 @@
 # V2 개발 철학
 
+## 2026-12-06 VEP와 창작 주권
+최종 전 매체 범위와 전문 품질 목표는 유지한다. ICP와 VEP(Vertical Excellence Principle)를 결합해 실제 작품으로 전문적 깊이·직접 편집·재현·독자 실행을 검증한 뒤 확장한다. 인간이 발견·이해·변형한 창작 문법을 수정 가능한 능력으로 축적한다. [현행 공동 개발 순서](ROADMAP.md)와 [Override/정본 계약](ARCHITECTURE.md) 적용.
+
+---
+
+
 [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)는 핵심 창작의 독자 실행, 사용자 직접 편집 및 RENAT AI의 연구·확장 책임을 정의한다. 인공생명이나 뇌 시뮬레이션 같은 분야 기능은 작품별 연구 선택지다.
 
 ## 존재 이유

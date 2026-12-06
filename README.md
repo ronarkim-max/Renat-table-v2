@@ -1,4 +1,10 @@
 # Renat Table V2
+
+## 현행 최종 검토 반영 (2026-12-06)
+[개발 순서 P0~P5](docs/ROADMAP.md) · [3-Primitive Core 및 Override/재현성](docs/ARCHITECTURE.md) · [결정 기록](docs/DECISIONS.md). VEP/ICP를 함께 적용하여 A/B 실제 전문 작품으로 단계적 전 매체 확장. 기존 연구·설계는 유지하되 순서 충돌은 P 기준. 구현 완료 주장이 아니다.
+
+---
+
 **AI-native 독자 실행 창작 환경**
 
 상태: 초기 기획·연구 설계. 코드 구현 완료나 기존 V1 이관 완료를 의미하지 않는다.

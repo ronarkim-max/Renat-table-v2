@@ -1,5 +1,11 @@
 # 결정 기록
 
+## 2026-12-06 최종 검토 반영 — 현행 기준
+세 차례 외부 평가 및 최종 조건부 검토를 반영한다. VEP·3-Primitive Core·Override & Pin(충돌시 원본 보호 및 명시 대기)·재현성 3종·LCE A/B 우선 및 제한된 C/D·ACS 네 탐색/창작 문법·P0~P5 작품 중심 개발·저자원 특화 프론티어급 가설을 기존 명세에 통합. [ARCHITECTURE](ARCHITECTURE.md), [ROADMAP](ROADMAP.md), [LCE](LIVE_CREATIVE_EXTENSIBILITY.md), [ACS](ADAPTIVE_CREATIVE_SPACE.md), [AQB](ARTISTIC_QUALITY_BENCHMARK.md)가 세부 정본이다. 이전 일정/시간 목표/장비 고정 해석에 우선. 기술 선정·재시도 정책 수치·평가 수치·하드웨어 구매는 미확정/별도 검증 승인. 기존 V2-NATIVE-01, LCE-01, ACS-01, AQB-001, 원본·권리·안전 및 역사 보존. 실제 PC/전문 품질/독자 모델 성능 미검증. 사용자 요청에 따른 문서 반영이며 코드 변경/지출/학습 실행 승인 아님.
+
+---
+
+
 **현행 우선:** 아래 [V2-NATIVE-01](#v2-native-01--2026-12-05--사용자-확정)은 초기 분야 기능 목록과 GEN-UI-01의 외부 도입 확정을 개정한다. 과거 기록은 결정 계보로 보존한다.
 
 날짜: 2026-11-26. 이 문서는 대화에서 확정된 방향과 아직 검토할 설계안을 구분한다.

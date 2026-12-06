@@ -1,5 +1,11 @@
 # 사용자별 개방형 자기진화 — Personalized Open-ended Evolution
 
+## 창작 문법과 보호 편집
+[ACS 개정](ADAPTIVE_CREATIVE_SPACE.md) 및 [Override](ARCHITECTURE.md) 적용. 사용자 창작 구조는 숨겨진 스타일 자동화 대신 수정 가능한 규칙/노드/수식·레시피로 축적. 재생성/개인화가 pin 또는 원본을 변경하면 충돌 대기·원본 보존. 평가와 승인, 편의/창작 분리 유지.
+
+---
+
+
 [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 역할 경계를 적용한다. RENAT AI가 개방형 진화의 실험 전략·후보 선택·학습을 맡고 Table은 버전이 고정된 레지스트리·작품 분기·직접 편집·가역 적용을 제공한다.
 
 ## 확정 방향

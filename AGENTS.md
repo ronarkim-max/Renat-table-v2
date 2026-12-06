@@ -1,5 +1,11 @@
 # Renat Table V2 — 에이전트 운영 지침 (초안)
 
+## 현행 실행 지침 (2026-12-06)
+먼저 [최종 결정](docs/DECISIONS.md), [공동 P0~P5 로드맵](docs/ROADMAP.md), [3-core/Override 계약](docs/ARCHITECTURE.md)을 읽고 해당 단계의 실제 증거를 확인한다. ICP와 VEP, 인간 창작 주권을 함께 지킨다. P0 최소 안전·계약, P1 AI 없는 A 안정화, P2 실제 요구에서 ACS/LCE; 고급 연구를 제품 선행조건으로 만들지 않는다. 충돌은 기존 유효 상태·핀 보존 및 명시 대기, A/B 우선·C/D 기존 승인/자원/재시도 한도. 양쪽 공통 버전/fixture 검증. 미측정은 미측정으로 기록. 기존 코드·브랜치·잠금 평가·원본 보존.
+
+---
+
+
 ## 현행 제품 설계와 ICP
 - [V2-NATIVE-01](docs/DECISIONS.md#v2-native-01--2026-12-05--사용자-확정), [UCE](docs/UNIVERSAL_CREATIVE_ENVIRONMENT.md), [LCE-01](docs/LIVE_CREATIVE_EXTENSIBILITY.md)을 함께 적용한다. 공통 상태·실행·데이터를 공유하고 재사용 및 필요한 능력의 선택적 활성화를 우선한다.
 - ICP는 본질적 복잡성을 보존하고 우발적 중복을 줄이며 실측 이점이 있는 생산적 복잡성을 허용한다. 동일 입력의 창작 자유·품질·실시간 성능·V1 회귀·복구를 독립 검증한다. 회사 정본은 Obsidian → AgentOS / Company / ICP 지능적 복잡성 원칙. [기존 ICP 검토 브랜치](https://github.com/ronarkim-max/Renat-table-v2/blob/3771eb901cd67e4361eefb9d10faeebe26dc4df7/AGENTS.md).

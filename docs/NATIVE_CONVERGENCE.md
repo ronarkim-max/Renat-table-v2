@@ -1,5 +1,11 @@
 # Native Convergence Architecture — V2 융합 재설계 계획
 
+## 현행 실행 구조
+[3-core/시간 및 재현성/Override](ARCHITECTURE.md), [P0~P5](ROADMAP.md) 적용. 기존 L0–L4는 통합 깊이의 평가이지 별도 실행기나 고정 일정이 아니다. 엔진 island의 실제 상태·시간·데이터 핸들·재현 등급은 수직 경로에서 검증.
+
+---
+
+
 [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 독자 실행 기준을 적용한다. 표의 Blender/bpy·TD·Max 등은 V1 감사 또는 선택적 호환 후보이며 핵심 수직 경로는 해당 앱과 분리한다. Fusion 001의 3D 계산기·DSP·GPU 구현 후보는 실제 독립 실행을 기준으로 평가한다. [이전 융합 설계](https://github.com/ronarkim-max/Renat-table-v2/blob/119b0c7dfa74e8b96115ecaef43b3b07966cfb5b/docs/NATIVE_CONVERGENCE.md)는 설계 계보를 보존한다.
 2026-11-26 · 사용자 확정: 단순 연결을 넘어 하나의 시스템으로 융합. 아래 세부 설계는 연구·검증 대상이며 구현 완료가 아니다.
 

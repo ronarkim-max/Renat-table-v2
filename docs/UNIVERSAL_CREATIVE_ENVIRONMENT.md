@@ -1,5 +1,11 @@
 # Universal Creative Environment — AI-native 독자 실행 설계
 
+## 현행 통합 기준 (2026-12-06)
+기존 UCE 전 매체 범위·UCE 사례와 기준 보존. [3-Primitive Core/Override/재현성](ARCHITECTURE.md)을 실행·편집 계약으로, [P0~P5](ROADMAP.md)를 개발 우선순위로 적용한다. AI 없는 작품 A 수직 경로 먼저, 실제 창작 중 LCE/ACS, 전문 품질 A와 B 순차 검증. 전 매체 구현 완료나 새 고정 기능 목록이 아니다.
+
+---
+
+
 2026-12-05 · [V2-NATIVE-01](DECISIONS.md#v2-native-01--2026-12-05--사용자-확정) · 현행 제품 설계 방향. 구현·기술 선정·실측은 별도 검증 대상이다.
 
 UCE는 창작 범위와 제품 아키텍처를, [LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)은 Table과 RENAT AI가 공유하는 실행·확장 계약을 정의한다. 이 문서는 [12월 4일 UCE 설계](https://github.com/ronarkim-max/Renat-table-v2/blob/d39cd54c168f69aa28d1d0c91126caef55a6f508/docs/UNIVERSAL_CREATIVE_ENVIRONMENT.md)와 [분기된 ICP 지침](https://github.com/ronarkim-max/Renat-table-v2/blob/3771eb901cd67e4361eefb9d10faeebe26dc4df7/AGENTS.md)에서 검토한 내용을 현행 계획에 반영한다.
