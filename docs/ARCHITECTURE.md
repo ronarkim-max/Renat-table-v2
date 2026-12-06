@@ -47,3 +47,6 @@ Table의 기본 편집기와 UISurfaceSpec을 기준으로 Creative State를 투
 
 ## 2026-12-05 공통 확장 계약 (현행 우선)
 [Live Creative Extensibility](LIVE_CREATIVE_EXTENSIBILITY.md)를 Creative State/Capability ABI/UCR/UISurfaceSpec에 통합한다. RENAT AI 단일 지능이 연구·합성·실험·학습을 수행하고 Table은 typed graph/state/time/transaction 및 dynamic runtime/UI를 소유한다. Module Protocol은 ABI/IR 확장이며 별도 데이터 버스나 스케줄러가 아니다. 기존 MCP/CLI/Code Mode는 동일 명령의 표면; 중복 에이전트 하네스/기억 금지. 기존 실행기 선택, 격리 worker, 모듈 핫교체와 캐시/증분 검증을 LCE-001로 검증한다. 기존 네이티브 융합 및 내부 UI 계약과 함께 사용한다.
+
+## ACS-01 통합
+[공통 명세](ADAPTIVE_CREATIVE_SPACE.md). ACS는 기존 Creative State/IR/ABI/UISurfaceSpec의 투영과 매핑, 기존 Experiment Record/격리 분기/registry의 확장이다. Table이 상태·실측·제약 enforcement·typed transaction·고정 축/매핑·재현을 담당하고 AI가 의미·실험·가능성 연구를 담당한다. 연속 axis와 구조 변이는 구분하며 raw 접근 보존. 후보는 base revision/seed/실측/비용/부분 채택이 있는 기존 분기; stale revision 보호. 새 실행기/버스/기억 금지. 낮은 비용 preview와 최종 AQB 출력 검증을 분리한다.
