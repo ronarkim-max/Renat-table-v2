@@ -53,3 +53,6 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 적응형 UI를 기본 설계로 채택한다. A2UI는 첫 비교 후보, Diffusion UI와 Gestalt 등은 검증 조건부 후보다. Table의 기본 편집기, 내부 UI 명세 및 로컬 명령이 기준이다. [UI 검증](GENERATIVE_UI.md).
 - UCE가 제품 범위를, LCE-01이 양쪽 실행 계약을 정의한다. 두 프로젝트는 초기부터 동일 버전·시험 자료로 통합 검증한다. [UCE 현행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md) · [LCE 계약](LIVE_CREATIVE_EXTENSIBILITY.md).
 - 언어·런타임·라이브러리, V1 항목별 이관, UI 후보 채택, 스키마·호환 버전, 수용 기준 수치 및 실제 제품 성능은 미확정이다. 이 기록은 제품 구현 또는 설치·지출·권한 변경 승인이 아니다.
+
+## ACS-01 — 2026-12-06 사용자 요청 반영
+사용자 문제 제기: 무한 자유도와 매번 새 파라미터를 생성하는 방식은 창작 능력과 품질을 떨어뜨릴 수 있다. 고정 기본 파라미터의 일괄 도입은 요구하지 않는다. 결정 방향: [적응형 창작 공간](ADAPTIVE_CREATIVE_SPACE.md)을 기존 UCE/LCE에 통합하고 전문 품질 [AQB-001](ARTISTIC_QUALITY_BENCHMARK.md)을 별도 게이트로 유지. 세부 구현과 수치/알고리즘 채택은 검증 전 설계; 기존 정책·평가·V1 보존.
