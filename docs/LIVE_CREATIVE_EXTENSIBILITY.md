@@ -39,3 +39,6 @@ L0: 기존 코드/IR/ABI/시간/권한/UI/Code Mode 및 V1 자산 감사; 양쪽
 
 ### 독자 실행 및 양쪽 호환 확인
 Table에 저장한 대표 작품을 외부 전문 앱이 설치되지 않은 환경에서 재열고 실행·수동 편집·저장·Undo·rollback한다. AI를 끊고 같은 출력·상태를 재현하며, 지원하는 모듈은 standalone과 같은 계약·시험 자료로 결과를 비교한다. 모듈 실패, stale revision, 누락된 선택적 의존성을 따로 시험한다. UI 후보를 제거한 기본 경로도 확인한다. 통과 여부와 허용 오차는 실제 증거로 기록한다.
+
+## ACS-01 연계
+[Adaptive Creative Space](ADAPTIVE_CREATIVE_SPACE.md)는 LCE의 대체가 아니다. 기존 능력·실제 축 탐색을 먼저 활용하며 새로운 구조가 필요할 때 LCE A/B/C/D 경로를 호출한다. parameter mapping/constraint/candidate는 기존 IR/ABI/UISurfaceSpec/Experiment Record/transaction으로 표현, 원시 제어와 독자 실행 보존. ACS의 새로운 축·제약·모듈은 실제 근거, revision, 사용자 채택 및 pin을 요구한다. LCE-001과 ACS-001, AQB-001은 별도 시험.
