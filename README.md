@@ -38,3 +38,6 @@ Genesis 001: 기존 실제 실행 엔진 위에서 새로운 규칙을 탐색하
 
 ## 핵심 사용자 경험 — Live Creative Extensibility (2026-12-05)
 [공통 확장 계약 LCE-01](docs/LIVE_CREATIVE_EXTENSIBILITY.md): 창작 도중 새로운 기술을 RENAT AI가 연구·합성·통합하고, Table에서 즉시 조작·반복 편집한다. V2는 독립 실행 환경이며 RENAT AI가 지능의 주체다. LCE-001은 G0/G1 선행 검증이다. 구현 완료 아님.
+
+## 적응형 창작 공간 및 전문 품질 (2026-12-06)
+[ACS-01](docs/ADAPTIVE_CREATIVE_SPACE.md): 전체 표현 공간은 개방하고 현재 탐색 공간은 의미 있게 구조화한다. 안정 조작 문법, 관측 기반 축, 선택적 제약, 직접 편집과 숙련도 보존, ACS-001 인간 창작 증진 검증. [AQB-001](docs/ARTISTIC_QUALITY_BENCHMARK.md)은 전문 작품 품질 출시 게이트. 명세 단계.
