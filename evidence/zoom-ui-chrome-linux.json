@@ -1,0 +1,34 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "Ctrl + wheel zooms around the pointer (the page says the window)",
+   "passed": true,
+   "detail": "확대 ×72 · 0.986–1.014 s · 더블클릭으로 전체"
+  },
+  {
+   "step": "the host was asked for that window in detail",
+   "passed": true,
+   "detail": [
+    "http://127.0.0.1:39241/api/lane?node=spk&port=out_right&from=0.4930793563995&to=0.5069206436004999&points=868"
+   ]
+  },
+  {
+   "step": "a click in the zoomed lane puts the playhead at the time under it",
+   "passed": true,
+   "detail": {
+    "clock": 0.99,
+    "expected": 0.993
+   }
+  },
+  {
+   "step": "double-click shows the whole piece again",
+   "passed": true
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

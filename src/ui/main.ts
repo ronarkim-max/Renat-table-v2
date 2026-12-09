@@ -494,15 +494,15 @@ function wireLane(el: HTMLElement) {
     drag = { x: e.clientX, y: e.clientY }
     const w = (el as any).__data
     // Shift + drag on a signal lane: choose the section to repeat
-    if (w?.out?.kind === 'signal' && e.shiftKey && view) { sweep = { from: e.offsetX / cv.clientWidth }; setSweep(sweep.from, sweep.from); return }
-    if (w?.out?.kind === 'signal') setTime((e.offsetX) / cv.clientWidth)
+    if (w?.out?.kind === 'signal' && e.shiftKey && view) { sweep = { from: x2u(e.offsetX / cv.clientWidth) }; setSweep(sweep.from, sweep.from); return }
+    if (w?.out?.kind === 'signal') setTime(x2u(e.offsetX / cv.clientWidth))
     if (w) select(w.node)
   })
   cv.addEventListener('pointermove', e => {
     if (!drag) return
     const w = (el as any).__data
-    if (sweep) { setSweep(sweep.from, e.offsetX / cv.clientWidth); return }
-    if (w?.out?.kind === 'signal') setTime(e.offsetX / cv.clientWidth)
+    if (sweep) { setSweep(sweep.from, x2u(e.offsetX / cv.clientWidth)); return }
+    if (w?.out?.kind === 'signal') setTime(x2u(e.offsetX / cv.clientWidth))
     else if (w?.out?.kind === 'mesh') {
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
       v.yaw += (e.clientX - drag.x) * 0.01
@@ -512,6 +512,14 @@ function wireLane(el: HTMLElement) {
       paintLane(el)
     }
   })
+  cv.addEventListener('wheel', e => {
+    const w = (el as any).__data
+    if (!e.ctrlKey || w?.out?.kind !== 'signal') return // plain wheel scrolls the page
+    e.preventDefault()
+    const u = x2u(e.offsetX / cv.clientWidth), f = e.deltaY < 0 ? 0.7 : 1 / 0.7, span = (win.b - win.a) * f
+    setWindow(u - (u - win.a) * f, u - (u - win.a) * f + span)
+  }, { passive: false })
+  cv.addEventListener('dblclick', () => { if ((el as any).__data?.out?.kind === 'signal' && zoomed()) setWindow(0, 1) })
   cv.addEventListener('pointerup', () => {
     const w = (el as any).__data
     if (sweep) {
@@ -638,6 +646,41 @@ function paintMeshViews() {
   for (const el of document.querySelectorAll<HTMLElement>('.lane.mesh')) if (isMeshView((el as any).__data?.node)) paintLane(el)
 }
 
+/** The part of the piece the signal lanes show (fractions); Ctrl + wheel on a lane zooms, double-click shows all. */
+let win = { a: 0, b: 1 }
+const u2x = (u: number, W: number) => ((u - win.a) / (win.b - win.a)) * W
+const x2u = (f: number) => win.a + f * (win.b - win.a)
+const zoomed = () => win.a > 0 || win.b < 1
+/** A lane's data for the current window: fetched in detail from the host; a coarse slice of the overview meanwhile. */
+function laneData(el: HTMLElement, s: SignalOut, px: number): SignalOut {
+  if (!zoomed()) return s
+  const w = (el as any).__data, wk = `${win.a}:${win.b}:${px}:${view?.head.hash}`
+  const z = (el as any).__zoom as { k: string; data: SignalOut | null } | undefined
+  if (z?.k === wk && z.data) return z.data
+  if (z?.k !== wk) {
+    ;(el as any).__zoom = { k: wk, data: null }
+    api(`/api/lane?node=${encodeURIComponent(w.node)}&port=${encodeURIComponent(w.port)}&from=${win.a}&to=${win.b}&points=${px}`).then(d => {
+      const cur = (el as any).__zoom
+      if (cur?.k === wk && d?.kind === 'signal') { cur.data = d; paintLane(el) }
+    })
+  }
+  // meanwhile: the overview's buckets inside the window (coarse; the same object while the window stays)
+  const c = (el as any).__coarse as { k: string; data: SignalOut } | undefined
+  if (c?.k === wk) return c.data
+  const n = s.lo.length, i0 = Math.max(0, Math.floor(win.a * n)), i1 = Math.min(n, Math.max(i0 + 2, Math.ceil(win.b * n)))
+  const lo = s.lo.slice(i0, i1), hi = s.hi.slice(i0, i1)
+  const data: SignalOut = { ...s, lo, hi, min: Math.min(...lo), max: Math.max(...hi) }
+  ;(el as any).__coarse = { k: wk, data }
+  return data
+}
+function setWindow(a: number, b: number) {
+  const span = Math.max(1e-5, Math.min(1, b - a))
+  a = Math.max(0, Math.min(1 - span, a)); win = { a, b: a + span }
+  const z = $('zoom-info'); z.hidden = !zoomed()
+  if (view) z.textContent = `확대 ×${(1 / span).toFixed(span > 0.1 ? 1 : 0)} · ${(win.a * view.content.clock.duration_s).toFixed(3)}–${(win.b * view.content.clock.duration_s).toFixed(3)} s · 더블클릭으로 전체`
+  for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
+}
+
 function paintLane(el: HTMLElement) {
   const w = (el as any).__data
   const cv = el.querySelector('canvas')!
@@ -676,7 +719,7 @@ function paintLane(el: HTMLElement) {
   }
   const { g, w: W, h: H } = fit(cv)
   if (out.kind === 'signal') {
-    const s = out as SignalOut
+    const s = laneData(el, out as SignalOut, Math.max(10, Math.round(W)))
     const n = s.lo.length
     // the waveform only changes with the data or the size: draw it once into an offscreen canvas, and each
     // frame (the playhead moves 60 times a second while sound plays) copy it and draw the cursor only
@@ -699,11 +742,11 @@ function paintLane(el: HTMLElement) {
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wave.bmp, 0, 0); g.restore()
     // the repeated section, when on
     const lr = (loopOn || sweep) && view ? loopRange() : null
-    if (lr) { const d = view!.content.clock.duration_s; g.fillStyle = css('--human') + '22'; g.fillRect((lr[0] / d) * W, 0, ((lr[1] - lr[0]) / d) * W, H) }
-    const x = t01 * W
+    if (lr) { const d = view!.content.clock.duration_s, x0 = u2x(lr[0] / d, W), x1 = u2x(lr[1] / d, W); g.fillStyle = css('--human') + '22'; g.fillRect(x0, 0, x1 - x0, H) }
+    const x = u2x(t01, W)
     g.strokeStyle = css('--text'); g.lineWidth = 1
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke()
-    const i = Math.min(n - 1, Math.round(t01 * (n - 1)))
+    const i = Math.max(0, Math.min(n - 1, Math.round(((t01 - win.a) / (win.b - win.a)) * (n - 1))))
     el.querySelector('.v')!.textContent = `${fmt((s.lo[i]! + s.hi[i]!) / 2)}   [${fmt(s.min)} … ${fmt(s.max)}]`
   } else if (out.kind === 'mesh') {
     const m = out as MeshOut

@@ -170,3 +170,4 @@ a.button:hover { border-color: var(--dim); }
 .level .bar { display: inline-block; width: 60px; height: 6px; background: linear-gradient(to right, var(--signal, #6fd3b8) var(--lv, 0%), rgba(255,255,255,.12) var(--lv, 0%)); border-radius: 3px; }
 .level.over .bar { background: var(--bad); }
 .level.over .db { color: var(--bad); }
+.level[hidden] { display: none; }

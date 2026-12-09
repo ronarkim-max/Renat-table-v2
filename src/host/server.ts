@@ -144,6 +144,23 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
       }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
+      if (req.method === 'GET' && p === '/api/lane') {
+        // one signal output in detail over a window of the piece (fractions from..to), for a zoomed lane
+        const q = url.searchParams, r = await session.render()
+        const v = r.nodes[q.get('node') ?? '']?.outputs[q.get('port') ?? '']
+        if (!(v instanceof Float64Array)) return json(404, { error: 'no such signal output' })
+        const from = Math.max(0, Math.min(1, Number(q.get('from') ?? 0))), to = Math.max(from, Math.min(1, Number(q.get('to') ?? 1)))
+        const a = Math.floor(from * v.length), z = Math.max(a + 1, Math.ceil(to * v.length)), pts = Math.max(1, Math.min(4000, Number(q.get('points') ?? 1000), z - a))
+        const lo: number[] = [], hi: number[] = []
+        let min = Infinity, max = -Infinity
+        for (let b = 0; b < pts; b++) {
+          const i0 = a + Math.floor((b * (z - a)) / pts), i1 = Math.max(i0 + 1, a + Math.floor(((b + 1) * (z - a)) / pts))
+          let l = Infinity, h = -Infinity
+          for (let i = i0; i < i1; i++) { const x = v[i]!; if (x < l) l = x; if (x > h) h = x }
+          lo.push(l); hi.push(h); if (l < min) min = l; if (h > max) max = h
+        }
+        return json(200, { kind: 'signal', length: z - a, min, max, lo, hi, last: v[z - 1], from: a / v.length, to: z / v.length, hash: r.hash })
+      }
       if (req.method === 'GET' && p === '/api/render') { const t = await renderViewJson(await session.render()); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(t) }
       if (req.method === 'GET' && p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
