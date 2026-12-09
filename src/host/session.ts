@@ -250,7 +250,7 @@ export class Session extends EventEmitter {
       title: e.manifest.module.title ?? e.manifest.module.id, runtime: e.manifest.source.runtime,
       capabilities: e.manifest.capabilities, trust: e.manifest.rights.trust,
     }))
-    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history(), pending: this.store.pending(), recovered: this.store.recovered }
+    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history(), pending: this.store.pending(), recovered: this.store.recovered, ai: Boolean(process.env.RENAT_AI_URL) }
   }
 
   /** Commit; a conflicting AI/tool command is kept as a conflict-pending candidate (see WorkStore). */

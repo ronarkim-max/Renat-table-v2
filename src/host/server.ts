@@ -269,9 +269,13 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (p === '/api/intent') {
         const ai = process.env.RENAT_AI_URL
-        if (!ai) return json(503, { ok: false, code: 'ai-offline', message: 'RENAT AI is not connected. The work stays fully editable by hand; set RENAT_AI_URL to connect.' })
-        const r = await fetch(ai, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intent: String(b.text ?? '').slice(0, 4000), table: `http://${host}:${port}`, work: session.view().head }), signal: AbortSignal.timeout(15_000) })
-        return json(r.status, await r.json().catch(() => ({ ok: false })))
+        if (!ai) return json(503, { ok: false, code: 'ai-offline', message: 'RENAT AI가 연결되어 있지 않습니다. 작품은 그대로 직접 편집할 수 있습니다(연결하려면 호스트를 RENAT_AI_URL과 함께 시작).' })
+        try {
+          const r = await fetch(ai, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intent: String(b.text ?? '').slice(0, 4000), table: `http://${host}:${port}`, work: session.view().head }), signal: AbortSignal.timeout(15_000) })
+          return json(r.status, await r.json().catch(() => ({ ok: false, message: 'RENAT AI의 응답을 읽을 수 없습니다' })))
+        } catch (e) {
+          return json(502, { ok: false, code: 'ai-unreachable', message: `RENAT AI(${ai})에 연결할 수 없습니다: ${(e as Error).name === 'TimeoutError' ? '15초 안에 응답이 없음' : (e as Error).message}. 작품은 그대로 직접 편집할 수 있습니다.` })
+        }
       }
       return json(404, { error: 'not found' })
     } catch (e) {

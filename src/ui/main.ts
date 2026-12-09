@@ -119,6 +119,7 @@ async function refresh() {
     }
     drawAll()
     drawApplyAt()
+    ;($('intent-text') as HTMLInputElement).placeholder = (view as any).ai ? '만들고 싶은 것을 말하세요 — RENAT AI가 연구해 새 기능으로 제안합니다' : 'RENAT AI가 연결되어 있지 않습니다 — 작품은 모두 직접 편집할 수 있습니다'
     // the sound first: the realtime plan needs only a partial render; ask for it before the full one so it
     // never queues behind it (the engine runs one render at a time)
     if (audio && view && planHead !== view.head.hash) await loadPlan()
