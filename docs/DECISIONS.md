@@ -87,6 +87,7 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - **신호 커널 하나를 배치와 실시간이 공유**(`src/core/kernels.ts`, import 없는 순수 TS, process()에서 할당 금지). 실시간은 AudioWorklet 안의 `RtGraph`, 배치는 같은 커널을 감싼 `KernelInstance`. 두 경로의 출력 차이를 시험으로 고정(Node 3e-8, Chrome 7.5e-9). 네이티브 언어(Rust/C++/wasm) 전환은 이 부하·지연 실측이 기준 미달일 때 재검토.
 - **공통 시간축**: 하나의 timeline을 도메인별 속도(제어 `rate_hz`, 오디오 `audio_hz`)로 표본화. 도메인이 다른 연결은 명시적 변환 노드(`to_audio`/`to_control`)만 허용. 변환 커널은 절대 시간 위치로 계산해 블록 크기와 무관.
 - **피드백 = 지연 간선**(`edge.delay` 샘플). 0-지연 순환은 거부. 루프(SCC)는 가장 짧은 지연 이하 블록으로 실행.
+  - 2026-12-10 실시간 보완: 블록을 줄이는 것은 그 루프(SCC)의 노드뿐이다. 나머지 그래프는 128표본 블록을 유지한다. 루프가 아닌 지연 연결은 생산자를 먼저 실행해 블록을 줄이지 않는다. 제어 속도 노드가 낀 루프만 예전처럼 전체를 줄인다. 지연은 생산자 도메인의 표본으로 센다. 근거: 1표본 루프가 64보이스 그래프를 116~122 %로 만들었다(고친 뒤 39~40 %). 시험: `test/rt-cluster.test.ts`.
 - **Windows 격리 = WSL2 안에서 같은 sandbox 스크립트**(user/net/pid/mount namespace, 읽기 전용 최소 루트, 빈 환경, Table 전용 venv `~/.renat-table/py`). Windows 일반 권한 직접 실행 금지(사용자 지시).
 - **GPU = WebGPU(브라우저)**, 어댑터가 없으면 기존 2D 경로로 자동 전환. 호스트(Node) 쪽 GPU 연산은 도입하지 않음. 실제 GPU 성능은 미측정.
 
