@@ -344,18 +344,28 @@ export class WorkStore {
     const h = contentHash(c)
     const p = join(this.dir, 'snapshots', `${h}.json`)
     if (!existsSync(p)) atomicWrite(p, JSON.stringify(c))
-    this.cache.set(h, c)
+    this.remember(h, c)
     return h
+  }
+
+  /** Snapshots kept in memory: the most recently used ones (a miss re-reads and re-verifies the file). */
+  static CACHE_SIZE = 256
+  private remember(h: string, c: WorkContent): void {
+    this.cache.delete(h); this.cache.set(h, c)
+    while (this.cache.size > WorkStore.CACHE_SIZE) this.cache.delete(this.cache.keys().next().value!)
   }
 
   load(hash: string): WorkContent {
     const hit = this.cache.get(hash)
-    if (hit) return hit
+    if (hit) { this.remember(hash, hit); return hit }
     const c: WorkContent = JSON.parse(readFileSync(join(this.dir, 'snapshots', `${hash}.json`), 'utf8'))
     if (contentHash(c) !== hash) throw new Error(`snapshot ${hash} is corrupt`)
-    this.cache.set(hash, c)
+    this.remember(hash, c)
     return c
   }
+
+  /** Snapshots currently held in memory (for tests). */
+  get cachedSnapshots(): number { return this.cache.size }
 
   private append(e: JournalEntry): void {
     appendLine(join(this.dir, 'journal.jsonl'), e)

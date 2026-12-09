@@ -217,3 +217,19 @@ test('a crashing or hanging module is isolated; the rest keeps playing and recov
   const rerun = await eng.render(s.current.content)
   assert.equal(rerun.nodes.flaky!.status, 'ok')
 })
+
+// A long session (thousands of small edits) must not keep every revision in memory: the snapshot cache is
+// bounded; older revisions are read back (and verified) from disk when undo or a version needs them.
+test('snapshot cache is bounded; old revisions still load and undo walks back past the cache', t => {
+  const dir = tmp(t)
+  const s = WorkStore.create(dir, 'cache')
+  t.after(() => s.close())
+  const H = s.registry.native('renat.prim.oscillator').manifest.module.hash
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(H) }, { op: 'addNode', node: { id: 'o', module: H, label: 'o', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }])).ok)
+  const first = s.current.head.hash
+  for (let i = 0; i < 400; i++) assert.ok(s.commit(cmd(s, [{ op: 'setParam', node: 'o', param: 'freq', value: 1 + i / 1000 }])).ok)
+  assert.ok(s.cachedSnapshots <= WorkStore.CACHE_SIZE, `${s.cachedSnapshots} cached`)
+  assert.equal(s.load(first).nodes['o']!.params['freq'], 0.5, 'an old revision (the default value) is read back from disk')
+  for (let i = 0; i < 300; i++) assert.ok(s.undo().ok)
+  assert.equal(s.current.content.nodes['o']!.params['freq'], 1 + 99 / 1000)
+})
