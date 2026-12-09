@@ -9,7 +9,7 @@ npm install && npm run check                      # 타입검사 + UI 빌드 + �
 node scripts/make-example-work.ts work-example    # 예시 작품
 npm start -- work-example                         # 터미널에 출력된 실행 링크를 브라우저로 연다
 ```
-직접 듣고 써 보기(시험 곡, 재생 중 반영 시점, WAV·붙잡기, 조각·도구 공유, 자동 배치): [TRY_IT](docs/TRY_IT.md).
+직접 듣고 써 보기(시험 곡, 재생 중 반영 시점, 위치 건너뛰기·구간 반복·버전 바꿔 듣기·한 노드만 듣기, 되먹임 고리, WAV·붙잡기, 조각·도구 공유, 자동 배치): [TRY_IT](docs/TRY_IT.md). 실제 Chrome 화면 점검 전부: `npm run verify:ui`.
 
 ## 시작
 개발 에이전트: [AGENTS](AGENTS.md) → [NEXT](NEXT.md). 전체 방향: [VISION](docs/VISION.md) / [ROADMAP](docs/ROADMAP.md) / [DECISIONS](docs/DECISIONS.md). main은 설계 중심이며 실제 구현 브랜치와 검증 현황은 NEXT의 링크에서 확인한다.
