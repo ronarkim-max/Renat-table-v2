@@ -55,3 +55,21 @@ test('relative override: base × amount survives base changes by an AI; only a h
   assert.equal(s.current.content.nodes['a']!.overrides?.['freq'], undefined)
   assert.equal(s.current.content.nodes['a']!.params['freq'], 4)
 })
+
+test('regression: the engine cache sees override-only and domain-only changes (same engine instance)', async t => {
+  const s = WorkStore.create(tmp(t), 'ovr2')
+  t.after(() => s.close())
+  const osc = s.registry.native('renat.prim.oscillator').manifest.module.hash
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(osc) }, { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 8000 },
+    { op: 'addNode', node: { id: 'a', module: osc, label: 'a', params: { freq: 2 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }])).ok)
+  const eng = new Engine(s.registry)
+  t.after(() => eng.dispose())
+  const out = async () => Array.from((await eng.render(s.current.content)).nodes['a']!.outputs['out'] as Float64Array)
+  const r0 = await out()
+  assert.ok(s.commit(cmd(s, [{ op: 'setOverride', node: 'a', param: 'freq', mode: 'mul', amount: 2 }])).ok)
+  const r1 = await out()
+  assert.notDeepEqual(r1, r0, 'override-only change re-renders')
+  assert.ok(s.commit(cmd(s, [{ op: 'setDomain', node: 'a', domain: 'audio' }])).ok)
+  const r2 = await out()
+  assert.equal(r2.length, 8000, 'domain-only change re-renders at the audio rate')
+})

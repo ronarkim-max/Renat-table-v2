@@ -164,7 +164,8 @@ export class Engine {
   }
 
   private nodeKey(c: WorkContent, n: NodeDoc, upstream: Record<string, string>): string {
-    return sha(canonical({ m: n.module, p: n.params, s: n.seed, st: n.state, clk: c.clock, up: upstream }))
+    // everything that changes what the node computes: values used (base + overrides), rate domain, …
+    return sha(canonical({ m: n.module, p: n.params, o: n.overrides ?? null, d: n.domain ?? null, s: n.seed, st: n.state, clk: c.clock, up: upstream }))
   }
 
   private queue: Promise<unknown> = Promise.resolve()
@@ -289,7 +290,7 @@ export class Engine {
       ;(extIn[e.to.node] ??= {})[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
       up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${e.delay ?? 0}`
     }
-    const key = sha(canonical({ loop: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
+    const key = sha(canonical({ loop: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, o: x.overrides ?? null, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
     const prev = this.cache.get(unit[0]!)
     if (prev && prev.key === key && (prev.status === 'ok' || prev.status === 'cached')) {
       for (const id of unit) nodes[id] = { ...this.cache.get(id)!, status: 'cached', ms: 0, stale }
