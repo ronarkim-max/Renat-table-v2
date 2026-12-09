@@ -3,12 +3,14 @@
  * run ahead of short delayed readers, the whole-graph fallback for control loops). Each graph: a few
  * sources, a chain of audio math/filter nodes with forward connections (zero delay) and backward ones
  * (delays 1..200, sometimes across loops), a control-rate loop now and then, all summed into the speaker.
- * Callbacks of 128 and 37 samples. A failure prints the seed.
+ * Callbacks of 128 and 37 samples; then a jump to a random position and a repeated random section must
+ * equal uninterrupted playback. A failure prints the seed.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Engine } from '../src/core/engine.ts'
 import { RtGraph } from '../src/core/rtgraph.ts'
+import { LiveGraph } from '../src/core/rtswap.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import type { Op } from '../src/core/types.ts'
@@ -16,7 +18,7 @@ import { cmd, tmp } from './helpers.ts'
 
 function rng(seed: number) { let x = seed >>> 0 || 1; return () => ((x ^= x << 13, x ^= x >>> 17, x ^= x << 5) >>> 0) / 2 ** 32 }
 
-test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37)', async t => {
+test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37); seek and repeat exact', async t => {
   const failures: string[] = []
   const shapes: Record<string, number> = {}
   const only = Number(process.env.FUZZ_SEED ?? 0)
@@ -85,6 +87,22 @@ test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37)'
         for (let i = 0; i + block <= want.length; i += block) { g.process([L, R], block); for (let j = 0; j < block; j++) worst = Math.max(worst, Math.abs(L[j]! - Math.fround(want[i + j]!))) }
         if (!(worst < 1e-5)) failures.push(`seed ${seed} block ${block}: worst ${worst} (schedule ${JSON.stringify(sch)})`)
       }
+      // seek and repeat on the same graph: exact against uninterrupted playback
+      const plan = buildRtPlan(s.current.content, s.registry, res, true)
+      const ref: number[] = []; { const g = new RtGraph(plan, 128), o = [new Float32Array(128), new Float32Array(128)]; while (ref.length < want.length) { g.process(o, 128); ref.push(...o[0]!) } }
+      const target = Math.floor(r() * (want.length - 400)), a = Math.floor(r() * (want.length - 600)), b = a + 50 + Math.floor(r() * 400)
+      const live = new LiveGraph(); live.set(new RtGraph(plan, 128)); live.ffBlocks = 3
+      const o = [new Float32Array(37), new Float32Array(37)]
+      live.process(o, 37); live.seek(new RtGraph(plan, 128), target)
+      while (!(live.process(o, 37) as any)?.sought) { /* the old sound plays on */ }
+      const got: number[] = []; for (let i = 0; i < 6; i++) { live.process(o, 37); got.push(...o[0]!) }
+      if (got.some((v, i) => v !== ref[target + i])) failures.push(`seed ${seed}: seek to ${target} differs`)
+      live.ffBlocks = 10000; live.setLoop(new RtGraph(plan, 128), a, b)
+      // playing inside the section already: it plays on to the end of it, then repeats from the start
+      const p0 = live.g!.position, exp: number[] = p0 >= a && p0 < b ? ref.slice(p0, b) : []
+      const lp: number[] = []; while (lp.length < exp.length + 2.5 * (b - a)) { live.process(o, 37); lp.push(...o[0]!) }
+      while (exp.length < lp.length) exp.push(...ref.slice(a, b))
+      if (lp.some((v, i) => v !== exp[i])) failures.push(`seed ${seed}: repeat [${a}, ${b}) from ${p0} differs`)
     } finally { eng.dispose(); s.close() }
   }
   assert.deepEqual(failures, [])
