@@ -12,13 +12,13 @@
 | 구분 | 내용 |
 |---|---|
 | 검증 완료 | 작품 문서·typed 명령·저장/Undo/재열기, 보호 파라미터, **충돌 대기 후보(AI 충돌 명령 보존 → 사람만 전체/부분 채택·거절, 재열기 유지)**, 상태 고정/복원, 장애 격리, 실행 중 모듈 추가(제안→격리 검증→사람 승인→적용), 사람/에이전트 주체 분리, 공유 계약 `01-draft.2`(관측값 실패 메시지 반영) 교차 런타임(Linux), RFC 8785 벡터, **Windows+WSL2 격리 16/16·제품 경로 smoke(사용자 PC 실기)**, 공통 시간축·지연 간선 피드백·자체 DSP, 실시간 경로(Node·헤드리스 Chrome AudioWorklet이 배치와 수치 일치) |
-| 실기 (2026-12-09, 사용자 PC) | WebGPU compute·1M 삼각형 렌더 시간, 제품 worklet의 실제 오디오 장치 실시간 재생(시계 비·보고 누락 없음), 오디오+GPU 연속 그리기 동시 부하, DSP 처리량, VRAM 표본 — [evidence/pc-2026-12-09](evidence/pc-2026-12-09/README.md) |
-| 측정 못 함 | 오디오 언더런(Windows Chrome `playbackStats`가 0만 반환), 들리는 재생 품질, 보이는 창의 디스플레이 동기 프레임, GPU 사용률 해석, 렌더 픽셀 정확성, UI 상호작용 자동 시험(충돌 대기 패널만 실행 확인) |
+| 실기 (2026-12-09, 사용자 PC) | WebGPU compute·1M 삼각형 렌더 시간, 제품 worklet의 실제 오디오 장치 실시간 재생, `playbackStats` 언더런(4구간 중 1회 10 ms), 오디오+GPU 동시 부하, DSP 처리량, VRAM, **라이브 뷰(51만 삼각형, 오디오 탭 → GPU) A/V 동기 0 ms**(출력 타임스탬프 기준) — [evidence/pc-2026-12-09](evidence/pc-2026-12-09/README.md) |
+| 측정 못 함 | 들리는 재생 품질, 30 Hz 프레임 원인, 마이크·포토다이오드 기준 실제 A/V 차이, GPU 사용률 해석, 렌더 픽셀 정확성, 작업 공간 UI 상호작용의 GPU 실측(충돌 대기 패널만 컨테이너 Chrome에서 실행 확인) |
 | 미구현 | Override & Pin 중 보호·충돌 대기 외(Relative/Functional/Regional Override, Structural/Constraint Pin), 제안 영속화, 네이티브 모듈 버전 migration, frame/event 도메인, 오디오↔GPU 실시간 연결, V1 자산 감사, 동시 AI 부하 측정(모델 미준비) |
 
 ## 다음 작업 (순서 = ROADMAP P0 → P1)
 완료(2026-12-09, `claude/v2-p0-03`): P0-A의 Table 쪽(관측값 메시지 draft.2 반영), P0-C 첫 실측, P0-B 최소 범위(충돌 대기 후보). 근거는 [IMPLEMENTATION_STATUS](docs/IMPLEMENTATION_STATUS.md), 결정은 [DECISIONS](docs/DECISIONS.md) V2-IMPL-03.
-1. **작품 A 최소 수직 경로 (P1)**. 기존 예시 작품을 출발점으로 오디오→시각 실시간 연결(재생 시간에 맞춘 GPU 시각: worklet의 시간·분석값을 메인 스레드 렌더러로), 재생 중 안전한 수정(계획 재적재 시 커널 상태 이전), 저장/재열기, AI 없이 편집. 특정 작품 하드코딩 금지. 완료 기준: 재생 중 파라미터·구조 편집 시 클릭/리셋 없음 시험, PC에서 오디오+시각 동시 실측.
+1. **작품 A 최소 수직 경로 (P1) — 진행 중**. 완료: 재생 중 구조 편집 상태 이전(시험), `mesh_view` + 실시간 탭으로 오디오→GPU 시각(시험·실행), 들리는 순간에 맞춘 A/V 동기(PC 실기 0 ms, 출력 타임스탬프 기준). 남은 것: (a) 30 Hz 프레임 원인, (b) 실제 작업 공간을 PC GPU에서 열어 편집·저장·재열기까지 사람 조작 경로로 확인(지금은 벤치 페이지만 GPU 실측), (c) 재생 중 편집 시 클릭 없음의 PC 실측(지금은 Node 시험).
 2. **RENAT AI 쪽 계약 정렬 (P0-A 나머지, RENAT AI 담당)**. RENAT AI `claude/handoff-2026-12-09`의 첫 작업(두 갈래 통합)에서 계약 사본을 이 브랜치의 `contracts/lce-01`로 올리고, `genesis/table_link.py`가 409 `conflict-pending`을 "사람 결정 대기"로 다루게 한다. 완료 기준: 두 저장소가 같은 계약 해시로 같은 digest. Table 쪽에서 RENAT AI 저장소를 직접 고치지 않는다.
 3. **오디오 끊김 측정 보완 (P0-C 나머지)**. Windows에서 `playbackStats`가 0인 이유 확인(플래그·출력 장치·버전), 대안으로 worklet 안 `currentFrame` 연속성 검사와 보이는 창에서의 rAF 측정. GPU 사용률은 큰 캔버스·긴 실행으로 재측정. RENAT AI 모델 동시 부하는 모델 준비 시에만.
 4. **Override & Pin 확장 (P0-B 나머지)**. 대상이 사라진 후보 표시, 제안(proposal) 영속화(현재 메모리만), 필요할 때 Structural Pin(연결 고정)부터. 실제 작품에서 필요가 확인된 것만 추가한다.

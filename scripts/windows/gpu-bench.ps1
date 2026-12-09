@@ -15,6 +15,8 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
   git -C $repo fetch --quiet origin $branch 2>&1; git -C $repo checkout --quiet -B $branch FETCH_HEAD 2>&1
   'commit:'; git -C $repo rev-parse --short HEAD
   'browser:'; $chrome; (Get-Item $chrome).VersionInfo.ProductVersion
+  'display:'; Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution) @ $($_.CurrentRefreshRate) Hz" }
+  'power plan:'; (powercfg /getactivescheme) 2>&1
   'nvidia-smi:'; $smi
   if ($smi) { & $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader }
   Set-Location $repo

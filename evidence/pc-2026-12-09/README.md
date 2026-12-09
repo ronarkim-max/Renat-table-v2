@@ -37,3 +37,22 @@ Files:
   - `MeshRenderer.setMesh` spread a 6M-entry index array into `push()`, overflowing the stack.
   - The bench page could hang without saying where; it now writes a partial result per phase and has step timeouts.
   - The first launch passed a full path to `run-hidden.vbs`, which takes a file name relative to its own folder.
+
+## Later runs the same evening (live view and A/V sync)
+
+Added: Chrome flags `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` (they stop Chrome from throttling a window it considers hidden; no security feature changes) and a **live-view phase**. The live-view phase follows the workspace's own path: `mesh_view` taps in a SharedArrayBuffer, read every display frame and drawn on the GPU. The mesh is a 511,872-triangle swept tube, turned by an LFO and swollen by the mix's RMS.
+
+| | run3 `07ba7bf` | run4 `c0c5463` (with tap history) |
+|---|---|---|
+| playbackStats, audio alone 10 s | **1 underrun, 10 ms** | 0 underruns |
+| playbackStats, audio + saturating GPU draws 10 s | 0 underruns | 0 underruns (draw max 58 ms once) |
+| output latency (avg / max, playbackStats) | 46.6 / 51.3 ms | 46.6 / 51.3 ms |
+| live view: frame interval median / p95 | 33.3 / 33.5 ms (**30 Hz**) | 33.3 / 33.6 ms (30 Hz), max 61.6 |
+| frames that got new audio data | 100 % | 100 % |
+| draw time median / p95 | 4.2 / 6.9 ms | 3.9 / 13.4 ms |
+| newest audio block ahead of the speaker | **46.9 ms** median (p95 49.8) | 45.5 ms (p95 49.5) |
+| drawn picture ahead of the speaker | = 46.9 ms (drew the newest block) | **0 ms**: drawn at the audible moment; 0 of 300 frames outside the 128-callback history |
+
+- run3 showed that the picture led the sound by about 47 ms. The fix: a tap history keyed by the AudioContext time, and drawing at `getOutputTimestamp` advanced to now (`tapsAt`). run4 confirms it on the device. The "0 ms" is measured against Chrome's own output timestamp, not against a microphone or a photodiode.
+- With background throttling off, `playbackStats` reports real values. The earlier zeros came from the throttled window, not a missing API.
+- **Open:** the frames run at 30 Hz, not 60. The next run records the display refresh rate and power plan to find out why. The underrun in run3 did not repeat in run4: with 2 runs there is no rate to state.

@@ -40,11 +40,17 @@
 | **실제 GPU(WebGPU, GTX 1660 SUPER, Chrome 159)**: compute 1M×vec4 GPU 17 ms(전송 포함) vs JS 100 ms, 오차 1.9e-4. 1,023,488 삼각형 메시 프레임 중앙 3.5 ms·p95 6.9 ms, 업로드 98 ms | `evidence/pc-2026-12-09/` | **실기** |
 | **실제 오디오 장치 실시간 재생**(제품 worklet, 64보이스·384노드, 48 kHz, 무음 gain): 오디오 시계/벽시계 1.00007, worklet 보고 111/111, 출력 지연 40 ms. **동시에** 1M 삼각형 연속 그리기 2,795회(중앙 3.3 ms): 시계 비 0.99965, 보고 101/101 | 동일 | **실기** (언더런 직접 측정 아님, 아래 3절) |
 | worklet DSP 처리량(오프라인, PC): 16보이스 7.7 %, 64보이스 33.5 %, 256보이스 137.9 % (실시간 초과) | 동일 | **실기** |
+| **재생 중 구조 편집이 끊기지 않음**: 계획을 다시 만들면 재생 위치·노드 상태·지연선 이력을 이어받는다(`RtGraph.adopt`). 같은 계획을 다시 불러오면 비트 단위로 같고, 게인 삽입 시 원래 소리 × 0.5 (1e-6) | `test/realtime-continue.test.ts` | 시험 |
+| **오디오 → GPU 시각 연결이 작품 그래프 안에 있음**: `mesh_view` primitive(메시 + 회전·크기·부풀림·색 입력 = 파라미터 + 신호). 배치는 재생 위치 기준으로 같은 모습, 실시간은 오디오 스레드가 콜백마다 입력을 탭 버퍼(SharedArrayBuffer, COOP/COEP)에 쓰고 화면은 매 프레임 읽는다. 실시간 탭 = 배치 값(1e-9) | `test/live-view.test.ts`, 컨테이너 Chrome | 시험 + 실행 |
+| **A/V 동기**: 탭 이력을 AudioContext 시각 기준으로 보관해 들리는 순간의 값을 그린다. PC: 최신 블록은 스피커보다 45~47 ms 앞서고, 그린 그림의 앞섬은 0 ms(Chrome 출력 타임스탬프 기준, 300프레임 모두 이력 안). 51만 삼각형 30 Hz, 그리기 3.9 ms, 언더런 0 | `evidence/pc-2026-12-09/` run3·run4 | **실기** |
+| **수정한 실시간 결함**: 제어 표본이 없는 오디오 블록에서 `to_control`이 실행되지 않아 그 오디오가 사라졌다(RMS가 배치와 최대 0.047 차이) → 변환 노드는 매 블록 실행 | `test/live-view.test.ts` | 시험 |
 | GPU 없는 환경에서 2D 경로 자동 전환 | 헤드리스 Chrome 스크린샷 | 실행 |
 | 예시 작품: 물리 스프링(python worker)이 메시 형상과 필터 소리를 함께 움직이고 지연 피드백 에코 | `scripts/make-example-work.ts` | 실행 |
 
 ## 3. 작성했으나 검증하지 못한 것 (코드만)
-- **오디오 언더런**: Windows Chrome 159의 `AudioContext.playbackStats`가 모든 값 0(totalDuration 포함)으로 실제 끊김을 측정하지 못했다. 시계 비·보고 간격은 간접 지표일 뿐이다. 들리는 재생 품질도 미확인(무음 gain).
+- **오디오 언더런**: 백그라운드 억제를 끄면 `playbackStats`가 실제 값을 준다(처음의 0은 억제된 창 때문). 10초 구간 4번 중 1번 언더런 1회(10 ms). 표본이 적어 비율은 말할 수 없다. 들리는 재생 품질은 미확인(무음 gain).
+- **30 Hz 프레임**: 라이브 뷰가 60 Hz가 아니라 30 Hz로 돈다. 원인(모니터 주사율·전원 설정·Chrome 정책)은 미확인.
+- A/V 동기 0 ms는 Chrome 출력 타임스탬프 기준이다. 마이크·포토다이오드로 잰 실제 지연 차이가 아니다.
 - **GPU 여유**: nvidia-smi 사용률이 유휴(다른 앱, 약 32 %)와 실측 중(약 37 %)이 거의 같다. 원인 미해명(작은 캔버스·샘플링 주기 가능). VRAM은 실행 중 최대 +0.4 GB(1.9 → 2.36 GB).
 - **화면 표시 속도에 맞춘 프레임 시간**: 원격 실행 창이 배경으로 취급돼 rAF가 보류되고 타이머가 1 Hz로 줄었다(run1). 동시 부하는 큐 완료 기준 연속 그리기로 측정했고, 보이는 창의 디스플레이 동기 프레임은 미측정.
 - 메시 렌더의 시각 정확성(픽셀 비교) 미검증. 측정된 것은 시간뿐이다.
@@ -57,8 +63,8 @@
 - Override & Pin: 보호(값 고정)와 충돌 대기 후보만 있다. Relative/Functional/Regional Override, Structural/Constraint Pin 미구현. 대상 노드가 사라진 후보의 표시·후보 만료 없음. 능력 제안은 여전히 메모리에만 있어 호스트 재시작 시 사라진다.
 - 에이전트 계약 변화: 충돌 시 `/api/commit`이 409 `conflict-pending`. RENAT AI `table_link.py`는 아직 이 코드를 모른다.
 - 네이티브 primitive 커널이 바뀌면 버전이 올라가고 기존 작품 pin이 깨진다(이전 버전 보관·자동 migration 없음).
-- 실시간 계획 재적재 시 DSP 상태 초기화(구조 편집 중 클릭 가능). live 파라미터는 즉시 반영.
-- `frame`·`event` 시간영역은 선언만. 오디오↔GPU 시각의 실시간 연결 없음: 메시는 배치 결과의 정적 표시.
+- 재생 중 편집: 계획 재적재는 이제 상태를 이어받는다. 단, 노드 종류가 바뀐 노드와 지연 길이가 바뀐 지연선은 새로 시작한다. 파이썬 노드(사전 렌더)의 변경은 배치 재렌더 뒤에 반영된다.
+- `frame`·`event` 시간영역은 선언만. GPU 시각은 `mesh_view`의 4가지 제어(회전·크기·부풀림·색)만 있다. 메시 형상 자체(배치 결과)는 실시간으로 바뀌지 않는다.
 - 격리 없는 플랫폼에서 시간 초과 시 손자 프로세스 잔존 가능. 디렉터리 fsync 미실시. 동시 AI 추론 부하 미측정.
 - V1 이관: 단위 표만 ADAPT. 정밀 편집·모듈레이션·매크로·Capture/Closure·Branch/Shadow Runtime·DSP 자산 감사 미착수.
 
@@ -91,6 +97,7 @@ node scripts/smoke-session.ts                 # 제품 경로 smoke
 python scripts/verify_worklet.py <workDir>    # 실제 브라우저 AudioWorklet 비교 (python playwright + Chrome)
 node scripts/gpu-bench.ts                     # 출력된 URL을 WebGPU 브라우저로 열기 (Windows: scripts/windows/gpu-bench.ps1)
 python scripts/verify-pending-ui.py           # 충돌 대기 패널을 실제 Chrome으로 확인
+node scripts/make-example-work.ts <dir> && node src/host/server.ts <dir>   # 예시 작품(스프링·소리·라이브 뷰)
 ```
 Windows: WSL2 + `scripts/setup-wsl-python.sh`(Table 전용 venv `~/.renat-table/py`, numpy 2.5.3, jsonschema 4.26.0). 실측 도구: [scripts/windows](../scripts/windows/README.md).
 
@@ -98,4 +105,4 @@ Windows: WSL2 + `scripts/setup-wsl-python.sh`(Table 전용 venv `~/.renat-table/
 - 2026-12-05 `claude/v2-core-vertical-01`(f730760): 첫 수직 기능, 독립 검토와 수정.
 - 2026-12-05 `claude/v2-runtime-02`(6b8719e): JCS 벡터·엄격 파싱, Apache-2.0, WSL2 격리 실기, 공통 시간축·피드백·DSP, 실시간 경로, WebGPU(미실측).
 - 2026-12-09 `claude/v2-handoff-2026-12-09`: main(2b54b8e) 병합, 문서 정합, Windows 실측 스크립트 보존, HANDOFF.
-- 2026-12-09 `claude/v2-p0-03`: 계약 관측값 메시지 draft.2 반영, 사용자 PC 첫 GPU·실제 오디오 장치·동시 부하 실측(버그 3개 수정), 충돌 대기 후보(Override & Pin) 저장·API·UI.
+- 2026-12-09 `claude/v2-p0-03`: 계약 관측값 메시지 draft.2 반영, 사용자 PC 첫 GPU·실제 오디오 장치·동시 부하 실측(버그 3개 수정), 충돌 대기 후보(Override & Pin) 저장·API·UI. P1: 재생 중 편집 상태 이전, `mesh_view` + 실시간 탭(오디오→GPU), A/V 동기(탭 이력), `to_control` 실시간 결함 수정, PC 실측 run3·run4.
