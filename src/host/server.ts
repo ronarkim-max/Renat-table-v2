@@ -252,6 +252,10 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (p === '/api/commit') { const r = session.commit({ ...b, origin: originOf(b.origin) }); return json(r.ok ? 200 : 409, r) }
       if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
+      if (p === '/api/sensitivity') {
+        const r = await session.sensitivity({ node: String(b.node ?? ''), ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) })
+        return json(r.ok ? 200 : 409, r)
+      }
       if (p === '/api/sweep') {
         // explore one value: render candidates, change nothing (adopting one is a normal commit)
         const r = await session.sweep({ node: String(b.node ?? ''), param: String(b.param ?? ''), values: Array.isArray(b.values) ? b.values : [], ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) }, originOf(b.origin))

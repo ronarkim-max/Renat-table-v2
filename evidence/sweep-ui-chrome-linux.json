@@ -36,6 +36,20 @@
    ]
   },
   {
+   "step": "영향 보기: Freq first with its pitch change; only numeric values",
+   "passed": true,
+   "detail": [
+    "Freq: 음높이 ±89 cent · 크기 ±0.13 dB",
+    "Amp: 크기 ±0.45 dB",
+    "Offset: 크기 ±0.21 dB · 교차 ±0.2 %",
+    "Phase: 반응 없음"
+   ]
+  },
+  {
+   "step": "clicking a value makes it the sweep target",
+   "passed": true
+  },
+  {
    "step": "listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so",
    "passed": true,
    "detail": {

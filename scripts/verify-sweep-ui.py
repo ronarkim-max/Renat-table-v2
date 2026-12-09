@@ -68,6 +68,13 @@ try:
         cards = pg.locator("#inspector .sweep-card")
         db = [float(m.group(1)) for i in range(4) if (m := re.search(r"(-?[\d.]+) dB", cards.nth(i).locator(".sweep-f").text_content() or ""))]
         check("measured on the filter: the level falls as the saw passes the cutoff", len(db) == 4 and db[0] > db[1] > db[2] > db[3], db)
+        # which values move the output: freq first (pitch ±~85 cent), shape and bandlimit not listed
+        pg.locator("#inspector button.sens").click()
+        pg.wait_for_function("() => document.querySelectorAll('#inspector .sens-list li[data-param]').length >= 4", timeout=20000)
+        items = pg.locator("#inspector .sens-list li[data-param]").all_text_contents()
+        check("영향 보기: Freq first with its pitch change; only numeric values", items[0].startswith("Freq") and "cent" in items[0] and len(items) == 4, items)
+        pg.locator('#inspector .sens-list li[data-param="amp"]').click()
+        check("clicking a value makes it the sweep target", pg.input_value("#inspector .sweep-param") == "amp")
         # listen to a candidate (sound on): a seek with that candidate's plan; the toolbar says what is heard
         pg.click("#sound"); pg.wait_for_timeout(1200)
         cards.nth(3).locator("button.sweep-listen").click(); pg.wait_for_timeout(1500)

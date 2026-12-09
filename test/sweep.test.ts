@@ -50,4 +50,20 @@ test('sweep refuses what it cannot explore', async t => {
   assert.equal((await s.sweep({ node: 'nope', param: 'freq', values: [1, 2] }, 'human') as any).code, 'unknown-node')
   assert.equal((await s.sweep({ node: 'osc', param: 'shape', values: [1, 2] }, 'human') as any).code, 'unknown-param')
   assert.equal((await s.sweep({ node: 'osc', param: 'freq', values: [1] }, 'human') as any).code, 'invalid-command')
+  assert.equal((await s.sweep({ node: 'osc', param: 'amp', values: [0.1, 0.2] }, 'human') as any).code, 'protected')
+})
+
+test('sensitivity: each numeric value nudged ±5 %, the change in level and pitch measured; nothing committed', async t => {
+  const s = work(t)
+  const head = s.store.current.head
+  const r = await s.sensitivity({ node: 'osc' })
+  assert.ok(r.ok, JSON.stringify(r)); if (!r.ok) return
+  assert.deepEqual(s.store.current.head, head)
+  const by = Object.fromEntries(r.values.map(v => [v.param, v]))
+  // ±5 % of 220 Hz is about ±85 cent; amp ±5 % is about ±0.42 dB of level and no pitch change
+  assert.ok(Math.abs(by.freq!.d_pitch_cents! - 1200 * Math.log2(1.05)) < 5, JSON.stringify(by.freq))
+  assert.equal(by.amp!.protected, true, 'a protected value is not nudged')
+  assert.ok(Math.abs(by.offset!.d_rms_db!) < 3 && (by.offset!.d_pitch_cents ?? 0) < 1, JSON.stringify(by.offset))
+  assert.equal(r.values[0]!.param, 'freq', 'strongest first')
+  assert.ok(r.values.every(v => ['freq', 'amp', 'offset', 'phase'].includes(v.param)), 'numbers only (not shape, bandlimit)')
 })

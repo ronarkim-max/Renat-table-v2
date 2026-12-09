@@ -1467,7 +1467,27 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
   const grid = document.createElement('div'); grid.className = 'sweep-grid'
   const note = document.createElement('p'); note.className = 'quiet sweep-note'
   row.append(sel, lo, document.createTextNode('–'), hi, document.createTextNode('×'), cnt)
-  box.append(row, outSel, go, note, grid)
+  // which values move the measured output at all (ACS §4): each nudged ±5 %, strongest first
+  const sens = document.createElement('button'); sens.textContent = '영향 보기'; sens.className = 'sens'; sens.title = '이 노드의 숫자 값마다 ±5 % 바꿔 렌더해, 잰 출력의 크기·음높이가 얼마나 움직이는지 봅니다(작품은 바뀌지 않음)'
+  const sl = document.createElement('ul'); sl.className = 'sens-list'
+  sens.onclick = async () => {
+    const [onode, oport] = outSel.value.split('\u0000')
+    sl.innerHTML = '<li class="quiet">값마다 두 번씩 렌더하는 중…</li>'
+    const r = await api('/api/sensitivity', { node, output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}) })
+    sl.innerHTML = ''
+    if (!r.ok) { const li = document.createElement('li'); li.textContent = refusal(r, '재지 못했습니다'); sl.append(li); return }
+    for (const v of r.values) {
+      const c = nums.find(x => x.id === v.param)
+      const li = document.createElement('li'); li.dataset.param = v.param
+      const what = v.protected ? '보호됨(바꾸지 않음)' : v.error ? `실패: ${v.error}` : v.none ? '반응 없음' :
+        [v.d_pitch_cents != null && v.d_pitch_cents >= 0.5 ? `음높이 ±${v.d_pitch_cents.toFixed(0)} cent` : '', v.d_rms_db != null && v.d_rms_db >= 0.01 ? `크기 ±${v.d_rms_db.toFixed(2)} dB` : '', v.d_crossings_pct != null && v.d_crossings_pct >= 0.1 && !(v.d_pitch_cents >= 0.5) ? `교차 ±${v.d_crossings_pct.toFixed(1)} %` : ''].filter(Boolean).join(' · ')
+      li.textContent = `${c?.label ?? v.param}: ${what}`
+      if (v.none) li.className = 'quiet'
+      if (!v.protected && !v.error && c) { li.tabIndex = 0; li.title = '이 값을 탐색 대상으로'; li.onclick = () => { sel.value = v.param; fill() }; li.onkeydown = ev => { if (ev.key === 'Enter') li.click() } }
+      sl.append(li)
+    }
+  }
+  box.append(row, outSel, go, sens, sl, note, grid)
   go.onclick = async () => {
     const n = Math.max(2, Math.min(12, Math.round(Number(cnt.value)))), a = Number(lo.value), b = Number(hi.value)
     if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) { note.textContent = '시작값과 끝값을 다르게 적으세요'; return }

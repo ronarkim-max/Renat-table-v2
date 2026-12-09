@@ -414,6 +414,7 @@ export class Session extends EventEmitter {
     const e = this.store.registry.get(n.module)
     const ps = e ? paramSpec(effectiveManifest(e.manifest, n), spec.param) : undefined
     if (!ps || ps.type !== 'number' && ps.type !== 'integer') return { ok: false, code: 'unknown-param', message: `${spec.node} has no numeric value ${spec.param}` }
+    if (n.protected.includes(spec.param)) return { ok: false, code: 'protected', message: `${spec.param} is protected: unprotect it to explore it` }
     const values = (spec.values ?? []).map(Number).filter(Number.isFinite)
     if (values.length < 2 || values.length > 12) return { ok: false, code: 'invalid-command', message: 'a sweep takes 2 to 12 values' }
     const out = spec.output ?? { node: spec.node, port: '' }
@@ -442,6 +443,57 @@ export class Session extends EventEmitter {
     appendLine(this.sweepLog, sw)
     return { ok: true, sweep: sw }
   }
+  /**
+   * How much each numeric value of a node moves one output (ACS §4, minimal): every value nudged down
+   * and up a little (±5 % of its size, or of its range when it is 0), rendered on the same engine, the
+   * change in level and pitch measured. Values that change nothing are marked, not hidden. Nothing changes.
+   */
+  async sensitivity(spec: { node: string; output?: { node: string; port: string }; from_s?: number; to_s?: number }): Promise<{ ok: true; base: SignalFeatures | null; values: { param: string; at: number; down: number; up: number; d_rms_db: number | null; d_pitch_cents: number | null; d_crossings_pct: number | null; none: boolean; protected?: boolean; error?: string }[] } | { ok: false; code: string; message: string }> {
+    const { content } = this.store.current
+    const n = content.nodes[spec.node]
+    if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
+    const e = this.store.registry.get(n.module)!
+    const man = effectiveManifest(e.manifest, n)
+    this.sweepEngine ??= new Engine(this.store.registry)
+    const out = spec.output ?? { node: spec.node, port: '' }
+    const d = content.clock.duration_s, from = Math.max(0, spec.from_s ?? 0), to = Math.min(d, spec.to_s ?? d)
+    const measure = async (c: typeof content) => {
+      const r: RenderResult = await this.sweepEngine!.render(c)
+      const res: RenderResult['nodes'][string] | undefined = r.nodes[out.node]
+      const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+      const v = res?.outputs[port]
+      if (!(v instanceof Float64Array)) throw new Error(res?.error ?? `${out.node} gives no signal`)
+      const audio = v.length === Math.round(d * (c.clock.audio_hz ?? 48000)) && c.clock.audio_hz !== c.clock.rate_hz
+      const rate = v.length / d
+      return signalFeatures(v, rate, Math.round(from * rate), Math.max(1, Math.round((to - from) * rate)), audio)
+    }
+    let base: SignalFeatures
+    try { base = await measure(content) } catch (err) { return { ok: false, code: 'render-failed', message: (err as Error).message } }
+    const db = (x: number) => (Number.isFinite(x) ? x : -120)
+    const values = []
+    for (const p of man.parameters) {
+      if (p.type !== 'number' && p.type !== 'integer') continue
+      const at = Number(n.params[p.id] ?? p.default)
+      // a protected value is the person's: not nudged (shown as such)
+      if (n.protected.includes(p.id)) { values.push({ param: p.id, at, down: at, up: at, d_rms_db: null, d_pitch_cents: null, d_crossings_pct: null, none: false, protected: true }); continue }
+      const lo = p.range?.[0] ?? -Infinity, hi = p.range?.[1] ?? Infinity
+      const step = at !== 0 ? Math.abs(at) * 0.05 : Number.isFinite(hi - lo) ? (hi - lo) * 0.05 : 0.05
+      let down = Math.max(lo, at - step), up = Math.min(hi, at + step)
+      if (p.type === 'integer') { down = Math.floor(down); up = Math.ceil(up); if (up === at && up < hi) up++; if (down === at && down > lo) down-- }
+      try {
+        const fd = await measure(applyOps(content, [{ op: 'setParam', node: spec.node, param: p.id, value: down }], this.store.registry, 'human').next)
+        const fu = await measure(applyOps(content, [{ op: 'setParam', node: spec.node, param: p.id, value: up }], this.store.registry, 'human').next)
+        const dr = Math.max(Math.abs(db(fu.rms_db) - db(base.rms_db)), Math.abs(db(fd.rms_db) - db(base.rms_db)))
+        const dp = base.pitch_hz && fu.pitch_hz && fd.pitch_hz ? Math.max(Math.abs(1200 * Math.log2(fu.pitch_hz / base.pitch_hz)), Math.abs(1200 * Math.log2(fd.pitch_hz / base.pitch_hz))) : null
+        const dc = base.crossings_hz > 0 ? 100 * Math.max(Math.abs(fu.crossings_hz - base.crossings_hz), Math.abs(fd.crossings_hz - base.crossings_hz)) / base.crossings_hz : null
+        values.push({ param: p.id, at, down, up, d_rms_db: dr, d_pitch_cents: dp, d_crossings_pct: dc, none: dr < 0.01 && (dp ?? 0) < 0.5 && (dc ?? 0) < 0.1 })
+      } catch (err) { values.push({ param: p.id, at, down, up, d_rms_db: null, d_pitch_cents: null, d_crossings_pct: null, none: false, error: (err as Error).message }) }
+    }
+    // strongest first (pitch in cents and level in dB weighed alike: 1 dB ≈ 10 cent, a rough common scale for sorting only)
+    values.sort((x, y) => Math.max(y.d_rms_db ?? 0, (y.d_pitch_cents ?? 0) / 10) - Math.max(x.d_rms_db ?? 0, (x.d_pitch_cents ?? 0) / 10))
+    return { ok: true, base: { ...base, rms_db: Number.isFinite(base.rms_db) ? base.rms_db : (null as unknown as number) }, values }
+  }
+
   /** A sweep candidate's content (its base revision with the candidate's commands), rendered for the realtime plan: to listen to it. */
   async sweepCandidateForRealtime(id: string, k: number) {
     const sw = this.sweeps().find(x => x.id === id), c = sw?.candidates[k]
