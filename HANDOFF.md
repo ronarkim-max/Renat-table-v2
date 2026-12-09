@@ -18,6 +18,7 @@
 | 미구현 | 함수 종류 확장(곡선·식), 공간·주파수 구간, 변환 노드·파이썬 모듈의 시간 구간, 셋 이상 관계식, 파라미터 자동 migration, frame/event 도메인(사건은 신호로 결정, V2-IMPL-05), 메시 형상 자체의 실시간 변화(시각 폭, 작품 B와 함께), 여러 갈래 동시 편집 |
 
 ## 다음 작업 (2026-12-10 갱신)
+**0. Rust 전환 (사용자 지시 2026-12-10, [V2-IMPL-06](docs/DECISIONS.md))**. 1단계 실시간 DSP 코어(`rust/renat-dsp`)는 TS와 동등함을 확인했다(513경우, `npm run check:rust`). 다음 순서: LiveGraph·스피커 보호 이식 → 호스트에서 Rust로 배치·WAV·건너뛰기 계산 → PC 네이티브 재생(cpal) → 브라우저 오디오 스레드(WASM, 타깃 다운로드가 막혀 대기) → store/document/JCS → 호스트 API. 각 단계는 동등성·회귀·성능·복구 시험 뒤에 TS 경로를 대신한다. 음향만이 아니라 시각·형상·이벤트 쪽 작품 시험도 함께 한다.
 2026-12-09~10 `claude/v2-p0-03`에서 P0 Table 쪽, P1 기본 루프, V1 이관 목록 전부, P2 창작 시험 1~5를 마쳤다(근거는 [IMPLEMENTATION_STATUS](docs/IMPLEMENTATION_STATUS.md), 시험은 [P2_TRIAL](docs/P2_TRIAL_2026-12-09.md), 결정은 [DECISIONS](docs/DECISIONS.md) V2-IMPL-03~05).
 1. **독립 검토 (가장 먼저, 사용자 승인 대기)**. 우선 범위:
    - store: 충돌 대기, 되돌리기, 버전, 관계, 구간, 기록 파일 줄바꿈 복구, 손상 작품 `--recover`.

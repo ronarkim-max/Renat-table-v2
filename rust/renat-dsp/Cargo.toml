@@ -1,0 +1,11 @@
+[package]
+name = "renat-dsp"
+version = "0.1.0"
+edition = "2021"
+license = "LicenseRef-owner-pending"
+description = "Renat Table V2 realtime DSP core: native kernels and the realtime graph (port of src/core/kernels.ts, rtgraph.ts)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libm = "0.2"
