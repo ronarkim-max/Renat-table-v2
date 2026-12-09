@@ -6,7 +6,7 @@
 - 작업 브랜치: **`claude/v2-p0-03`** = `claude/v2-handoff-2026-12-09`(d38264b) + 계약 재합류·PC 실측·충돌 대기 후보. 여기서 이어서 작업하거나 새 브랜치를 딴다. 이전 브랜치 `claude/v2-core-vertical-01`(f730760)·`claude/v2-runtime-02`(6b8719e)·`claude/v2-handoff-2026-12-09`는 기록으로 보존.
 - main은 설계 정본이며 구현이 병합되지 않았다. 구현의 main 병합은 사용자 승인 사항.
 - 상태 판정: [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)(증거 등급 실기/실행/시험/코드만/미구현). 결정: [docs/DECISIONS.md](docs/DECISIONS.md) V2-IMPL-01/02(구현 결정)와 2026-12-06 최종 검토(설계 결정). 우선순위: [docs/ROADMAP.md](docs/ROADMAP.md) P0~P5.
-- 검증: `npm install && npm run check` (2026-12-09 `claude/v2-p0-03`: Node 시험 71/71 + Python 계약 시험 통과(1 생략: 공식 숫자 파일 미지정), 공동 호환 시험 통과, Linux).
+- 검증: `npm install && npm run check` (2026-12-09 `claude/v2-p0-03`: Node 시험 72/72 + Python 계약 시험 통과(1 생략: 공식 숫자 파일 미지정), 공동 호환 시험 통과, Linux).
 
 ## 한눈에 보는 상태
 | 구분 | 내용 |
