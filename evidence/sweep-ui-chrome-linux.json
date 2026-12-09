@@ -5,16 +5,16 @@
    "step": "four candidates, each with its measured pitch (110, 220, 440, 880 Hz)",
    "passed": true,
    "detail": [
-    "110.0 Hz-10.8 dB · 최대 0.5000 · 110.0 Hz이 값으로",
-    "220.0 Hz (지금)-10.8 dB · 최대 0.5000 · 219.8 Hz",
-    "440.0 Hz-10.8 dB · 최대 0.5000 · 441.1 Hz이 값으로",
-    "880.0 Hz-10.8 dB · 최대 0.5000 · 883.6 Hz이 값으로"
+    "110.0 Hz-10.8 dB · 최대 0.5000 · 110.0 Hz듣기이 값으로",
+    "220.0 Hz (지금)-10.8 dB · 최대 0.5000 · 219.8 Hz듣기",
+    "440.0 Hz-10.8 dB · 최대 0.5000 · 441.1 Hz듣기이 값으로",
+    "880.0 Hz-10.8 dB · 최대 0.5000 · 883.6 Hz듣기이 값으로"
    ]
   },
   {
    "step": "the current value is marked; the work is unchanged",
    "passed": true,
-   "detail": "220.0 Hz (지금)-10.8 dB · 최대 0.5000 · 219.8 Hz"
+   "detail": "220.0 Hz (지금)-10.8 dB · 최대 0.5000 · 219.8 Hz듣기"
   },
   {
    "step": "adopt 440: one revision, freq 440",
@@ -33,6 +33,24 @@
     -12.8,
     -16.7,
     -26.3
+   ]
+  },
+  {
+   "step": "listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so",
+   "passed": true,
+   "detail": {
+    "seeks": [
+     880
+    ],
+    "bar": "후보 Freq 880.0 듣는 중 · 지금 작품으로"
+   }
+  },
+  {
+   "step": "back to the work (220 Hz)",
+   "passed": true,
+   "detail": [
+    880,
+    220
    ]
   },
   {

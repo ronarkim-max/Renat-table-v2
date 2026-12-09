@@ -442,6 +442,13 @@ export class Session extends EventEmitter {
     appendLine(this.sweepLog, sw)
     return { ok: true, sweep: sw }
   }
+  /** A sweep candidate's content (its base revision with the candidate's commands), rendered for the realtime plan: to listen to it. */
+  async sweepCandidateForRealtime(id: string, k: number) {
+    const sw = this.sweeps().find(x => x.id === id), c = sw?.candidates[k]
+    if (!sw || !c) return null
+    const { next } = applyOps(this.store.load(sw.base_hash), c.ops, this.store.registry, 'human')
+    return { content: next, render: await this.engine.render(next, { only: realtimeBatchNodes(next, this.store.registry), urgent: true }) }
+  }
   sweeps(): Sweep[] {
     const out: Sweep[] = []
     if (existsSync(this.sweepLog)) readJsonl<Sweep>(this.sweepLog, x => out.push(x))

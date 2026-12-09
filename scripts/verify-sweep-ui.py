@@ -35,8 +35,9 @@ def check(name, cond, detail=None):
     steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})}); ok = ok and bool(cond)
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
         pg = b.new_page(viewport={"width": 1500, "height": 950})
+        pg.add_init_script("""(() => { window.__out = []; const o = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (m, ...r) { try { if (m && m.type === 'seek') window.__out.push((m.plan.nodes.find(n => n.id === 'saw') || {}).params?.freq) } catch {} ; return o.call(this, m, ...r) } })()""")
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(launch); pg.wait_for_selector("#graph g.gnode", timeout=10000); pg.wait_for_timeout(600)
         pick = lambda name: pg.locator("#graph g.gnode").filter(has=pg.locator("text", has_text=re.compile(f"^{name}$"))).first.locator("rect").first.click(position={"x": 60, "y": 15})
@@ -67,6 +68,13 @@ try:
         cards = pg.locator("#inspector .sweep-card")
         db = [float(m.group(1)) for i in range(4) if (m := re.search(r"(-?[\d.]+) dB", cards.nth(i).locator(".sweep-f").text_content() or ""))]
         check("measured on the filter: the level falls as the saw passes the cutoff", len(db) == 4 and db[0] > db[1] > db[2] > db[3], db)
+        # listen to a candidate (sound on): a seek with that candidate's plan; the toolbar says what is heard
+        pg.click("#sound"); pg.wait_for_timeout(1200)
+        cards.nth(3).locator("button.sweep-listen").click(); pg.wait_for_timeout(1500)
+        vb = pg.locator("#version-off")
+        check("listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so", pg.evaluate("window.__out")[-1:] == [880] and vb.is_visible() and "880" in (vb.text_content() or ""), {"seeks": pg.evaluate("window.__out"), "bar": vb.text_content()})
+        vb.click(); pg.wait_for_timeout(1200)
+        check("back to the work (220 Hz)", pg.evaluate("window.__out")[-1:] == [220] and not vb.is_visible(), pg.evaluate("window.__out"))
         check("no page errors", not errs, errs)
         b.close()
 finally:

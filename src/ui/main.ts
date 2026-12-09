@@ -836,7 +836,7 @@ async function loadPlan() {
   if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
   if (hearingVersion) {
     // listening to a saved version: the edit is recorded; it is heard on going back to the work
-    toast('버전을 듣는 중입니다. 편집은 기록되었고, "지금 작품으로"를 누르면 들립니다') // called only after the work changed (planHead)
+    toast(`${hearingVersion.label}을(를) 듣는 중입니다. 편집은 기록되었고, "지금 작품으로"를 누르면 들립니다`) // called only after the work changed (planHead)
     lastPlan = plan; playingPlan = plan; waitingMsg = null; planHead = view.head.hash
     return
   }
@@ -901,7 +901,7 @@ async function startAudio() {
       if ((e.data.monitor ?? null) !== monitorNode) setMonitor(e.data.monitor ?? null) // the heard node is not in that plan
       // the jump played the plan that was sounding; a change still waiting for its moment (held, at a bar…) waits again
       if (waitingMsg && !hearingVersion) { audio?.node.port.postMessage(waitingMsg); live.nextTaps = waitingMsg.plan.taps ?? [] }
-      toast(hearingVersion ? `버전 "${hearingVersion.label}": ${Number(e.data.at_s).toFixed(2)} s부터 듣습니다` : `${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`)
+      toast(hearingVersion ? `${hearingVersion.label}: ${Number(e.data.at_s).toFixed(2)} s부터 듣습니다` : `${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`)
       armLoop()
     }
     else if (e.data.type === 'loop') {
@@ -1496,6 +1496,10 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
       g.beginPath(); for (let i = 0; i < P.hi.length; i++) g.lineTo(X(i), Y(P.hi[i])); for (let i = P.lo.length - 1; i >= 0; i--) g.lineTo(X(i), Y(P.lo[i])); g.closePath(); g.fill(); g.stroke()
       const ft = cand.features
       f.textContent = `${ft.rms_db === null ? '무음' : ft.rms_db.toFixed(1) + ' dB'} · 최대 ${fmt(ft.peak)}${ft.pitch_hz ? ` · ${ft.pitch_hz.toFixed(1)} Hz` : ` · 교차 ${ft.crossings_hz.toFixed(1)} Hz`}`
+      const k = sw.candidates.indexOf(cand)
+      const hear = document.createElement('button'); hear.textContent = '듣기'; hear.className = 'sweep-listen'; hear.title = '소리를 켠 채 이 후보를 지금 위치부터 듣습니다(작품은 바뀌지 않음)'
+      hear.onclick = () => listenAlternative(`${sw.id}/${k}`, `후보 ${c.label} ${fmt(cand.value)}`, `/api/sweeps/${encodeURIComponent(sw.id)}/${k}/realtime-plan`)
+      card.append(hear)
       const adopt = document.createElement('button'); adopt.textContent = '이 값으로'; adopt.className = 'sweep-adopt'
       adopt.onclick = () => commit(`탐색: ${c.label} ${fmt(cand.value)} (후보 ${sw.candidates.length}개 중)`, cand.ops)
       if (cand.value !== sw.current) card.append(adopt)
@@ -1726,19 +1730,21 @@ function drawVersions() {
   }
 }
 /** Listen to a saved version from the current position (A/B against the work); back with the toolbar button. */
-async function listenVersion(v: { id: string; label: string }) {
+async function listenVersion(v: { id: string; label: string }) { return listenAlternative(v.id, `버전 "${v.label}"`, `/api/versions/${encodeURIComponent(v.id)}/realtime-plan`) }
+/** Listen to something that is not the work (a saved version, a sweep candidate) at the current position. */
+async function listenAlternative(id: string, label: string, url: string) {
   if (!audio || !view) { toast('먼저 "소리 켜기"를 누르세요'); return }
-  const plan = await api(`/api/versions/${encodeURIComponent(v.id)}/realtime-plan`)
+  const plan = await api(url)
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '이 버전의 실시간 계획을 만들지 못했습니다', true); return }
   if (plan.audio_hz !== audio.ctx.sampleRate) { toast('이 버전은 오디오 표본률이 달라 바로 바꿔 들을 수 없습니다', true); return }
-  setHearing({ id: v.id, label: v.label, plan })
+  setHearing({ id, label, plan })
   seekAudio(t01, plan)
 }
 function setHearing(h: typeof hearingVersion) {
   hearingVersion = h
   const b = $('version-off') as HTMLButtonElement
   b.hidden = !h
-  b.textContent = h ? `버전 "${h.label}" 듣는 중 · 지금 작품으로` : ''
+  b.textContent = h ? `${h.label} 듣는 중 · 지금 작품으로` : ''
 }
 $('version-off').onclick = () => { if (!hearingVersion) return; setHearing(null); seekAudio(t01, playingPlan ?? lastPlan) }
 $('save-version').onclick = async () => {

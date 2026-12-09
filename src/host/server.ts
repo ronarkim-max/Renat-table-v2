@@ -205,6 +205,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/captures') return json(200, session.captures())
       if (req.method === 'GET' && p === '/api/sweeps') return json(200, session.sweeps())
+      const sc = req.method === 'GET' ? p.match(/^\/api\/sweeps\/([\w-]+)\/(\d+)\/realtime-plan$/) : null
+      if (sc) {
+        // listen to a sweep candidate (the work is not changed)
+        const r = await session.sweepCandidateForRealtime(sc[1]!, Number(sc[2]))
+        if (!r) return json(404, { error: 'unknown sweep candidate' })
+        const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
+        return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+      }
       const cw = req.method === 'GET' ? p.match(/^\/api\/captures\/([\w-]+)\.wav$/) : null
       if (cw) {
         const c = session.captures().find(x => x.id === cw[1])

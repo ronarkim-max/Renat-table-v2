@@ -60,7 +60,7 @@ try:
         r = api("/api/commit", {"commandId": "vl-edit", "expectedRevision": w["head"]["revision"], "expectedHash": w["head"]["hash"], "origin": "ai:verify", "label": "550", "ops": [{"op": "setParam", "node": "saw", "param": "freq", "value": 550}]})
         pg.wait_for_timeout(1500)
         o = pg.evaluate("window.__out")
-        check("an edit while listening is recorded but not sent to the audio", r.get("ok") and o == [] and "버전을 듣는 중" in (pg.locator("#toast").text_content() or ""), {"sent": o, "toast": pg.locator("#toast").text_content()})
+        check("an edit while listening is recorded but not sent to the audio", r.get("ok") and o == [] and "듣는 중입니다" in (pg.locator("#toast").text_content() or ""), {"sent": o, "toast": pg.locator("#toast").text_content()})
         pg.evaluate("window.__in = []"); vb.click()
         pg.wait_for_function("window.__in.length >= 1", timeout=15000)
         o = pg.evaluate("window.__out")
