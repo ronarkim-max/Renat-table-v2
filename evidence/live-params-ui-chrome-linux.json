@@ -1,0 +1,35 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "a node laid out past the panel edge is reachable (the graph scrolls)",
+   "passed": true
+  },
+  {
+   "step": "live value: one param message, no new plan",
+   "passed": true,
+   "detail": [
+    "param:bLp.freq=800"
+   ]
+  },
+  {
+   "step": "undo of it: one param message back, no new plan",
+   "passed": true,
+   "detail": [
+    "param:bLp.freq=600"
+   ]
+  },
+  {
+   "step": "rebuild-class value (sequencer list): a new plan",
+   "passed": true,
+   "detail": [
+    "plan"
+   ]
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

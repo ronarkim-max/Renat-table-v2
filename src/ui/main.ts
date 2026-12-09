@@ -35,6 +35,8 @@ let view: View | null = null
 let render: RenderView | null = null
 let selected: string | null = null
 let recoveredShown = false
+/** the realtime plan the audio thread runs (for sending only changed live values) */
+let lastPlan: any = null
 /** nodes gathered with Shift-click (for a fragment) */
 const picked = new Set<string>()
 let selectedEdge: string | null = null
@@ -109,6 +111,8 @@ async function refresh() {
     // never queues behind it (the engine runs one render at a time)
     if (audio && view && planHead !== view.head.hash) await loadPlan()
     const r = await api('/api/render')
+    // meshes come once in a table; outputs refer to them
+    for (const n of Object.values<any>(r.nodes ?? {})) for (const [k, o] of Object.entries<any>(n.outputs ?? {})) if (o?.kind === 'mesh' && o.ref !== undefined) n.outputs[k] = { kind: 'mesh', ...r.meshes[o.ref] }
     if (r.hash === view!.head.hash || !render) render = r
     if (r.hash === view!.head.hash) { render = r; drawStage(); drawGraph(); drawInspector() }
   } finally {
@@ -612,6 +616,17 @@ async function loadPlan() {
   const plan = await api('/api/realtime-plan')
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
+  // only live values changed (a slider, an undo of one, an agent's value): send them, not a new plan —
+  // rebuilding the graph runs on the audio thread
+  if (lastPlan && plan.sig && plan.sig === lastPlan.sig) {
+    for (const n of plan.nodes) {
+      const was = lastPlan.nodes.find((x: any) => x.id === n.id)
+      for (const k of n.live ?? []) if (was && JSON.stringify(was.params[k]) !== JSON.stringify(n.params[k])) audio.node.port.postMessage({ type: 'param', node: n.id, id: k, value: n.params[k] })
+    }
+    lastPlan = plan; planHead = view.head.hash
+    return
+  }
+  lastPlan = plan
   // a structural edit during playback: continue now, or at the next boundary the person chose
   const sel = ($('apply-at') as HTMLSelectElement).value
   // "edge:node.port" — at the next rising edge of a gate of this work (a bar clock follows the tempo)
@@ -627,6 +642,7 @@ async function loadPlan() {
 }
 
 async function startAudio() {
+  lastPlan = null // a new worklet has no plan yet
   const plan = await api('/api/realtime-plan')
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   const ctx = new AudioContext({ sampleRate: plan.audio_hz, latencyHint: 'interactive' })
@@ -654,6 +670,7 @@ async function startAudio() {
   live.taps = plan.taps ?? []
   if (!live.frame) live.frame = requestAnimationFrame(liveFrame)
   node.port.postMessage({ type: 'plan', plan })
+  lastPlan = plan
   planHead = view?.head.hash ?? ''
   $('sound').textContent = '소리 끄기'
   $('sound').setAttribute('aria-pressed', 'true')
@@ -661,6 +678,7 @@ async function startAudio() {
 }
 
 async function stopAudio() {
+  lastPlan = null
   if (!audio) return
   await audio.ctx.close()
   audio = null
@@ -957,6 +975,13 @@ function drawGraph() {
   if (!view) return
   const ns = 'http://www.w3.org/2000/svg'
   svg.innerHTML = ''
+  // size the drawing to its content so the panel scrolls to every node
+  {
+    const ns0 = Object.values(view.content.nodes)
+    const w = ns0.length ? Math.max(...ns0.map(n => n.at.x)) + NW + 40 : 0
+    const h = ns0.length ? Math.max(...ns0.map(n => n.at.y + Math.max(NH, 10 + Math.max(view!.surfaces[n.id]?.inputs.length ?? 0, view!.surfaces[n.id]?.outputs.length ?? 0) * 13 + 8))) + 40 : 0
+    svg.setAttribute('width', String(Math.max(w, 1))); svg.setAttribute('height', String(Math.max(h, 1)))
+  }
   const surf = view.surfaces
   const pos = (id: string) => view!.content.nodes[id]!.at
   const pt = (node: string, port: string, dir: 'in' | 'out') => {

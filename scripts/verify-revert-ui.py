@@ -38,7 +38,7 @@ try:
         b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
         pg = b.new_page(viewport={"width": 1500, "height": 900})
         pg.goto(launch); pg.wait_for_selector("#history button.revert", timeout=10000)
-        btn = lambda label: pg.locator("#history li", has_text=label).locator("button.revert")
+        btn = lambda label: pg.locator("#history li", has_text=label).locator("button.revert:not(.record)")
         pg.once("dialog", lambda d: (steps.append(("dialog", d.message[:80])), d.dismiss()))
         btn("AI freq 3").click(); pg.wait_for_timeout(700)
         steps.append(("declined", params()))

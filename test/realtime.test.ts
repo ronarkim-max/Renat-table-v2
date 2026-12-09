@@ -134,9 +134,10 @@ test('realtime plan from a partial render (non-realtime nodes + upstream) equals
   assert.deepEqual(Object.values(again.nodes).map(n => n.status), ['cached', 'cached'])
 })
 
-// What the sound waits for (the realtime plan's partial render) must not queue behind full renders that
-// have not started: Engine.render({ urgent }) goes ahead of them; one already running finishes first.
-test('engine: an urgent render overtakes queued renders, not the running one', async t => {
+// What the sound waits for (the realtime plan's partial render) must not queue behind full renders:
+// Engine.render({ urgent }) goes ahead of queued ones and runs at the next node boundary of a running one
+// (which then continues; renders yield to the event loop between nodes).
+test('engine: an urgent render overtakes queued renders and a running one at its next node boundary', async t => {
   const s = WorkStore.create(tmp(t), 'urgent')
   t.after(() => s.close())
   const H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
@@ -151,5 +152,33 @@ test('engine: an urgent render overtakes queued renders, not the running one', a
   const b = eng.render(variant(222)).then(() => order.push('B queued'))
   const u = eng.render(variant(223), { urgent: true }).then(() => order.push('U urgent'))
   await Promise.all([a, b, u])
-  assert.deepEqual(order, ['A running', 'U urgent', 'B queued'])
+  assert.deepEqual(order, ['U urgent', 'A running', 'B queued'])
+})
+
+// A plan's signature ignores only live parameter values: the workspace then sends those as param messages
+// instead of rebuilding the graph on the audio thread.
+test('plan signature: live values do not change it; rebuild params, time ranges and structure do', async t => {
+  const { planSignature } = await import('../src/host/plansig.ts')
+  const s = WorkStore.create(tmp(t), 'sig')
+  t.after(() => s.close())
+  const H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
+  const node = (id: string, m: string, params: Record<string, unknown> = {}, domain?: 'audio'): Op =>
+    ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+  assert.ok(s.commit(cmd(s, [...['oscillator', 'steps', 'filter', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 2, audio_hz: 8000 },
+    node('o', 'oscillator', { freq: 110 }, 'audio'), node('f', 'filter', { freq: 500 }, 'audio'), node('seq', 'steps', { values: '1 2' }), node('spk', 'audio_out'),
+    { op: 'connect', edge: { id: 'a', from: { node: 'o', port: 'out' }, to: { node: 'f', port: 'in' } } }, { op: 'connect', edge: { id: 'b', from: { node: 'f', port: 'out' }, to: { node: 'spk', port: 'left' } } }])).ok)
+  const sig = () => planSignature(buildRtPlan(s.current.content, s.registry, null, true))
+  const set = (node: string, param: string, value: unknown) => assert.ok(s.commit(cmd(s, [{ op: 'setParam', node, param, value: value as any }])).ok)
+  const s0 = sig()
+  set('f', 'freq', 900); set('o', 'freq', 220)
+  assert.equal(sig(), s0, 'live values only: same signature (sent as param messages)')
+  assert.equal(buildRtPlan(s.current.content, s.registry, null, true).nodes.find(n => n.id === 'f')!.params['freq'], 900, 'the plan still carries the new value')
+  set('seq', 'values', '1 2 3')
+  const s1 = sig(); assert.notEqual(s1, s0, 'a rebuild-class parameter needs a new plan')
+  assert.ok(s.commit(cmd(s, [{ op: 'setRegions', node: 'f', param: 'freq', regions: [{ from_s: 0.5, to_s: 1, mode: 'set', amount: 300 }] }])).ok)
+  const s2 = sig(); assert.notEqual(s2, s1, 'a time range changes the plan')
+  set('f', 'freq', 950)
+  assert.notEqual(sig(), s2, 'a parameter with time ranges is not live: its value is in the signature')
+  assert.ok(s.commit(cmd(s, [{ op: 'disconnect', id: 'a' }])).ok)
+  assert.notEqual(sig(), s2, 'structure changes it')
 })

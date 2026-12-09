@@ -14,13 +14,21 @@ import { FragmentLibrary } from '../core/fragments.ts'
 import { Session } from './session.ts'
 import type { RenderResult } from '../core/engine.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
+import { planSignature } from './plansig.ts'
 
 const UI_DIR = fileURLToPath(new URL('../../dist/ui', import.meta.url))
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json' }
 
 /** Signals are sent decimated (min/max per bucket, ≤ maxPoints) plus exact stats; meshes as-is (capped). */
-export function renderView(r: RenderResult, maxPoints = 1500) {
+export function renderView(r: RenderResult, maxPoints = 1500) { return renderViewSteps(r, maxPoints).next().value as ReturnType<typeof finishView> }
+function finishView(r: RenderResult, nodes: Record<string, unknown>, meshes: unknown[]) {
+  return { hash: r.hash, clock: r.clock, order: r.order, ms: Math.round(r.ms * 10) / 10, nodes, meshes }
+}
+/** Builds the view node by node; yields `null` between nodes (so a caller can give the event loop a turn), then the view. */
+function* renderViewSteps(r: RenderResult, maxPoints = 1500, pause = false): Generator<ReturnType<typeof finishView> | null> {
   const nodes: Record<string, unknown> = {}
+  // a mesh passed through (mesh_view's `shown` is its input) is the same object: send it once
+  const meshes: { vertices: number[][]; faces: number[][] }[] = [], meshIndex = new Map<object, number>()
   for (const [id, n] of Object.entries(r.nodes)) {
     const outputs: Record<string, unknown> = {}
     for (const [port, v] of Object.entries(n.outputs)) {
@@ -38,12 +46,36 @@ export function renderView(r: RenderResult, maxPoints = 1500) {
         outputs[port] = { kind: 'signal', length: v.length, min, max, lo, hi, last: v[v.length - 1] }
       } else if (v && typeof v === 'object' && 'vertices' in (v as object)) {
         const m = v as { vertices: number[][]; faces: number[][] }
-        outputs[port] = m.vertices.length > 200_000 ? { kind: 'mesh', vertices: [], faces: [], truncated: m.vertices.length } : { kind: 'mesh', ...m }
+        if (m.vertices.length > 200_000) outputs[port] = { kind: 'mesh', vertices: [], faces: [], truncated: m.vertices.length }
+        else {
+          let k = meshIndex.get(m)
+          if (k === undefined) { k = meshes.length; meshes.push({ vertices: m.vertices, faces: m.faces }); meshIndex.set(m, k) }
+          outputs[port] = { kind: 'mesh', ref: k }
+        }
       } else outputs[port] = { kind: 'value', value: v }
     }
     nodes[id] = { status: n.status, stale: n.stale, error: n.error, ms: Math.round(n.ms * 10) / 10, runtime: n.runtime, isolation: n.isolation, outputs }
+    if (pause) yield null
   }
-  return { hash: r.hash, clock: r.clock, order: r.order, ms: Math.round(r.ms * 10) / 10, nodes }
+  yield finishView(r, nodes, meshes)
+}
+
+/** The serialized view of a render, built once per render (it is several MB for long works with meshes). */
+const viewCache = new WeakMap<RenderResult, Promise<string>>()
+export function renderViewJson(r: RenderResult): Promise<string> {
+  let s = viewCache.get(r)
+  if (!s) {
+    s = (async () => {
+      // a turn for the event loop between nodes: downsampling long audio outputs takes ~0.2 s for a 16 s work
+      for (const step of renderViewSteps(r, 1500, true)) {
+        if (step) return JSON.stringify(step)
+        await new Promise<void>(res => setImmediate(res))
+      }
+      return '{}'
+    })()
+    viewCache.set(r, s)
+  }
+  return s
 }
 
 async function body(req: IncomingMessage): Promise<any> {
@@ -112,7 +144,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
       }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
-      if (req.method === 'GET' && p === '/api/render') return json(200, renderView(await session.render()))
+      if (req.method === 'GET' && p === '/api/render') { const t = await renderViewJson(await session.render()); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(t) }
       if (req.method === 'GET' && p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
         res.write(': connected\n\n')
@@ -124,7 +156,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // only what the audio thread cannot run is rendered first: the sound follows an edit without waiting for a full render
         const r = await session.renderForRealtime()
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
-        return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+        return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
       if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])
       if (req.method === 'GET' && p === '/api/fragments') return json(200, session.library.list())

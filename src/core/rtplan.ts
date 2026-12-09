@@ -46,7 +46,8 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       native.add(id)
       plan.nodes.push({ id, kernel, params: nodeParams(man, n), seed: n.seed, state: n.state?.value ?? null, domain: d,
         ins: man.ports.filter(p => p.direction === 'in').map(p => p.id), outs: man.ports.filter(p => p.direction === 'out').map(p => p.id),
-        ...(n.regions ? { breaks: paramBreaks(man, n, domainRate(c.clock, d), Math.round(c.clock.duration_s * domainRate(c.clock, d))) } : {}) })
+        ...(n.regions ? { breaks: paramBreaks(man, n, domainRate(c.clock, d), Math.round(c.clock.duration_s * domainRate(c.clock, d))) } : {}),
+        live: man.parameters.filter(p => p.update === 'live' && !n.regions?.[p.id]).map(p => p.id) })
       if (e.manifest.module.id === 'renat.prim.audio_out') {
         plan.outputs.push({ node: id, port: 'out_left', channel: 0, gain: 1 }, { node: id, port: 'out_right', channel: 1, gain: 1 })
       }

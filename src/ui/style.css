@@ -46,7 +46,7 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 @media (max-width: 860px) {
   .table { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; height: auto; }
   .inspector, .structure, .side { grid-column: 1; grid-row: auto; border-left: 0; display: block; }
-  .structure svg { height: 320px; }
+  .structure .graph-scroll { height: 320px; }
 }
 .side-inline { margin-top: 18px; }
 
@@ -71,7 +71,9 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 .structure-tools { display: flex; gap: 8px; align-items: center; padding: 8px 12px; flex-wrap: wrap; }
 .structure-tools .title { font-weight: 600; }
 .structure-tools select { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; max-width: 280px; }
-#graph { flex: 1; width: 100%; min-height: 0; display: block; }
+/* the graph scrolls inside its panel: a laid-out work is often wider than the panel (it was drawn under the inspector) */
+.graph-scroll { flex: 1; min-height: 0; overflow: auto; }
+#graph { display: block; min-width: 100%; min-height: 100%; }
 .gnode rect { fill: var(--surface); stroke: var(--line); rx: 8; }
 .gnode.sel rect { stroke: var(--text); stroke-width: 1.5; }
 .gnode.picked rect { stroke: var(--signal); stroke-width: 2; stroke-dasharray: 5 3; }

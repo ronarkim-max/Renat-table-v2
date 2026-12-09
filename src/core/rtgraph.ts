@@ -24,6 +24,8 @@ export interface RtNodePlan {
   outs: string[]
   /** time-range overrides: per parameter, the sample indices (in this node's rate) where its value changes */
   breaks?: { param: string; at: number[]; values: number[] }[]
+  /** parameters a running kernel takes as they are (update 'live', no time ranges): a change needs no new plan */
+  live?: string[]
 }
 
 export interface RtEdgePlan { from: string; fromPort: string; to: string; toPort: string; delay: number }

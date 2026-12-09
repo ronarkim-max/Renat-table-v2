@@ -180,10 +180,22 @@ export class Engine {
    */
   render(c: WorkContent, opts: RenderOptions & { urgent?: boolean } = {}): Promise<RenderResult> {
     return new Promise((resolve, reject) => {
-      const task = { urgent: Boolean(opts.urgent), run: () => this.renderNow(c, opts).then(resolve, reject) }
+      const task = { urgent: Boolean(opts.urgent), run: () => this.renderNow(c, opts, Boolean(opts.urgent)).then(resolve, reject) }
       if (task.urgent) { const i = this.tasks.findIndex(t => !t.urgent); i < 0 ? this.tasks.push(task) : this.tasks.splice(i, 0, task) } else this.tasks.push(task)
       void this.pump()
     })
+  }
+  /**
+   * Between nodes of a render: give the host's event loop a turn (native kernels run synchronously, so a
+   * long render would otherwise hold every request), and let a waiting urgent render run first. Safe at
+   * this point: no node is mid-run (a python worker finishes its node before this).
+   */
+  private async yieldPoint(c: WorkContent, urgent: boolean): Promise<void> {
+    await new Promise<void>(r => setImmediate(r))
+    if (!urgent) for (let i = this.tasks.findIndex(t => t.urgent); i >= 0; i = this.tasks.findIndex(t => t.urgent)) await this.tasks.splice(i, 1)[0]!.run()
+    // another render may have set the clock hint for a different clock
+    CLOCK_HINT.audio = domainRate(c.clock, 'audio')
+    CLOCK_HINT.control = c.clock.rate_hz
   }
   private async pump(): Promise<void> {
     if (this.running) return
@@ -191,7 +203,7 @@ export class Engine {
     try { for (let t = this.tasks.shift(); t; t = this.tasks.shift()) await t.run() } finally { this.running = false }
   }
 
-  private async renderNow(c: WorkContent, opts: RenderOptions): Promise<RenderResult> {
+  private async renderNow(c: WorkContent, opts: RenderOptions, urgent = false): Promise<RenderResult> {
     const t0 = performance.now()
     CLOCK_HINT.audio = domainRate(c.clock, 'audio')
     CLOCK_HINT.control = c.clock.rate_hz
@@ -211,6 +223,7 @@ export class Engine {
     }
     for (const unit of units) {
       if (opts.only && !unit.some(id => opts.only!.has(id))) continue
+      await this.yieldPoint(c, urgent)
       const loop = unit.length > 1 || Object.values(c.edges).some(e => e.from.node === unit[0] && e.to.node === unit[0])
       if (loop) { await this.runLoop(c, unit, nodes, manOf, span); continue }
       const id = unit[0]!
