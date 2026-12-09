@@ -15,7 +15,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxg77gso",
+     "id": "emxg7clbw",
      "from": {
       "node": "oscillator",
       "port": "out"
@@ -34,7 +34,7 @@
   {
    "step": "phase slider moves the value",
    "passed": true,
-   "detail": 0.036
+   "detail": 0.027
   },
   {
    "step": "protect freq",
@@ -47,6 +47,15 @@
   {
    "step": "Ctrl+Shift+Z brings it back",
    "passed": true
+  },
+  {
+   "step": "a protected value takes no override until unprotected",
+   "passed": true
+  },
+  {
+   "step": "relative override amp × 2 (base unchanged)",
+   "passed": true,
+   "detail": "×2"
   },
   {
    "step": "pin the node",

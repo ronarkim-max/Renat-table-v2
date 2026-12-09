@@ -107,7 +107,15 @@ export interface NodeDoc {
    * values, label/place, seed, state, module, its connections in and out, or remove it. Absent = false.
    */
   pinned?: boolean
+  /**
+   * Relative Override (ARCHITECTURE Override & Pin), set by a human: the value used is the base value
+   * (`params`, which others may still change) plus or times `amount`, kept in the parameter's range.
+   * Only a human sets or clears it.
+   */
+  overrides?: Record<string, ParamOverride>
 }
+
+export interface ParamOverride { mode: 'add' | 'mul'; amount: number }
 
 export interface EdgeDoc {
   id: EdgeId
@@ -160,6 +168,8 @@ export type Op =
   | { op: 'setParam'; node: NodeId; param: string; value: ParamValue }
   | { op: 'setProtected'; node: NodeId; params: string[] }
   | { op: 'setPinned'; node: NodeId; pinned: boolean }
+  | { op: 'setOverride'; node: NodeId; param: string; mode: 'add' | 'mul'; amount: number }
+  | { op: 'clearOverride'; node: NodeId; param: string }
   | { op: 'setNodeMeta'; node: NodeId; label?: string; at?: { x: number; y: number } }
   | { op: 'setSeed'; node: NodeId; seed: number }
   | { op: 'connect'; edge: EdgeDoc }

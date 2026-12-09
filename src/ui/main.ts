@@ -524,9 +524,19 @@ async function stopAudio() {
 }
 
 /** A live parameter of a native node reaches the audio thread at once; the command follows. */
+/** The value a node runs with: the base value with the human's relative override (contract.nodeParams). */
+function usedValue(node: string, c: ControlSpec, base: unknown): unknown {
+  const o = view?.content.nodes[node]?.overrides?.[c.id]
+  if (!o || typeof base !== 'number') return base
+  let v = o.mode === 'mul' ? base * o.amount : base + o.amount
+  if (c.min !== undefined) v = Math.max(c.min, v)
+  if (c.max !== undefined) v = Math.min(c.max, v)
+  return c.type === 'integer' ? Math.round(v) : v
+}
+
 function liveToAudio(node: string, c: ControlSpec, value: unknown): boolean {
   if (!audio || !view || c.update !== 'live' || view.surfaces[node]?.module.runtime !== 'native') return false
-  audio.node.port.postMessage({ type: 'param', node, id: c.id, value })
+  audio.node.port.postMessage({ type: 'param', node, id: c.id, value: usedValue(node, c, value) })
   return true
 }
 
@@ -606,7 +616,24 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   unit.className = 'unit'
   unit.textContent = c.unit ?? ''
   label.append(' ', unit)
-  row.append(label, numIn, lock)
+  // Relative Override: the human's ratio or offset on top of the base value (others may change the base)
+  const ovr = view?.content.nodes[node]?.overrides?.[c.id]
+  const rel = document.createElement('button')
+  rel.className = 'rel'
+  rel.textContent = ovr ? (ovr.mode === 'mul' ? `×${ovr.amount}` : `${ovr.amount >= 0 ? '+' : ''}${ovr.amount}`) : '비율'
+  rel.title = ovr ? `사용값 ${fmt(Number(usedValue(node, c, Number(c.value))))} = 기본값 ${c.value} ${ovr.mode === 'mul' ? '×' : '+'} ${ovr.amount}. 기본값이 바뀌어도 이 비율은 유지됩니다(사람만 바꿈). 누르면 고치거나 해제` : '기본값 대비 비율(×) 또는 차이(+)를 겁니다. 기본값이 바뀌어도 유지됩니다'
+  if (c.control === 'text' || !c.editable) rel.disabled = true
+  rel.onclick = () => {
+    const cur = ovr ? (ovr.mode === 'mul' ? `x${ovr.amount}` : `+${ovr.amount}`) : 'x1.5'
+    const t = prompt('기본값 대비: x1.5 (비율) 또는 +100 / -20 (차이). 비우면 해제', cur)
+    if (t === null) return
+    const m = /^\s*([x×*+-])\s*(-?[\d.]+(?:e-?\d+)?)\s*$/i.exec(t)
+    if (!t.trim()) { if (ovr) commit(`${c.label} 비율 해제`, [{ op: 'clearOverride', node, param: c.id }]); return }
+    if (!m) return toast('x1.5 또는 +100 처럼 적어 주세요', true)
+    const mode = '+-'.includes(m[1]!) ? 'add' : 'mul', amount = Number(m[1] === '-' ? '-' + m[2] : m[2])
+    commit(`${c.label} ${mode === 'mul' ? '×' : '+'}${amount}`, [{ op: 'setOverride', node, param: c.id, mode, amount }])
+  }
+  row.append(label, numIn, lock, rel)
   if (c.control === 'slider') {
     const r = document.createElement('input')
     r.type = 'range'
@@ -974,6 +1001,8 @@ function describeOp(op: any): string {
     case 'setParam': return `${name} · ${op.param}: ${JSON.stringify(n?.params[op.param] ?? '기본값')} → ${JSON.stringify(op.value)}${n?.protected.includes(op.param) ? ' (보호됨)' : ''}`
     case 'setProtected': return `${name} 보호 대상 → [${(op.params ?? []).join(', ')}]`
     case 'setPinned': return `${name} 노드 ${op.pinned ? '고정' : '고정 해제'}`
+    case 'setOverride': return `${name} · ${op.param}: 기본값 ${op.mode === 'mul' ? '×' : '+'} ${op.amount}`
+    case 'clearOverride': return `${name} · ${op.param}: 비율 해제`
     case 'removeNode': return `${name} 노드 삭제`
     case 'addNode': return `노드 추가: ${op.node?.label || op.node?.id}`
     case 'connect': return `연결 ${op.edge?.from?.node}.${op.edge?.from?.port} → ${op.edge?.to?.node}.${op.edge?.to?.port}`

@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import { CLOCK_HINT } from './primitives.ts'
-import { domainRate, effectiveManifest, nodeDomain, resolveParams } from './contract.ts'
+import { domainRate, effectiveManifest, nodeDomain, nodeParams } from './contract.ts'
 import { canonical } from './jcs.ts'
 import type { Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
@@ -302,13 +302,13 @@ export class Engine {
         const node = c.nodes[id]!, entry = this.registry.get(node.module)!, man = manOf(id)!
         if (entry.kind === 'native') {
           const inst = entry.create!()
-          inst.init(resolveParams(man, node.params), node.seed)
+          inst.init(nodeParams(man, node), node.seed)
           if (node.state) inst.restore?.(structuredClone(node.state.value))
           steppers.set(id, async (ins, m) => inst.step(ins, m, rate) as Record<string, unknown>)
         } else {
           const w = await this.worker(id, entry.dir!, man)
           const must = async (op: Record<string, unknown>) => { const r = await w.call(op); if (!r.ok) throw new Error(`${id} ${r.op}: ${r.error}`); return r.value }
-          await must({ op: 'init', params: resolveParams(man, node.params), seed: node.seed })
+          await must({ op: 'init', params: nodeParams(man, node), seed: node.seed })
           if (node.state) await must({ op: 'restore', state: node.state.value })
           steppers.set(id, async (ins, m) => must({ op: 'step', inputs: Object.fromEntries(Object.entries(ins).map(([k, v]) => [k, v instanceof Float64Array ? Array.from(v) : v])), n: m, rate_hz: rate }))
         }
@@ -345,7 +345,7 @@ export class Engine {
   }
 
   private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }) {
-    inst.init(resolveParams(man, node.params), node.seed)
+    inst.init(nodeParams(man, node), node.seed)
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
       inst.restore(structuredClone(node.state.value))
@@ -388,7 +388,7 @@ export class Engine {
     }
     const json = (v: unknown) => (v instanceof Float64Array ? Array.from(v) : v)
     // init must fully (re)start the module: the worker is reused across renders (01-draft.2 serve rule)
-    await must({ op: 'init', params: resolveParams(man, node.params), seed: node.seed })
+    await must({ op: 'init', params: nodeParams(man, node), seed: node.seed })
     if (node.state) await must({ op: 'restore', state: node.state.value })
     const ins = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, json(v)]))
     if (capture && man.lifecycle.supports.includes('snapshot')) {

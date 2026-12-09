@@ -38,6 +38,11 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
     if (!same(state, n.state)) ops.push(n.state ? { op: 'captureState', node: id, state: structuredClone(n.state) } : { op: 'clearState', node: id })
     if (!same([...prot].sort(), [...n.protected].sort())) ops.push({ op: 'setProtected', node: id, params: [...n.protected] })
     if (Boolean(f.pinned) !== Boolean(n.pinned)) ops.push({ op: 'setPinned', node: id, pinned: Boolean(n.pinned) })
+    for (const k of new Set([...Object.keys(f.overrides ?? {}), ...Object.keys(n.overrides ?? {})])) {
+      const a = f.overrides?.[k], b = n.overrides?.[k]
+      if (same(a ?? null, b ?? null)) continue
+      ops.push(b ? { op: 'setOverride', node: id, param: k, mode: b.mode, amount: b.amount } : { op: 'clearOverride', node: id, param: k })
+    }
   }
   for (const [id, e] of Object.entries(to.edges)) if (!from.edges[id] || !same(from.edges[id], e)) ops.push({ op: 'connect', edge: structuredClone(e) })
   if (!same(from.clock, to.clock)) ops.push({ op: 'setClock', ...structuredClone(to.clock) })

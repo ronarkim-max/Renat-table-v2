@@ -4,7 +4,7 @@
  * (contracts/lce-01/tools/lce_conformance.py) — one implementation; this file only enforces what the
  * editor and the engine need at every edit, and mirrors `resolve_params` exactly (tested on fixtures).
  */
-import type { Issue, Manifest, ParamSpec, ParamValue, PortSpec } from './types.ts'
+import type { Issue, Manifest, ParamOverride, ParamSpec, ParamValue, PortSpec } from './types.ts'
 import { unitRelation, UNITS } from './units.ts'
 
 export class ContractError extends Error {
@@ -80,6 +80,25 @@ export function resolveParams(man: Manifest, given: Record<string, unknown>): Re
     const err = checkParam(p, v)
     if (err) throw new ContractError('param-invalid', err)
     out[p.id] = v as ParamValue
+  }
+  return out
+}
+
+/**
+ * The values a node runs with: resolved parameters with its human relative overrides applied
+ * (base + amount or base × amount, kept in the parameter's range; integers rounded).
+ */
+export function nodeParams(man: Manifest, node: { params: Record<string, unknown>; overrides?: Record<string, ParamOverride> }): Record<string, ParamValue> {
+  const out = resolveParams(man, node.params)
+  for (const [id, o] of Object.entries(node.overrides ?? {})) {
+    const p = paramSpec(man, id)
+    if (!p || typeof out[id] !== 'number') continue
+    let v = o.mode === 'mul' ? (out[id] as number) * o.amount : (out[id] as number) + o.amount
+    const [lo, hi] = p.range ?? [null, null]
+    if (lo !== null && lo !== undefined) v = Math.max(lo, v)
+    if (hi !== null && hi !== undefined) v = Math.min(hi, v)
+    if (p.type === 'integer') v = Math.round(v)
+    out[id] = v
   }
   return out
 }

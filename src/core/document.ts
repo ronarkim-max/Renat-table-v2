@@ -84,6 +84,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (n.protected.length && !isHuman(origin)) throw new OpError('forbidden', 'only a human can protect parameters', at)
         if (n.pinned !== undefined && n.pinned !== true) throw new OpError('invalid-op', 'pinned is true or absent', at)
         if (n.pinned && !isHuman(origin)) throw new OpError('forbidden', 'only a human can pin a node', at)
+        if (n.overrides !== undefined && (!isHuman(origin) || typeof n.overrides !== 'object' || Array.isArray(n.overrides))) throw new OpError(isHuman(origin) ? 'invalid-op' : 'forbidden', 'overrides are set by a human, as an object', at)
         if (n.domain !== undefined && (!['control', 'audio'].includes(n.domain) || !reg.get(n.module)?.manifest.capabilities.includes(POLYMORPHIC))) {
           throw new OpError('invalid-domain', 'only domain-polymorphic signal modules take a domain (control|audio)', at)
         }
@@ -158,6 +159,26 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (op.pinned) n.pinned = true
         else delete n.pinned
         changed.add(`node:${n.id}`)
+        break
+      }
+      case 'setOverride': case 'clearOverride': {
+        const n = node(op.node, at)
+        if (!isHuman(origin)) throw new OpError('forbidden', 'only a human sets or clears an override', at)
+        const p = paramSpec(man(n), op.param)
+        if (!p) throw new OpError('unknown-param', `unknown parameter ${op.param}`, at)
+        if (op.op === 'setOverride') {
+          if (p.type !== 'number' && p.type !== 'integer') throw new OpError('invalid-op', 'only number parameters take a relative override', at)
+          if (op.mode !== 'add' && op.mode !== 'mul') throw new OpError('invalid-op', 'mode is add or mul', at)
+          if (!Number.isFinite(op.amount)) throw new OpError('invalid-op', 'amount must be a finite number', at)
+          n.overrides = { ...(n.overrides ?? {}), [op.param]: { mode: op.mode, amount: op.amount } }
+        } else if (n.overrides?.[op.param]) {
+          const { [op.param]: _gone, ...rest } = n.overrides
+          void _gone
+          if (Object.keys(rest).length) n.overrides = rest
+          else delete n.overrides
+        }
+        // its own key: a base-value change of the same parameter is another thing (selective revert)
+        changed.add(`node:${n.id}#${op.param}~override`)
         break
       }
       case 'setSeed': {

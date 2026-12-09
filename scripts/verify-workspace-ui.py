@@ -76,8 +76,15 @@ try:
         pg.keyboard.press("Control+Shift+z"); settle()
         w = api(launch)
         check("Ctrl+Shift+Z brings it back", w["content"]["nodes"][osc]["protected"] == ["freq"])
-        # 7. pin the node; an agent's change to it becomes a candidate, not an edit
+        # 7. relative override: amp × 2 on top of the base value (freq is protected: its button is off)
         pg.locator("#graph g.gnode").first.click(); settle()
+        rel = lambda param: pg.locator("#inspector .ctl", has=pg.locator(f"label[title^='{param} ']")).locator("button.rel")
+        check("a protected value takes no override until unprotected", rel("freq").is_disabled())
+        pg.once("dialog", lambda d: d.accept("x2"))
+        rel("amp").click(); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        check("relative override amp × 2 (base unchanged)", n.get("overrides", {}).get("amp") == {"mode": "mul", "amount": 2} and n["params"].get("amp", 1) == 1 and rel("amp").inner_text() == "×2", rel("amp").inner_text())
+        # 8. pin the node; an agent's change to it becomes a candidate, not an edit
         pg.locator("#inspector button.pin").click(); settle()
         check("pin the node", api(launch)["content"]["nodes"][osc].get("pinned") is True)
         h = api(launch)["head"]
