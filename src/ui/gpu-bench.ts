@@ -243,7 +243,7 @@ async function run() {
   // 1 s repeat for 10 s (2 ms fade at every wrap). Underruns come from playback statistics before/after.
   await mark('audio-seek')
   try {
-    r.audio_seek = await realtime(16, 10, async (stop, node, p) => {
+    r.audio_seek = await realtime(Number(new URLSearchParams(location.search).get('seekvoices') ?? 16), 10, async (stop, node, p) => {
       const got: any[] = [], waits: number[] = []
       let arrived: (() => void) | null = null
       node.port.addEventListener('message', e => { if (e.data.type === 'sought') { got.push(e.data); arrived?.() } })
@@ -260,7 +260,7 @@ async function run() {
       return { seeks_sent: k, seeks_arrived: got.length, arrival_ms_median: waits.length ? +med(waits).toFixed(1) : null, arrival_ms_max: waits.length ? +Math.max(...waits).toFixed(1) : null,
         ff_callbacks_median: calls.length ? med(calls) : null, ff_callbacks_max: calls.length ? Math.max(...calls) : null,
         slowest_ff_callback_ms_median: mx.length ? med(mx) : null, slowest_ff_callback_ms_max: mx.length ? Math.max(...mx) : null,
-        callback_budget_ms: +((128 / p.audio_hz) * 1000).toFixed(3), ff_blocks_last: got.at(-1)?.ff_blocks ?? null, clock: got.at(-1)?.clock ?? null }
+        callback_budget_ms: +((128 / p.audio_hz) * 1000).toFixed(3), ff_rate_last: got.at(-1)?.ff_rate ?? null, clock: got.at(-1)?.clock ?? null }
     })
   } catch (e) { r.audio_seek = { error: String(e) } }
   await mark('audio-loop')
