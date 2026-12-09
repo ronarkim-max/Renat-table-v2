@@ -106,3 +106,21 @@ test('repeat with a fade: only the last and first F samples of the section are s
     assert.ok(Math.abs(got[i]! - Math.fround(ref[p0]! * k)) < 1e-6, `sample ${i} (position ${p0}): ${got[i]} vs ${ref[p0]! * k}`)
   }
 })
+
+test('seek with a cross-fade: the first F samples blend the old sound out and the new in; then exact', t => {
+  const p = plan(t)
+  const ref = blocks(new RtGraph(p, 128), 160)
+  const F = 100
+  const live = new LiveGraph(); live.set(new RtGraph(p, 128)); live.seekFade = F; live.ffBlocks = 1000
+  blocks(live, 10) // old at 1280
+  const target = 12345
+  live.seek(new RtGraph(p, 128), target)
+  const o = [new Float32Array(128), new Float32Array(128)]
+  assert.ok((live.process(o, 128) as any)?.sought, 'took over within one callback') // this callback: the old sound, 1280..1408
+  const got = blocks(live, 4)
+  for (let i = 0; i < got.length; i++) {
+    const k = i < F ? (i + 1) / F : 1
+    const want = i < F ? Math.fround(ref[target + i]!) * k + Math.fround(ref[1408 + i]!) * (1 - k) : ref[target + i]!
+    assert.ok(Math.abs(got[i]! - want) < 1e-6, `sample ${i}: ${got[i]} vs ${want}`)
+  }
+})

@@ -28,14 +28,17 @@ export class LiveGraph {
    */
   seeking: { next: RtGraph; target: number; scratch: Float32Array[] } | null = null
   ffBlocks = 16
+  /** samples of cross-fade from the old sound after a jump (0: a hard switch; the worklet uses ~5 ms) */
+  seekFade = 0
+  private xfade: { from: RtGraph; left: number; total: number; scratch: Float32Array[] } | null = null
   seek(next: RtGraph, target: number): void {
-    this.loop = null
+    this.loop = null; this.xfade = null
     if (this.pending?.edge) this.g?.unwatch()
     this.pending = null
     this.keepMonitor(next)
     next.tapsPaused = true // the playing graph keeps the live view until the takeover
     const L = next.loopLen
-    this.seeking = { next, target: Math.max(0, Math.min(Math.round(target), next.plan.loop && L > 0 ? L - 1 : Math.round(target))), scratch: [new Float32Array(next.maxBlock), new Float32Array(next.maxBlock)] }
+    this.seeking = { next, target: Math.max(0, Math.min(Math.round(target), next.plan.loop && L > 0 ? L - 1 : Math.round(target))), scratch: [new Float32Array(Math.max(next.maxBlock, 2048)), new Float32Array(Math.max(next.maxBlock, 2048))] }
     if (!this.g) { this.g = next; this.fastForward(Infinity); }
   }
   /** Advance the seeking graph by up to `blocks` blocks; true when it reached its target (and took over). */
@@ -43,6 +46,8 @@ export class LiveGraph {
     const sk = this.seeking!
     for (let b = 0; b < blocks && sk.next.position < sk.target; b++) sk.next.process(sk.scratch, Math.min(sk.next.maxBlock, sk.target - sk.next.position))
     if (sk.next.position < sk.target) return false
+    // cross-fade from the old sound over the next `seekFade` samples (device output only), so the jump does not click
+    if (this.seekFade > 0 && this.g && this.g !== sk.next) { this.g.tapsPaused = true; this.xfade = { from: this.g, left: this.seekFade, total: this.seekFade, scratch: sk.scratch } }
     this.g = sk.next; this.seeking = null
     this.g.resumeTaps()
     if (this.mon && !this.g.monitoring) this.mon = null
@@ -157,6 +162,22 @@ export class LiveGraph {
 
   /** Render one callback; returns the swap if one happened in it (at: timeline sample of the swap). */
   process(out: Float32Array[], frames: number, clock?: number, sr = 48000): { nodes: number; rings: number; at: number; sought?: boolean } | null {
+    const x = this.xfade
+    const r = this.processInner(out, frames, clock, sr)
+    if (x && this.xfade === x) {
+      // the old graph runs on for the fade only; its output blends out as the new one blends in
+      const n = Math.min(frames, x.left, x.scratch[0]!.length)
+      x.from.process(x.scratch, n)
+      for (let i = 0; i < n; i++) {
+        const k = (x.total - x.left + i + 1) / x.total
+        for (let c = 0; c < out.length; c++) out[c]![i] = out[c]![i]! * k + (x.scratch[c] ?? x.scratch[0]!)[i]! * (1 - k)
+      }
+      x.left -= n
+      if (x.left <= 0) this.xfade = null
+    }
+    return r
+  }
+  private processInner(out: Float32Array[], frames: number, clock?: number, sr = 48000): { nodes: number; rings: number; at: number; sought?: boolean } | null {
     const g = this.g
     if (!g) return null
     if (this.seeking) {
