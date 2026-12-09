@@ -92,7 +92,7 @@ try:
             commit([{"op": "setParam", "node": "show", "param": "shape", "value": "p + q"}], "shape-2")
             pg.wait_for_function("[...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('모양 식 오류'))", timeout=15000)
             t2 = lane.locator(".v").text_content()
-            check("a person's half-written shape goes in; the lane says where it is wrong (and the mesh is drawn as it is)", "4번째 글자" in (t2 or "") and "unknown name q" in (t2 or ""), t2)
+            check("a person's half-written shape goes in; the lane says where it is wrong (and the mesh is drawn as it is)", "5번째 글자" in (t2 or "") and "unknown name q" in (t2 or ""), t2)
             # a colour (mesh_view 0.1.2): rgb per vertex from the same kind of expression
             commit([{"op": "setParam", "node": "show", "param": "colour", "value": "vec3(1.0, 0.15 + 0.1 * s1, 0.1)"}], "colour-1")
             pg.wait_for_function("[...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('색 식') && !e.textContent.includes('색 식 준비') && !e.textContent.includes('색 식 오류'))", timeout=15000)
@@ -101,6 +101,17 @@ try:
               const px = await r.pixels(200, 100, 0.6, 0.5, undefined, 1, 0, { wgsl: '', colour: f.wgsl, t: 0, s: [0, 0, 0, 0] }); let n = 0, red = 0; for (let i = 0; i < px.length; i += 4) if (px[i + 3]) { n++; if (px[i] > 2 * px[i + 1] && px[i] > 2 * px[i + 2]) red++ } return { n, red, fn: f.wgsl.includes('fn colour(') } }""")
             check("a colour expression is compiled (Rust) and drawn by the GPU: every covered pixel is red", "색 식" in (t3 or "") and red["fn"] and red["n"] > 500 and red["red"] == red["n"], {"lane": t3, **red})
         if found:
+            # the inspector's expression editor: checked as you type (the host's Rust compiler), committed by Ctrl+Enter
+            pg.locator("#graph g.gnode").filter(has=pg.locator('circle.port.in[data-node="show"]')).first.click(); pg.wait_for_timeout(500)
+            ed = pg.locator("#inspector .ctl", has=pg.locator("label[title^='colour ']")).locator("textarea")
+            note = pg.locator("#inspector .ctl", has=pg.locator("label[title^='colour ']")).locator(".expr-note")
+            ed.fill("vec3(1.0, s9, 0.0)"); pg.wait_for_timeout(900)
+            bad_note = note.text_content() or ""
+            ed.fill("vec3(0.2, 0.9, 0.3 * s1)"); pg.wait_for_timeout(900)
+            good_note = note.text_content() or ""
+            ed.press("Control+Enter"); pg.wait_for_timeout(900)
+            saved = json.load(urllib.request.urlopen(urllib.request.Request(base + "/api/work", headers={"x-renat-token": token})))["content"]["nodes"]["show"]["params"].get("colour")
+            check("the expression editor checks as you type (where it is wrong, marked) and Ctrl+Enter commits", "unknown name s9" in bad_note and "^" in bad_note and "식 맞음" in good_note and "s1" in good_note and saved == "vec3(0.2, 0.9, 0.3 * s1)", {"bad": bad_note, "good": good_note, "saved": saved})
             # a motion (mesh_view 0.1.3): the vertices fall toward the centre under a spring force; stepped up to the playhead
             commit([{"op": "setParam", "node": "show", "param": "shape", "value": "p"}, {"op": "setParam", "node": "show", "param": "motion", "value": "-p * 2.0 - v * 0.3"}], "motion-1")
             pg.wait_for_function("[...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('움직임 식') && !e.textContent.includes('움직임 식 준비'))", timeout=15000)

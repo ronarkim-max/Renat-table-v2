@@ -103,6 +103,11 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 .ctl .lock, .ctl .rel, .ctl .reg { padding: 1px 7px; font-size: 12px; }
 .ctl.locked label { color: var(--dim); }
 .ctl .tag { font-size: 11px; color: var(--dim); }
+.ctl.expr-row { grid-template-columns: 1fr auto; }
+.ctl .expr { grid-column: 1 / span 2; grid-row: 2; display: grid; gap: 3px; }
+.ctl .expr textarea { width: 100%; box-sizing: border-box; resize: vertical; background: var(--ground); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; font: 12px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; color: inherit; }
+.ctl .expr-note { font: 11px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--dim); white-space: pre; overflow-x: auto; }
+.ctl .expr-note.bad { color: var(--bad); }
 .scrub { cursor: ew-resize; user-select: none; }
 .block { margin-top: 16px; }
 .block h3 { font-size: 13px; margin: 0 0 6px; color: var(--dim); font-weight: 600; }

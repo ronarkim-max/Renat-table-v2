@@ -732,7 +732,7 @@ function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'mo
   if (have === 'pending') return null
   if (have) return have
   fields.set(key, 'pending')
-  api(`/api/field?src=${encodeURIComponent(src)}${name !== 'field' ? `&name=${name}` : ''}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at}번째 글자: ${r.error}` : r.error }); ready() },
+  api(`/api/field?src=${encodeURIComponent(src)}${name !== 'field' ? `&name=${name}` : ''}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at + 1}번째 글자: ${r.error}` : r.error }); ready() },
     () => { fields.set(key, { error: '호스트에 닿지 않음' }); ready() })
   return null
 }
@@ -1125,6 +1125,45 @@ function sendParam(node: string, c: ControlSpec, value: unknown) {
   }
 }
 
+/**
+ * An expression (mesh_view shape, colour, motion): a text box checked as you type by the host's Rust
+ * compiler (the same check the GPU path uses), with where it is wrong marked under the text. Ctrl+Enter
+ * or leaving the box commits; a person may commit a wrong one (the view draws without it and says where).
+ */
+function exprEditor(node: string, c: ControlSpec): HTMLElement {
+  const box = document.createElement('div')
+  box.className = 'expr'
+  const ta = document.createElement('textarea')
+  ta.rows = 2; ta.spellcheck = false; ta.value = String(c.value ?? ''); ta.disabled = !c.editable
+  ta.setAttribute('aria-label', c.label)
+  const note = document.createElement('div')
+  note.className = 'expr-note'
+  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · t 시간 · s1..s4 신호' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
+  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : '비우면 멈춤'
+  let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
+  const check = () => {
+    const src = ta.value.trim(), my = ++seq
+    if (!src || (c.id === 'shape' && src === 'p')) { note.textContent = `${empty} · ${names}`; note.classList.remove('bad'); return }
+    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : `&name=${c.id}`}`).then((r: any) => {
+      if (my !== seq) return
+      if (r.ok) { note.textContent = `식 맞음${r.signals?.length ? ` · 신호 s${r.signals.join(', s')}` : ''}${r.uses_time ? ' · 시간' : ''} · ${names}`; note.classList.remove('bad') }
+      else {
+        note.classList.add('bad')
+        const at = typeof r.at === 'number' ? r.at : null
+        // the text up to the error, then a marker under the position (monospace)
+        note.textContent = at === null ? r.error : `${at + 1}번째 글자: ${r.error}\n${src.split('\n')[0]}\n${' '.repeat(Math.max(0, at))}^`
+      }
+    }, () => { if (my === seq) { note.textContent = '호스트에 닿지 않음'; note.classList.add('bad') } })
+  }
+  ta.oninput = () => { clearTimeout(timer); timer = setTimeout(check, 200) }
+  const save = () => { if (ta.value !== String(c.value ?? '')) commit(`${c.label} = ${ta.value}`, [{ op: 'setParam', node, param: c.id, value: ta.value }]) }
+  ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save() } }
+  ta.onblur = save
+  box.append(ta, note)
+  check()
+  return box
+}
+
 function controlEl(node: string, c: ControlSpec): HTMLElement {
   const row = document.createElement('div')
   row.className = 'ctl' + (c.protected ? ' locked' : '')
@@ -1158,6 +1197,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     row.append(label, sel, lock)
     return row
   }
+  if (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion')) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
   if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room
