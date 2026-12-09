@@ -129,6 +129,7 @@ test('seek with a cross-fade: the first F samples blend the old sound out and th
 test('random sequences of live actions (plans now / at a boundary / at a bar edge / held + fire, jumps, repeats, listening to a node) never throw, never go silent-forever or non-finite, and a plain jump is always exact', t => {
   const p = plan(t), q = plan(t, true) // two plans (the second loops)
   const ref = blocks(new RtGraph(p, 128), 200)
+  const cache = new SeekCache(0.25)
   const rng = (seed: number) => { let x = seed; return () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32) }
   for (let seed = 1; seed <= Number(process.env.LIVE_FUZZ_N ?? 40); seed++) {
     const r = rng(seed), live = new LiveGraph()
@@ -148,6 +149,12 @@ test('random sequences of live actions (plans now / at a boundary / at a bar edg
         else if (a < 0.5) { const s0 = Math.floor(r() * 15000); live.setLoop(new RtGraph(p, 128), s0, s0 + 100 + Math.floor(r() * 3000)) }
         else if (a < 0.54) live.clearLoop()
         else if (a < 0.6) live.monitor(r() < 0.5 ? 'osc' : null)
+        else if (a < 0.66) {
+          // the seek worker's path: a graph run elsewhere (through the checkpoint cache), its state imported, ffBlocks 0
+          const tgt = Math.floor(r() * 20000), st = cache.seek(p, tgt / p.audio_hz), g = new RtGraph(p, 128)
+          assert.ok(g.importState(structuredClone(st.state)))
+          live.ffBlocks = r() < 0.5 ? 0 : 3; live.seek(g, g.position)
+        }
       } catch (e) { assert.fail(`seed ${seed} step ${step}: ${(e as Error).message}`) }
       const res = live.process(o.map(c => c.subarray(0, size)), size)
       for (const c of o) for (let i = 0; i < size; i++) { assert.ok(Number.isFinite(c[i]!), `seed ${seed} step ${step}: non-finite`); if (c[i] !== 0) heard++ }
@@ -161,6 +168,11 @@ test('random sequences of live actions (plans now / at a boundary / at a bar edg
     while (!(live.process(o, 128) as any)?.sought) { /* until the takeover */ }
     const got = blocks(live, 3)
     assert.deepEqual(got, ref.slice(7777, 7777 + got.length), `seed ${seed}: the final jump is exact`)
+    // and the same jump through the cache (imported state): exact too
+    const st = cache.seek(p, 9999 / p.audio_hz), g2 = new RtGraph(p, 128); assert.ok(g2.importState(structuredClone(st.state)))
+    live.ffBlocks = 0; live.seek(g2, g2.position)
+    while (!(live.process(o, 128) as any)?.sought) { /* until the takeover */ }
+    assert.deepEqual(blocks(live, 3), ref.slice(9999, 9999 + 384), `seed ${seed}: the final imported jump is exact`)
   }
 })
 
