@@ -513,19 +513,36 @@ function paintLane(el: HTMLElement) {
       return
     }
   }
+  // the 2D mesh painter (no WebGPU) costs tens of ms for a dense mesh: while sound plays, a live view is
+  // redrawn at most 10 times a second (a still view is redrawn every time)
+  if (out.kind === 'mesh' && audio && isMeshView(w.node)) {
+    const now = performance.now()
+    if (now - ((el as any).__last2d ?? 0) < 100) return
+    ;(el as any).__last2d = now
+  }
   const { g, w: W, h: H } = fit(cv)
   if (out.kind === 'signal') {
     const s = out as SignalOut
-    const span = s.max - s.min || 1
-    const y = (v: number) => H - 6 - ((v - s.min) / span) * (H - 12)
-    if (s.min < 0 && s.max > 0) { g.strokeStyle = css('--line'); g.beginPath(); g.moveTo(0, y(0)); g.lineTo(W, y(0)); g.stroke() }
-    g.fillStyle = css('--signal') + '55'
-    g.strokeStyle = css('--signal')
     const n = s.lo.length
-    g.beginPath()
-    for (let i = 0; i < n; i++) g.lineTo((i / Math.max(1, n - 1)) * W, y(s.hi[i]!))
-    for (let i = n - 1; i >= 0; i--) g.lineTo((i / Math.max(1, n - 1)) * W, y(s.lo[i]!))
-    g.closePath(); g.fill(); g.lineWidth = 1.2; g.stroke()
+    // the waveform only changes with the data or the size: draw it once into an offscreen canvas, and each
+    // frame (the playhead moves 60 times a second while sound plays) copy it and draw the cursor only
+    const key = `${cv.width}x${cv.height}`, dpr = window.devicePixelRatio || 1
+    let wave = (el as any).__wave as { key: string; data: SignalOut; bmp: HTMLCanvasElement } | undefined
+    if (!wave || wave.key !== key || wave.data !== s) {
+      const bmp = document.createElement('canvas'); bmp.width = cv.width; bmp.height = cv.height
+      const o = bmp.getContext('2d')!; o.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const span = s.max - s.min || 1
+      const y = (v: number) => H - 6 - ((v - s.min) / span) * (H - 12)
+      if (s.min < 0 && s.max > 0) { o.strokeStyle = css('--line'); o.beginPath(); o.moveTo(0, y(0)); o.lineTo(W, y(0)); o.stroke() }
+      o.fillStyle = css('--signal') + '55'
+      o.strokeStyle = css('--signal')
+      o.beginPath()
+      for (let i = 0; i < n; i++) o.lineTo((i / Math.max(1, n - 1)) * W, y(s.hi[i]!))
+      for (let i = n - 1; i >= 0; i--) o.lineTo((i / Math.max(1, n - 1)) * W, y(s.lo[i]!))
+      o.closePath(); o.fill(); o.lineWidth = 1.2; o.stroke()
+      wave = { key, data: s, bmp }; (el as any).__wave = wave
+    }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wave.bmp, 0, 0); g.restore()
     const x = t01 * W
     g.strokeStyle = css('--text'); g.lineWidth = 1
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke()
@@ -548,13 +565,14 @@ function paintLane(el: HTMLElement) {
     const S = Math.min(W, H) * 0.42 * (vc ? Math.max(0, vc.scale) : 1)
     const rgb = (vc ? hueTint(vc.hue) : [0.5, 0.82, 0.78]).map(x => Math.round(x * 255)).join(',')
     const faces = m.faces.map(f => ({ f, d: f.reduce((a, i) => a + proj[i]![2]!, 0) / f.length })).sort((a, b) => b.d - a.d)
+    const edges = faces.length < 4000 // on a dense mesh the outlines cannot be told apart anyway, and they cost most
     for (const { f, d } of faces) {
       const t = Math.max(0, Math.min(1, (1 - d) / 2))
       g.fillStyle = `rgba(${rgb},${0.12 + 0.5 * t})`
-      g.strokeStyle = `rgba(230,234,241,${0.05 + 0.2 * t})`
+      if (edges) g.strokeStyle = `rgba(230,234,241,${0.05 + 0.2 * t})`
       g.beginPath()
       for (const i of f) g.lineTo(W / 2 + proj[i]![0]! * S, H / 2 - proj[i]![1]! * S)
-      g.closePath(); g.fill(); g.stroke()
+      g.closePath(); g.fill(); if (edges) g.stroke()
     }
     el.querySelector('.v')!.textContent = vc
       ? `${m.vertices.length} 정점 · 2D · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${vc.turn.toFixed(2)} · 크기 ${vc.scale.toFixed(2)} · 부풀림 ${vc.swell.toFixed(2)} (2D는 부풀림 미표시)`

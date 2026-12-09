@@ -2,6 +2,14 @@
  "passed": true,
  "steps": [
   {
+   "step": "while sound plays the page keeps at least 25 frames/s (no GPU: 2D fallback; it was 4 before the lane cache)",
+   "passed": true,
+   "detail": {
+    "fps": 44,
+    "worst_frame_ms": 67
+   }
+  },
+  {
    "step": "a node laid out past the panel edge is reachable (the graph scrolls)",
    "passed": true
   },

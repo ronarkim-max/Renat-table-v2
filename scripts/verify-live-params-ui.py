@@ -6,7 +6,8 @@ The pulse trial work, sound on, auto layout (the graph scrolls inside its panel:
 edge are reachable) → a live value (bass filter frequency) typed in the inspector → the page sends one
 param message and no new plan (rebuilding a graph runs on the audio thread: 64 voices 1.6 ms median,
 4 ms max) → undo → again one param message → a rebuild-class value (the bass sequencer's list) → a new
-plan. Messages are read by wrapping MessagePort.postMessage before the page loads.
+plan. Messages are read by wrapping MessagePort.postMessage before the page loads. Also: the page's frame rate
+while sound plays (each frame used to redraw every lane's waveform).
 """
 import json, re, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
@@ -38,6 +39,8 @@ try:
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(launch); pg.wait_for_selector("#layout", timeout=10000); pg.wait_for_timeout(1200)
         pg.click("#sound"); pg.wait_for_function("window.__msgs.includes('plan')", timeout=10000)
+        fps = pg.evaluate("""() => new Promise(res => { let n = 0, worst = 0, last = performance.now(); const t0 = last; function f(t) { n++; worst = Math.max(worst, t - last); last = t; if (t - t0 < 3000) requestAnimationFrame(f); else res({ fps: Math.round(n / ((t - t0) / 1000)), worst_frame_ms: Math.round(worst) }) } requestAnimationFrame(f) })""")
+        check("while sound plays the page keeps at least 25 frames/s (no GPU: 2D fallback; it was 4 before the lane cache)", fps["fps"] >= 25, fps)
         pg.click("#layout"); pg.wait_for_timeout(2500)
         nodes = pg.locator("#graph g.gnode")
         pick = lambda name: next(nodes.nth(i) for i in range(nodes.count()) if nodes.nth(i).locator("text").first.text_content() == name)
