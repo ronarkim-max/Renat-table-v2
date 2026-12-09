@@ -278,6 +278,14 @@ export class Session extends EventEmitter {
    * content, same seeds): per node and output, whether it differs and by how much. Not a comparison of
    * live playback state, and no score or ranking (V1 PD-09).
    */
+  /** A saved version's content, with what the audio thread cannot run rendered (to listen to it: realtime plan). */
+  async versionForRealtime(id: string) {
+    const v = this.store.versions().find(x => x.id === id)
+    if (!v) return null
+    const content = this.store.load(v.hash)
+    return { version: v, content, render: await this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry), urgent: true }) }
+  }
+
   async compareVersion(id: string) {
     const v = this.store.versions().find(x => x.id === id)
     if (!v) return { ok: false as const, code: 'unknown-version', message: `no version ${id}` }

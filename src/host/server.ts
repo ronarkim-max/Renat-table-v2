@@ -184,6 +184,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       const fg = req.method === 'GET' ? p.match(/^\/api\/fragments\/([0-9a-f]{16})$/) : null
       if (fg) { const f = session.library.get(fg[1]!); return json(f ? 200 : 404, f ?? { error: 'unknown fragment' }) }
       if (req.method === 'GET' && p === '/api/versions') return json(200, session.store.versions())
+      const vp = req.method === 'GET' ? p.match(/^\/api\/versions\/([\w-]+)\/realtime-plan$/) : null
+      if (vp) {
+        // listen to a saved version (the work is not changed)
+        const r = await session.versionForRealtime(vp[1]!)
+        if (!r) return json(404, { error: 'unknown version' })
+        const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
+        return json(200, { ...plan, sig: planSignature(plan), version: r.version.id, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+      }
       const vc = req.method === 'GET' ? p.match(/^\/api\/versions\/([\w-]+)\/compare$/) : null
       if (vc) { const r = await session.compareVersion(vc[1]!); return json(r.ok ? 200 : 404, r) }
       if (req.method === 'GET' && p === '/api/pending') return json(200, session.store.pending(url.searchParams.get('all') === '1'))

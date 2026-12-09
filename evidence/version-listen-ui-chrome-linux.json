@@ -1,0 +1,47 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the worklet seeks with the version's plan (220 Hz)",
+   "passed": true,
+   "detail": [
+    {
+     "type": "seek",
+     "freq": 220
+    }
+   ]
+  },
+  {
+   "step": "the toolbar says a version is heard",
+   "passed": true,
+   "detail": "버전 \"220 Hz\" 듣는 중 · 지금 작품으로"
+  },
+  {
+   "step": "listening changed nothing in the work",
+   "passed": true
+  },
+  {
+   "step": "an edit while listening is recorded but not sent to the audio",
+   "passed": true,
+   "detail": {
+    "sent": [],
+    "toast": "버전을 듣는 중입니다. 편집은 기록되었고, \"지금 작품으로\"를 누르면 들립니다"
+   }
+  },
+  {
+   "step": "back to the work: a seek with its newest plan (550 Hz)",
+   "passed": true,
+   "detail": [
+    {
+     "type": "seek",
+     "freq": 550
+    }
+   ]
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

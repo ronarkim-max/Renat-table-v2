@@ -159,7 +159,7 @@ a.button:hover { border-color: var(--dim); }
 #fragments .binds select { max-width: 14em; }
 #graph text.edelay { font-size: 10px; fill: var(--human); text-anchor: middle; pointer-events: none; }
 
-#monitor-off.monitoring { background: var(--human); color: #111; }
+#monitor-off.monitoring, #version-off.monitoring { background: var(--human); color: #111; }
 .edges { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 10px; }
 .edges h3 { margin: 0 0 2px; font-size: 12px; }
 .edges .edge-pick { font-size: 11px; }

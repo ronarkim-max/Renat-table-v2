@@ -37,6 +37,10 @@ let selected: string | null = null
 let recoveredShown = false
 /** the realtime plan the audio thread runs (for sending only changed live values) */
 let lastPlan: any = null
+/** the plan that is sounding when it is not the work's own (a saved version being listened to) */
+let hearingVersion: { id: string; label: string; plan: any } | null = null
+const soundingPlan = () => hearingVersion?.plan ?? lastPlan
+let seekPlan: any = null
 /** the node the person is listening to instead of the speakers (monitor; the work is not changed) */
 let monitorNode: string | null = null
 /** nodes gathered with Shift-click (for a fragment) */
@@ -518,10 +522,10 @@ function loopRange(): [number, number] | null {
   return Number.isFinite(a) && Number.isFinite(b) && b > a && a >= 0 && a < d ? [a, Math.min(b, d)] : null
 }
 function armLoop() {
-  if (!audio || !lastPlan || !loopOn) return
+  if (!audio || !soundingPlan() || !loopOn) return
   const r = loopRange()
   if (!r) { toast('반복 구간이 비었습니다(끝이 시작보다 커야 합니다)', true); setLoopOn(false); return }
-  audio.node.port.postMessage({ type: 'loop', plan: lastPlan, a_s: r[0], b_s: r[1] })
+  audio.node.port.postMessage({ type: 'loop', plan: soundingPlan(), a_s: r[0], b_s: r[1] })
 }
 function setLoopOn(on: boolean) {
   loopOn = on
@@ -539,10 +543,10 @@ for (const id of ['loop-a', 'loop-b']) $(id).addEventListener('change', () => { 
 
 /** With the sound on: jump the audio to this position (exactly what playback from the start plays there). */
 let seekingAudio = false
-function seekAudio(u: number) {
-  if (!audio || !lastPlan || !view) return
-  seekingAudio = true
-  audio.node.port.postMessage({ type: 'seek', plan: lastPlan, at_s: u * view.content.clock.duration_s })
+function seekAudio(u: number, plan = soundingPlan()) {
+  if (!audio || !plan || !view) return
+  seekingAudio = true; seekPlan = plan
+  audio.node.port.postMessage({ type: 'seek', plan, at_s: u * view.content.clock.duration_s })
   toast(`${(u * view.content.clock.duration_s).toFixed(2)} s로 가는 중…`)
 }
 
@@ -745,6 +749,12 @@ async function loadPlan() {
   const plan = await api('/api/realtime-plan')
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
+  if (hearingVersion) {
+    // listening to a saved version: the edit is recorded; it is heard on going back to the work
+    toast('버전을 듣는 중입니다. 편집은 기록되었고, "지금 작품으로"를 누르면 들립니다') // called only after the work changed (planHead)
+    lastPlan = plan; planHead = view.head.hash
+    return
+  }
   // only live values changed (a slider, an undo of one, an agent's value): send them, not a new plan —
   // rebuilding the graph runs on the audio thread
   if (lastPlan && plan.sig && plan.sig === lastPlan.sig) {
@@ -791,7 +801,12 @@ async function startAudio() {
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'error') toast(e.data.message, true)
-    else if (e.data.type === 'sought') { seekingAudio = false; toast(`${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`); armLoop() }
+    else if (e.data.type === 'sought') {
+      seekingAudio = false
+      if (seekPlan) { live.taps = seekPlan.taps ?? []; live.nextTaps = null }
+      toast(hearingVersion ? `버전 "${hearingVersion.label}": ${Number(e.data.at_s).toFixed(2)} s부터 듣습니다` : `${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`)
+      armLoop()
+    }
     else if (e.data.type === 'loop') {
       if (e.data.ok && !e.data.off) toast(`${Number(e.data.a_s).toFixed(2)}–${Number(e.data.b_s).toFixed(2)} s를 반복합니다`)
       else if (!e.data.ok && !e.data.waiting) { toast('구간 반복을 시작하지 못했습니다', true); setLoopOn(false) }
@@ -840,6 +855,7 @@ async function stopAudio() {
   $('sound').textContent = '소리 켜기'
   $('sound').setAttribute('aria-pressed', 'false')
   seekingAudio = false
+  setHearing(null)
   setMonitor(null)
 }
 
@@ -1469,8 +1485,9 @@ function drawVersions() {
   ul.innerHTML = ''
   for (const v of [...versions].reverse()) {
     const li = document.createElement('li')
-    li.innerHTML = '<span class="name"></span> <button data-cmp>비교</button> <button data-offer>되가져오기</button><div class="cmp quiet"></div>'
+    li.innerHTML = '<span class="name"></span> <button data-listen title="소리를 켠 채 이 버전을 지금 위치부터 듣습니다(작품은 바뀌지 않음)">듣기</button> <button data-cmp>비교</button> <button data-offer>되가져오기</button><div class="cmp quiet"></div>'
     li.querySelector('.name')!.textContent = `${v.label} · r${v.revision}`
+    ;(li.querySelector('[data-listen]') as HTMLButtonElement).onclick = () => listenVersion(v)
     ;(li.querySelector('[data-cmp]') as HTMLButtonElement).onclick = async () => {
       const box = li.querySelector('.cmp')!
       box.textContent = '두 상태를 다시 렌더링해 비교하는 중…'
@@ -1493,6 +1510,22 @@ function drawVersions() {
     ul.append(li)
   }
 }
+/** Listen to a saved version from the current position (A/B against the work); back with the toolbar button. */
+async function listenVersion(v: { id: string; label: string }) {
+  if (!audio || !view) { toast('먼저 "소리 켜기"를 누르세요'); return }
+  const plan = await api(`/api/versions/${encodeURIComponent(v.id)}/realtime-plan`)
+  if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '이 버전의 실시간 계획을 만들지 못했습니다', true); return }
+  if (plan.audio_hz !== audio.ctx.sampleRate) { toast('이 버전은 오디오 표본률이 달라 바로 바꿔 들을 수 없습니다', true); return }
+  setHearing({ id: v.id, label: v.label, plan })
+  seekAudio(t01, plan)
+}
+function setHearing(h: typeof hearingVersion) {
+  hearingVersion = h
+  const b = $('version-off') as HTMLButtonElement
+  b.hidden = !h
+  b.textContent = h ? `버전 "${h.label}" 듣는 중 · 지금 작품으로` : ''
+}
+$('version-off').onclick = () => { if (!hearingVersion) return; setHearing(null); seekAudio(t01, lastPlan) }
 $('save-version').onclick = async () => {
   const label = prompt('버전 이름', `r${view?.head.revision ?? ''}`)
   if (label === null) return
