@@ -1,0 +1,46 @@
+/**
+ * Shapes (mesh_view `shape`, V2-IMPL-08) from an agent: a command whose shape does not compile is refused
+ * by the host (422, with the position), the work unchanged; a shape that compiles goes in as any value.
+ * A person's command is not checked here (they may be mid-way through writing it; the view says where).
+ * Skipped when the Rust engine is not built.
+ */
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { startServer } from '../src/host/server.ts'
+import { Session } from '../src/host/session.ts'
+import { RustEngine } from '../src/host/rust-engine.ts'
+import type { Op } from '../src/core/types.ts'
+import { tmp } from './helpers.ts'
+
+test('agent shapes: a broken one is refused with its position, a good one applies; a person is not blocked', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const s = Session.create(join(tmp(t), 'w'), 'shape', 'Shape')
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h0 = s.store.current.head
+  assert.ok(s.commit({ commandId: 'b', expectedRevision: h0.revision, expectedHash: h0.hash, origin: 'human', label: 'build', ops: [
+    { op: 'pinModule', pin: s.store.registry.pinOf(H('mesh_view')) },
+    { op: 'addNode', node: { id: 'show', module: H('mesh_view'), label: 'show', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+  ] as Op[] }).ok)
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base } = await ready
+  t.after(() => { server.close(); s.close() })
+  const commit = async (id: string, value: string, origin: string) => {
+    const h = s.store.current.head
+    const r = await fetch(`${base}/api/commit`, { method: 'POST', headers: { 'x-renat-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ commandId: id, expectedRevision: h.revision, expectedHash: h.hash, origin, label: id, ops: [{ op: 'setParam', node: 'show', param: 'shape', value }] }) })
+    return { status: r.status, body: await r.json() as any }
+  }
+  const before = { ...s.store.current.head }
+  const bad = await commit('a1', 'p + n * sin(', 'ai:x')
+  assert.equal(bad.status, 422); assert.equal(bad.body.code, 'bad-shape')
+  assert.equal(bad.body.shapes[0].node, 'show'); assert.equal(typeof bad.body.shapes[0].at, 'number')
+  assert.deepEqual(s.store.current.head, before, 'nothing changed')
+  const badAdd = s.badShapes([{ op: 'addNode', node: { id: 'v2', module: H('mesh_view'), params: { shape: 'p + q' } } }])
+  assert.equal((await badAdd)[0]?.error.includes('unknown name q'), true)
+  const good = await commit('a2', 'p + n * 0.2 * s1', 'ai:x')
+  assert.equal(good.status, 200)
+  assert.equal(s.store.current.content.nodes['show']!.params['shape'], 'p + n * 0.2 * s1')
+  // the human path (Session.commit, as the workspace with a person's token) keeps a half-written shape
+  const h = s.store.current.head
+  assert.ok(s.commit({ commandId: 'h', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'typing', ops: [{ op: 'setParam', node: 'show', param: 'shape', value: 'p + n * (' }] }).ok)
+})

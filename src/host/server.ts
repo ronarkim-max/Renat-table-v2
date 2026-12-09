@@ -265,7 +265,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!x || !Number.isSafeInteger(x.revision) || typeof x.hash !== 'string') throw Object.assign(new Error('expected {revision, hash} required'), { status: 400 })
         return { revision: x.revision, hash: x.hash }
       }
-      if (p === '/api/commit') { const r = session.commit({ ...b, origin: originOf(b.origin) }); return json(r.ok ? 200 : 409, r) }
+      if (p === '/api/commit') {
+        const origin = originOf(b.origin)
+        if (origin !== 'human' && Array.isArray(b.ops)) {
+          const bad = await session.badShapes(b.ops)
+          if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}`, shapes: bad })
+        }
+        const r = session.commit({ ...b, origin }); return json(r.ok ? 200 : 409, r)
+      }
       if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
       if (p === '/api/sensitivity') {
         const r = await session.sensitivity({ node: String(b.node ?? ''), ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) })
