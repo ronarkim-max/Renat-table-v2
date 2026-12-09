@@ -73,3 +73,59 @@ test('regression: selective revert of a time-range step puts the regions back (o
   assert.equal(s.current.content.nodes['a']!.regions, undefined, 'regions removed')
   assert.equal(s.current.content.nodes['a']!.params['freq'], 3, 'the later base change kept')
 })
+
+test('ramp regions (automation between two points): a straight line stepping at the control rate; realtime = batch; Rust = TypeScript', async t => {
+  const s = WorkStore.create(tmp(t), 'ramp')
+  t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const node = (id: string, m: string, params: Record<string, unknown> = {}, domain?: 'audio'): Op =>
+    ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 1, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+  const edge = (id: string, a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+  assert.ok(s.commit(cmd(s, [
+    ...['oscillator', 'math', 'filter', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 200, duration_s: 2, audio_hz: 8000 },
+    node('saw', 'oscillator', { freq: 110, shape: 'saw', amp: 0.5 }, 'audio'), node('lp', 'filter', { freq: 200, q: 1 }, 'audio'), edge('e1', 'saw', 'out', 'lp', 'in'),
+    node('vca', 'math', { op: 'mul', b: 1 }, 'audio'), edge('e2', 'lp', 'out', 'vca', 'a'),
+    node('lvl', 'oscillator', { freq: 0, amp: 0, offset: 0 }), // control rate: its offset is drawn
+    node('out', 'audio_out', { gain: 1 }), edge('e3', 'vca', 'out', 'out', 'left'),
+  ])).ok)
+  const bad = s.commit(cmd(s, [{ op: 'setRegions', node: 'vca', param: 'b', regions: [{ from_s: 0, to_s: 1, mode: 'ramp', amount: 0 }] }]))
+  assert.equal((bad as any).code, 'invalid-op', 'a ramp needs its end value')
+  assert.ok(s.commit(cmd(s, [
+    // fade in over 0.5 s, hold, fade out from 1.5 s (audio-rate gain)
+    { op: 'setRegions', node: 'vca', param: 'b', regions: [{ from_s: 0, to_s: 0.5, mode: 'ramp', amount: 0, to: 1 }, { from_s: 1.5, to_s: 2, mode: 'ramp', amount: 1, to: 0 }] },
+    // filter sweep 200 → 2000 Hz between 0.5 and 1.5 s, then stays open
+    { op: 'setRegions', node: 'lp', param: 'freq', regions: [{ from_s: 0.5, to_s: 1.5, mode: 'ramp', amount: 200, to: 2000 }, { from_s: 1.5, to_s: 2, mode: 'set', amount: 2000 }] },
+    { op: 'setRegions', node: 'lvl', param: 'offset', regions: [{ from_s: 0.25, to_s: 1.25, mode: 'ramp', amount: -1, to: 3 }] },
+  ])).ok)
+  const eng = new Engine(s.registry); t.after(() => eng.dispose())
+  const r = await eng.render(s.current.content)
+  for (const [id, n] of Object.entries(r.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+  // control rate: one value per control sample, on the line
+  const lvl = r.nodes['lvl']!.outputs['out'] as Float64Array
+  for (let k = 0; k < 400; k++) {
+    const tt = k / 200, want = tt < 0.25 - 1e-12 || tt >= 1.25 - 1e-12 ? 0 : -1 + 4 * (tt - 0.25) / 1
+    assert.ok(Math.abs(lvl[k]! - want) < 1e-12, `control sample ${k}: ${lvl[k]} vs ${want}`)
+  }
+  // audio rate: the gain steps once per control sample (40 audio samples), values on the line
+  const plan = buildRtPlan(s.current.content, s.registry, r, true)
+  const vb = plan.nodes.find(x => x.id === 'vca')!.breaks!.find(b => b.param === 'b')!
+  assert.equal(vb.at[1]! - vb.at[0]!, 40, 'one step per control sample (8000 / 200)')
+  assert.ok(Math.abs(vb.values[50]! - 50 / 100) < 1e-12, 'value at control sample 50 of a 100-sample ramp is 0.5')
+  // realtime = batch (speaker)
+  const want = r.nodes['vca']!.outputs['out'] as Float64Array
+  const g = new RtGraph(plan, 128), L = new Float32Array(128), R = new Float32Array(128)
+  let worst = 0
+  for (let i = 0; i + 128 <= want.length; i += 128) { g.process([L, R], 128); for (let j = 0; j < 128; j++) worst = Math.max(worst, Math.abs(L[j]! - Math.fround(want[i + j]!))) }
+  assert.ok(worst < 1e-6, `realtime vs batch ${worst}`)
+  // the Rust engine plays the same plan the same way (same breaks: nothing new for it to learn)
+  const { RustEngine } = await import('../src/host/rust-engine.ts')
+  const rust = RustEngine.find()
+  if (rust) {
+    t.after(() => rust.close())
+    const n = Math.round(plan.duration_s * plan.audio_hz), g2 = new RtGraph(plan, 128), TL = new Float32Array(n), TR = new Float32Array(n)
+    for (let i = 0; i < n; i += 128) { const m = Math.min(128, n - i); g2.process([TL.subarray(i, i + m), TR.subarray(i, i + m)], m) }
+    const rr = await rust.render(plan, n, 128)
+    assert.deepEqual([...rr.left], [...TL], 'Rust = TypeScript, bit for bit')
+  }
+})

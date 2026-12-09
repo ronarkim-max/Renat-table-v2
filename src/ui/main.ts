@@ -1156,18 +1156,19 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   const reg = document.createElement('button')
   reg.className = 'reg'
   reg.textContent = regs.length ? `구간 ${regs.length}` : '구간'
-  const fmtR = (r: any) => `${r.from_s}-${r.to_s}${r.mode === 'set' ? '=' : r.mode === 'mul' ? '*' : '+'}${r.amount}`
-  reg.title = regs.length ? `시간 구간 값: ${regs.map(fmtR).join('; ')} (초). 누르면 고치거나 비워서 해제` : '시간 구간에서만 값을 바꿉니다: 예) 2-4=2000; 5-6*0.5 (초)'
+  const fmtR = (r: any) => r.mode === 'ramp' ? `${r.from_s}-${r.to_s}=${r.amount}~${r.to}` : `${r.from_s}-${r.to_s}${r.mode === 'set' ? '=' : r.mode === 'mul' ? '*' : '+'}${r.amount}`
+  reg.title = regs.length ? `시간 구간 값: ${regs.map(fmtR).join('; ')} (초). 누르면 고치거나 비워서 해제` : '시간 구간에서만 값을 바꿉니다: 예) 2-4=2000; 5-6*0.5; 0-8=200~4000 (8초 동안 200에서 4000으로) (초)'
   if (c.control === 'text' || !c.editable || c.update !== 'live' || view?.surfaces[node]?.module.runtime !== 'native') reg.disabled = true
   reg.onclick = () => {
-    const t = prompt('시간 구간(초)별 값: 2-4=2000 (값), 5-6*0.5 (배), 1-3+100 (더함). ;로 여럿. 비우면 해제', regs.map(fmtR).join('; '))
+    const t = prompt('시간 구간(초)별 값: 2-4=2000 (값), 5-6*0.5 (배), 1-3+100 (더함), 0-8=200~4000 (직선으로 바뀜). ;로 여럿. 비우면 해제', regs.map(fmtR).join('; '))
     if (t === null) return
     const parts = t.split(';').map(x => x.trim()).filter(Boolean)
-    const out: { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul'; amount: number }[] = []
+    const out: { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number }[] = []
     for (const p of parts) {
-      const m = /^([\d.]+)\s*-\s*([\d.]+)\s*([=*+])\s*(-?[\d.]+(?:e-?\d+)?)$/i.exec(p)
-      if (!m) return toast(`"${p}" 를 읽지 못했습니다. 예) 2-4=2000`, true)
-      out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: m[3] === '=' ? 'set' : m[3] === '*' ? 'mul' : 'add', amount: Number(m[4]) })
+      const m = /^([\d.]+)\s*-\s*([\d.]+)\s*([=*+])\s*(-?[\d.]+(?:e-?\d+)?)(?:\s*~\s*(-?[\d.]+(?:e-?\d+)?))?$/i.exec(p)
+      if (!m || (m[5] !== undefined && m[3] !== '=')) return toast(`"${p}" 를 읽지 못했습니다. 예) 2-4=2000, 0-8=200~4000`, true)
+      if (m[5] !== undefined) out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: 'ramp', amount: Number(m[4]), to: Number(m[5]) })
+      else out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: m[3] === '=' ? 'set' : m[3] === '*' ? 'mul' : 'add', amount: Number(m[4]) })
     }
     commit(out.length ? `${c.label} 구간 ${out.map(fmtR).join('; ')}` : `${c.label} 구간 해제`, [{ op: 'setRegions', node, param: c.id, regions: out }])
   }

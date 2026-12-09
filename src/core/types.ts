@@ -128,7 +128,12 @@ export interface NodeDoc {
  * increasing, held flat outside), so the same document always maps the same way.
  */
 export type ParamOverride = { mode: 'add'; amount: number } | { mode: 'mul'; amount: number } | { mode: 'map'; fn: 'map-linear/1'; points: [number, number][] }
-export interface RegionOverride { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul'; amount: number }
+/**
+ * A value within [from_s, to_s) of the timeline: `set` to amount, `add`/`mul` amount to what is there, or
+ * `ramp`: a straight line from amount (at from_s) to `to` (at to_s), stepping at the work's control rate
+ * (automation drawn between two points). Outside its range a region does nothing.
+ */
+export interface RegionOverride { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number }
 
 export interface EdgeDoc {
   id: EdgeId

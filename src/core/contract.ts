@@ -122,18 +122,34 @@ export function nodeParams(man: Manifest, node: { params: Record<string, unknown
  * (at[0] = 0: the value at the start). Sample k is at time k / rate; a region [from, to) covers it when
  * from ≤ k/rate < to. Values are kept in the parameter's range.
  */
-export function paramBreaks(man: Manifest, node: { params: Record<string, unknown>; overrides?: Record<string, ParamOverride>; regions?: Record<string, RegionOverride[]> }, rate: number, n: number): { param: string; at: number[]; values: number[] }[] {
+/**
+ * Where time-range overrides change a parameter, in the node's own samples (rate `rate`, `n` samples):
+ * the single source for batch and realtime, so both switch at the same sample. A `ramp` steps once per
+ * control sample of the work (`ctlRate`; for an audio-rate node: at the first audio sample of each).
+ */
+export function paramBreaks(man: Manifest, node: { params: Record<string, unknown>; overrides?: Record<string, ParamOverride>; regions?: Record<string, RegionOverride[]> }, rate: number, n: number, ctlRate = rate): { param: string; at: number[]; values: number[] }[] {
   const base = nodeParams(man, node), out: { param: string; at: number[]; values: number[] }[] = []
   for (const [id, regs] of Object.entries(node.regions ?? {})) {
     const p = paramSpec(man, id)
     if (!p || typeof base[id] !== 'number' || !regs.length) continue
     const idx = (t: number) => Math.max(0, Math.min(n, Math.ceil(t * rate - 1e-9)))
-    const cuts = [...new Set([0, ...regs.flatMap(r => [idx(r.from_s), idx(r.to_s)])])].filter(k => k < n).sort((a, b) => a - b)
+    const cutSet = new Set([0, ...regs.flatMap(r => [idx(r.from_s), idx(r.to_s)])])
+    // a ramp changes at every control sample inside it
+    for (const r of regs) if (r.mode === 'ramp') {
+      for (let j = Math.ceil(r.from_s * ctlRate - 1e-9); j / ctlRate < r.to_s - 1e-12; j++) cutSet.add(Math.max(0, Math.min(n, Math.ceil((j * rate) / ctlRate - 1e-9))))
+    }
+    const cuts = [...cutSet].filter(k => k < n).sort((a, b) => a - b)
     const at: number[] = [], values: number[] = []
     for (const k of cuts) {
       let v = base[id] as number
       const t = k / rate
-      for (const r of regs) if (t >= r.from_s - 1e-12 && idx(r.from_s) <= k && k < idx(r.to_s)) v = r.mode === 'set' ? r.amount : r.mode === 'mul' ? v * r.amount : v + r.amount
+      for (const r of regs) if (t >= r.from_s - 1e-12 && idx(r.from_s) <= k && k < idx(r.to_s)) {
+        if (r.mode === 'ramp') {
+          // the value of the control sample this piece starts at (its time, not the audio sample's)
+          const tc = Math.floor((k * ctlRate) / rate + 1e-9) / ctlRate, u = Math.min(1, Math.max(0, (tc - r.from_s) / (r.to_s - r.from_s)))
+          v = r.amount + ((r.to ?? r.amount) - r.amount) * u
+        } else v = r.mode === 'set' ? r.amount : r.mode === 'mul' ? v * r.amount : v + r.amount
+      }
       const [lo, hi] = p.range ?? [null, null]
       if (lo !== null && lo !== undefined) v = Math.max(lo, v)
       if (hi !== null && hi !== undefined) v = Math.min(hi, v)

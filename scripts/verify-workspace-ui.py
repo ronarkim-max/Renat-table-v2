@@ -89,6 +89,11 @@ try:
         pg.locator("#inspector .ctl", has=pg.locator("label[title^='offset ']")).locator("button.reg").click(); settle()
         n = api(launch)["content"]["nodes"][osc]
         check("time-range override offset=0.5 in 0.2–0.4 s", n.get("regions", {}).get("offset") == [{"from_s": 0.2, "to_s": 0.4, "mode": "set", "amount": 0.5}], n.get("regions"))
+        # 7c. automation: a ramp from 0 to 0.8 over 0.5–0.9 s, kept with the set range
+        pg.once("dialog", lambda d: d.accept("0.2-0.4=0.5; 0.5-0.9=0~0.8"))
+        pg.locator("#inspector .ctl", has=pg.locator("label[title^='offset ']")).locator("button.reg").click(); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        check("ramp (automation) offset 0 → 0.8 in 0.5–0.9 s", n.get("regions", {}).get("offset") == [{"from_s": 0.2, "to_s": 0.4, "mode": "set", "amount": 0.5}, {"from_s": 0.5, "to_s": 0.9, "mode": "ramp", "amount": 0, "to": 0.8}], n.get("regions"))
         # 8. pin the node; an agent's change to it becomes a candidate, not an edit
         pg.locator("#inspector button.pin").click(); settle()
         check("pin the node", api(launch)["content"]["nodes"][osc].get("pinned") is True)

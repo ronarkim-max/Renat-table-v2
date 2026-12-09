@@ -263,7 +263,7 @@ export class Engine {
       const { rate, n } = span(id)
       try {
         const run = entry.kind === 'native'
-          ? this.runNative(entry.create!(), man, node, inputs, rate, n, wantCapture)
+          ? this.runNative(entry.create!(), man, node, inputs, rate, n, wantCapture, c.clock.rate_hz)
           : await this.runPython(id, entry.dir!, man, node, inputs, rate, n, wantCapture)
         const res: NodeResult = {
           status: 'ok', outputs: checkOutputs(man, run.outputs, n), stale: upstreamStale,
@@ -383,7 +383,7 @@ export class Engine {
           inst.init(nodeParams(man, node), node.seed)
           if (node.state) inst.restore?.(structuredClone(node.state.value))
           let pos = 0
-          steppers.set(id, async (ins, m) => { const r = node.regions ? regionalStep(inst, man, node, ins, rate, n, pos, m) : inst.step(ins, m, rate) as Record<string, unknown>; pos += m; return r })
+          steppers.set(id, async (ins, m) => { const r = node.regions ? regionalStep(inst, man, node, ins, rate, n, pos, m, c.clock.rate_hz) : inst.step(ins, m, rate) as Record<string, unknown>; pos += m; return r })
         } else {
           const w = await this.worker(id, entry.dir!, man)
           const must = async (op: Record<string, unknown>) => { const r = await w.call(op); if (!r.ok) throw new Error(`${id} ${r.op}: ${r.error}`); return r.value }
@@ -423,9 +423,9 @@ export class Engine {
     }
   }
 
-  private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }) {
+  private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }, ctlRate = rate) {
     inst.init(nodeParams(man, node), node.seed)
-    if (node.regions) return { outputs: regionalStep(inst, man, node, inputs, rate, n, 0, n), isolation: 'in-process' as const }
+    if (node.regions) return { outputs: regionalStep(inst, man, node, inputs, rate, n, 0, n, ctlRate), isolation: 'in-process' as const }
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
       inst.restore(structuredClone(node.state.value))
@@ -515,10 +515,10 @@ function concatOutputs(man: Manifest, a: Record<string, any>, b: Record<string, 
  * changes (paramBreaks) and set the value before each piece — the same samples at which the realtime
  * graph switches. Inputs sliced to each piece; outputs joined.
  */
-function regionalStep(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, from: number, m: number): Record<string, Float64Array> {
+function regionalStep(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, from: number, m: number, ctlRate = rate): Record<string, Float64Array> {
   const set = (inst as { setParam?: (id: string, v: unknown) => void }).setParam
   if (!set) throw new Error('time-range overrides need a native realtime kernel')
-  const breaks = paramBreaks(man, node, rate, n)
+  const breaks = paramBreaks(man, node, rate, n, ctlRate)
   const cuts = [...new Set([from, from + m, ...breaks.flatMap(b => b.at).filter(k => k > from && k < from + m)])].sort((a, b) => a - b)
   const valueAt = (b: { at: number[]; values: number[] }, k: number) => { let v = b.values[0]!; for (let i = 0; i < b.at.length && b.at[i]! <= k; i++) v = b.values[i]!; return v }
   const outs: Record<string, Float64Array> = {}

@@ -98,6 +98,62 @@ const curve = rr.nodes['sum012']!.outputs['out'] as Float64Array
 const want = (t: number) => OCT * (t < 8 ? 0 : t < 12 ? (t - 8) / 4 : t < 14 ? 1 - 0.5 * (t - 12) / 2 : t < 16 ? 0.5 + 0.5 * (t - 14) / 2 : 1)
 const bendCents = 1200 * dev(curve, 0, 20, want)
 
+// ---------------------------------------------------------------- B: the same arrangement with ramp regions (2026-12-10)
+// After this trial, time ranges got `ramp` (a straight line between two points, stepping at the control
+// rate). The same piece again: ramps on the gain (fade in, straight fade out) and on one control signal in
+// octaves (the build, and the 3-bend curve as ramps of the same signal).
+const sB = Session.create((process.argv[2] ?? 'trial-build-drop') + '-ramps', 'bd2', 'Build and drop with ramps')
+const HB = (m: string) => sB.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+const nodeB = (id: string, m: string, params: Record<string, unknown> = {}, domain?: 'audio'): Op =>
+  ({ op: 'addNode', node: { id, module: HB(m), label: id, params: params as any, seed: 3, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+let cb = 0
+const commitB = (ops: Op[], label: string) => { const h = sB.store.current.head; const r = sB.commit({ commandId: `b${cb++}`, expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label, ops }); if (!r.ok) throw new Error((r as any).message); return ops.length }
+const opsB: Op[] = [...['oscillator', 'to_audio', 'math', 'filter', 'mix', 'audio_out', 'envelope'].map(m => ({ op: 'pinModule', pin: sB.store.registry.pinOf(HB(m)) }) as Op),
+  { op: 'setClock', rate_hz: CR, duration_s: DUR, audio_hz: SR } as Op,
+  nodeB('s1', 'oscillator', { freq: 110, shape: 'saw', bandlimit: true, amp: 0.3 }, 'audio'), nodeB('s2', 'oscillator', { freq: 110.7, shape: 'saw', bandlimit: true, amp: 0.3 }, 'audio'),
+  nodeB('s3', 'oscillator', { freq: 164.9, shape: 'saw', bandlimit: true, amp: 0.2 }, 'audio'),
+  nodeB('pad', 'mix', { g1: 1, g2: 1, g3: 1 }, 'audio'), edge('s1', 'out', 'pad', 'in1'), edge('s2', 'out', 'pad', 'in2'), edge('s3', 'out', 'pad', 'in3'),
+  nodeB('oct', 'oscillator', { freq: 0, amp: 0, offset: 0 }), nodeB('octA', 'to_audio'), edge('oct', 'out', 'octA', 'in'),
+  nodeB('lp', 'filter', { type: 'lowpass', freq: 200, q: 1.2 }, 'audio'), edge('pad', 'out', 'lp', 'in'), edge('octA', 'out', 'lp', 'cutoff_mod'),
+  nodeB('vca', 'math', { op: 'mul', b: 1 }, 'audio'), edge('lp', 'out', 'vca', 'a'),
+  nodeB('clk', 'oscillator', { freq: 2, shape: 'square', amp: 0, offset: 0 }),
+  nodeB('kenv', 'envelope', { attack_s: 0.001, decay_s: 0.15, sustain: 0, release_s: 0.01 }), edge('clk', 'out', 'kenv', 'gate'), nodeB('kenvA', 'to_audio'), edge('kenv', 'out', 'kenvA', 'in'),
+  nodeB('kosc', 'oscillator', { freq: 52 }, 'audio'), nodeB('kick', 'math', { op: 'mul' }, 'audio'), edge('kosc', 'out', 'kick', 'a'), edge('kenvA', 'out', 'kick', 'b'),
+  nodeB('out', 'mix', { g1: 1, g2: 0.8, gain: 0.6 }, 'audio'), edge('vca', 'out', 'out', 'in1'), edge('kick', 'out', 'out', 'in2'),
+  nodeB('spk', 'audio_out', { gain: 1 }), edge('out', 'out', 'spk', 'left'), edge('out', 'out', 'spk', 'right'),
+  // the automation: three commands
+  { op: 'setRegions', node: 'vca', param: 'b', regions: [{ from_s: 0, to_s: 4, mode: 'ramp', amount: 0, to: 1 }, { from_s: 28, to_s: DUR, mode: 'ramp', amount: 1, to: 0 }] } as Op,
+  { op: 'setRegions', node: 'oct', param: 'offset', regions: [{ from_s: 8, to_s: 16, mode: 'ramp', amount: 0, to: OCT }, { from_s: 16, to_s: DUR, mode: 'set', amount: OCT }] } as Op,
+  { op: 'setRegions', node: 'clk', param: 'amp', regions: [{ from_s: 16, to_s: 28, mode: 'set', amount: 0.5 }] } as Op,
+  { op: 'setRegions', node: 'clk', param: 'offset', regions: [{ from_s: 16, to_s: 28, mode: 'set', amount: 0.5 }] } as Op]
+const opsBCount = commitB(opsB, 'arrangement with ramps')
+const rB = await sB.render()
+const octB = rB.nodes['oct']!.outputs['out'] as Float64Array, gainB = (() => { const p = buildRtPlan(sB.store.current.content, sB.store.registry, rB, true); return p.nodes.find(x => x.id === 'vca')!.breaks!.find(b => b.param === 'b')! })()
+const buildB = 1200 * dev(octB, 8, 16, t => OCT * Math.min(1, Math.max(0, (t - 8) / 8)))
+// the fade-out is now a straight line: gain values at 29, 30, 31 s
+const gAt = (t: number) => { const k = Math.round(t * SR); let v = gainB.values[0]!; for (let i = 0; i < gainB.at.length && gainB.at[i]! <= k; i++) v = gainB.values[i]!; return v }
+// edit: build 12 s (4–16 s) = one value
+const editB: Op[] = [{ op: 'setRegions', node: 'oct', param: 'offset', regions: [{ from_s: 4, to_s: 16, mode: 'ramp', amount: 0, to: OCT }, { from_s: 16, to_s: DUR, mode: 'set', amount: OCT }] } as Op]
+commitB(editB, 'longer build')
+const buildB12 = 1200 * dev((await sB.render()).nodes['oct']!.outputs['out'] as Float64Array, 4, 16, t => OCT * Math.min(1, Math.max(0, (t - 4) / 12)))
+// the 3-bend curve: three ramps of the same control signal, no new node
+const bendB: Op[] = [{ op: 'setRegions', node: 'oct', param: 'offset', regions: [{ from_s: 8, to_s: 12, mode: 'ramp', amount: 0, to: OCT }, { from_s: 12, to_s: 14, mode: 'ramp', amount: OCT, to: OCT / 2 }, { from_s: 14, to_s: 16, mode: 'ramp', amount: OCT / 2, to: OCT }, { from_s: 16, to_s: DUR, mode: 'set', amount: OCT }] } as Op]
+commitB(bendB, 'curve with bends')
+const rB3 = await sB.render()
+const bendBCents = 1200 * dev(rB3.nodes['oct']!.outputs['out'] as Float64Array, 0, 20, want)
+const planB = buildRtPlan(sB.store.current.content, sB.store.registry, rB3, true)
+const gB = new RtGraph(planB, 128), spkB = rB3.nodes['out']!.outputs['out'] as Float64Array
+let worstB = 0
+for (let i = 0; i + 128 <= spkB.length; i += 128) { gB.process(o, 128); for (let j = 0; j < 128; j++) worstB = Math.max(worstB, Math.abs(o[0]![j]! - Math.fround(spkB[i + j]!))) }
+const withRamps = {
+  nodes: Object.keys(sB.store.current.content.nodes).length, ops_to_build: opsBCount,
+  build_8s_max_error_cents: +buildB.toFixed(2), fade_out_gain_at_29_30_31_s: [29, 30, 31].map(t => +gAt(t).toFixed(4)), fade_out_shape: 'straight line (ramp 1 → 0 over 28–32 s)',
+  edit_build_to_12s: { ops: editB.length, values_changed: ['the ramp start'], max_error_cents_after: +buildB12.toFixed(2) },
+  curve_with_3_segments: { nodes_added: 0, ops: bendB.length, max_error_cents: +bendBCents.toFixed(2) },
+  realtime_vs_batch_max_diff: worstB,
+}
+sB.close()
+
 console.log(JSON.stringify({
   piece: { seconds: DUR, control_hz: CR, nodes: Object.keys(s.store.current.content.nodes).length - segOps.filter(x => x.op === 'addNode').length, ops_to_build: buildOps },
   ramps: {
@@ -108,5 +164,6 @@ console.log(JSON.stringify({
   edit_build_to_12s: { ops: editOps.length, values_changed: ['rBuild.attack_s', 'gBuild offset time range start'], max_error_cents_after: +build12.toFixed(2) },
   curve_with_3_segments: { nodes_added: segOps.filter(x => x.op === 'addNode').length, ops: segOps.length, max_error_cents: +bendCents.toFixed(2) },
   realtime_vs_batch_max_diff: worst,
+  with_ramps: withRamps,
 }, null, 1))
 s.close()
