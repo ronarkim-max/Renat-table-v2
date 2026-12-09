@@ -1,0 +1,27 @@
+{
+ "date": "2026-12-09",
+ "what": "realtime playback at a non-100 Hz control clock after the to_audio rate fix (bce118e)",
+ "work": "scripts/trials/drone-piece.ts output (200 Hz control, 48 kHz audio)",
+ "browser_worklet_vs_node_rtgraph": {
+  "browser_render_ms": 45.0,
+  "audio_seconds": 2,
+  "rate": 48000,
+  "nodes": 21,
+  "browser_load_pct": 2.25,
+  "max_abs_diff_vs_node": 0,
+  "peak": 0.48424556851387024,
+  "passed": true
+ },
+ "node_rtgraph_vs_batch": {
+  "work": "drone trial (200 Hz control)",
+  "seconds": 10,
+  "max_abs_diff_realtime_vs_batch": 1.4901137102008022e-08,
+  "peak": 0.4934617877006531
+ },
+ "reading": "worklet = Node RtGraph (0 difference, headless Chrome, OfflineAudioContext) and Node RtGraph = batch (1.5e-8, float32) on the same work, so the browser plays the 200 Hz work as batch renders it. Not a device-output measurement.",
+ "commands": [
+  "node scripts/trials/drone-piece.ts <dir>",
+  "python3 scripts/verify_worklet.py <dir> --out ...",
+  "RtGraph vs Session.render on the 'soft' node × audio_out gain, 10 s"
+ ]
+}
