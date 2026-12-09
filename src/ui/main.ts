@@ -493,12 +493,15 @@ function wireLane(el: HTMLElement) {
     cv.setPointerCapture(e.pointerId)
     drag = { x: e.clientX, y: e.clientY }
     const w = (el as any).__data
+    // Shift + drag on a signal lane: choose the section to repeat
+    if (w?.out?.kind === 'signal' && e.shiftKey && view) { sweep = { from: e.offsetX / cv.clientWidth }; setSweep(sweep.from, sweep.from); return }
     if (w?.out?.kind === 'signal') setTime((e.offsetX) / cv.clientWidth)
     if (w) select(w.node)
   })
   cv.addEventListener('pointermove', e => {
     if (!drag) return
     const w = (el as any).__data
+    if (sweep) { setSweep(sweep.from, e.offsetX / cv.clientWidth); return }
     if (w?.out?.kind === 'signal') setTime(e.offsetX / cv.clientWidth)
     else if (w?.out?.kind === 'mesh') {
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
@@ -511,9 +514,25 @@ function wireLane(el: HTMLElement) {
   })
   cv.addEventListener('pointerup', () => {
     const w = (el as any).__data
+    if (sweep) {
+      sweep = null; drag = null
+      if (loopRange()) { if (loopOn) { armLoop(); setLoopOn(true) } else { setLoopOn(true); if (audio) armLoop(); else toast('소리를 켜면 이 구간을 반복합니다') } }
+      return
+    }
     if (drag && w?.out?.kind === 'signal') seekAudio(t01) // with the sound on, listen from where the playhead was put
     drag = null
   })
+}
+
+let sweep: { from: number } | null = null
+/** Write a dragged section (fractions of the piece) into the repeat fields (0.1 s steps). */
+function setSweep(u0: number, u1: number) {
+  if (!view) return
+  const d = view.content.clock.duration_s, a = Math.max(0, Math.min(u0, u1)) * d, b = Math.min(1, Math.max(u0, u1)) * d
+  ;($('loop-a') as HTMLInputElement).value = (Math.floor(a * 10) / 10).toFixed(1)
+  ;($('loop-b') as HTMLInputElement).value = (Math.ceil(b * 10) / 10).toFixed(1)
+  updateExportLink()
+  for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
 }
 
 /** Output level (peak of the last ~0.1 s before clipping) in dBFS; red over 0 dBFS. */
@@ -679,7 +698,7 @@ function paintLane(el: HTMLElement) {
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wave.bmp, 0, 0); g.restore()
     // the repeated section, when on
-    const lr = loopOn && view ? loopRange() : null
+    const lr = (loopOn || sweep) && view ? loopRange() : null
     if (lr) { const d = view!.content.clock.duration_s; g.fillStyle = css('--human') + '22'; g.fillRect((lr[0] / d) * W, 0, ((lr[1] - lr[0]) / d) * W, H) }
     const x = t01 * W
     g.strokeStyle = css('--text'); g.lineWidth = 1
