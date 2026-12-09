@@ -1164,6 +1164,111 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   return box
 }
 
+/** parameters whose curve editor was opened (kept across inspector redraws) */
+const curvesOpen = new Set<string>()
+type Region = { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number }
+/**
+ * The parameter over the piece's time, drawn and edited directly: the base value as a line, each time range
+ * as a bar (set), a line (ramp) or a shaded band (×, +). Drag a ramp's end point (time and value; Shift:
+ * value only), a bar's height or a range's edge; double-click empty time to add a ramp from the base value to
+ * itself (then drag its ends); Alt+click a range to remove it. One gesture = one command (one undo step).
+ * The text form (the 구간 button) stays the keyboard path.
+ */
+function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement {
+  const cv = document.createElement('canvas')
+  cv.className = 'curve'; cv.height = 64
+  cv.setAttribute('aria-label', `${c.label} 시간에 따른 값 (끌어서 편집)`)
+  cv.title = '끌기: 램프 끝점·막대 높이·구간 가장자리 · Shift: 값만 · 더블클릭: 램프 추가 · Alt+클릭: 구간 지우기'
+  const dur = view!.content.clock.duration_s || 1, base = Number(c.value)
+  let regs: Region[] = regs0.map(r => ({ ...r }))
+  let lo = 0, hi = 1
+  const range = () => {
+    const vals = [base, ...regs.flatMap(r => r.mode === 'set' ? [r.amount] : r.mode === 'ramp' ? [r.amount, r.to!] : r.mode === 'add' ? [base + r.amount] : [base * r.amount])]
+    lo = Math.min(...vals); hi = Math.max(...vals)
+    const pad = Math.max((hi - lo) * 0.2, Math.abs(base) * 0.25, 0.5); lo -= pad; hi += pad
+    if (c.min !== undefined) lo = Math.max(c.min, lo)
+    if (c.max !== undefined) hi = Math.min(c.max, hi)
+    if (hi <= lo) hi = lo + 1
+  }
+  range()
+  const W = () => cv.width, H = () => cv.height
+  const tx = (t: number) => (t / dur) * W(), xt = (x: number) => Math.max(0, Math.min(dur, (x / W()) * dur))
+  const vy = (v: number) => H() - 6 - ((v - lo) / (hi - lo)) * (H() - 12), yv = (y: number) => lo + ((H() - 6 - y) / (H() - 12)) * (hi - lo)
+  const snap = (v: number) => c.type === 'integer' ? Math.round(v) : Number(v.toPrecision(4))
+  const paint = () => {
+    const w = Math.max(120, Math.round(cv.clientWidth || 240)); if (cv.width !== w) cv.width = w
+    const g = cv.getContext('2d')!, css = getComputedStyle(document.documentElement)
+    g.clearRect(0, 0, W(), H())
+    g.strokeStyle = css.getPropertyValue('--line') || '#555'; g.lineWidth = 1
+    g.setLineDash([3, 3]); g.beginPath(); g.moveTo(0, vy(base)); g.lineTo(W(), vy(base)); g.stroke(); g.setLineDash([])
+    const ink = css.getPropertyValue('--human') || '#6cf'
+    for (const r of regs) {
+      const x0 = tx(r.from_s), x1 = tx(r.to_s)
+      g.fillStyle = ink; g.globalAlpha = 0.12; g.fillRect(x0, 0, x1 - x0, H()); g.globalAlpha = 1
+      g.strokeStyle = ink; g.lineWidth = 2; g.beginPath()
+      const a = r.mode === 'set' ? r.amount : r.mode === 'ramp' ? r.amount : r.mode === 'add' ? base + r.amount : base * r.amount
+      const b = r.mode === 'ramp' ? r.to! : a
+      g.moveTo(x0, vy(a)); g.lineTo(x1, vy(b)); g.stroke()
+      g.fillStyle = ink
+      for (const [x, y] of [[x0, vy(a)], [x1, vy(b)]] as const) { g.beginPath(); g.arc(x, y, 3.5, 0, Math.PI * 2); g.fill() }
+    }
+    g.fillStyle = css.getPropertyValue('--dim') || '#999'; g.font = '10px system-ui'
+    g.fillText(`${Number(hi.toPrecision(3))}`, 2, 10); g.fillText(`${Number(lo.toPrecision(3))}`, 2, H() - 2)
+  }
+  // what is under the pointer: a ramp/bar end point, a bar body, a range edge
+  type Hit = { i: number; what: 'a' | 'b' | 'body' | 'from' | 'to' }
+  const hit = (x: number, y: number): Hit | null => {
+    let best: Hit | null = null, bd = 9
+    regs.forEach((r, i) => {
+      const a = r.mode === 'ramp' || r.mode === 'set' ? r.amount : NaN, b = r.mode === 'ramp' ? r.to! : a
+      const cand: [Hit['what'], number][] = [['a', Math.hypot(x - tx(r.from_s), y - vy(a))], ['b', Math.hypot(x - tx(r.to_s), y - vy(b))], ['from', Math.abs(x - tx(r.from_s)) + 4], ['to', Math.abs(x - tx(r.to_s)) + 4]]
+      for (const [what, d] of cand) if (Number.isFinite(d) && d < bd) { bd = d; best = { i, what } }
+      if (!best && x > tx(r.from_s) && x < tx(r.to_s)) best = { i, what: 'body' }
+    })
+    return best
+  }
+  const save = (label: string) => {
+    const out = [...regs].sort((p, q) => p.from_s - q.from_s).map(r => ({ ...r, from_s: +r.from_s.toFixed(3), to_s: +r.to_s.toFixed(3) }))
+    commit(`${c.label} 곡선 ${label}`, [{ op: 'setRegions', node, param: c.id, regions: out }])
+  }
+  const pos = (e: MouseEvent) => { const b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) * (cv.width / b.width), y: (e.clientY - b.top) * (cv.height / b.height) } }
+  cv.addEventListener('pointerdown', e => {
+    if (!c.editable) return
+    const { x, y } = pos(e), h = hit(x, y)
+    if (!h) return
+    if (e.altKey) { regs.splice(h.i, 1); paint(); save('구간 지움'); return }
+    cv.setPointerCapture(e.pointerId)
+    const r = regs[h.i]!, sorted = [...regs].sort((p, q) => p.from_s - q.from_s), k = sorted.indexOf(r)
+    const minT = k > 0 ? sorted[k - 1]!.to_s : 0, maxT = k < sorted.length - 1 ? sorted[k + 1]!.from_s : dur
+    let moved = false
+    const move = (ev: PointerEvent) => {
+      moved = true
+      const p = pos(ev), t = xt(p.x), v = snap(yv(p.y))
+      const onlyValue = ev.shiftKey
+      if ((h.what === 'a' || h.what === 'from') && !onlyValue) r.from_s = Math.max(minT, Math.min(r.to_s - 0.01, t))
+      if ((h.what === 'b' || h.what === 'to') && !onlyValue) r.to_s = Math.min(maxT, Math.max(r.from_s + 0.01, t))
+      if (h.what === 'a' || (h.what === 'body' && r.mode === 'set')) { if (r.mode === 'ramp' || r.mode === 'set') r.amount = v }
+      if (h.what === 'b') { if (r.mode === 'ramp') r.to = v; else if (r.mode === 'set') r.amount = v }
+      if (h.what === 'body' && r.mode === 'ramp') { const d = v - (r.amount + r.to!) / 2; r.amount = snap(r.amount + d); r.to = snap(r.to! + d) }
+      paint()
+    }
+    const up = () => { cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); if (moved) save(`${h.what === 'body' ? '높이' : '끝점'} 이동`) }
+    cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up)
+  })
+  cv.addEventListener('dblclick', e => {
+    if (!c.editable) return
+    const { x } = pos(e), t = xt(x)
+    if (regs.some(r => t >= r.from_s && t <= r.to_s) || regs.length >= 32) return
+    const sorted = [...regs].sort((p, q) => p.from_s - q.from_s)
+    const minT = Math.max(0, ...sorted.filter(r => r.to_s <= t).map(r => r.to_s)), maxT = Math.min(dur, ...sorted.filter(r => r.from_s >= t).map(r => r.from_s))
+    const half = Math.min(dur / 8, (maxT - minT) / 2)
+    regs.push({ from_s: Math.max(minT, t - half), to_s: Math.min(maxT, t + half), mode: 'ramp', amount: base, to: base })
+    paint(); save('램프 추가')
+  })
+  requestAnimationFrame(paint)
+  return cv
+}
+
 function controlEl(node: string, c: ControlSpec): HTMLElement {
   const row = document.createElement('div')
   row.className = 'ctl' + (c.protected ? ' locked' : '')
@@ -1279,6 +1384,17 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     commit(out.length ? `${c.label} 구간 ${out.map(fmtR).join('; ')}` : `${c.label} 구간 해제`, [{ op: 'setRegions', node, param: c.id, regions: out }])
   }
   row.append(label, numIn, lock, rel, reg)
+  // the curve over time: shown when the parameter has ranges, or opened with 곡선
+  if (!reg.disabled && view) {
+    const key = `${node}\n${c.id}`
+    if (regs.length || curvesOpen.has(key)) row.append(curveEditor(node, c, regs as any))
+    else {
+      const open = document.createElement('button'); open.className = 'curve-open'; open.textContent = '곡선'
+      open.title = '이 값을 시간에 따라 바꾸는 곡선을 화면에서 그립니다'
+      open.onclick = () => { curvesOpen.add(key); row.append(curveEditor(node, c, [])); open.remove() }
+      row.append(open)
+    }
+  }
   if (c.control === 'slider') {
     const r = document.createElement('input')
     r.type = 'range'

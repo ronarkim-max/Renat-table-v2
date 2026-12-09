@@ -94,6 +94,28 @@ try:
         pg.locator("#inspector .ctl", has=pg.locator("label[title^='offset ']")).locator("button.reg").click(); settle()
         n = api(launch)["content"]["nodes"][osc]
         check("ramp (automation) offset 0 → 0.8 in 0.5–0.9 s", n.get("regions", {}).get("offset") == [{"from_s": 0.2, "to_s": 0.4, "mode": "set", "amount": 0.5}, {"from_s": 0.5, "to_s": 0.9, "mode": "ramp", "amount": 0, "to": 0.8}], n.get("regions"))
+        # 7d. the curve drawn under the control: drag the ramp's end point (0.9 s, 0.8) later and higher
+        cv = pg.locator("#inspector .ctl", has=pg.locator("label[title^='offset ']")).locator("canvas.curve")
+        cv.scroll_into_view_if_needed(); pg.wait_for_timeout(200)
+        geo = cv.evaluate("""c => { const b = c.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, cw: c.width, ch: c.height } }""")
+        dur = api(launch)["content"]["clock"]["duration_s"]
+        # the end point in page coordinates: same mapping as the editor (value range from the drawn labels)
+        def page_xy(t, v, lo, hi): return (geo["x"] + t / dur * geo["w"], geo["y"] + (geo["ch"] - 6 - (v - lo) / (hi - lo) * (geo["ch"] - 12)) * geo["h"] / geo["ch"])
+        # the editor's range: base 0 and values 0, 0.5, 0.8 → pad max(0.16, 0, 0.5) = 0.5 → [-0.5, 1.3]
+        x0, y0 = page_xy(0.9, 0.8, -0.5, 1.3)
+        pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + geo["w"] * 0.02, y0 - 6, steps=4); pg.mouse.move(x0 + geo["w"] * 0.05, y0 - 12, steps=4); pg.mouse.up(); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        ramp = [r for r in n.get("regions", {}).get("offset", []) if r["mode"] == "ramp"]
+        check("drag on the curve: the ramp's end point moves later and higher (one command)", len(ramp) == 1 and ramp[0]["to_s"] > 0.9 and ramp[0]["to"] > 0.8 and ramp[0]["from_s"] == 0.5 and ramp[0]["amount"] == 0, n.get("regions"))
+        # Alt+click removes the set range (0.2–0.4)
+        xs, ys = page_xy(0.3, 0.5, -0.5, 1.3)
+        pg.keyboard.down("Alt"); pg.mouse.click(xs, ys); pg.keyboard.up("Alt"); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        check("Alt+click on the curve removes a range", [r["mode"] for r in n.get("regions", {}).get("offset", [])] == ["ramp"], n.get("regions"))
+        pg.locator("body").click(position={"x": 5, "y": 900}); pg.keyboard.press("Control+z"); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        check("undo brings the range back", [r["mode"] for r in n.get("regions", {}).get("offset", [])] == ["set", "ramp"], n.get("regions"))
+        pg.locator("#graph g.gnode").first.click(); settle()
         # 8. pin the node; an agent's change to it becomes a candidate, not an edit
         pg.locator("#inspector button.pin").click(); settle()
         check("pin the node", api(launch)["content"]["nodes"][osc].get("pinned") is True)
