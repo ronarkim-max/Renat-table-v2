@@ -8,6 +8,7 @@
  */
 import { gpuDevice, gpuMap, hueTint, MeshRenderer } from './gpu.ts'
 import { tapBufferSize, tapsAt } from '../core/rtgraph.ts'
+import { comparePixels, rasterize } from '../core/meshref.ts'
 
 const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]!
 const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))]!
@@ -196,6 +197,37 @@ async function run() {
     for (let f = 0; f < 120; f++) { t = performance.now(); mr.draw(f * 0.03, 0.5); await mr.done(); frames.push(performance.now() - t) }
     r.render.frame_ms_median = +med(frames).toFixed(2)
     r.render.frame_ms_p95 = +pct(frames, 0.95).toFixed(2)
+  }
+
+  // Pixels: the GPU's drawing of two meshes (a cube, a small twisted tube) against the CPU reference
+  // (src/core/meshref.ts: same camera, transform, shading), at 320 × 200, several views.
+  if (dev) {
+    await mark('render-pixels')
+    try {
+      const cubeV: number[] = []
+      for (let i = 0; i < 8; i++) cubeV.push(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1)
+      const cubeF = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]].flatMap(([a, b, c, d]) => [a!, b!, c!, a!, c!, d!])
+      const seg = 120, sides = 24, tp = new Float32Array(seg * sides * 3), ti = new Uint32Array((seg - 1) * sides * 6)
+      for (let i = 0; i < seg; i++) for (let j = 0; j < sides; j++) {
+        const u = i / (seg - 1), th = 4 * Math.PI * u, a = (2 * Math.PI * j) / sides, rr = 0.25 * (1 + 0.4 * Math.sin(10 * u)), o = (i * sides + j) * 3
+        tp[o] = Math.cos(th) * (1 + rr * Math.cos(a)); tp[o + 1] = Math.sin(th) * (1 + rr * Math.cos(a)); tp[o + 2] = 1.5 * u + rr * Math.sin(a)
+      }
+      let q = 0
+      for (let i = 0; i < seg - 1; i++) for (let j = 0; j < sides; j++) { const a0 = i * sides + j, a1 = i * sides + ((j + 1) % sides); ti.set([a0, a0 + sides, a1, a1, a0 + sides, a1 + sides], q); q += 6 }
+      const pc = document.createElement('canvas'); pc.width = 8; pc.height = 8
+      const pr = (await MeshRenderer.create(pc))!
+      const cases: any[] = []
+      for (const [name, pos, idx] of [['cube', new Float32Array(cubeV), new Uint32Array(cubeF)], ['tube', tp, ti]] as const) {
+        pr.setMesh(pos, idx)
+        for (const [yaw, pitch, scale, swell] of [[0, 0, 1, 0], [0.6, 0.5, 1, 0], [2.1, 0.9, 0.8, 0.05]] as const) {
+          const tint = [0.5, 0.82, 0.78]
+          const g = await pr.pixels(320, 200, yaw, pitch, tint, scale, swell)
+          const c = rasterize(pos, idx, 320, 200, { yaw, pitch, tint, scale, swell })
+          cases.push({ mesh: name, triangles: idx.length / 3, yaw, pitch, scale, swell, ...comparePixels(g, c) })
+        }
+      }
+      r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases }
+    } catch (e) { r.render_pixels = { error: String(e) } }
   }
 
   // Audio DSP throughput with the production worklet (offline: as fast as the CPU allows).

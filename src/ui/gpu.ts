@@ -4,6 +4,7 @@
  * the CPU painter. One device per page.
  */
 /// <reference lib="dom" />
+import { meshMvp as mvp, meshNormals as normals } from '../core/meshref.ts'
 const nav = navigator as any
 
 let devicePromise: Promise<any | null> | null = null
@@ -43,18 +44,6 @@ struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z:
   return vec4f(u.tint.rgb * (0.25 + 0.75 * d), 1.0);
 }`
 
-function normals(pos: Float32Array, idx: Uint32Array): Float32Array {
-  const n = new Float32Array(pos.length)
-  for (let f = 0; f < idx.length; f += 3) {
-    const a = idx[f]! * 3, b = idx[f + 1]! * 3, c = idx[f + 2]! * 3
-    const ux = pos[b]! - pos[a]!, uy = pos[b + 1]! - pos[a + 1]!, uz = pos[b + 2]! - pos[a + 2]!
-    const vx = pos[c]! - pos[a]!, vy = pos[c + 1]! - pos[a + 1]!, vz = pos[c + 2]! - pos[a + 2]!
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    for (const k of [a, b, c]) { n[k]! += nx; n[k + 1]! += ny; n[k + 2]! += nz }
-  }
-  return n
-}
-
 /** Orbit-camera mesh renderer on a canvas. */
 export class MeshRenderer {
   private ctx: any
@@ -77,8 +66,14 @@ export class MeshRenderer {
     this.ctx = canvas.getContext('webgpu')
     const format = nav.gpu.getPreferredCanvasFormat()
     this.ctx.configure({ device, format, alphaMode: 'premultiplied' })
+    this.pipe = this.pipeline(format)
+    this.ubuf = device.createBuffer({ size: 128, usage: GPU.UNIFORM | GPU.COPY_DST })
+    this.bind = device.createBindGroup({ layout: this.pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
+  }
+  private pipeline(format: string): any {
+    const device = this.device
     const mod = device.createShaderModule({ code: MESH_WGSL })
-    this.pipe = device.createRenderPipeline({
+    return device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: mod, entryPoint: 'vs', buffers: [
         { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
@@ -87,8 +82,6 @@ export class MeshRenderer {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
     })
-    this.ubuf = device.createBuffer({ size: 128, usage: GPU.UNIFORM | GPU.COPY_DST })
-    this.bind = device.createBindGroup({ layout: this.pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
   }
 
   static async create(canvas: HTMLCanvasElement): Promise<MeshRenderer | null> {
@@ -144,26 +137,40 @@ export class MeshRenderer {
     this.device.queue.submit([enc.finish()])
   }
 
+  /**
+   * The same drawing into an offscreen w × h RGBA8 texture, read back (row 0 at the top): for checking
+   * the GPU's pixels against the CPU reference (src/core/meshref.ts). Not used by the workspace's view.
+   */
+  async pixels(w: number, h: number, yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0): Promise<Uint8Array> {
+    const dev = this.device
+    this.rgbaPipe ??= this.pipeline('rgba8unorm')
+    const bind = dev.createBindGroup({ layout: this.rgbaPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
+    const tex = dev.createTexture({ size: [w, h], format: 'rgba8unorm', usage: TEX.RENDER_ATTACHMENT | TEX.COPY_SRC })
+    const dep = dev.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
+    const row = Math.ceil((w * 4) / 256) * 256
+    const rd = dev.createBuffer({ size: row * h, usage: GPU.MAP_READ | GPU.COPY_DST })
+    dev.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1, scale, swell * this.radius, 0, 0, ...this.center, 1]))
+    const enc = dev.createCommandEncoder()
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{ view: tex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: dep.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    })
+    pass.setPipeline(this.rgbaPipe); pass.setBindGroup(0, bind)
+    pass.setVertexBuffer(0, this.vbuf); pass.setVertexBuffer(1, this.nbuf); pass.setIndexBuffer(this.ibuf, 'uint32')
+    pass.drawIndexed(this.count)
+    pass.end()
+    enc.copyTextureToBuffer({ texture: tex }, { buffer: rd, bytesPerRow: row }, [w, h])
+    dev.queue.submit([enc.finish()])
+    await rd.mapAsync(MAP.READ)
+    const src = new Uint8Array(rd.getMappedRange()), out = new Uint8Array(w * h * 4)
+    for (let y = 0; y < h; y++) out.set(src.subarray(y * row, y * row + w * 4), y * w * 4)
+    rd.unmap(); rd.destroy(); tex.destroy(); dep.destroy()
+    return out
+  }
+  private rgbaPipe: any = null
+
   /** Resolves when all submitted GPU work has finished (for measurement). */
   done(): Promise<void> { return this.device.queue.onSubmittedWorkDone() }
-}
-
-/** Column-major MVP: orbit around the mesh center, perspective. */
-function mvp(yaw: number, pitch: number, c: number[], r: number, aspect: number): number[] {
-  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch)
-  // view = translate(0,0,-3r) * rotX(pitch) * rotZ(yaw) * translate(-c)   (z-up world)
-  const rz = [cy, -sy, 0, sy, cy, 0, 0, 0, 1]
-  const rx = [1, 0, 0, 0, sp, cp, 0, -cp, sp] // tilt z-up into view
-  const R = (a: number[], b: number[]) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[i * 3]! * b[j]! + a[i * 3 + 1]! * b[3 + j]! + a[i * 3 + 2]! * b[6 + j]!))
-  const m = R(rx, rz)
-  const t = [0, 1, 2].map(i => -(m[i * 3]! * c[0]! + m[i * 3 + 1]! * c[1]! + m[i * 3 + 2]! * c[2]!))
-  t[2]! -= 3 * r
-  const f = 1 / Math.tan(Math.PI / 8), near = r * 0.5, far = r * 6
-  const P = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, far / (near - far), -1, 0, 0, (far * near) / (near - far), 0]
-  const V = [m[0]!, m[3]!, m[6]!, 0, m[1]!, m[4]!, m[7]!, 0, m[2]!, m[5]!, m[8]!, 0, t[0]!, t[1]!, t[2]!, 1]
-  const out = new Array(16).fill(0)
-  for (let col = 0; col < 4; col++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) out[col * 4 + row] += P[k * 4 + row]! * V[col * 4 + k]!
-  return out
 }
 
 /**
