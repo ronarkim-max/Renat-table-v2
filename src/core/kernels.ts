@@ -359,6 +359,54 @@ export class ToControl implements RtKernel {
   reset() { this.k = 0; this.ai = 0; this.acc = 0; this.peak = 0; this.cnt = 0; this.held = 0 }
 }
 
+/**
+ * Step sequencer: a list of values (`values`, e.g. "55 65.4 73.4 -"; "-" is a rest that keeps the last
+ * value with the gate off) advanced one step on each rising edge of `clock`; `reset` (rising edge) goes
+ * back to the first step. Outputs the current value as a signal and a gate that follows the clock
+ * while the step is not a rest. Before the first clock edge it is on step 0 with the gate off.
+ * The list is read at init (a restart-class parameter): process() allocates nothing.
+ */
+export class Steps implements RtKernel {
+  p: any = {}
+  vals = new Float64Array(1)
+  on = new Uint8Array(1)
+  len = 1
+  idx = -1
+  prev = 0
+  prevR = 0
+  init(p: any) {
+    this.p = { ...p }
+    const tokens = String(p.values ?? '').split(/[\s,]+/).filter(Boolean)
+    const vals: number[] = [], on: number[] = []
+    let last = NaN
+    for (const t of tokens) {
+      const v = Number(t)
+      if (t === '-' || t === '_' || !Number.isFinite(v)) { vals.push(last); on.push(0) } else { vals.push(v); on.push(1); if (Number.isNaN(last)) for (let i = 0; i < vals.length; i++) if (Number.isNaN(vals[i]!)) vals[i] = v; last = v }
+    }
+    if (!vals.length) { vals.push(0); on.push(0) }
+    for (let i = 0; i < vals.length; i++) if (Number.isNaN(vals[i]!)) vals[i] = 0
+    this.vals = Float64Array.from(vals); this.on = Uint8Array.from(on); this.len = vals.length
+    this.idx = -1; this.prev = 0; this.prevR = 0
+  }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
+    const clk = ins[0], rst = ins[1], out = outs[0]!, gate = outs[1]!
+    const nc = clk ? inN[0] ?? 0 : 0, nr = rst ? inN[1] ?? 0 : 0
+    for (let i = 0; i < n; i++) {
+      const c = i < nc ? clk![i]! : 0, r = i < nr ? rst![i]! : 0
+      if (r > 0.5 && this.prevR <= 0.5) this.idx = -1
+      if (c > 0.5 && this.prev <= 0.5) this.idx = (this.idx + 1) % this.len
+      this.prev = c; this.prevR = r
+      const k = this.idx < 0 ? 0 : this.idx
+      out[i] = this.vals[k]!
+      gate[i] = this.idx >= 0 && c > 0.5 && this.on[k] ? 1 : 0
+    }
+  }
+  snapshot() { return { idx: this.idx, prev: this.prev, prevR: this.prevR } }
+  restore(s: any) { this.idx = Number(s.idx); this.prev = Number(s.prev); this.prevR = Number(s.prevR ?? 0) }
+  reset() { this.idx = -1; this.prev = 0; this.prevR = 0 }
+}
+
 /** Device output: passes left/right through with a gain; the realtime driver routes these to the speakers. */
 export class AudioOut implements RtKernel {
   p: any = {}
@@ -372,5 +420,5 @@ export class AudioOut implements RtKernel {
 }
 
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps,
 }

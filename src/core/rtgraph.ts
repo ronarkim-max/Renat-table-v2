@@ -101,6 +101,7 @@ interface Ring { buf: Float64Array; w: number }
 export const STATE_FIELDS: Record<string, string[]> = {
   Oscillator: ['phase'], Noise: ['t', 'k'], Integrator: ['y'], Biquad: ['x1', 'x2', 'y1', 'y2'], Delay: ['w', 'buf'],
   Adsr: ['v', 'stage', 'gate'], Slew: ['y'], ToAudio: ['ai', 'cBase', 'last', 'before'], ToControl: ['k', 'ai', 'acc', 'peak', 'cnt', 'held'],
+  Steps: ['idx', 'prev', 'prevR'],
 }
 
 export interface AdoptPlan {

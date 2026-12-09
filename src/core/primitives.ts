@@ -257,6 +257,12 @@ const DEFS: Def[] = [
     ],
   },
   {
+    name: 'steps', title: 'Step sequencer', kernel: 'Steps', capabilities: ['signal.sequence', 'signal.generate', POLY], stateful: true,
+    state_schema: { idx: 'step (−1 before the first clock edge)', prev: 'last clock input', prevR: 'last reset input' },
+    ports: [sig('clock', 'in', '1', { optional: true }), sig('reset', 'in', '1', { optional: true }), sig('value', 'out'), sig('gate', 'out')],
+    parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
+  },
+  {
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
