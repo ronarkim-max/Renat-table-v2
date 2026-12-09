@@ -13,7 +13,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxgdxb1u",
+     "id": "emxgef88o",
      "from": {
       "node": "gain",
       "port": "out"
@@ -39,7 +39,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxgdxb1u",
+     "id": "emxgef88o",
      "from": {
       "node": "gain",
       "port": "out"
@@ -54,6 +54,10 @@
   },
   {
    "step": "Ctrl+Z → back to 128",
+   "passed": true
+  },
+  {
+   "step": "keyboard: the node's connection list opens the delayed connection",
    "passed": true
   }
  ]

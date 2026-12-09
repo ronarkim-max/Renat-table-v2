@@ -1027,6 +1027,20 @@ async function drawInspector() {
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   for (const c of s.controls) root.append(controlEl(selected, c))
   root.append(constraintBlock(selected))
+  // this node's connections, as buttons: a wire can be chosen by keyboard, or when wires overlap
+  const touching = Object.values(view!.content.edges).filter(x => x.from.node === selected || x.to.node === selected)
+  if (touching.length) {
+    const box = document.createElement('div'); box.className = 'edges'
+    const h3 = document.createElement('h3'); h3.textContent = '연결'; box.append(h3)
+    const lab = (id: string) => view!.content.nodes[id]?.label ?? id
+    for (const x of touching) {
+      const b = document.createElement('button'); b.className = 'edge-pick'; b.dataset.edge = x.id
+      b.textContent = (x.to.node === selected ? `${x.to.port} ← ${lab(x.from.node)}.${x.from.port}` : `${x.from.port} → ${lab(x.to.node)}.${x.to.port}`) + (x.delay ? ` · 지연 ${x.delay}` : '')
+      b.onclick = () => { selectedEdge = x.id; selected = null; drawGraph(); drawInspector() }
+      box.append(b)
+    }
+    root.append(box)
+  }
 
   if (s.state.stateful) {
     const b = document.createElement('div')

@@ -60,6 +60,12 @@ try:
         if shot: pg.screenshot(path=shot)
         pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.keyboard.press("Control+z"); pg.wait_for_timeout(1000)
         check("Ctrl+Z → back to 128", [e.get("delay") for e in fb(api()["content"])] == [128])
+        # by keyboard: a node's inspector lists its connections as buttons
+        pg.locator("#graph g.gnode").filter(has_text="sum").first.locator("rect").first.click(position={"x": 60, "y": 15}); pg.wait_for_timeout(400)
+        pick = pg.locator("#inspector button.edge-pick").filter(has_text="지연 128")
+        ok_list = pick.count() == 1
+        if ok_list: pick.focus(); pg.keyboard.press("Enter"); pg.wait_for_timeout(400)
+        check("keyboard: the node's connection list opens the delayed connection", ok_list and pg.locator("#inspector input[data-edge-delay]").input_value() == "128")
         b.close()
 finally:
     srv.terminate()
