@@ -944,8 +944,11 @@ async function startAudio() {
 async function stopAudio() {
   lastPlan = null
   if (!audio) return
-  await audio.ctx.close()
-  audio = null
+  const a = audio
+  audio = null // the page is stopped from here on (a second stop does nothing)
+  // fade out first (~5 ms in the audio thread), then close the device: no click
+  try { a.node.port.postMessage({ type: 'fadeout' }); await new Promise(r => setTimeout(r, 30)) } catch { /* closing anyway */ }
+  await a.ctx.close()
   if (live.frame) cancelAnimationFrame(live.frame)
   live.frame = 0
   paintMeshViews()

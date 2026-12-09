@@ -31,6 +31,7 @@ try:
           await ctx.audioWorklet.addModule('worklet.js')
           const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
           node.connect(ctx.destination)
+          node.port.postMessage({ type: 'noramp' }) // the page's 5 ms fade-in is device output; compare the graph itself
           node.port.postMessage({ type: 'plan', plan })
           await new Promise(r => setTimeout(r, 50))
           const t0 = performance.now()
