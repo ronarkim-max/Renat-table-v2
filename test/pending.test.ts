@@ -267,3 +267,20 @@ test('undo/redo: an AI cannot redo a step a person undid, nor undo a step a pers
   assert.ok(s.undo('human').ok, 'a person still can')
   s.close()
 })
+
+test('an AI cannot remove a node that carries a person\'s overrides or time ranges (found 2026-12-10: it could, and they were lost)', t => {
+  const s = WorkStore.create(tmp(t), 'ov'); t.after(() => s.close())
+  const H = s.registry.native('renat.prim.oscillator').manifest.module.hash
+  const add = (id: string): Op => ({ op: 'addNode', node: { id, module: H, label: id, params: { freq: 2 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(H) }, add('a'), add('b'), add('c'),
+    { op: 'setOverride', node: 'a', param: 'freq', mode: 'mul', amount: 2 },
+    { op: 'setRegions', node: 'b', param: 'amp', regions: [{ from_s: 0, to_s: 1, mode: 'set', amount: 0.2 }] }])).ok)
+  const head = s.current.head.hash
+  for (const id of ['a', 'b']) {
+    const r = s.commitOrQuarantine(cmd(s, [{ op: 'removeNode', id }], { origin: 'ai:renat', commandId: `ai-rm-${id}` })) as any
+    assert.equal(r.code, 'conflict-pending', id); assert.equal(r.reason.code, 'protected', id)
+  }
+  assert.equal(s.current.head.hash, head, 'overrides and time ranges kept')
+  assert.ok(s.commitOrQuarantine(cmd(s, [{ op: 'removeNode', id: 'c' }], { origin: 'ai:renat', commandId: 'ai-rm-c' })).ok, 'a plain node stays the AI\'s to remove')
+  assert.ok(s.commit(cmd(s, [{ op: 'removeNode', id: 'a' }])).ok, 'a person can')
+})

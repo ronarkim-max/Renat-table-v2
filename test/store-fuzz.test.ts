@@ -31,6 +31,8 @@ function violations(before: WorkContent, after: WorkContent, reg: any): string[]
       if (JSON.stringify(n.params[p]) !== JSON.stringify(m.params[p])) v.push(`protected ${id}.${p} changed`)
       if (!m.protected.includes(p)) v.push(`protection ${id}.${p} removed`)
     }
+    // a person's overrides and time ranges (only a human sets them) stay as they were
+    for (const f of ['overrides', 'regions'] as const) if (Object.keys(n[f] ?? {}).length && JSON.stringify(n[f]) !== JSON.stringify(m?.[f])) v.push(`${f} of ${id} ${m ? 'changed' : 'removed with the node'}`)
   }
   for (const k of Object.values(before.constraints ?? {})) {
     if (!constraintHolds(before, k, reg)) continue

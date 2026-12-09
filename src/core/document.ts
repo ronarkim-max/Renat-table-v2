@@ -106,6 +106,8 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
       case 'removeNode': {
         const rn = node(op.id, at)
         if (rn.protected.length && !isHuman(origin)) throw new OpError('protected', `node ${op.id} has protected parameters; only a human can remove it`, at)
+        // overrides and time ranges are a person's (only a human sets them): removing the node would drop them
+        if (!isHuman(origin) && (Object.keys(rn.overrides ?? {}).length || Object.keys(rn.regions ?? {}).length)) throw new OpError('protected', `node ${op.id} carries a person's overrides or time ranges; only a human can remove it`, at)
         delete c.nodes[op.id]
         for (const [eid, e] of Object.entries(c.edges)) {
           if (e.from.node === op.id || e.to.node === op.id) { delete c.edges[eid]; changed.add(`edge:${eid}`) }
