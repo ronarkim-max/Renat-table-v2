@@ -105,6 +105,7 @@ test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37);
       if (lp.some((v, i) => v !== exp[i])) failures.push(`seed ${seed}: repeat [${a}, ${b}) from ${p0} differs`)
     } finally { eng.dispose(); s.close() }
   }
+  if (process.env.FUZZ_STATS) console.error(JSON.stringify(shapes))
   assert.deepEqual(failures, [])
   // the generator must actually exercise clusters
   assert.ok(Object.keys(shapes).some(k => k.endsWith('clusters>0')), JSON.stringify(shapes))
