@@ -59,6 +59,10 @@
   "version": "0.1.0",
   "sha256": "7c0311f55c74b7a37c4e48d4bc5423cc6682ede8aa46f16b3f4ec855ba825ca7"
  },
+ "chance": {
+  "version": "0.1.0",
+  "sha256": "746ec4d074085c5144884548964aff802fb0ef275f0e0b79bbf36e38a4fb6618"
+ },
  "steps": {
   "version": "0.1.1",
   "sha256": "c1d22714f98c0f960b1bc684ac05ec24e2899d0075060026f8f12c37f0869e28"

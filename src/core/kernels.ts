@@ -359,6 +359,64 @@ export class ToControl implements RtKernel {
   reset() { this.k = 0; this.ai = 0; this.acc = 0; this.peak = 0; this.cnt = 0; this.held = 0 }
 }
 
+/**
+ * Random events: a gate and a value. Unclocked it fires on average `rate_hz` times a second (independent
+ * of the sample rate); with `clock` connected each rising edge fires with `probability`. A fire closer
+ * than `min_gap_s` to the previous one is dropped. The gate stays on for `length_s` (at least one sample;
+ * a fire while it is on extends it). On each fire the value is drawn uniformly in [lo, hi], or from the
+ * `values` list when it is not empty, and held until the next fire. Randomness comes from the node seed
+ * and the sample index only, so any block size gives the same result. The list is read at init.
+ */
+export class Chance implements RtKernel {
+  p: any = {}
+  seed = 0
+  rate = 1
+  list = new Float64Array(0)
+  k = 0
+  since = 1e15
+  left = 0
+  prev = 0
+  val = 0
+  init(p: any, seed: number, rate: number) {
+    this.p = { ...p }; this.seed = seed >>> 0; this.rate = rate
+    const vals = String(p.values ?? '').split(/[\s,]+/).filter(Boolean).map(Number).filter(Number.isFinite)
+    this.list = Float64Array.from(vals)
+    this.k = 0; this.since = 1e15; this.left = 0; this.prev = 0
+    this.val = this.list.length ? this.list[0]! : p.lo
+  }
+  set(id: string, v: any) { this.p[id] = v }
+  u(k: number) {
+    let a = (this.seed ^ Math.imul(k, 0x9e3779b1)) >>> 0
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
+    const clk = ins[0], nc = clk ? inN[0] ?? 0 : 0, gate = outs[0]!, value = outs[1]!
+    const p = this.p, perSample = p.rate_hz / this.rate, gap = p.min_gap_s * this.rate
+    const len = Math.max(1, Math.round(p.length_s * this.rate)), L = this.list.length
+    for (let i = 0; i < n; i++) {
+      const k = this.k++
+      let fire: boolean
+      if (clk) { const c = i < nc ? clk[i]! : 0; fire = c > 0.5 && this.prev <= 0.5 && this.u(2 * k) < p.probability; this.prev = c }
+      else fire = this.u(2 * k) < perSample
+      this.since++
+      if (fire && this.since >= gap) {
+        this.since = 0; this.left = len
+        const r = this.u(2 * k + 1)
+        this.val = L ? this.list[Math.min(L - 1, Math.floor(r * L))]! : p.lo + r * (p.hi - p.lo)
+      }
+      gate[i] = this.left > 0 ? 1 : 0
+      if (this.left > 0) this.left--
+      value[i] = this.val
+    }
+  }
+  snapshot() { return { k: this.k, since: this.since, left: this.left, prev: this.prev, val: this.val } }
+  restore(s: any) { this.k = Number(s.k); this.since = Number(s.since); this.left = Number(s.left); this.prev = Number(s.prev); this.val = Number(s.val) }
+  reset() { this.k = 0; this.since = 1e15; this.left = 0; this.prev = 0; this.val = this.list.length ? this.list[0]! : this.p.lo }
+}
+
 /** Mixer: up to eight inputs, each with its own gain (g1..g8), summed, times a master gain. Missing inputs are silent. */
 const MIX_GAINS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8']
 export class Mix implements RtKernel {
@@ -440,5 +498,5 @@ export class AudioOut implements RtKernel {
 }
 
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance,
 }

@@ -262,6 +262,15 @@ const DEFS: Def[] = [
     parameters: [...[1, 2, 3, 4, 5, 6, 7, 8].map(k => num(`g${k}`, 1, [-4, 4])), num('gain', 1, [0, 4])],
   },
   {
+    name: 'chance', title: 'Random events', kernel: 'Chance', capabilities: ['signal.random', 'signal.trigger', POLY], stateful: true,
+    state_schema: { k: 'sample index', since: 'samples since the last fire', left: 'gate samples left', prev: 'last clock input', val: 'held value' },
+    ports: [sig('clock', 'in', '1', { optional: true }), sig('gate', 'out'), sig('value', 'out')],
+    parameters: [
+      num('rate_hz', 0.5, [0, 1000], 'Hz'), num('probability', 1, [0, 1]), num('min_gap_s', 0, [0, 60], 's'), num('length_s', 0.05, [0, 60], 's'),
+      num('lo', 0, [null, null]), num('hi', 1, [null, null]), { id: 'values', type: 'string', default: '', update: 'rebuild', modulatable: false },
+    ],
+  },
+  {
     name: 'steps', title: 'Step sequencer', kernel: 'Steps', capabilities: ['signal.sequence', 'signal.generate', POLY], stateful: true,
     state_schema: { idx: 'step (−1 before the first clock edge)', prev: 'last clock input', prevR: 'last reset input' },
     ports: [sig('clock', 'in', '1', { optional: true }), sig('reset', 'in', '1', { optional: true }), sig('value', 'out'), sig('gate', 'out')],

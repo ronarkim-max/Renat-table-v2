@@ -68,3 +68,32 @@ test('realtime graph (128-frame callbacks) == batch render; allocation-free stea
   t.diagnostic(`rt: ${ms.toFixed(1)} ms for 2.0 s @16 kHz (load ${(load * 100).toFixed(2)} %), max |rt-batch| ${maxErr.toExponential(2)}`)
   assert.ok(load < 0.5)
 })
+
+// Regression (found by the chance primitive, 2026-12-09): RtGraph gave ToAudio no control rate, so it
+// assumed 100 Hz. At any other clock rate a control signal reached the audio side at the wrong time
+// (at 200 Hz, half speed). The earlier tests all ran at 100 Hz.
+test('control → audio conversion follows the clock rate in realtime (not only at 100 Hz)', async t => {
+  for (const rate_hz of [50, 200, 441]) {
+    const s = WorkStore.create(tmp(t), `cr${rate_hz}`)
+    const H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
+    const pin = (m: string): Op => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) })
+    const node = (id: string, m: string, params: Record<string, unknown> = {}, domain?: 'audio'): Op =>
+      ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+    assert.ok(s.commit(cmd(s, [pin('steps'), pin('oscillator'), pin('to_audio'), pin('audio_out'),
+      { op: 'setClock', rate_hz, duration_s: 2, audio_hz: 8000 },
+      // a signal that starts away from 0 and jumps: the cases a sine starting at 0 does not exercise
+      node('clk', 'oscillator', { freq: 3, shape: 'square', amp: 0.5, offset: 0.5 }), node('seq', 'steps', { values: '220 -1 5' }),
+      { op: 'connect', edge: { id: 'c', from: { node: 'clk', port: 'out' }, to: { node: 'seq', port: 'clock' } } },
+      node('a', 'to_audio'), { op: 'connect', edge: { id: 'a', from: { node: 'seq', port: 'value' }, to: { node: 'a', port: 'in' } } },
+      node('spk', 'audio_out', { gain: 1 }), { op: 'connect', edge: { id: 'o', from: { node: 'a', port: 'out' }, to: { node: 'spk', port: 'left' } } },
+    ])).ok)
+    const eng = new Engine(s.registry)
+    const ref = (await eng.render(s.current.content)).nodes['a']!.outputs['out'] as Float64Array
+    eng.dispose()
+    const g = new RtGraph(buildRtPlan(s.current.content, s.registry, null, true), 128), blk = [new Float32Array(128), new Float32Array(128)]
+    let d = 0
+    for (let i = 0; i < 16000; i += 128) { g.process(blk, 128); for (let j = 0; j < 128; j++) d = Math.max(d, Math.abs(blk[0]![j]! - ref[i + j]!)) }
+    s.close()
+    assert.ok(d < 1e-3, `${rate_hz} Hz: realtime vs batch ${d}`)
+  }
+})

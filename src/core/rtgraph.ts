@@ -101,7 +101,7 @@ interface Ring { buf: Float64Array; w: number }
 export const STATE_FIELDS: Record<string, string[]> = {
   Oscillator: ['phase'], Noise: ['t', 'k'], Integrator: ['y'], Biquad: ['x1', 'x2', 'y1', 'y2'], Delay: ['w', 'buf'],
   Adsr: ['v', 'stage', 'gate'], Slew: ['y'], ToAudio: ['ai', 'cBase', 'last', 'before'], ToControl: ['k', 'ai', 'acc', 'peak', 'cnt', 'held'],
-  Steps: ['idx', 'prev', 'prevR'],
+  Steps: ['idx', 'prev', 'prevR'], Chance: ['k', 'since', 'left', 'prev', 'val'],
 }
 
 export interface AdoptPlan {
@@ -156,7 +156,9 @@ export class RtGraph {
       const k = new Ctor()
       const rate = p.domain === 'audio' ? plan.audio_hz : plan.control_hz
       const mb = p.domain === 'audio' ? maxBlock : ctlMax
-      k.init({ ...p.params }, p.seed, rate, mb, p.kernel.split('@')[0] === 'ToControl' ? plan.audio_hz : undefined)
+      // converters need the rate of the other side: ToControl reads audio, ToAudio reads control
+      const base = p.kernel.split('@')[0]
+      k.init({ ...p.params }, p.seed, rate, mb, base === 'ToControl' ? plan.audio_hz : base === 'ToAudio' ? plan.control_hz : undefined)
       if (p.state) k.restore?.(p.state)
       this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel.split('@')[0] === 'ToControl' })
     }
