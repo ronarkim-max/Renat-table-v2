@@ -90,7 +90,10 @@ export class LiveGraph {
   /** what the person is listening to (RtGraph.monitor), kept across plan swaps; null = the work's speakers */
   private mon: { node: string; port?: string } | null = null
   /** Listen to one node's audio output (or null: the speakers). False if the playing graph cannot. */
+  /** samples of cross-fade when switching between the speakers and one node (0: hard; the worklet uses ~5 ms) */
+  monitorFade = 0
   monitor(node: string | null, port?: string): boolean {
+    if (this.g) this.g.monitorFade = this.monitorFade
     const ok = this.g ? this.g.monitor(node, port) : node === null
     if (!ok) return false
     this.mon = node === null ? null : { node, ...(port !== undefined ? { port } : {}) }

@@ -55,3 +55,18 @@ test('LiveGraph keeps listening across a plan swap while the node exists, and re
   live.set(new RtGraph(plan(), 128))
   assert.equal(live.monitored, null); assert.equal(live.g!.monitoring, false)
 })
+
+test('switching to a node and back cross-fades over monitorFade samples (device output only)', t => {
+  const { plan } = setup(t)
+  const F = 50
+  const a = new RtGraph(plan(), 128), ref = new RtGraph(plan(), 128), solo = new RtGraph(plan(), 128)
+  solo.monitor('lp')
+  const o = [new Float32Array(128), new Float32Array(128)], r = [new Float32Array(128), new Float32Array(128)], q = [new Float32Array(128), new Float32Array(128)]
+  for (let i = 0; i < 3; i++) { a.process(o, 128); ref.process(r, 128); solo.process(q, 128) }
+  a.monitorFade = F; a.monitor('lp')
+  a.process(o, 128); ref.process(r, 128); solo.process(q, 128)
+  for (let i = 0; i < 128; i++) {
+    const k = i < F ? (i + 1) / F : 1
+    assert.ok(Math.abs(o[0]![i]! - (q[0]![i]! * k + r[0]![i]! * (1 - k))) < 1e-6, `sample ${i}`)
+  }
+})

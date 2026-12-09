@@ -212,12 +212,21 @@ export class RtGraph {
    * to the speakers with null. A monitoring choice of the person at the device: the work is not changed.
    * Returns false (and changes nothing) if that output is not an audio-rate output of a node running here.
    */
+  /** samples of cross-fade when switching what is heard (0: a hard switch) */
+  monitorFade = 0
+  private monFrom: Float64Array | null = null
+  private monLeft = 0
+  private monTotal = 1
   monitor(node: string | null, port?: string): boolean {
-    if (node === null) { this.mon = null; return true }
-    const i = this.index.get(node), n = i === undefined ? undefined : this.n[i]
-    const k = n ? (port === undefined ? 0 : n.plan.outs.indexOf(port)) : -1
-    if (!n || k < 0 || k >= n.outs.length || n.plan.domain !== 'audio') return false
-    this.mon = n.outs[k]!
+    let next: Float64Array | null = null
+    if (node !== null) {
+      const i = this.index.get(node), n = i === undefined ? undefined : this.n[i]
+      const k = n ? (port === undefined ? 0 : n.plan.outs.indexOf(port)) : -1
+      if (!n || k < 0 || k >= n.outs.length || n.plan.domain !== 'audio') return false
+      next = n.outs[k]!
+    }
+    if (next !== this.mon && this.monitorFade > 0 && this.t > 0) { this.monFrom = this.mon; this.monLeft = this.monTotal = this.monitorFade }
+    this.mon = next
     return true
   }
   get monitoring(): boolean { return this.mon !== null }
@@ -476,15 +485,22 @@ export class RtGraph {
       // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
       if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
       this.step(m)
-      const mon = this.mon
-      if (mon) for (const ch of out) for (let i = 0; i < m; i++) ch[offset + done + i]! += mon[i]!
-      else for (const o of this.plan.outputs) {
-        const ch = out[o.channel]
-        const node = this.n[this.index.get(o.node)!]
-        if (!ch || !node) continue
-        const buf = node.outs[node.plan.outs.indexOf(o.port)]!
-        for (let i = 0; i < m; i++) ch[offset + done + i]! += buf[i]! * o.gain
+      // what reaches the device: one node (monitor) or the work's speakers; while switching, both, cross-faded
+      const fading = this.monLeft > 0, f0 = this.monTotal - this.monLeft
+      for (let side = 0; side < (fading ? 2 : 1); side++) {
+        const src = side === 0 ? this.mon : this.monFrom
+        // weight of this source at sample i: the new one rises over the fade, the old one falls
+        const w0 = side === 0 ? (fading ? (f0 + 1) / this.monTotal : 1) : 1 - (f0 + 1) / this.monTotal, dw = fading ? (side === 0 ? 1 : -1) / this.monTotal : 0
+        if (src) for (const ch of out) for (let i = 0; i < m; i++) { const w = i < this.monLeft ? w0 + dw * i : side === 0 ? 1 : 0; ch[offset + done + i]! += src[i]! * w }
+        else for (const o of this.plan.outputs) {
+          const ch = out[o.channel]
+          const node = this.n[this.index.get(o.node)!]
+          if (!ch || !node) continue
+          const buf = node.outs[node.plan.outs.indexOf(o.port)]!
+          for (let i = 0; i < m; i++) { const w = i < this.monLeft ? w0 + dw * i : side === 0 ? 1 : 0; ch[offset + done + i]! += buf[i]! * o.gain * w }
+        }
       }
+      if (fading) this.monLeft = Math.max(0, this.monLeft - m)
       done += m
       this.t += m
       if (this.plan.loop && this.t >= this.loopLen) { this.t = 0; this.rewindSplits() }
