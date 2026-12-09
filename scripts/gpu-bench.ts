@@ -13,6 +13,7 @@ import { WorkStore } from '../src/core/store.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
 import { Engine } from '../src/core/engine.ts'
 import type { Op, ParamValue } from '../src/core/types.ts'
+import { RustEngine } from '../src/host/rust-engine.ts'
 
 const args = process.argv.slice(2)
 const out = args.includes('--out') ? args[args.indexOf('--out') + 1]! : 'gpu-bench.json'
@@ -84,6 +85,17 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
         }
         const r = JSON.parse(b); r.marks = marks
         writeFileSync(out, JSON.stringify(r, null, 1)); res.end('ok'); console.log(b); srv.close(); process.exit(0)
+      })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/rust') {
+      // shape fields for the pixel check: compile (WGSL) and evaluate (CPU reference) with the Rust engine
+      let b = ''
+      req.on('data', c => (b += c)).on('end', () => {
+        const eng = (globalThis as any).__rust ??= RustEngine.find()
+        if (!eng) { res.writeHead(503); return res.end('no Rust engine') }
+        eng.request(JSON.parse(b)).then((r: any) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(r)) },
+          (e: any) => { res.writeHead(422); res.end(String(e)) })
       })
       return
     }

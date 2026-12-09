@@ -37,6 +37,13 @@ export function meshNormals(pos: Float32Array, idx: Uint32Array): Float32Array {
   return n
 }
 
+/** Unit vertex normals (zero stays zero): what a shape field receives as `n`. */
+export function unitNormals(pos: Float32Array, idx: Uint32Array): Float32Array {
+  const n = meshNormals(pos, idx)
+  for (let i = 0; i < n.length; i += 3) { const l = Math.hypot(n[i]!, n[i + 1]!, n[i + 2]!); if (l > 0) { n[i]! /= l; n[i + 1]! /= l; n[i + 2]! /= l } }
+  return n
+}
+
 /** Center and radius of the bounding box (the camera frames these). */
 export function meshFrame(pos: Float32Array): { center: number[]; radius: number } {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
@@ -44,7 +51,12 @@ export function meshFrame(pos: Float32Array): { center: number[]; radius: number
   return { center: lo.map((l, k) => (l + hi[k]!) / 2), radius: Math.max(1e-6, Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2) }
 }
 
-export interface DrawSpec { yaw: number; pitch: number; tint: number[]; scale: number; swell: number }
+export interface DrawSpec {
+  yaw: number; pitch: number; tint: number[]; scale: number; swell: number
+  /** positions after a shape field (`field(p, normalize(n), t, s)`, evaluated elsewhere — the Rust engine's
+   *  `field_eval`). The camera still frames the original mesh and shading keeps the original normals, as on the GPU. */
+  moved?: Float32Array
+}
 
 /** RGBA8 pixels (row 0 at the top) of the mesh drawn at w × h. */
 export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: number, d: DrawSpec): Uint8Array {
@@ -55,7 +67,8 @@ export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: num
   const swell = d.swell * radius
   for (let v = 0; v < nv; v++) {
     const nx = nrm[v * 3]!, ny = nrm[v * 3 + 1]!, nz = nrm[v * 3 + 2]!, nl = Math.hypot(nx, ny, nz), k = nl > 0 ? 1 / nl : 0
-    const q = [0, 1, 2].map(i => center[i]! + (pos[v * 3 + i]! - center[i]!) * d.scale + [nx, ny, nz][i]! * k * swell)
+    const P = d.moved ?? pos
+    const q = [0, 1, 2].map(i => center[i]! + (P[v * 3 + i]! - center[i]!) * d.scale + [nx, ny, nz][i]! * k * swell)
     const cx = M[0]! * q[0]! + M[4]! * q[1]! + M[8]! * q[2]! + M[12]!, cyy = M[1]! * q[0]! + M[5]! * q[1]! + M[9]! * q[2]! + M[13]!
     const cz = M[2]! * q[0]! + M[6]! * q[1]! + M[10]! * q[2]! + M[14]!, cw = M[3]! * q[0]! + M[7]! * q[1]! + M[11]! * q[2]! + M[15]!
     iw[v] = 1 / cw

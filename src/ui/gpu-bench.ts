@@ -8,7 +8,7 @@
  */
 import { gpuDevice, gpuMap, hueTint, MeshRenderer } from './gpu.ts'
 import { tapBufferSize, tapsAt } from '../core/rtgraph.ts'
-import { comparePixels, rasterize } from '../core/meshref.ts'
+import { comparePixels, rasterize, unitNormals } from '../core/meshref.ts'
 
 const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]!
 const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))]!
@@ -146,11 +146,13 @@ async function run() {
   const r = R
   r.ua = navigator.userAgent; r.started = Date.now()
   // ?audio skips every GPU phase (machines without a usable WebGPU device still measure the audio phases)
-  const dev = new URLSearchParams(location.search).has('audio') ? null : await gpuDevice()
+  // ?pixels runs only the pixel check (GPU drawing against the CPU reference)
+  const qs = new URLSearchParams(location.search), only = qs.has('pixels')
+  const dev = qs.has('audio') ? null : await gpuDevice()
   const info = dev?.__info
   r.adapter = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description } : null
   let mr: MeshRenderer | null = null
-  if (dev) {
+  if (dev && !only) {
     await mark('gpu-compute')
     const N = 1 << 20
     const input = new Float32Array(N * 4)
@@ -226,9 +228,31 @@ async function run() {
           cases.push({ mesh: name, triangles: idx.length / 3, yaw, pitch, scale, swell, ...comparePixels(g, c) })
         }
       }
-      r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases }
+      // shapes: the GPU runs the field compiled to WGSL; the reference moves the vertices with the Rust engine's
+      // CPU evaluation of the same expression (rust/renat-ir), then rasterizes them
+      const rust = async (q: any) => { const x = await fetch('rust', { method: 'POST', body: JSON.stringify(q) }); if (!x.ok) throw new Error(await x.text()); return x.json() }
+      const shaped: any[] = []
+      try {
+        pr.setMesh(tp, ti)
+        const un = unitNormals(tp, ti)
+        for (const [src, t, s] of [['p + n * 0.15 * (1 + s1)', 0, [0.5, 0, 0, 0]], ['p + n * 0.1 * sin(p.z * 8.0 + t * 3.0)', 0.7, [0, 0, 0, 0]],
+          ['p + n * 0.12 * noise(p * 3.0 + vec3(t, t, t))', 1.3, [0, 0, 0, 0]], ['mix(p, normalize(p) * 1.2, s2)', 0, [0, 0.6, 0, 0]]] as const) {
+          const f = await rust({ cmd: 'field', src, type: 'v3' })
+          const m = await rust({ cmd: 'field_eval', src, vertices: Array.from(tp), normals: Array.from(un), t, s })
+          const moved = Float32Array.from(m.vertices)
+          for (const [yaw, pitch] of [[0.6, 0.5], [2.1, 0.9]] as const) {
+            const tint = [0.5, 0.82, 0.78]
+            const g = await pr.pixels(320, 200, yaw, pitch, tint, 1, 0, { wgsl: f.wgsl, t, s: [...s] })
+            const c = rasterize(tp, ti, 320, 200, { yaw, pitch, tint, scale: 1, swell: 0, moved })
+            const plain = rasterize(tp, ti, 320, 200, { yaw, pitch, tint, scale: 1, swell: 0 })
+            shaped.push({ shape: src, t, s, yaw, pitch, ...comparePixels(g, c), moved_vs_plain_coverage_diff: comparePixels(c, plain).coverage_diff })
+          }
+        }
+      } catch (e) { shaped.push({ skipped: String(e) }) }
+      r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases, shaped }
     } catch (e) { r.render_pixels = { error: String(e) } }
   }
+  if (only) { await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return }
 
   // Audio DSP throughput with the production worklet (offline: as fast as the CPU allows).
   await mark('audio-offline')
