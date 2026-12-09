@@ -1,0 +1,30 @@
+"""Run every real-browser workspace check (scripts/verify-*-ui.py) and summarise.
+
+    python scripts/verify-all-ui.py [--chrome PATH]      (needs python playwright and Chrome; ~3 min)
+
+Each check starts its own host on a temporary work and leaves nothing behind. Exit code 0 only if all pass.
+Builds the UI first (npm run build:ui), so it checks the current source.
+"""
+import json, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+extra = sys.argv[1:]
+subprocess.run(["npm", "run", "-s", "build:ui"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+results, ok = [], True
+for f in sorted(x for x in (ROOT / "scripts").glob("verify-*-ui.py") if x.name != Path(__file__).name):
+    t = time.time()
+    p = subprocess.run([sys.executable, str(f), *extra], cwd=ROOT, capture_output=True, text=True, timeout=400)
+    out = p.stdout.strip()
+    try:
+        d = json.loads(out[out.index("{"):]) if "{" in out else {}
+    except ValueError:
+        d = {}
+    passed = p.returncode == 0 and d.get("passed") is True
+    steps = d.get("steps") if isinstance(d.get("steps"), list) else []
+    failed = [s.get("step") for s in steps if isinstance(s, dict) and not s.get("passed")]
+    results.append({"check": f.name, "passed": passed, "seconds": round(time.time() - t, 1), **({"failed": failed} if failed else {}), **({"stderr": p.stderr[-400:]} if not passed else {})})
+    ok = ok and passed
+    print(("PASS " if passed else "FAIL ") + f.name + (f"  {failed}" if failed else ""), flush=True)
+print(json.dumps({"passed": ok, "checks": len(results), "failed": [r["check"] for r in results if not r["passed"]]}, ensure_ascii=False))
+sys.exit(0 if ok else 1)
