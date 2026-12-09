@@ -166,3 +166,7 @@ a.button:hover { border-color: var(--dim); }
 .loopctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .loopctl input { width: 4.5em; }
 #loop-toggle[aria-pressed="true"] { background: var(--human); color: #111; }
+.level { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.level .bar { display: inline-block; width: 60px; height: 6px; background: linear-gradient(to right, var(--signal, #6fd3b8) var(--lv, 0%), rgba(255,255,255,.12) var(--lv, 0%)); border-radius: 3px; }
+.level.over .bar { background: var(--bad); }
+.level.over .db { color: var(--bad); }

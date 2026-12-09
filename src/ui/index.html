@@ -45,6 +45,7 @@
       <a id="export" class="button" href="/api/export.wav" download title="지금 작품의 소리 전체를 WAV(32비트 float)로 받습니다">WAV</a>
       <input id="time" type="range" min="0" max="1000" value="0" aria-label="시간">
       <output id="clock"></output>
+      <span id="level" class="level" hidden title="스피커로 가는 소리의 최대 크기(직전 0.1초). 0 dBFS를 넘으면 잘립니다"><span class="bar"></span><span class="db"></span></span>
       <span id="render-info" class="quiet"></span>
     </div>
     <div id="lanes" class="lanes"></div>

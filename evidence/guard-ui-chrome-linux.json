@@ -15,6 +15,14 @@
    "passed": true
   },
   {
+   "step": "the level meter shows the output peak in dBFS (over 0: red)",
+   "passed": true,
+   "detail": {
+    "text": "0.9 dBFS",
+    "over": true
+   }
+  },
+  {
    "step": "gain 0.5: plays, nothing trips",
    "passed": true,
    "detail": "출력이 ±1을 넘어(최대 1.07) 스피커로 가는 소리는 잘립니다. WAV와 렌더는 그대로입니다."

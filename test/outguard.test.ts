@@ -14,6 +14,7 @@ test('guard: clips to ±1, counts; quiet signals pass unchanged', () => {
   assert.equal(g.process([a, b], 4), false)
   assert.deepEqual([...a], [0.25, -0.5, 1, -1]); assert.deepEqual([...b], [0, 0.75, 1, -1])
   assert.equal(g.clipped, 2); assert.equal(g.peak, 2); assert.equal(g.tripped, false)
+  assert.equal(g.takeRecent(), 2, 'level meter: the largest |x| before clipping'); assert.equal(g.takeRecent(), 0, 'reset on read')
 })
 
 test('guard: a non-finite sample or a runaway level trips it; silent (all channels) until reset', () => {

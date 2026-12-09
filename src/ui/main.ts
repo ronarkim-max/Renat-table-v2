@@ -514,6 +514,15 @@ function wireLane(el: HTMLElement) {
   })
 }
 
+/** Output level (peak of the last ~0.1 s before clipping) in dBFS; red over 0 dBFS. */
+function showLevel(peak: number) {
+  const el = $('level'); el.hidden = false
+  const db = peak > 0 ? 20 * Math.log10(peak) : -Infinity
+  el.classList.toggle('over', peak > 1)
+  ;(el.querySelector('.bar') as HTMLElement).style.setProperty('--lv', `${Math.max(0, Math.min(100, ((db + 60) / 60) * 100)).toFixed(0)}%`)
+  el.querySelector('.db')!.textContent = Number.isFinite(db) ? `${db.toFixed(1)} dBFS` : '−∞ dBFS'
+}
+
 /** Repeat a section [a, b) of the timeline while listening (device side; the work is unchanged). */
 let loopOn = false
 function loopRange(): [number, number] | null {
@@ -789,6 +798,7 @@ async function startAudio() {
   const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
   node.connect(ctx.destination)
   node.port.onmessage = e => {
+    if (e.data.type === 'time' && typeof e.data.peak === 'number') showLevel(e.data.peak)
     if (e.data.type === 'time' && view) {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
       if (!live.shared && !e.data.taps && !seekingAudio) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
@@ -855,6 +865,7 @@ async function stopAudio() {
   $('sound').textContent = '소리 켜기'
   $('sound').setAttribute('aria-pressed', 'false')
   seekingAudio = false
+  $('level').hidden = true
   setHearing(null)
   setMonitor(null)
 }

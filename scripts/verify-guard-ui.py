@@ -53,6 +53,8 @@ try:
         pg.evaluate("document.getElementById('toast').textContent = ''")
         pg.click("#sound"); pg.wait_for_timeout(3000)
         toast2 = pg.locator("#toast").text_content() or ""
+        lv = pg.locator("#level")
+        check("the level meter shows the output peak in dBFS (over 0: red)", lv.is_visible() and "dBFS" in (lv.text_content() or ""), {"text": lv.text_content(), "over": "over" in (lv.get_attribute("class") or "")})
         check("gain 0.5: plays, nothing trips", pg.locator("#sound").text_content() == "소리 끄기" and "스피커 보호" not in toast2, toast2)
         check("no page errors", not errs, errs)
         b.close()

@@ -18,6 +18,9 @@ export class OutputGuard {
   peak = 0 // largest |x| seen (finite samples) since reset
   clipped = 0
   nonFinite = 0
+  /** largest |x| (before clipping) since the last takeRecent(): a level meter */
+  recent = 0
+  takeRecent(): number { const r = this.recent; this.recent = 0; return r }
   readonly tripAt: number
   constructor(tripAt = 4) { this.tripAt = tripAt }
   reset() { this.tripped = false; this.reason = null; this.peak = 0; this.clipped = 0; this.nonFinite = 0 }
@@ -32,6 +35,7 @@ export class OutputGuard {
         if (!Number.isFinite(v)) { this.nonFinite++; this.trip('non-finite'); x[i] = 0; continue }
         const a = v < 0 ? -v : v
         if (a > this.peak) this.peak = a
+        if (a > this.recent) this.recent = a
         if (a > this.tripAt) { this.trip('over'); x[i] = 0; continue }
         if (a > 1) { this.clipped++; x[i] = v < 0 ? -1 : 1 }
       }

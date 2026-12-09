@@ -14,7 +14,7 @@
  *   through 0.5 (e.g. a bar clock driven by a tempo signal: "next bar" follows the tempo).
  *   at_s: at that timeline position. hold: keep the old sound until a 'fire' message (the person decides).
  *   The swap logic itself is LiveGraph (src/core/rtswap.ts), tested in Node.
- * Messages out: {type:'time', t, taps?} roughly every 100 ms of audio (one small object per ~37 callbacks);
+ * Messages out: {type:'time', t, peak, taps?} roughly every 100 ms (peak: largest |output| since the last one, before clipping) of audio (one small object per ~37 callbacks);
  *   {type:'adopted', nodes, rings, at_s?} after a continued plan; {type:'scheduled', at_s} when one waits;
  *   {type:'armed', node, port} when one waits for an edge; {type:'held'} while one is held.
  *   {type:'guard', reason, peak} once when a runaway output silenced the speakers (OutputGuard);
@@ -120,7 +120,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     if (this.guard.process(out, frames)) this.port.postMessage({ type: 'guard', reason: this.guard.reason, peak: this.guard.peak })
     if (this.guard.clipped && !this.clipSent && !this.guard.tripped) { this.clipSent = 1; this.port.postMessage({ type: 'clipped', peak: this.guard.peak }) }
     const g = this.live.g!
-    if (++this.tick % 37 === 0) this.port.postMessage(this.shared || !this.taps ? { type: 'time', t: g.time_s } : { type: 'time', t: g.time_s, taps: Array.from(this.taps) })
+    if (++this.tick % 37 === 0) { const peak = this.guard.takeRecent(); this.port.postMessage(this.shared || !this.taps ? { type: 'time', t: g.time_s, peak } : { type: 'time', t: g.time_s, peak, taps: Array.from(this.taps) }) }
     return true
   }
 }
