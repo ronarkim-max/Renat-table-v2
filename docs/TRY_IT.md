@@ -9,6 +9,9 @@ node scripts/make-example-work.ts work-example      # 예시 작품(스프링 + 
 node scripts/trials/pulse-piece.ts work-pulse        # 시험 1~2: 120 BPM 펄스 곡(시퀀서, 믹서)
 node scripts/trials/drone-piece.ts work-drone        # 시험 3: 박 없는 60초 앰비언트(무작위 종소리)
 node scripts/trials/tempo-piece.ts work-tempo        # 시험 4: 100→140 BPM으로 빨라지는 곡(템포 신호, 스윙)
+node scripts/trials/pluck-piece.ts work-pluck        # 시험 6: 손으로 만든 뜯는 현(되먹임 고리, 1표본 지연)
+node scripts/trials/fm-feedback.ts work-fm           # 시험 8: 되먹임 FM(주파수 고리 → 위상 고리)
+node scripts/trials/hit-colour.ts work-hit           # 시험 7: 타격마다 색이 바뀌는 형태
 npm start -- work-drone                              # 터미널에 나온 링크를 브라우저로 연다
 ```
 시험 곡은 스크립트로 만들어 노드가 모두 한 곳에 겹쳐 있다. 구조 칸의 **자동 배치**를 누르면 신호 흐름대로 정리된다. 되돌리기 한 번으로 취소할 수 있다.
