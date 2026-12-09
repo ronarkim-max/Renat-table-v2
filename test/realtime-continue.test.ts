@@ -5,7 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RtGraph, type RtPlan } from '../src/core/rtgraph.ts'
+import { RtGraph, STATE_FIELDS, type RtPlan } from '../src/core/rtgraph.ts'
+import { KERNELS } from '../src/core/kernels.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import type { Op } from '../src/core/types.ts'
@@ -83,4 +84,48 @@ test('structural edits during playback: unrelated node added → identical; gain
   const c3 = run(p0, 16000, 128 * 50, plan())
   assert.equal(c3.carried.rings, 0)
   assert.ok(c3.L.every(Number.isFinite))
+})
+
+test('STATE_FIELDS = exactly what each kernel snapshot()s (so a field copy at a boundary = snapshot/restore)', () => {
+  const rnd = (n: number) => Float64Array.from({ length: n }, (_, i) => Math.sin(i * 1.7) * 2)
+  for (const [name, Ctor] of Object.entries(KERNELS)) {
+    const a = new Ctor(), b = new Ctor()
+    if (!a.snapshot) { assert.equal(STATE_FIELDS[name], undefined, `${name} has no state but is listed`); continue }
+    assert.ok(STATE_FIELDS[name], `${name} has snapshot() but no STATE_FIELDS entry: a scheduled swap would reset it`)
+    const params = { freq: 3, amp: 1, offset: 0, phase: 0, shape: 'saw', bandlimit: false, rate: 5, kind: 'smooth', time_s: 0.05, q: 2, feedback: 0.3, mix: 0.5,
+      attack_s: 0.01, decay_s: 0.05, sustain: 0.5, release_s: 0.1, gain: 1, leak: 0.5, initial: 0, mode: 'rms', op: 'mul', b: 1, scale_a: 1, drive: 1, level: 1, mute: false }
+    for (const k of [a, b]) k.init({ ...params }, 3, 1000, 64, 4000)
+    a.process([rnd(64), rnd(64)], [64, 64], [new Float64Array(64), new Float64Array(64)], 37)
+    for (const f of STATE_FIELDS[name]!) { const v = (a as any)[f]; if (v instanceof Float64Array) (b as any)[f].set(v); else (b as any)[f] = v }
+    assert.deepEqual(b.snapshot!(), a.snapshot!(), `${name}: copying STATE_FIELDS reproduces the snapshot`)
+  }
+})
+
+test('a swap prepared earlier and applied later at a boundary inside a callback: before = old plan, from it = continued new plan', t => {
+  const { plan, edit, node, edge } = setup(t)
+  const p0 = plan()
+  const ref = run(p0, 48000).L
+  edit([{ op: 'disconnect', id: 'o1' }, node('trim', 'math', { op: 'mul', b: 0.5 }, 'audio'), edge('t1', 'sh', 'out', 'trim', 'a'), edge('t2', 'trim', 'out', 'out', 'left')])
+  const p1 = plan()
+  const g = new RtGraph(p0, 128)
+  const out = new Float32Array(48000), blk = [new Float32Array(128), new Float32Array(128)]
+  const boundary = 16050 // not a multiple of 128: the swap splits a callback
+  let next: RtGraph | null = null, prep: ReturnType<RtGraph['prepareAdopt']> | null = null
+  let cur = g
+  for (let i = 0; i < 48000; i += 128) {
+    if (i === 128 * 40) { next = new RtGraph(p1, 128); prep = next.prepareAdopt(cur) } // the edit arrives early
+    if (next && boundary < i + 128) {
+      const first = boundary - i
+      if (first > 0) cur.process(blk, first, undefined, 0)
+      next.finishAdopt(prep!)
+      cur = next; next = null
+      cur.process(blk, 128 - first, undefined, first)
+    } else cur.process(blk, 128)
+    out.set(blk[0]!, i)
+  }
+  let before = 0, after = 0
+  for (let i = 0; i < boundary; i++) before = Math.max(before, Math.abs(out[i]! - ref[i]!))
+  for (let i = boundary; i < 48000; i++) after = Math.max(after, Math.abs(out[i]! - 0.5 * ref[i]!))
+  assert.equal(before, 0, 'until the boundary the old plan plays unchanged (state kept moving after prepare)')
+  assert.ok(after < 1e-6, `from the boundary sample: the uninterrupted sound × 0.5 (diff ${after})`)
 })

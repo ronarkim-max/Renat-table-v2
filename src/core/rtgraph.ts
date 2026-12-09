@@ -89,6 +89,23 @@ export function tapsAt(buf: Float64Array, n: number, at: number, out: Float64Arr
 }
 
 interface Ring { buf: Float64Array; w: number }
+
+/**
+ * The fields that make up each stateful kernel's running state: exactly what its snapshot()/restore()
+ * carry (checked by test/realtime-continue.test.ts). Kept here, not on the kernels, so that the pinned
+ * kernel sources do not change. Copied as plain values (typed arrays: same length only).
+ */
+export const STATE_FIELDS: Record<string, string[]> = {
+  Oscillator: ['phase'], Noise: ['t', 'k'], Integrator: ['y'], Biquad: ['x1', 'x2', 'y1', 'y2'], Delay: ['w', 'buf'],
+  Adsr: ['v', 'stage', 'gate'], Slew: ['y'], ToAudio: ['ai', 'cBase', 'last', 'before'], ToControl: ['k', 'ai', 'acc', 'peak', 'cnt', 'held'],
+}
+
+export interface AdoptPlan {
+  prev: RtGraph
+  copies: { to: Record<string, any>; from: Record<string, any>; fields: string[] }[]
+  rings: { to: Ring; from: Ring; delay: number }[]
+  result: { nodes: number; rings: number }
+}
 interface NodeRt {
   plan: RtNodePlan
   k: RtKernel
@@ -151,51 +168,70 @@ export class RtGraph {
 
   /**
    * Continue from a running graph after the plan was rebuilt (a structural edit during playback):
-   * keep the timeline position, the state of every kernel whose node id and kernel are unchanged, and
-   * the history of every delayed edge whose endpoints and delay are unchanged. New nodes start fresh;
-   * removed ones are dropped. Called from the worklet's message handler, never inside process().
-   * Returns how many node states and delay lines were carried over.
+   * keep the timeline position, the state of every kernel whose node id, kernel and domain are
+   * unchanged, and the history of every delayed edge whose endpoints and delay are unchanged. New nodes
+   * start fresh; removed ones are dropped. Returns how many node states and delay lines were carried.
+   * Split in two so a swap can happen inside the audio callback without allocating: prepareAdopt()
+   * (message handler: allocates the copy lists) and finishAdopt() (any time later: copies numbers only).
    */
   adopt(prev: RtGraph): { nodes: number; rings: number } {
-    let nodes = 0, rings = 0
-    this.t = prev.t
-    if (prev.tapBuf && !this.tapBuf) this.setTapBuffer(prev.tapBuf)
-    if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    return this.finishAdopt(this.prepareAdopt(prev))
+  }
+
+  prepareAdopt(prev: RtGraph): AdoptPlan {
+    const copies: AdoptPlan['copies'] = [], rings: AdoptPlan['rings'] = []
     for (const node of this.n) {
       const j = prev.index.get(node.plan.id)
       if (j === undefined) continue
       const old = prev.n[j]!
       if (old.plan.kernel !== node.plan.kernel || old.plan.domain !== node.plan.domain) continue
-      const st = old.k.snapshot?.()
-      if (st && node.k.restore) { node.k.restore(st); nodes++ }
+      const fields = STATE_FIELDS[node.plan.kernel]
+      if (fields) copies.push({ to: node.k as any, from: old.k as any, fields })
       node.feeds.forEach((f, k) => {
         if (!f.ring) return
-        const port = node.plan.ins[k]
-        const ok = old.plan.ins.indexOf(port!)
+        const ok = old.plan.ins.indexOf(node.plan.ins[k]!)
         const of = ok >= 0 ? old.feeds[ok] : undefined
         if (!of?.ring || of.delay !== f.delay || of.src < 0 || f.src < 0) return
         if (prev.n[of.src]!.plan.id !== this.n[f.src]!.plan.id || prev.n[of.src]!.plan.outs[of.srcPort] !== this.n[f.src]!.plan.outs[f.srcPort]) return
-        // copy the last `delay` samples in order, oldest first
-        const L = of.ring.buf.length, M = f.ring.buf.length
-        for (let i = 0; i < f.delay; i++) {
-          let r = of.ring.w - f.delay + i; r = ((r % L) + L) % L
-          f.ring.buf[(f.ring.w - f.delay + i + M * 2) % M] = of.ring.buf[r]!
-        }
-        rings++
+        rings.push({ to: f.ring, from: of.ring, delay: f.delay })
       })
     }
-    return { nodes, rings }
+    return { prev, copies, rings, result: { nodes: copies.length, rings: rings.length } }
+  }
+
+  /** Allocation-free: copy the prepared state over at this moment. */
+  finishAdopt(a: AdoptPlan): { nodes: number; rings: number } {
+    const prev = a.prev
+    this.t = prev.t
+    if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    for (let i = 0; i < a.copies.length; i++) {
+      const c = a.copies[i]!
+      for (let j = 0; j < c.fields.length; j++) {
+        const f = c.fields[j]!, v = c.from[f]
+        if (v instanceof Float64Array) { const d = c.to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v) }
+        else c.to[f] = v
+      }
+    }
+    for (let i = 0; i < a.rings.length; i++) {
+      const { to, from, delay } = a.rings[i]!
+      // copy the last `delay` samples in order, oldest first
+      const L = from.buf.length, M = to.buf.length
+      for (let k = 0; k < delay; k++) {
+        let r = from.w - delay + k; r = ((r % L) + L) % L
+        to.buf[(to.w - delay + k + M * 2) % M] = from.buf[r]!
+      }
+    }
+    if (prev.tapBuf && !this.tapBuf) this.setTapBuffer(prev.tapBuf)
+    else if (this.tapBuf) this.writeTapHeader()
+    return a.result
   }
 
   /** Where to publish taps (a Float64Array over a SharedArrayBuffer in the worklet; any array in tests). */
-  setTapBuffer(buf: Float64Array | null): void {
+  /** `header` false: attach now but write the history layout later (finishAdopt), while another graph still writes. */
+  setTapBuffer(buf: Float64Array | null, header = true): void {
     const n = this.plan.taps?.length ?? 0
     this.tapBuf = buf && buf.length >= TAP_HEADER + n ? buf : null
-    if (this.tapBuf) {
-      const B = TAP_HEADER + n, H = Math.min(TAP_HISTORY, Math.floor((this.tapBuf.length - B) / (2 + n)))
-      // a new layout invalidates old history (another tap count): restart it
-      if (this.tapBuf[3] !== B || this.tapBuf[2] !== Math.max(0, H)) { this.tapBuf[2] = Math.max(0, H); this.tapBuf[3] = B }
-    }
+    if (this.tapBuf && header) this.writeTapHeader()
     this.tapSrc = (this.plan.taps ?? []).map(tp => {
       if (tp.ext) {
         const e = this.plan.externals.find(x => x.node === tp.node && x.port === tp.port)
@@ -205,6 +241,16 @@ export class RtGraph {
       return { node: i ?? -1, out: i === undefined ? -1 : this.n[i]!.plan.outs.indexOf(tp.port), ext: null, domain: tp.domain }
     })
   }
+
+  private writeTapHeader(): void {
+    const tb = this.tapBuf!, n = this.plan.taps?.length ?? 0
+    const B = TAP_HEADER + n, H = Math.max(0, Math.min(TAP_HISTORY, Math.floor((tb.length - B) / (2 + n))))
+    // a new layout invalidates old history (another tap count): restart it
+    if (tb[3] !== B || tb[2] !== H) { tb[2] = H; tb[3] = B }
+  }
+
+  /** Timeline position in samples (for scheduling a plan swap at a boundary). */
+  get position(): number { return this.t }
 
   setParam(node: string, id: string, v: unknown): void {
     const i = this.index.get(node)
@@ -216,11 +262,12 @@ export class RtGraph {
   /**
    * Render `frames` audio samples into the given channel buffers (Float32Array from the worklet).
    * `clock`: device time (AudioContext currentTime) at the start of this callback, for the tap history;
-   * without it the timeline position stands in.
+   * without it the timeline position stands in. `offset`: write from this index of the channel buffers
+   * (the second half of a callback split at a scheduled plan swap).
    */
-  process(out: Float32Array[], frames: number, clock?: number): void {
+  process(out: Float32Array[], frames: number, clock?: number, offset = 0): void {
     const t0 = this.t
-    for (const ch of out) ch.fill(0, 0, frames)
+    for (const ch of out) ch.fill(0, offset, offset + frames)
     let done = 0
     while (done < frames) {
       const m = Math.min(this.sub, frames - done)
@@ -230,7 +277,7 @@ export class RtGraph {
         const node = this.n[this.index.get(o.node)!]
         if (!ch || !node) continue
         const buf = node.outs[node.plan.outs.indexOf(o.port)]!
-        for (let i = 0; i < m; i++) ch[done + i]! += buf[i]! * o.gain
+        for (let i = 0; i < m; i++) ch[offset + done + i]! += buf[i]! * o.gain
       }
       done += m
       this.t += m

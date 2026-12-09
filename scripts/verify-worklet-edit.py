@@ -1,6 +1,6 @@
 """Editing during playback in a real browser: the production worklet continues across a structural edit.
 
-    python scripts/verify-worklet-edit.py <workDir> --from <node> --to <audio_out node> [--at 2.0] [--out evidence.json] [--chrome PATH]
+    python scripts/verify-worklet-edit.py <workDir> --from <node> --to <audio_out node> [--at 2.0] [--every 1.0] [--out evidence.json] [--chrome PATH]
 
 Opens the work in the host (human launch link), renders the realtime plan in an OfflineAudioContext with
 dist/ui/worklet.js. Mid-render (ctx.suspend at --at seconds) it makes a structural edit through the API:
@@ -10,6 +10,8 @@ Checks:
   - before the edit: identical to an uninterrupted render
   - after it: the uninterrupted sound × 0.5 (no restart, no phase or filter or echo reset)
   - control: the same edit with {fresh: true} (restart) differs, so the test can fail
+With --every S the plan is posted with every_s = S: the worklet must keep the old sound until the next
+timeline multiple of S after the edit, and switch exactly on that sample (the callback is split there).
 The edit is undone afterwards, so the work is left as it was.
 """
 import json, re, subprocess, sys
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 work = sys.argv[1]
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 src, dst, at = arg("--from"), arg("--to"), float(arg("--at", "2.0"))
+every = float(arg("--every", "0"))
 out, chrome = arg("--out"), arg("--chrome", "/usr/bin/google-chrome")
 srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), work, "--port", "0"], stdout=subprocess.PIPE, text=True)
 try:
@@ -29,7 +32,7 @@ try:
         pg = b.new_page()
         pg.goto(launch)
         pg.wait_for_timeout(800)
-        res = pg.evaluate("""async ([src, dst, at]) => {
+        res = pg.evaluate("""async ([src, dst, at, every]) => {
           const H = { 'content-type': 'application/json', 'x-renat-human': '1' }
           const get = async p => (await fetch(p)).json()
           const post = async (p, b) => (await fetch(p, { method: 'POST', headers: H, body: JSON.stringify(b) })).json()
@@ -52,32 +55,36 @@ try:
             await ctx.audioWorklet.addModule('worklet.js')
             const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
             node.connect(ctx.destination)
-            let adopted = null
-            node.port.onmessage = e => { if (e.data.type === 'adopted') adopted = e.data }
+            let adopted = null, scheduled = null
+            node.port.onmessage = e => { if (e.data.type === 'adopted') adopted = e.data; if (e.data.type === 'scheduled') scheduled = e.data }
             node.port.postMessage({ type: 'plan', plan: planA })
             await new Promise(r => setTimeout(r, 50))
             if (withEdit) ctx.suspend(at).then(async () => {
-              node.port.postMessage({ type: 'plan', plan: planB, fresh })
+              node.port.postMessage({ type: 'plan', plan: planB, fresh, ...(every > 0 ? { every_s: every } : {}) })
               await new Promise(r => setTimeout(r, 100)) // the worklet takes the message while suspended
               ctx.resume()
             })
             const buf = await ctx.startRendering()
-            return { left: Array.from(buf.getChannelData(0)), adopted }
+            return { left: Array.from(buf.getChannelData(0)), adopted, scheduled }
           }
           const ref = await render(false), cont = await render(true, false), fresh = await render(true, true)
-          return { rate, N, at, nodesA: planA.nodes.length, nodesB: planB.nodes.length, ref: ref.left, cont: cont.left, fresh: fresh.left, adopted: cont.adopted }
-        }""", [src, dst, at])
+          return { rate, N, at, nodesA: planA.nodes.length, nodesB: planB.nodes.length, ref: ref.left, cont: cont.left, fresh: fresh.left, adopted: cont.adopted, scheduled: cont.scheduled }
+        }""", [src, dst, at, every])
         b.close()
     if "error" in res:
         print(json.dumps(res)); sys.exit(1)
     cut = int(round(res["at"] * res["rate"] / 128) * 128)  # suspend happens on a render quantum
+    if every > 0:  # the next timeline multiple of `every` after the edit
+        q = int(round(every * res["rate"]))
+        cut = (cut // q + 1) * q if cut % q else cut + q
     ref, cont, fresh = res["ref"], res["cont"], res["fresh"]
     before = max(abs(a - b) for a, b in zip(cont[:cut], ref[:cut]))
     after = max(abs(a - 0.5 * b) for a, b in zip(cont[cut:], ref[cut:]))
     after_fresh = max(abs(a - 0.5 * b) for a, b in zip(fresh[cut:], ref[cut:]))
     jump = lambda x: abs(x[cut] - x[cut - 1])
     peak = max(abs(x) for x in ref)
-    report = {"browser": "real Chrome AudioWorklet (OfflineAudioContext)", "rate": res["rate"], "edit_at_s": cut / res["rate"],
+    report = {"browser": "real Chrome AudioWorklet (OfflineAudioContext)", "rate": res["rate"], "edit_posted_at_s": res["at"], "every_s": every or None,
+              "applied_at_s_expected": cut / res["rate"], "scheduled": res.get("scheduled"),
               "nodes_before_edit": res["nodesA"], "nodes_after_edit": res["nodesB"], "adopted": res["adopted"], "peak": peak,
               "max_diff_before_edit": before, "max_diff_after_edit_vs_uninterrupted_x0.5": after,
               "control_fresh_restart_diff": after_fresh, "sample_step_at_edit": jump(cont), "same_step_uninterrupted_x0.5": 0.5 * jump(ref), "sample_step_at_edit_fresh": jump(fresh),

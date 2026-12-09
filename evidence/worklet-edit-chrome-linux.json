@@ -1,7 +1,10 @@
 {
  "browser": "real Chrome AudioWorklet (OfflineAudioContext)",
  "rate": 48000,
- "edit_at_s": 2.0,
+ "edit_posted_at_s": 2,
+ "every_s": null,
+ "applied_at_s_expected": 2.0,
+ "scheduled": null,
  "nodes_before_edit": 15,
  "nodes_after_edit": 16,
  "adopted": {

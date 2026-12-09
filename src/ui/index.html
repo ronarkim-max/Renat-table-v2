@@ -25,6 +25,13 @@
     <div class="transport">
       <button id="play" aria-label="재생">재생</button>
       <button id="sound" aria-pressed="false" title="실시간 오디오 실행 (AudioWorklet)">소리 켜기</button>
+      <label class="quiet" title="재생 중 구조를 바꿀 때 소리에 반영되는 시점. 기록은 즉시 저장됩니다.">반영
+        <select id="apply-at" aria-label="재생 중 구조 편집의 반영 시점">
+          <option value="0">즉시</option>
+          <option value="1">다음 1초 경계</option>
+          <option value="loop">반복 시작</option>
+        </select>
+      </label>
       <input id="time" type="range" min="0" max="1000" value="0" aria-label="시간">
       <output id="clock"></output>
       <span id="render-info" class="quiet"></span>

@@ -377,8 +377,8 @@ let planHead = ''
  * every display frame), else the copy that comes with each ~100 ms 'time' message.
  */
 const TAP_CAPACITY = 64
-const live: { taps: { view: string; input: string }[]; values: Float64Array | null; cur: Float64Array; shared: boolean; frame: number } =
-  { taps: [], values: null, cur: new Float64Array(TAP_CAPACITY), shared: false, frame: 0 }
+const live: { taps: { view: string; input: string }[]; nextTaps: { view: string; input: string }[] | null; values: Float64Array | null; cur: Float64Array; shared: boolean; frame: number } =
+  { taps: [], nextTaps: null, values: null, cur: new Float64Array(TAP_CAPACITY), shared: false, frame: 0 }
 
 /** Device-clock time of what the listener hears now (output timestamp, advanced to this moment). */
 function audibleTime(ctx: AudioContext): number {
@@ -404,8 +404,13 @@ async function loadPlan() {
   const plan = await api('/api/realtime-plan')
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
-  audio.node.port.postMessage({ type: 'plan', plan })
-  live.taps = plan.taps ?? []
+  // a structural edit during playback: continue now, or at the next boundary the person chose
+  const sel = ($('apply-at') as HTMLSelectElement).value
+  const every_s = sel === 'loop' ? view.content.clock.duration_s : Number(sel)
+  audio.node.port.postMessage({ type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}) })
+  // the tap layout changes when the audio thread actually switches (now, or at the boundary)
+  if (every_s > 0) live.nextTaps = plan.taps ?? []
+  else { live.taps = plan.taps ?? []; live.nextTaps = null }
   planHead = view.head.hash
   if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
 }
@@ -421,7 +426,9 @@ async function startAudio() {
     if (e.data.type === 'time' && view) {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
       if (!live.shared && !e.data.taps) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
-    } else if (e.data.type === 'error') toast(e.data.message, true)
+    } else if (e.data.type === 'adopted' && live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null }
+    else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
+    else if (e.data.type === 'error') toast(e.data.message, true)
   }
   audio = { ctx, node }
   live.shared = typeof SharedArrayBuffer !== 'undefined' && (globalThis as any).crossOriginIsolated === true
