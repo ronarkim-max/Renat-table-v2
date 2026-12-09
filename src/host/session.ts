@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 /**
  * Session: one open work = store + engine + capability proposals. Every client (workspace UI, RENAT AI,
  * CLI, tests) goes through these methods, so human and AI edits share validation, history and undo.
@@ -12,6 +13,7 @@ import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
+import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
 import { resolveParams } from '../core/contract.ts'
@@ -59,10 +61,33 @@ export class Session extends EventEmitter {
   private lastRender: { hash: string; result: RenderResult } | null = null
   private rendering: Promise<RenderResult> | null = null
 
+  /** Fragments shared by works (default ~/.renat-table/library, or RENAT_TABLE_LIBRARY; set by the host's --library). */
+  library: FragmentLibrary
+
   private constructor(store: WorkStore) {
     super()
     this.store = store
     this.engine = new Engine(store.registry)
+    this.library = new FragmentLibrary(process.env.RENAT_TABLE_LIBRARY ?? join(homedir(), '.renat-table', 'library'))
+  }
+
+  // ------------------------------------------------- fragments (cut out, keep in the library, put into a work)
+  /** Cut nodes of the current revision out as a fragment and keep it in the library. Changes nothing in the work. */
+  saveFragment(ids: string[], title: string): { ok: true; id: string; fragment: Fragment } | { ok: false; message: string } {
+    try {
+      const f = closure(this.store.current.content, this.store.current.head, ids, this.store.registry, title.trim() || ids.join(' + '))
+      return { ok: true, id: this.library.save(f), fragment: f }
+    } catch (e) { return { ok: false, message: (e as Error).message } }
+  }
+
+  /** Put a library fragment into this work: one command, one undo step; others' commands go through the usual checks. */
+  insertFragment(id: string, at: { x: number; y: number }, bind: Record<string, { node: string; port: string }>, by: string, expected: { revision: number; hash: string }): QuarantineResult | { ok: false; code: string; message: string; head: any } {
+    const head = this.store.current.head
+    const f = this.library.get(id)
+    if (!f) return { ok: false, code: 'unknown-fragment', message: `no fragment ${id} in the library`, head }
+    const r = insertOps(f, this.store.current.content, this.store.registry, at, bind)
+    if (!r.ok) return { ok: false, code: 'cannot-insert', message: r.message, head }
+    return this.commit({ commandId: `frag-${id}-${expected.revision}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: `fragment: ${f.title}`, ops: r.ops })
   }
 
   static open(dir: string): Session {

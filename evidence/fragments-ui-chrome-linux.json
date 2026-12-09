@@ -1,0 +1,70 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "Shift-click marks three nodes",
+   "passed": true,
+   "detail": 3
+  },
+  {
+   "step": "library holds the fragment: 3 nodes, runnable, cut input m.in8",
+   "passed": true,
+   "detail": {
+    "id": "81c3537ec8d107e1",
+    "title": "three voices",
+    "verdict": "runnable",
+    "nodes": 3,
+    "source": {
+     "hash": "d89eb025d3cd6d9bccf0026f9debdb1e3a69abe1076708f21463f4165ac4a444",
+     "revision": 1,
+     "title": "Mixer view",
+     "workId": "mixui"
+    },
+    "cut_inputs": [
+     "m.in8"
+    ],
+    "reasons": []
+   }
+  },
+  {
+   "step": "work A unchanged by saving a fragment",
+   "passed": true
+  },
+  {
+   "step": "work B lists the fragment from the shared library",
+   "passed": true
+  },
+  {
+   "step": "insert: three nodes and their two edges, one revision",
+   "passed": true,
+   "detail": {
+    "nodes": [
+     "a",
+     "b",
+     "m"
+    ],
+    "edges": [
+     [
+      "a",
+      "m",
+      "in1"
+     ],
+     [
+      "b",
+      "m",
+      "in4"
+     ]
+    ],
+    "rev": 1
+   }
+  },
+  {
+   "step": "the graph shows them",
+   "passed": true
+  },
+  {
+   "step": "Ctrl+Z removes the whole fragment",
+   "passed": true
+  }
+ ]
+}

@@ -69,6 +69,7 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 #graph { flex: 1; width: 100%; min-height: 0; display: block; }
 .gnode rect { fill: var(--surface); stroke: var(--line); rx: 8; }
 .gnode.sel rect { stroke: var(--text); stroke-width: 1.5; }
+.gnode.picked rect { stroke: var(--signal); stroke-width: 2; stroke-dasharray: 5 3; }
 .gnode.ai rect { stroke: var(--ai); }
 .gnode.failed rect { stroke: var(--bad); }
 .gnode text { fill: var(--text); font-size: 12.5px; pointer-events: none; }

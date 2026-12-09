@@ -10,6 +10,7 @@ import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { FragmentLibrary } from '../core/fragments.ts'
 import { Session } from './session.ts'
 import type { RenderResult } from '../core/engine.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
@@ -125,6 +126,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
       if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])
+      if (req.method === 'GET' && p === '/api/fragments') return json(200, session.library.list())
+      const fg = req.method === 'GET' ? p.match(/^\/api\/fragments\/([0-9a-f]{16})$/) : null
+      if (fg) { const f = session.library.get(fg[1]!); return json(f ? 200 : 404, f ?? { error: 'unknown fragment' }) }
       if (req.method === 'GET' && p === '/api/versions') return json(200, session.store.versions())
       const vc = req.method === 'GET' ? p.match(/^\/api\/versions\/([\w-]+)\/compare$/) : null
       if (vc) { const r = await session.compareVersion(vc[1]!); return json(r.ok ? 200 : 404, r) }
@@ -165,6 +169,16 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (p === '/api/tools') {
         if (!Number.isSafeInteger(b.from) || !Number.isSafeInteger(b.to)) return json(400, { error: 'from and to (history revisions) required' })
         const r = session.recordTool(b.from, b.to, String(b.name ?? ''), originOf(b.origin)); return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/fragments') {
+        if (!Array.isArray(b.nodes) || !b.nodes.every((x: unknown) => typeof x === 'string')) return json(400, { error: 'nodes (ids) required' })
+        const r = session.saveFragment(b.nodes, String(b.title ?? '')); return json(r.ok ? 200 : 409, r)
+      }
+      const fi = p.match(/^\/api\/fragments\/([0-9a-f]{16})\/insert$/)
+      if (fi) {
+        const at = { x: Number(b.at?.x ?? 0), y: Number(b.at?.y ?? 0) }
+        if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return json(400, { error: 'at must be numbers' })
+        const r = session.insertFragment(fi[1]!, at, b.bind ?? {}, originOf(b.origin), expected(b.expected)); return json(r.ok ? 200 : 409, r)
       }
       const tm = p.match(/^\/api\/tools\/([\w-]+)\/(register|run)$/)
       if (tm) {
@@ -221,6 +235,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const dir = resolve(args[0] ?? 'work')
   const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined }
   const session = opt('--create') ? Session.create(dir, opt('--create')!, opt('--title')) : Session.open(dir)
+  if (opt('--library')) session.library = new FragmentLibrary(resolve(opt('--library')!))
   const { ready } = startServer(session, Number(opt('--port') ?? 4870))
   ready.then(({ launch }) => console.log(`Renat Table V2 — open ${launch}  (work: ${dir})`))
   const stop = () => { session.close(); process.exit(0) }

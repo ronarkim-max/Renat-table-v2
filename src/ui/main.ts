@@ -34,6 +34,8 @@ interface RenderView {
 let view: View | null = null
 let render: RenderView | null = null
 let selected: string | null = null
+/** nodes gathered with Shift-click (for a fragment) */
+const picked = new Set<string>()
 let selectedEdge: string | null = null
 let t01 = 0 // playhead 0..1
 const meshView = new Map<string, { yaw: number; pitch: number }>()
@@ -151,6 +153,52 @@ document.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button.revert')
   if (b) revertStep(Number(b.dataset.first), Number(b.dataset.last), b.parentElement?.firstChild?.textContent ?? '')
 })
+
+// ---------------------------------------------------------------- fragments (a library shared by works)
+let fragments: any[] = []
+async function loadFragments() {
+  const r = await api('/api/fragments')
+  fragments = Array.isArray(r) ? r : Object.values(r).filter((x: any) => x && x.id)
+  drawFragments()
+}
+const VERDICT: Record<string, string> = { runnable: '바로 실행 가능', 'needs-inputs': '입력 연결 필요', 'needs-binding': '이 작품에 없는 모듈 필요' }
+$('save-fragment').onclick = async () => {
+  const nodes = picked.size ? [...picked] : selected ? [selected] : []
+  if (!nodes.length) return toast('먼저 노드를 고르세요 (Shift를 누른 채 누르면 여러 개).', true)
+  const title = prompt(`조각 이름 (노드 ${nodes.length}개)`, '')
+  if (title === null) return
+  const r = await api('/api/fragments', { nodes, title })
+  if (!r.ok) return toast(r.message ?? '조각을 만들지 못했습니다', true)
+  const f = r.fragment
+  const cut = [f.cut.inputs.length ? `잘린 입력 ${f.cut.inputs.length}` : '', f.cut.outputs.length ? `잘린 출력 ${f.cut.outputs.length}` : '', f.cut.constraints.length ? `빠진 관계 ${f.cut.constraints.length}` : ''].filter(Boolean).join(', ')
+  toast(`"${f.title}" 조각을 저장했습니다: ${VERDICT[f.verdict]}${cut ? ` · ${cut}` : ''}. 작품은 바뀌지 않았습니다.`)
+  picked.clear(); drawGraph(); loadFragments()
+}
+function drawFragments() {
+  const ul = document.querySelector('#fragments ul')!
+  ul.innerHTML = ''
+  for (const f of fragments) {
+    const li = document.createElement('li')
+    li.innerHTML = '<span class="name"></span> <span class="quiet st"></span><div class="quiet more"></div>'
+    li.querySelector('.name')!.textContent = f.title
+    li.querySelector('.st')!.textContent = `노드 ${f.nodes}개 · ${VERDICT[f.verdict] ?? f.verdict}`
+    const more = [`원본: ${f.source.title} r${f.source.revision}`, f.cut_inputs.length ? `잘린 입력: ${f.cut_inputs.join(', ')} (넣은 뒤 직접 연결)` : '']
+    li.querySelector('.more')!.textContent = more.filter(Boolean).join(' · ')
+    if (f.reasons?.length) li.title = f.reasons.join('\n')
+    const b = document.createElement('button'); b.textContent = '이 작품에 넣기'; b.dataset.insert = f.id
+    b.onclick = async () => {
+      if (!view) return
+      const ns = Object.values(view.content.nodes)
+      const at = ns.length ? { x: Math.max(...ns.map(n => n.at.x)) + NW + 60, y: Math.min(...ns.map(n => n.at.y)) } : { x: 40, y: 40 }
+      const r = await api(`/api/fragments/${f.id}/insert`, { at, expected: { revision: view.head.revision, hash: view.head.hash } })
+      if (r.ok) toast(`"${f.title}"을(를) 넣었습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
+      else toast(r.message ?? '넣지 못했습니다', true)
+      refresh()
+    }
+    li.append(' ', b)
+    ul.append(li)
+  }
+}
 
 // ---------------------------------------------------------------- tools from demonstrated edits
 let tools: any[] = []
@@ -863,7 +911,7 @@ function drawGraph() {
     const s = surf[n.id]
     const g = document.createElementNS(ns, 'g')
     const st = render?.nodes[n.id]?.status
-    g.setAttribute('class', `gnode${selected === n.id ? ' sel' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
+    g.setAttribute('class', `gnode${selected === n.id ? ' sel' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
     const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
     const r = document.createElementNS(ns, 'rect')
@@ -889,6 +937,8 @@ function drawGraph() {
     g.addEventListener('pointerdown', ev => {
       if ((ev.target as Element).classList.contains('port')) return
       ev.stopPropagation()
+      if (ev.shiftKey) { if (picked.has(n.id)) picked.delete(n.id); else { picked.add(n.id); if (selected && selected !== n.id) picked.add(selected) } drawGraph(); return }
+      picked.clear()
       select(n.id)
       const svgEl = $('graph') as unknown as SVGSVGElement
       const x0 = ev.clientX, y0 = ev.clientY, a0 = { ...n.at }
@@ -1223,3 +1273,4 @@ refresh()
 loadProposals()
 loadVersions()
 loadTools()
+loadFragments()
