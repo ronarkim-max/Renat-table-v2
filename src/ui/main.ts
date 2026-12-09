@@ -1083,7 +1083,13 @@ function drawGraph() {
   for (const e of Object.values(view.content.edges)) {
     if (!surf[e.from.node] || !surf[e.to.node]) continue
     const a = pt(e.from.node, e.from.port, 'out'), b = pt(e.to.node, e.to.port, 'in')
-    const d = `M${a.x},${a.y} C${a.x + 60},${a.y} ${b.x - 60},${b.y} ${b.x},${b.y}`
+    // a wire that runs backwards (a feedback loop, usually) would hide behind its own nodes: route it underneath
+    const back = b.x < a.x + 20
+    const nh = (id: string) => Math.max(NH, 10 + Math.max(surf[id]!.inputs.length, surf[id]!.outputs.length) * 13 + 8)
+    const bot = back ? Math.max(pos(e.from.node).y + nh(e.from.node), pos(e.to.node).y + nh(e.to.node)) + 22 : 0
+    const d = back
+      ? `M${a.x},${a.y} C${a.x + 50},${a.y} ${a.x + 50},${bot} ${a.x},${bot} L${b.x},${bot} C${b.x - 50},${bot} ${b.x - 50},${b.y} ${b.x},${b.y}`
+      : `M${a.x},${a.y} C${a.x + 60},${a.y} ${b.x - 60},${b.y} ${b.x},${b.y}`
     for (const cls of ['gedge hit', 'gedge' + (selectedEdge === e.id ? ' sel' : '')]) {
       const p = document.createElementNS(ns, 'path')
       p.setAttribute('d', d)
@@ -1095,7 +1101,7 @@ function drawGraph() {
     if (e.delay) {
       // a delayed (feedback) connection says so on the wire
       const lbl = document.createElementNS(ns, 'text')
-      lbl.setAttribute('x', String((a.x + b.x) / 2)); lbl.setAttribute('y', String((a.y + b.y) / 2 - 4)); lbl.setAttribute('class', 'edelay')
+      lbl.setAttribute('x', String((a.x + b.x) / 2)); lbl.setAttribute('y', String(back ? bot - 4 : (a.y + b.y) / 2 - 4)); lbl.setAttribute('class', 'edelay')
       lbl.textContent = `지연 ${e.delay}`
       svg.append(lbl)
     }
