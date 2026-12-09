@@ -229,7 +229,7 @@ export class RtGraph {
   finishAdopt(a: AdoptPlan): { nodes: number; rings: number } {
     const prev = a.prev
     this.t = prev.t
-    if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    if (this.plan.loop && this.t >= this.loopLen) this.t = 0
     if (this.splits.length) this.rewindSplits() // process() applies those already due at the new position
     for (let i = 0; i < a.copies.length; i++) {
       const c = a.copies[i]!
@@ -281,6 +281,9 @@ export class RtGraph {
     this.splitAt = 0
     for (const node of this.n) for (const b of node.plan.breaks ?? []) node.k.set(b.param, b.values[0]!)
   }
+
+  /** Loop length in audio samples. */
+  get loopLen(): number { return Math.round(this.plan.duration_s * this.plan.audio_hz) }
 
   /** Timeline position in samples (for scheduling a plan swap at a boundary). */
   get position(): number { return this.t }
@@ -339,6 +342,8 @@ export class RtGraph {
       while (this.splitAt < sp.length && sp[this.splitAt]!.pos <= this.t) { const s = sp[this.splitAt++]!; s.k.set(s.param, s.value) }
       let m = Math.min(this.sub, frames - done)
       if (this.splitAt < sp.length) m = Math.min(m, sp[this.splitAt]!.pos - this.t)
+      // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
+      if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
       this.step(m)
       for (const o of this.plan.outputs) {
         const ch = out[o.channel]
@@ -349,7 +354,7 @@ export class RtGraph {
       }
       done += m
       this.t += m
-      if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) { this.t = 0; this.rewindSplits() }
+      if (this.plan.loop && this.t >= this.loopLen) { this.t = 0; this.rewindSplits() }
     }
     // one history record per callback (not per sub-block: a short feedback delay would shrink it)
     const tb = this.tapBuf

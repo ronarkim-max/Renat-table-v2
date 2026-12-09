@@ -155,3 +155,42 @@ test('hold: the old sound plays on until a person fires it; then now / at the ne
   }
   assert.ok(sw2 && sw2.at > 128 * 100, 'swapped at the first bar edge after firing')
 })
+
+test('edge armed just before the loop wraps: swaps on the first bar of the next pass, same for any callback size', t => {
+  AR = 16000; CR = 500
+  const { p0, p1 } = work(t)
+  const N = AR * 4
+  const go = (block: number) => {
+    const live = new LiveGraph(); live.set(new RtGraph(p0, 128))
+    const out = [new Float32Array(128), new Float32Array(128)]
+    let swap: any = null, armed = false, played = 0
+    while (played < N + AR * 2 && !swap) {
+      if (!armed && played >= N - AR / 4) { live.set(new RtGraph(p1, 128), { edge: { node: 'bar', port: 'out' } }); armed = true }
+      const r = live.process(out, block); if (r) swap = r
+      played += block
+    }
+    return swap
+  }
+  const a = go(128), b = go(100), c = go(37)
+  assert.ok(a, 'swapped')
+  assert.ok(a.at < AR, `on the next pass (${a.at} < ${AR}): the bar clock restarts high at 0, so its first edge is bar 1`)
+  assert.equal(b.at, a.at); assert.equal(c.at, a.at)
+})
+
+// Regression (found by the test above, 2026-12-10): RtGraph did not cut a block at the loop end, so with a
+// block size that does not divide the loop length a block ran past the end and the overshoot was lost
+// when the timeline reset to 0: every pass came out up to one block short (the worklet uses 128 frames;
+// e.g. 4 s at 44.1 kHz is not a multiple of 128).
+test('a looping piece wraps exactly at its end for any block size', t => {
+  for (const [ar, cr] of [[16000, 500], [44100, 200]] as const) {
+    AR = ar; CR = cr
+    const { p0 } = work(t)
+    for (const block of [128, 100, 37]) {
+      const g = new RtGraph(p0, 128), out = [new Float32Array(128), new Float32Array(128)], len = AR * 4
+      let played = 0
+      while (played + block <= 2 * len) { g.process(out, block); played += block }
+      if (played < 2 * len) g.process(out, 2 * len - played)
+      assert.equal(g.position, 0, `${ar}/${cr} block ${block}: back at 0 after exactly two passes`)
+    }
+  }
+})
