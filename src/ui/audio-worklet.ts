@@ -19,6 +19,7 @@
  *   {type:'armed', node, port} when one waits for an edge; {type:'held'} while one is held.
  *   {type:'guard', reason, peak} once when a runaway output silenced the speakers (OutputGuard);
  *   {type:'monitor', ok, node, asked} after {type:'monitor', node|null, port?} (listen to one node's audio output; null = speakers).
+ *   {type:'sought', at_s} when a {type:'seek', plan, at_s} jump took over (exactly the sound at that position).
  *   {type:'clipped', peak} the first time the output went over full scale (clipped to ±1).
  */
 import { RtGraph, TAP_HEADER, tapBufferSize, type RtPlan } from '../core/rtgraph.ts'
@@ -34,6 +35,8 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
   private live = new LiveGraph()
   private guard = new OutputGuard() // speaker protection: clip ±1, NaN → 0, a runaway loop silences until the sound is turned on again
   private clipSent = 0
+  private ffMs = 0
+  private ffCalls = 0
   private on = true
   private tick = 0
   private taps: Float64Array | null = null
@@ -75,6 +78,14 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         if (r.kind === 'error') this.port.postMessage({ type: 'error', message: r.message })
         else if (r.kind === 'scheduled') this.port.postMessage({ type: 'scheduled', at_s: r.at / sampleRate })
         else if (r.kind === 'armed') this.port.postMessage({ type: 'armed', node: r.node, port: r.port })
+      } else if (m.type === 'seek') {
+        // jump: a fresh graph of this plan runs silently to the position, then takes over (LiveGraph.seek)
+        const plan = m.plan as RtPlan
+        const next = new RtGraph(plan, 128)
+        if (!this.shared) this.taps = this.taps && this.taps.length >= tapBufferSize(plan.taps?.length ?? 0) ? this.taps : new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
+        next.setTapBuffer(this.taps, false)
+        this.live.seek(next, Number(m.at_s) * sampleRate)
+        this.ffMs = 0; this.ffCalls = 0
       } else if (m.type === 'monitor') {
         const ok = this.live.monitor(m.node ?? null, m.port)
         this.port.postMessage({ type: 'monitor', ok, node: this.live.monitored, asked: m.node ?? null })
@@ -86,8 +97,19 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     const out = outputs[0]
     if (!out || !this.live.g || !this.on) return true
     const frames = out[0]!.length
+    const seeking = this.live.seeking !== null, t0 = seeking ? Date.now() : 0
     const sw = this.live.process(out, frames, currentTime, sampleRate)
-    if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate, monitor: this.live.monitored })
+    if (seeking) {
+      // keep the fast-forward within about a third of the callback's time: adjust the blocks per callback
+      this.ffMs += Date.now() - t0
+      if (++this.ffCalls === 16) {
+        const per = this.ffMs / 16, budget = (frames / sampleRate) * 1000 * 0.35
+        this.live.ffBlocks = Math.max(1, Math.min(1024, Math.round(this.live.ffBlocks * (per > budget ? 0.6 : per < budget * 0.5 ? 1.5 : 1))))
+        this.ffMs = 0; this.ffCalls = 0
+      }
+    }
+    if (sw?.sought) this.port.postMessage({ type: 'sought', at_s: sw.at / sampleRate, monitor: this.live.monitored })
+    else if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate, monitor: this.live.monitored })
     if (this.guard.process(out, frames)) this.port.postMessage({ type: 'guard', reason: this.guard.reason, peak: this.guard.peak })
     if (this.guard.clipped && !this.clipSent && !this.guard.tripped) { this.clipSent = 1; this.port.postMessage({ type: 'clipped', peak: this.guard.peak }) }
     const g = this.live.g!

@@ -503,7 +503,20 @@ function wireLane(el: HTMLElement) {
       paintLane(el)
     }
   })
-  cv.addEventListener('pointerup', () => (drag = null))
+  cv.addEventListener('pointerup', () => {
+    const w = (el as any).__data
+    if (drag && w?.out?.kind === 'signal') seekAudio(t01) // with the sound on, listen from where the playhead was put
+    drag = null
+  })
+}
+
+/** With the sound on: jump the audio to this position (exactly what playback from the start plays there). */
+let seekingAudio = false
+function seekAudio(u: number) {
+  if (!audio || !lastPlan || !view) return
+  seekingAudio = true
+  audio.node.port.postMessage({ type: 'seek', plan: lastPlan, at_s: u * view.content.clock.duration_s })
+  toast(`${(u * view.content.clock.duration_s).toFixed(2)} s로 가는 중…`)
 }
 
 function setTime(u: number) {
@@ -692,7 +705,7 @@ function audibleTime(ctx: AudioContext): number {
 function liveFrame() {
   live.frame = 0
   if (!audio || !view) return
-  if (live.values) {
+  if (live.values && !seekingAudio) {
     const pos = tapsAt(live.values, live.taps.length, audibleTime(audio.ctx), live.cur)
     const d = view.content.clock.duration_s
     if (Number.isFinite(pos)) setTime((pos % d) / d)
@@ -741,7 +754,7 @@ async function startAudio() {
   node.port.onmessage = e => {
     if (e.data.type === 'time' && view) {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
-      if (!live.shared && !e.data.taps) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
+      if (!live.shared && !e.data.taps && !seekingAudio) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
     } else if (e.data.type === 'adopted') {
       if ((e.data.monitor ?? null) !== monitorNode) { setMonitor(e.data.monitor ?? null); toast('듣던 노드가 없어져 스피커 출력으로 돌아갔습니다') }
       if (live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
@@ -750,6 +763,7 @@ async function startAudio() {
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'error') toast(e.data.message, true)
+    else if (e.data.type === 'sought') { seekingAudio = false; toast(`${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`) }
     else if (e.data.type === 'monitor') {
       if (!e.data.ok) toast('이 노드는 들을 수 없습니다(오디오 속도로 실시간 실행되는 출력만 들을 수 있습니다)', true)
       setMonitor(e.data.node)
@@ -791,6 +805,7 @@ async function stopAudio() {
   paintMeshViews()
   $('sound').textContent = '소리 켜기'
   $('sound').setAttribute('aria-pressed', 'false')
+  seekingAudio = false
   setMonitor(null)
 }
 
@@ -1555,6 +1570,7 @@ $('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'hu
 $('monitor-off').onclick = () => listenTo(null)
 $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
+$('time').onchange = e => seekAudio(Number((e.target as HTMLInputElement).value) / 1000)
 let playing = 0
 $('play').onclick = () => {
   if (playing) { cancelAnimationFrame(playing); playing = 0; $('play').textContent = '재생'; return }

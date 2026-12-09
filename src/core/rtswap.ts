@@ -20,6 +20,34 @@ export class LiveGraph {
    * `hold`: keep playing the old graph until fire() — the record already holds the change; the person
    * decides when the sound takes it.
    */
+  /**
+   * Jumping to a position: a fresh graph runs from the start to `target` silently, a few blocks per
+   * callback, while the current sound keeps playing; then it takes over. So what plays from there is
+   * exactly what uninterrupted playback would play (kernel state, delay lines, events), not the old state
+   * moved to a new time. `ffBlocks` per callback is tuned by the caller (the worklet keeps it within time).
+   */
+  seeking: { next: RtGraph; target: number; scratch: Float32Array[] } | null = null
+  ffBlocks = 16
+  seek(next: RtGraph, target: number): void {
+    if (this.pending?.edge) this.g?.unwatch()
+    this.pending = null
+    this.keepMonitor(next)
+    next.tapsPaused = true // the playing graph keeps the live view until the takeover
+    const L = next.loopLen
+    this.seeking = { next, target: Math.max(0, Math.min(Math.round(target), next.plan.loop && L > 0 ? L - 1 : Math.round(target))), scratch: [new Float32Array(next.maxBlock), new Float32Array(next.maxBlock)] }
+    if (!this.g) { this.g = next; this.fastForward(Infinity); }
+  }
+  /** Advance the seeking graph by up to `blocks` blocks; true when it reached its target (and took over). */
+  private fastForward(blocks: number): boolean {
+    const sk = this.seeking!
+    for (let b = 0; b < blocks && sk.next.position < sk.target; b++) sk.next.process(sk.scratch, Math.min(sk.next.maxBlock, sk.target - sk.next.position))
+    if (sk.next.position < sk.target) return false
+    this.g = sk.next; this.seeking = null
+    this.g.resumeTaps()
+    if (this.mon && !this.g.monitoring) this.mon = null
+    return true
+  }
+
   /** what the person is listening to (RtGraph.monitor), kept across plan swaps; null = the work's speakers */
   private mon: { node: string; port?: string } | null = null
   /** Listen to one node's audio output (or null: the speakers). False if the playing graph cannot. */
@@ -35,6 +63,9 @@ export class LiveGraph {
   get monitored(): string | null { return this.mon?.node ?? null }
 
   set(next: RtGraph, o: { fresh?: boolean; hold?: boolean } & SwapWhen = {}): SwapResult {
+    // a plan arriving while seeking: the new plan runs to the same position instead
+    if (this.seeking && !o.fresh) { this.seek(next, this.seeking.target); return { kind: 'scheduled', at: this.seeking.target } }
+    this.seeking = null
     this.keepMonitor(next)
     if (this.pending?.edge) this.g?.unwatch()
     this.pending = null
@@ -86,12 +117,18 @@ export class LiveGraph {
     this.g?.setParam(node, id, v)
     // a plan waiting for its boundary must get the change too, or the value jumps back at the swap
     this.pending?.next.setParam(node, id, v)
+    this.seeking?.next.setParam(node, id, v)
   }
 
   /** Render one callback; returns the swap if one happened in it (at: timeline sample of the swap). */
-  process(out: Float32Array[], frames: number, clock?: number, sr = 48000): { nodes: number; rings: number; at: number } | null {
+  process(out: Float32Array[], frames: number, clock?: number, sr = 48000): { nodes: number; rings: number; at: number; sought?: boolean } | null {
     const g = this.g
     if (!g) return null
+    if (this.seeking) {
+      g.process(out, frames, clock) // the current sound goes on until the new position is ready
+      const target = this.seeking.target
+      return this.fastForward(this.ffBlocks) ? { nodes: 0, rings: 0, at: target, sought: true } : null
+    }
     const p = this.pending
     const at = (o: number) => (clock === undefined ? undefined : clock + o / sr)
     if (p?.edge) {

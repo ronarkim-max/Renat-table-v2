@@ -379,6 +379,11 @@ export class RtGraph {
     return a.result
   }
 
+  /** While true the graph writes no taps (it runs silently ahead of the one playing: seeking). */
+  tapsPaused = false
+  /** Start publishing into the attached tap buffer now (allocation-free). */
+  resumeTaps(): void { this.tapsPaused = false; if (this.tapBuf) this.writeTapHeader() }
+
   /** Where to publish taps (a Float64Array over a SharedArrayBuffer in the worklet; any array in tests). */
   /** `header` false: attach now but write the history layout later (finishAdopt), while another graph still writes. */
   setTapBuffer(buf: Float64Array | null, header = true): void {
@@ -485,7 +490,7 @@ export class RtGraph {
       if (this.plan.loop && this.t >= this.loopLen) { this.t = 0; this.rewindSplits() }
     }
     // one history record per callback (not per sub-block: a short feedback delay would shrink it)
-    const tb = this.tapBuf
+    const tb = this.tapsPaused ? null : this.tapBuf
     if (tb) {
       const ar = this.plan.audio_hz, tEnd = this.t / ar, H = tb[2]!, n = this.tapSrc.length
       if (H > 0) {
@@ -612,7 +617,7 @@ export class RtGraph {
   }
 
   private publishTaps(m: number, cEnd: number, counts: { audio: number; control: number }): void {
-    const tb = this.tapBuf
+    const tb = this.tapsPaused ? null : this.tapBuf
     if (tb) {
       for (let i = 0; i < this.tapSrc.length; i++) {
         const tp = this.tapSrc[i]!

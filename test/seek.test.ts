@@ -1,0 +1,72 @@
+/** Jumping to a position while playing (LiveGraph.seek): from the takeover on, exactly what uninterrupted playback plays there; the old sound continues until then. */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { RtGraph } from '../src/core/rtgraph.ts'
+import { LiveGraph } from '../src/core/rtswap.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import { WorkStore } from '../src/core/store.ts'
+import type { Op } from '../src/core/types.ts'
+import { cmd, tmp } from './helpers.ts'
+
+function plan(t: any, loop = false) {
+  const s = WorkStore.create(tmp(t), 'seek'); t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const n = (id: string, m: string, params: Record<string, unknown>, audio = true): Op =>
+    ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 4, protected: [], state: null, at: { x: 0, y: 0 }, ...(audio ? { domain: 'audio' } : {}) } })
+  const e = (id: string, a: string, ap: string, b: string, bp: string, delay?: number): Op => ({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp }, ...(delay ? { delay } : {}) } })
+  // stateful everywhere: a clocked step sequence (events), an envelope, a filter, a 1-sample loop and an echo line
+  assert.ok(s.commit(cmd(s, [...['oscillator', 'steps', 'envelope', 'to_audio', 'math', 'filter', 'audio_out', 'noise'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 200, duration_s: 3, audio_hz: 8000, ...(loop ? { loop: true } : {}) } as Op,
+    n('clk', 'oscillator', { freq: 3, shape: 'square', amp: 0.5, offset: 0.5 }, false), n('pitch', 'steps', { values: '110 165 220 330 247' }, false), e('a', 'clk', 'out', 'pitch', 'clock'),
+    n('env', 'envelope', { attack_s: 0.005, decay_s: 0.2, sustain: 0.2, release_s: 0.1 }, false), e('b', 'clk', 'out', 'env', 'gate'),
+    n('pA', 'to_audio', {}, false), e('c', 'pitch', 'value', 'pA', 'in'), n('eA', 'to_audio', {}, false), e('d', 'env', 'out', 'eA', 'in'),
+    n('osc', 'oscillator', { freq: 0, shape: 'saw' }), e('f', 'pA', 'out', 'osc', 'freq_mod'), n('vca', 'math', { op: 'mul' }), e('g', 'osc', 'out', 'vca', 'a'), e('h', 'eA', 'out', 'vca', 'b'),
+    n('sum', 'math', { op: 'add' }), n('lp', 'filter', { freq: 1500 }), n('fb', 'math', { op: 'mul', b: 0.5 }),
+    e('i', 'vca', 'out', 'sum', 'a'), e('j', 'sum', 'out', 'lp', 'in'), e('k', 'lp', 'out', 'fb', 'a'), e('l', 'fb', 'out', 'sum', 'b', 1),
+    n('echo', 'math', { op: 'mul', b: 0.3 }), e('m', 'sum', 'out', 'echo', 'a', 900),
+    n('mix', 'math', { op: 'add' }), e('o', 'sum', 'out', 'mix', 'a'), e('p', 'echo', 'out', 'mix', 'b'),
+    { op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: { gain: 1 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }, e('q', 'mix', 'out', 'spk', 'left'),
+  ])).ok)
+  return buildRtPlan(s.current.content, s.registry, null, true)
+}
+const blocks = (g: { process: (o: Float32Array[], n: number) => unknown }, n: number, size = 128) => {
+  const L: number[] = [], o = [new Float32Array(size), new Float32Array(size)]
+  for (let i = 0; i < n; i++) { g.process(o, size); L.push(...o[0]!) }
+  return L
+}
+
+test('seek: the old sound continues until the new position is ready, then exactly the uninterrupted sound from there', t => {
+  const p = plan(t)
+  const ref = blocks(new RtGraph(p, 128), 160) // 0 .. 20480 samples uninterrupted
+  const live = new LiveGraph(); live.set(new RtGraph(p, 128))
+  const before = blocks(live, 10) // 0..1280 played
+  assert.deepEqual(before, ref.slice(0, 1280))
+  const target = 128 * 100 + 37 // not on a block boundary
+  live.ffBlocks = 7
+  live.seek(new RtGraph(p, 128), target)
+  const o = [new Float32Array(128), new Float32Array(128)]
+  let callbacks = 0, took: any = null, during: number[] = []
+  while (!took) { took = live.process(o, 128); callbacks++; if (!took) during.push(...o[0]!) }
+  during.push(...o[0]!) // the callback in which it took over still played the old sound
+  assert.ok(took.sought && took.at === target)
+  assert.equal(callbacks, Math.ceil(Math.ceil(target / 128) / 7), 'ffBlocks blocks of fast-forward per callback')
+  assert.deepEqual(during, ref.slice(1280, 1280 + during.length), 'the old sound went on while seeking')
+  const after = blocks(live, 20)
+  assert.deepEqual(after, ref.slice(target, target + after.length), 'from the takeover: the uninterrupted sound at the target')
+})
+
+test('seek on a looping piece wraps targets past the end to its last sample; a plan arriving while seeking seeks again with it', t => {
+  const p = plan(t, true)
+  const live = new LiveGraph(); live.set(new RtGraph(p, 128)); blocks(live, 3)
+  live.ffBlocks = 1000
+  live.seek(new RtGraph(p, 128), 10 ** 9)
+  assert.equal(live.seeking!.target, 3 * 8000 - 1)
+  live.ffBlocks = 2
+  live.seek(new RtGraph(p, 128), 5000)
+  blocks(live, 3)
+  const r = live.set(new RtGraph(p, 128))
+  assert.equal(r.kind, 'scheduled'); assert.equal(live.seeking!.next.position, 0, 'restarted with the new plan')
+  live.ffBlocks = 1000; const o = [new Float32Array(128), new Float32Array(128)]
+  assert.ok((live.process(o, 128) as any)?.sought)
+  assert.deepEqual(blocks(live, 4), blocks((() => { const g = new RtGraph(p, 128); const s = [new Float32Array(128), new Float32Array(128)]; while (g.position < 5000) g.process(s, Math.min(128, 5000 - g.position)); return g })(), 4))
+})

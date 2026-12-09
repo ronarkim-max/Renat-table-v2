@@ -1,0 +1,65 @@
+"""Jumping to a position while the sound plays (real Chrome, real AudioWorklet, no AI).
+
+    python scripts/verify-seek-ui.py [--chrome PATH] [--out evidence.json]
+
+A 20 s piece (clocked step sequence, envelope, saw, a 1-sample loop and an echo line). Sound on → move the
+playhead slider to 70 % → the audio thread runs the piece silently up to 14 s (the old sound keeps playing)
+and takes over → the page says so and the playhead runs on from 14 s. That the sound from there equals
+uninterrupted playback: test/seek.test.ts (LiveGraph, the same code the worklet runs).
+"""
+import json, re, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+chrome, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--out")
+work = Path(tempfile.mkdtemp(prefix="renat-seek-ui-")) / "w"
+subprocess.run(["node", "--input-type=module", "-e", f"""import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'
+const s = WorkStore.create(process.argv[1], 'seek', 'Seek'); const H = m => s.registry.native('renat.prim.' + m).manifest.module.hash
+let x = 0
+const n = (id, m, params, audio) => ({{ op: 'addNode', node: {{ id, module: H(m), label: id, params, seed: 4, protected: [], state: null, at: {{ x: 40 + 190 * (x % 4), y: 40 + 70 * Math.floor(x++ / 4) }}, ...(audio ? {{ domain: 'audio' }} : {{}}) }} }})
+const e = (id, a, ap, b, bp, delay) => ({{ op: 'connect', edge: {{ id, from: {{ node: a, port: ap }}, to: {{ node: b, port: bp }}, ...(delay ? {{ delay }} : {{}}) }} }})
+s.commit({{ commandId: 'b', expectedRevision: 0, expectedHash: s.current.head.hash, origin: 'human', label: 'build', ops: [...['oscillator', 'steps', 'envelope', 'to_audio', 'math', 'filter', 'audio_out'].map(m => ({{ op: 'pinModule', pin: s.registry.pinOf(H(m)) }})),
+  {{ op: 'setClock', rate_hz: 200, duration_s: 20, audio_hz: 48000 }},
+  n('clk', 'oscillator', {{ freq: 3, shape: 'square', amp: 0.5, offset: 0.5 }}), n('pitch', 'steps', {{ values: '110 165 220 330 247' }}), e('a', 'clk', 'out', 'pitch', 'clock'),
+  n('env', 'envelope', {{ attack_s: 0.005, decay_s: 0.2, sustain: 0.2, release_s: 0.1 }}), e('b', 'clk', 'out', 'env', 'gate'),
+  n('pA', 'to_audio', {{}}), e('c', 'pitch', 'value', 'pA', 'in'), n('eA', 'to_audio', {{}}), e('d', 'env', 'out', 'eA', 'in'),
+  n('osc', 'oscillator', {{ freq: 0, shape: 'saw', amp: 0.3 }}, true), e('f', 'pA', 'out', 'osc', 'freq_mod'), n('vca', 'math', {{ op: 'mul' }}, true), e('g', 'osc', 'out', 'vca', 'a'), e('h', 'eA', 'out', 'vca', 'b'),
+  n('sum', 'math', {{ op: 'add' }}, true), n('lp', 'filter', {{ freq: 1500 }}, true), n('fb', 'math', {{ op: 'mul', b: 0.5 }}, true),
+  e('i', 'vca', 'out', 'sum', 'a'), e('j', 'sum', 'out', 'lp', 'in'), e('k', 'lp', 'out', 'fb', 'a'), e('l', 'fb', 'out', 'sum', 'b', 1),
+  n('spk', 'audio_out', {{ gain: 0.3 }}), e('q', 'sum', 'out', 'spk', 'left')] }}); s.close()""", str(work)], check=True)
+srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
+launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+steps, ok = [], True
+def check(name, cond, detail=None):
+    global ok
+    steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})}); ok = ok and bool(cond)
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        pg.add_init_script("""(() => { window.__in = []; const d = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+          Object.defineProperty(MessagePort.prototype, 'onmessage', { set(f) { d.set.call(this, e => { try { if (e.data && e.data.type && e.data.type !== 'time') window.__in.push({ ...e.data, wall: performance.now() }) } catch {} ; return f(e) }) }, get() { return d.get.call(this) } }) })()""")
+        errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(launch); pg.wait_for_selector("#sound", timeout=10000); pg.wait_for_timeout(600)
+        pg.click("#sound"); pg.wait_for_timeout(1500)
+        clock = lambda: float((pg.locator("#clock").text_content() or "0").split("/")[0])
+        t_before = clock()
+        sent = pg.evaluate("() => { const t = document.getElementById('time'); t.value = '700'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new Event('change', { bubbles: true })); return performance.now() }")
+        pg.wait_for_function("window.__in.some(m => m.type === 'sought')", timeout=20000)
+        sought = next(m for m in pg.evaluate("window.__in") if m["type"] == "sought")
+        took_ms = round(sought["wall"] - sent)
+        check("the audio thread took over at 14 s", abs(sought["at_s"] - 14) < 1e-6, {"at_s": sought["at_s"], "wall_ms_to_takeover": took_ms})
+        check("the page says it", "14.00 s부터" in (pg.locator("#toast").text_content() or ""), pg.locator("#toast").text_content())
+        pg.wait_for_timeout(1500)
+        t_after = clock()
+        check("the playhead runs on from there", 14 < t_after < 17, {"before_seek_s": t_before, "1.5_s_after_takeover_s": t_after})
+        check("no page errors", not errs, errs)
+        steps.append({"step": "time from the slider release to the takeover (14 s of piece fast-forwarded)", "passed": True, "detail": {"ms": took_ms}})
+        b.close()
+finally:
+    srv.terminate()
+res = {"passed": ok, "steps": steps}
+if out: Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n")
+print(json.dumps(res, indent=1, ensure_ascii=False)); sys.exit(0 if ok else 1)

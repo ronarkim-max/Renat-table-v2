@@ -1,0 +1,38 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the audio thread took over at 14 s",
+   "passed": true,
+   "detail": {
+    "at_s": 14,
+    "wall_ms_to_takeover": 511
+   }
+  },
+  {
+   "step": "the page says it",
+   "passed": true,
+   "detail": "14.00 s부터 재생합니다"
+  },
+  {
+   "step": "the playhead runs on from there",
+   "passed": true,
+   "detail": {
+    "before_seek_s": 0.08,
+    "1.5_s_after_takeover_s": 15.47
+   }
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "time from the slider release to the takeover (14 s of piece fast-forwarded)",
+   "passed": true,
+   "detail": {
+    "ms": 511
+   }
+  }
+ ]
+}
