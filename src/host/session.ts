@@ -10,7 +10,7 @@ import { tableConformance, type ConformanceReport } from '../core/conformance.ts
 import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
-import { WorkStore } from '../core/store.ts'
+import { WorkStore, type QuarantineResult } from '../core/store.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
 import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
 
@@ -86,12 +86,26 @@ export class Session extends EventEmitter {
       title: e.manifest.module.title ?? e.manifest.module.id, runtime: e.manifest.source.runtime,
       capabilities: e.manifest.capabilities, trust: e.manifest.rights.trust,
     }))
-    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history() }
+    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history(), pending: this.store.pending() }
   }
 
-  commit(cmd: Command): CommitResult {
-    const r = this.store.commit(cmd)
+  /** Commit; a conflicting AI/tool command is kept as a conflict-pending candidate (see WorkStore). */
+  commit(cmd: Command): QuarantineResult {
+    const r = this.store.commitOrQuarantine(cmd)
     if (r.ok && !r.reused) this.emit('change', { head: r.head, origin: cmd.origin, label: cmd.label, changed: r.changed })
+    if (!r.ok && r.code === 'conflict-pending') this.emit('pending', { id: (r as { pending: string }).pending, origin: cmd.origin, label: cmd.label })
+    return r
+  }
+
+  adoptPending(id: string, by: string, expected: { revision: number; hash: string }, ops?: number[]): CommitResult {
+    const r = this.store.adoptPending(id, by, expected, ops)
+    if (r.ok) this.emit('change', { head: r.head, origin: by, label: `adopt ${id}`, changed: r.changed })
+    return r
+  }
+
+  rejectPending(id: string, by: string) {
+    const r = this.store.rejectPending(id, by)
+    if (r.ok) this.emit('pending', { id, resolved: 'rejected' })
     return r
   }
 
@@ -250,10 +264,12 @@ export class Session extends EventEmitter {
       const surf = JSON.parse(JSON.stringify(s.surface).replaceAll('"$new"', JSON.stringify(nodeId)))
       ops.push({ op: 'putSurface', surface: { ...surf, origin: p.origin } })
     }
-    const r = this.commit({
+    // a human approval acting now: a conflict means the approver re-reads, not a new candidate
+    const r = this.store.commit({
       commandId: `apply-${id}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: p.origin,
       label: `${p.module?.title ?? p.module?.id}: ${p.intent.slice(0, 60)} (approved by ${by})`, ops,
     })
+    if (r.ok && !r.reused) this.emit('change', { head: r.head, origin: p.origin, label: 'apply proposal', changed: r.changed })
     if (r.ok) {
       p.status = 'applied'
       p.appliedAt = { revision: r.head.revision, node: nodeId }

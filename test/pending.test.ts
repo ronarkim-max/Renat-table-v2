@@ -1,0 +1,146 @@
+/**
+ * Override & Pin: an AI/tool command that conflicts with the work is kept as a conflict-pending candidate,
+ * never applied and never dropped; only a human adopts (whole or chosen ops) or rejects it; it survives
+ * reopen; protection and human edits are never lost without a human decision.
+ */
+import assert from 'node:assert/strict'
+import { appendFileSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { WorkStore } from '../src/core/store.ts'
+import { startServer } from '../src/host/server.ts'
+import { Session } from '../src/host/session.ts'
+import type { Op } from '../src/core/types.ts'
+import { cmd, tmp } from './helpers.ts'
+
+function build(s: WorkStore) {
+  const osc = s.registry.native('renat.prim.oscillator')
+  const h = osc.manifest.module.hash
+  const r = s.commit(cmd(s, [
+    { op: 'pinModule', pin: s.registry.pinOf(h) },
+    { op: 'addNode', node: { id: 'o', module: h, label: 'o', params: { freq: 0.5, amp: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'setProtected', node: 'o', params: ['freq'] },
+  ]))
+  assert.ok(r.ok)
+}
+const freq = (s: WorkStore) => s.current.content.nodes['o']!.params['freq']
+const amp = (s: WorkStore) => s.current.content.nodes['o']!.params['amp']
+
+test('a conflicting AI command becomes a candidate: head, protection and human edits unchanged', t => {
+  const dir = tmp(t)
+  const s = WorkStore.create(dir, 'p1')
+  build(s)
+  const before = s.current.head
+  const ops: Op[] = [{ op: 'setParam', node: 'o', param: 'amp', value: 0.25 }, { op: 'setParam', node: 'o', param: 'freq', value: 3 }]
+  const r = s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-1', label: 'brighter' })) as any
+  assert.equal(r.code, 'conflict-pending')
+  assert.equal(r.reason.code, 'protected')
+  assert.deepEqual(s.current.head, before, 'not a revision: other editors are not made stale')
+  assert.equal(freq(s), 0.5); assert.equal(amp(s), 1)
+  assert.deepEqual(s.current.content.nodes['o']!.protected, ['freq'])
+  const [c] = s.pending()
+  assert.equal(c!.id, r.pending); assert.equal(c!.origin, 'ai:renat'); assert.deepEqual(c!.ops, ops); assert.equal(c!.base.revision, before.revision)
+  // re-delivery: same candidate, no duplicate; reused id with another payload is refused
+  assert.equal((s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-1', label: 'brighter' })) as any).pending, c!.id)
+  assert.equal((s.commitOrQuarantine(cmd(s, ops.slice(0, 1), { origin: 'ai:renat', commandId: 'ai-1', label: 'brighter' })) as any).code, 'command-id-reused')
+  assert.equal(s.pending().length, 1)
+  // a stale AI command (human edited meanwhile) is a candidate too
+  const stale = cmd(s, [{ op: 'setParam', node: 'o', param: 'amp', value: 0.9 }], { origin: 'ai:renat', commandId: 'ai-2' })
+  assert.ok(s.commit(cmd(s, [{ op: 'setParam', node: 'o', param: 'amp', value: 0.7 }])).ok)
+  assert.equal((s.commitOrQuarantine(stale) as any).reason.code, 'stale')
+  assert.equal(amp(s), 0.7, 'the human edit stays')
+  // AI asking to change protection: candidate, protection untouched
+  assert.equal((s.commitOrQuarantine(cmd(s, [{ op: 'setProtected', node: 'o', params: [] }], { origin: 'ai:renat', commandId: 'ai-3' })) as any).reason.code, 'forbidden')
+  assert.deepEqual(s.current.content.nodes['o']!.protected, ['freq'])
+  // malformed commands and human commands are not quarantined
+  assert.equal((s.commitOrQuarantine(cmd(s, [{ op: 'setParam', node: 'o', param: 'nope', value: 1 }], { origin: 'ai:renat', commandId: 'ai-4' })) as any).code, 'unknown-param')
+  assert.equal((s.commitOrQuarantine(cmd(s, [{ op: 'setParam', node: 'o', param: 'freq', value: 2 }])) as any).code, 'protected')
+  assert.equal(s.pending().length, 3)
+  s.close()
+
+  // reopen: candidates persist
+  const s2 = WorkStore.open(dir)
+  t.after(() => s2.close())
+  assert.deepEqual(s2.pending().map(x => x.reason.code), ['protected', 'stale', 'forbidden'])
+})
+
+test('only a human resolves; partial adopt; a failed adopt leaves it pending; provenance; undo; reopen', t => {
+  const dir = tmp(t)
+  const s = WorkStore.create(dir, 'p2')
+  build(s)
+  const ops: Op[] = [{ op: 'setParam', node: 'o', param: 'amp', value: 0.25 }, { op: 'setParam', node: 'o', param: 'freq', value: 3 }]
+  const id = (s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-1', label: 'brighter' })) as any).pending as string
+  const at = () => ({ revision: s.current.head.revision, hash: s.current.head.hash })
+
+  assert.equal(s.adoptPending(id, 'ai:renat', at()).ok, false, 'an AI cannot adopt')
+  assert.equal(s.rejectPending(id, 'tool:x').ok, false, 'a tool cannot reject')
+  const whole = s.adoptPending(id, 'human', at()) as any
+  assert.equal(whole.code, 'protected', 'adopting the protected op fails while it is protected')
+  assert.equal(s.pending()[0]!.status, 'pending')
+  assert.equal(freq(s), 0.5)
+  assert.equal((s.adoptPending(id, 'human', at(), [5]) as any).code, 'invalid-command')
+
+  const part = s.adoptPending(id, 'human', at(), [0])
+  assert.ok(part.ok)
+  assert.equal(amp(s), 0.25); assert.equal(freq(s), 0.5, 'the protected value is untouched')
+  const e = s.history().journal.at(-1)!
+  assert.equal(e.origin, 'human'); assert.deepEqual(e.adopts, { pending: id, proposer: 'ai:renat', ops: [0] })
+  assert.equal(s.pending().length, 0)
+  assert.equal(s.pending(true)[0]!.resolved!.revision, part.ok ? part.head.revision : -1)
+  assert.equal((s.adoptPending(id, 'human', at(), [1]) as any).code, 'already-resolved')
+  // the adoption is an ordinary human step: undoable by a human, not by the AI that proposed it
+  assert.equal(s.undo('ai:renat').ok, false)
+  assert.ok(s.undo('human').ok)
+  assert.equal(amp(s), 1)
+
+  const id2 = (s.commitOrQuarantine(cmd(s, [{ op: 'setParam', node: 'o', param: 'freq', value: 9 }], { origin: 'ai:renat', commandId: 'ai-2' })) as any).pending
+  assert.ok(s.rejectPending(id2, 'human').ok)
+  assert.equal(s.rejectPending(id2, 'human').ok, false)
+  s.close()
+
+  const s2 = WorkStore.open(dir)
+  t.after(() => s2.close())
+  assert.deepEqual(s2.pending(true).map(x => x.status), ['adopted', 'rejected'])
+  assert.equal(s2.pending().length, 0)
+})
+
+test('a torn last line of pending.jsonl is cut off on reopen; earlier candidates survive', t => {
+  const dir = tmp(t)
+  const s = WorkStore.create(dir, 'p3')
+  build(s)
+  s.commitOrQuarantine(cmd(s, [{ op: 'setParam', node: 'o', param: 'freq', value: 3 }], { origin: 'ai:a', commandId: 'ai-1' }))
+  s.close()
+  appendFileSync(join(dir, 'pending.jsonl'), '{"kind":"pending","cand":{"id":"pc-tor')
+  const s2 = WorkStore.open(dir)
+  t.after(() => s2.close())
+  assert.equal(s2.pending().length, 1)
+  assert.ok(readFileSync(join(dir, 'pending.jsonl'), 'utf8').endsWith('\n'))
+})
+
+test('host API: agent conflict → 409 conflict-pending; agent cannot resolve; human adopts', async t => {
+  const s = Session.create(tmp(t), 'p4')
+  build(s.store)
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base, launch } = await ready
+  t.after(() => { server.close(); s.close() })
+  const head = () => s.store.current.head
+  const agent = { 'x-renat-token': token, 'content-type': 'application/json' }
+  const body = JSON.stringify({ commandId: 'ai-http', expectedRevision: head().revision, expectedHash: head().hash, origin: 'ai:renat', label: 'x', ops: [{ op: 'setParam', node: 'o', param: 'freq', value: 3 }, { op: 'setParam', node: 'o', param: 'amp', value: 0.5 }] })
+  const r = await fetch(`${base}/api/commit`, { method: 'POST', headers: agent, body })
+  assert.equal(r.status, 409)
+  const j = await r.json() as any
+  assert.equal(j.code, 'conflict-pending')
+  const list = await (await fetch(`${base}/api/pending`, { headers: agent })).json() as any[]
+  assert.equal(list[0].id, j.pending)
+  const exp = JSON.stringify({ expected: { revision: head().revision, hash: head().hash }, ops: [1] })
+  assert.equal((await fetch(`${base}/api/pending/${j.pending}/adopt`, { method: 'POST', headers: agent, body: exp })).status, 403)
+  assert.equal((await fetch(`${base}/api/pending/${j.pending}/reject`, { method: 'POST', headers: agent, body: '{}' })).status, 403)
+  const l = await fetch(launch, { redirect: 'manual' })
+  const cookie = l.headers.get('set-cookie')!.split(';')[0]!
+  const h = { cookie, 'x-renat-human': '1', 'content-type': 'application/json' }
+  const a = await fetch(`${base}/api/pending/${j.pending}/adopt`, { method: 'POST', headers: h, body: exp })
+  assert.equal(a.status, 200)
+  assert.equal(s.store.current.content.nodes['o']!.params['amp'], 0.5)
+  assert.equal(s.store.current.content.nodes['o']!.params['freq'], 0.5)
+  assert.equal(((await (await fetch(`${base}/api/work`, { headers: agent })).json()) as any).pending.length, 0)
+})

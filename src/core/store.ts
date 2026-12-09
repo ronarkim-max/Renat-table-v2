@@ -6,8 +6,16 @@
  *   <work>/work.json                 head pointer (atomic rename); the journal wins if they disagree
  *   <work>/modules/<module.hash>/    project module registry (see registry.ts)
  *
+ *   <work>/pending.jsonl             append-only, fsync'd: conflict-pending candidates and their resolution
+ *
  * Every accepted command is durable before it is acknowledged. Undo is a new revision whose content
  * is an earlier snapshot, so undo/redo survive reopen and AI and human edits share one history.
+ *
+ * Override & Pin: a non-human command that conflicts with the work (written against an older revision,
+ * or touching protection / protected values) is never applied and never silently dropped. It is kept as
+ * a conflict-pending candidate; the head, protection and human edits stay as they were. Only a human
+ * resolves it: adopt all or chosen ops (a new human revision with provenance) or reject. Candidates are
+ * not revisions, so quarantining one does not advance the head or make other editors stale.
  */
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
@@ -16,7 +24,7 @@ import { canonical } from './jcs.ts'
 import { join } from 'node:path'
 import { applyOps, contentHash, emptyWork, OpError, validate } from './document.ts'
 import { Registry } from './registry.ts'
-import type { Command, CommitResult, Issue, WorkContent, WorkHead } from './types.ts'
+import type { Command, CommitResult, Issue, Op, Origin, WorkContent, WorkHead } from './types.ts'
 
 export interface JournalEntry {
   seq: number
@@ -31,6 +39,66 @@ export interface JournalEntry {
   commandHash?: string
   coalesceKey?: string
   changed?: string[]
+  /** set when a human adopted a conflict-pending candidate: which one, and who proposed it */
+  adopts?: { pending: string; proposer: string; ops: number[] }
+}
+
+/** Failure codes that mean "conflicts with the work as it is", as opposed to a malformed command. */
+export const CONFLICT_CODES = new Set(['stale', 'protected', 'forbidden'])
+
+export interface PendingCandidate {
+  id: string
+  status: 'pending' | 'adopted' | 'rejected'
+  origin: string
+  label: string
+  commandId: string
+  commandHash: string
+  ops: Op[]
+  /** the revision the proposer wrote against */
+  base: { revision: number; hash: string }
+  /** why it was not applied, at the time it arrived */
+  reason: { code: string; message: string; at?: string }
+  created: string
+  resolved?: { decision: 'adopted' | 'rejected'; at: string; ops?: number[]; revision?: number }
+}
+
+type PendingLine =
+  | { kind: 'pending'; cand: Omit<PendingCandidate, 'status' | 'resolved'> }
+  | { kind: 'resolve'; id: string; decision: 'adopted' | 'rejected'; at: string; ops?: number[]; revision?: number }
+
+export type QuarantineResult = CommitResult | { ok: false; code: 'conflict-pending'; message: string; pending: string; reason: PendingCandidate['reason']; head: WorkHead }
+
+/** Read an append-only JSON-lines file; a torn final line (never acknowledged) is cut off. */
+function readJsonl<T>(path: string, each: (e: T) => void): void {
+  const raw = readFileSync(path, 'utf8')
+  const lines = raw.split('\n')
+  let goodBytes = 0
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) { goodBytes += Buffer.byteLength(line) + (i < lines.length - 1 ? 1 : 0); continue }
+    let e: T
+    try {
+      e = JSON.parse(line)
+    } catch (err) {
+      if (i === lines.length - 1 || (i === lines.length - 2 && lines[lines.length - 1] === '')) break
+      throw err
+    }
+    each(e)
+    goodBytes += Buffer.byteLength(line) + 1
+  }
+  if (goodBytes < Buffer.byteLength(raw)) {
+    const fd = openSync(path, 'r+')
+    try { ftruncateSync(fd, goodBytes); fsyncSync(fd) } finally { closeSync(fd) }
+  }
+}
+
+function appendLine(path: string, obj: unknown): void {
+  const fd = openSync(path, 'a')
+  try {
+    writeSync(fd, JSON.stringify(obj) + '\n')
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /** Work directories open in this process (the pid lock cannot tell two opens in one process apart). */
@@ -56,6 +124,8 @@ export class WorkStore {
   private undoStack: Step[] = []
   private redoStack: Step[] = []
   private byCommand = new Map<string, JournalEntry>()
+  private pendingById = new Map<string, PendingCandidate>()
+  private pendingByCommand = new Map<string, PendingCandidate>()
   private cache = new Map<string, WorkContent>()
   private head!: WorkHead
   private lockPath: string
@@ -88,28 +158,9 @@ export class WorkStore {
     const s = new WorkStore(dir)
     s.lock()
     try {
-      const jp = join(dir, 'journal.jsonl')
-      const raw = readFileSync(jp, 'utf8')
-      const lines = raw.split('\n')
-      let goodBytes = 0
-      for (const [i, line] of lines.entries()) {
-        if (!line.trim()) { goodBytes += Buffer.byteLength(line) + (i < lines.length - 1 ? 1 : 0); continue }
-        let e: JournalEntry
-        try {
-          e = JSON.parse(line)
-        } catch (err) {
-          // a torn final line (crash mid-append) was never acknowledged: cut it off so later appends
-          // start on a clean line; a bad line anywhere earlier is corruption
-          if (i === lines.length - 1 || (i === lines.length - 2 && lines[lines.length - 1] === '')) break
-          throw err
-        }
-        s.replay(e)
-        goodBytes += Buffer.byteLength(line) + 1
-      }
-      if (goodBytes < Buffer.byteLength(raw)) {
-        const fd = openSync(jp, 'r+')
-        try { ftruncateSync(fd, goodBytes); fsyncSync(fd) } finally { closeSync(fd) }
-      }
+      readJsonl<JournalEntry>(join(dir, 'journal.jsonl'), e => s.replay(e))
+      const pp = join(dir, 'pending.jsonl')
+      if (existsSync(pp)) readJsonl<PendingLine>(pp, e => s.replayPending(e))
       // every revision the history can return to must exist and verify, not only the head
       for (const e of s.journal) s.load(e.to)
       const last = s.journal.at(-1)
@@ -162,14 +213,26 @@ export class WorkStore {
   }
 
   private append(e: JournalEntry): void {
-    const fd = openSync(join(this.dir, 'journal.jsonl'), 'a')
-    try {
-      writeSync(fd, JSON.stringify(e) + '\n')
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
+    appendLine(join(this.dir, 'journal.jsonl'), e)
     this.replay(e)
+  }
+
+  private appendPending(e: PendingLine): void {
+    appendLine(join(this.dir, 'pending.jsonl'), e)
+    this.replayPending(e)
+  }
+
+  private replayPending(e: PendingLine): void {
+    if (e.kind === 'pending') {
+      const c: PendingCandidate = { ...structuredClone(e.cand), status: 'pending' }
+      this.pendingById.set(c.id, c)
+      this.pendingByCommand.set(c.commandId, c)
+    } else {
+      const c = this.pendingById.get(e.id)
+      if (!c || c.status !== 'pending') throw new Error(`pending journal: resolve of unknown or resolved ${e.id}`)
+      c.status = e.decision
+      c.resolved = { decision: e.decision, at: e.at, ...(e.ops ? { ops: e.ops } : {}), ...(e.revision !== undefined ? { revision: e.revision } : {}) }
+    }
   }
 
   private writeHead(): void {
@@ -233,6 +296,10 @@ export class WorkStore {
   }
 
   commit(cmd: Command): CommitResult {
+    return this.commitWith(cmd)
+  }
+
+  private commitWith(cmd: Command, adopts?: JournalEntry['adopts']): CommitResult {
     if (typeof cmd.commandId !== 'string' || !/^[A-Za-z0-9_.:-]{1,80}$/.test(cmd.commandId)) {
       return { ok: false, code: 'invalid-command', message: 'commandId required', head: this.current.head }
     }
@@ -252,10 +319,80 @@ export class WorkStore {
     this.append({
       seq, kind: 'commit', from: this.head.hash, to, at: new Date().toISOString(), origin: cmd.origin, label: cmd.label,
       commandId: cmd.commandId, commandHash, ...(cmd.coalesceKey ? { coalesceKey: cmd.coalesceKey } : {}), changed: p.changed,
+      ...(adopts ? { adopts } : {}),
     })
     this.head = { ...this.head, revision: seq, hash: to }
     this.writeHead()
     return { ok: true, head: { ...this.head }, changed: p.changed }
+  }
+
+  // ------------------------------------------------------------- Override & Pin: conflict-pending
+
+  /**
+   * Commit; if a non-human command conflicts with the work (CONFLICT_CODES), keep it as a candidate
+   * instead of dropping it. Human commands and malformed commands behave exactly like commit().
+   * Re-sending the same commandId returns the same candidate (idempotent, like commit).
+   */
+  commitOrQuarantine(cmd: Command): QuarantineResult {
+    const known = this.pendingByCommand.get(cmd.commandId)
+    if (known && cmd.origin !== 'human') {
+      const h = createHash('sha256').update(canonical({ ops: cmd.ops, origin: cmd.origin, label: cmd.label })).digest('hex')
+      if (h !== known.commandHash) return { ok: false, code: 'command-id-reused', message: 'commandId was already used for a different command', head: this.current.head }
+      return { ok: false, code: 'conflict-pending', message: `kept as conflict-pending candidate ${known.id} (${known.status})`, pending: known.id, reason: known.reason, head: this.current.head }
+    }
+    const r = this.commit(cmd)
+    if (r.ok || cmd.origin === 'human' || !CONFLICT_CODES.has(r.code)) return r
+    if (!Array.isArray(cmd.ops) || cmd.ops.length === 0 || cmd.ops.length > 500) return r
+    const id = `pc-${createHash('sha256').update(cmd.commandId).digest('hex').slice(0, 12)}`
+    const at = (r as { at?: string }).at
+    const cand = {
+      id, origin: cmd.origin, label: String(cmd.label ?? ''), commandId: cmd.commandId,
+      commandHash: createHash('sha256').update(canonical({ ops: cmd.ops, origin: cmd.origin, label: cmd.label })).digest('hex'),
+      ops: structuredClone(cmd.ops), base: { revision: cmd.expectedRevision, hash: cmd.expectedHash },
+      reason: { code: r.code, message: r.message, ...(at ? { at } : {}) }, created: new Date().toISOString(),
+    }
+    this.appendPending({ kind: 'pending', cand })
+    return { ok: false, code: 'conflict-pending', message: `not applied (${r.code}: ${r.message}); kept as conflict-pending candidate ${id} for a human to adopt or reject`, pending: id, reason: cand.reason, head: this.current.head }
+  }
+
+  pending(all = false): PendingCandidate[] {
+    return [...this.pendingById.values()].filter(c => all || c.status === 'pending').map(c => structuredClone(c))
+  }
+
+  /**
+   * A human adopts a candidate, whole or the chosen op indices, against the current head. The result is
+   * an ordinary human revision (undoable) that records which candidate and proposer it came from. If the
+   * ops no longer apply (e.g. a protected value: unprotect it first, by hand), nothing changes and the
+   * candidate stays pending.
+   */
+  adoptPending(id: string, by: Origin, expected: { revision: number; hash: string }, ops?: number[]): CommitResult {
+    const head = this.current.head
+    if (by !== 'human') return { ok: false, code: 'forbidden', message: 'only a human resolves a conflict-pending candidate', head }
+    const c = this.pendingById.get(id)
+    if (!c) return { ok: false, code: 'unknown-pending', message: `no candidate ${id}`, head }
+    if (c.status !== 'pending') return { ok: false, code: 'already-resolved', message: `candidate ${id} is ${c.status}`, head }
+    const pick = ops ?? c.ops.map((_, i) => i)
+    if (!pick.length || pick.some(i => !Number.isSafeInteger(i) || i < 0 || i >= c.ops.length) || new Set(pick).size !== pick.length) {
+      return { ok: false, code: 'invalid-command', message: `ops must be distinct indices in 0..${c.ops.length - 1}`, head }
+    }
+    const chosen = [...pick].sort((a, b) => a - b)
+    const r = this.commitWith({
+      commandId: `adopt-${id}-${chosen.join('.')}`.slice(0, 80), expectedRevision: expected.revision, expectedHash: expected.hash,
+      origin: 'human', label: `adopt ${c.origin}: ${c.label}${chosen.length < c.ops.length ? ` (${chosen.length}/${c.ops.length} ops)` : ''}`,
+      ops: chosen.map(i => c.ops[i]!),
+    }, { pending: id, proposer: c.origin, ops: chosen })
+    if (!r.ok) return r
+    this.appendPending({ kind: 'resolve', id, decision: 'adopted', at: new Date().toISOString(), ops: chosen, revision: r.head.revision })
+    return r
+  }
+
+  rejectPending(id: string, by: Origin): { ok: boolean; code?: string; message?: string } {
+    if (by !== 'human') return { ok: false, code: 'forbidden', message: 'only a human resolves a conflict-pending candidate' }
+    const c = this.pendingById.get(id)
+    if (!c) return { ok: false, code: 'unknown-pending', message: `no candidate ${id}` }
+    if (c.status !== 'pending') return { ok: false, code: 'already-resolved', message: `candidate ${id} is ${c.status}` }
+    this.appendPending({ kind: 'resolve', id, decision: 'rejected', at: new Date().toISOString() })
+    return { ok: true }
   }
 
   private move(kind: 'undo' | 'redo', origin: string): CommitResult {

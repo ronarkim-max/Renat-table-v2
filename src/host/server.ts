@@ -72,6 +72,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   const send = (type: string, data: unknown) => { for (const c of clients) c.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }
   session.on('change', e => send('change', e))
   session.on('proposal', p => send('proposal', { ...p, manifest: undefined }))
+  session.on('pending', p => send('pending', p))
   const cookieOf = (req: IncomingMessage) => /(?:^|;\s*)renat_h=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]
 
   const server = createServer(async (req, res) => {
@@ -122,6 +123,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
         return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
+      if (req.method === 'GET' && p === '/api/pending') return json(200, session.store.pending(url.searchParams.get('all') === '1'))
       if (req.method === 'GET' && p === '/api/proposals') return json(200, [...session.proposals.values()].map(x => ({ ...x, manifest: undefined })))
       if (req.method === 'GET' && p.startsWith('/api/module/')) {
         const e = session.store.registry.get(p.split('/')[3] ?? '')
@@ -153,6 +155,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (principal !== 'human') return json(403, { error: 'applying or rejecting a capability is a human decision' })
         if (m[2] === 'reject') return json(200, { ok: session.reject(m[1]!) })
         const r = session.apply(m[1]!, 'human', expected(b.expected), b.overrides ?? {})
+        return json(r.ok ? 200 : 409, r)
+      }
+      const pm = p.match(/^\/api\/pending\/([\w-]+)\/(adopt|reject)$/)
+      if (pm) {
+        if (principal !== 'human') return json(403, { error: 'resolving a conflict-pending candidate is a human decision' })
+        if (pm[2] === 'reject') { const r = session.rejectPending(pm[1]!, 'human'); return json(r.ok ? 200 : 409, r) }
+        if (b.ops !== undefined && !Array.isArray(b.ops)) return json(400, { error: 'ops must be a list of op indices' })
+        const r = session.adoptPending(pm[1]!, 'human', expected(b.expected), b.ops)
         return json(r.ok ? 200 : 409, r)
       }
       if (p === '/api/intent') {
