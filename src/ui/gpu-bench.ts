@@ -29,7 +29,7 @@ function stats(ctx: AudioContext): Record<string, number> | null {
   return o
 }
 
-async function realtime(voices: number, secs: number, during?: (stop: () => boolean) => Promise<any>) {
+async function realtime(voices: number, secs: number, during?: (stop: () => boolean, node: AudioWorkletNode, plan: any) => Promise<any>) {
   const step = (x: string) => mark(`realtime:${voices}:${x}`)
   const p = await plan(voices)
   await step('context')
@@ -52,7 +52,7 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
   const t0 = performance.now(), c0 = ctx.currentTime
   msgs.length = 0
   let stopped = false
-  const work = during ? during(() => stopped) : null
+  const work = during ? during(() => stopped, node, p) : null
   await sleep(secs * 1000)
   stopped = true
   const extra = work ? await work : undefined
@@ -144,7 +144,8 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number)
 async function run() {
   const r = R
   r.ua = navigator.userAgent; r.started = Date.now()
-  const dev = await gpuDevice()
+  // ?audio skips every GPU phase (machines without a usable WebGPU device still measure the audio phases)
+  const dev = new URLSearchParams(location.search).has('audio') ? null : await gpuDevice()
   const info = dev?.__info
   r.adapter = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description } : null
   let mr: MeshRenderer | null = null
@@ -237,6 +238,42 @@ async function run() {
       return { pacing: 'queue-done (saturating)', draws: ft.length, draw_ms_median: +med(ft).toFixed(2), draw_ms_p95: +pct(ft, 0.95).toFixed(2), draw_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
     }).catch(e => ({ error: String(e) }))
   }
+  // Jumps and repeats on the real device (the 2026-12-10 sound features): 16 voices; a seek (wait for arrival, then 0.3 s) to a varying
+  // position (fresh graph fast-forwarded silently, budgeted per callback, then a 5 ms cross-fade), then a
+  // 1 s repeat for 10 s (2 ms fade at every wrap). Underruns come from playback statistics before/after.
+  await mark('audio-seek')
+  try {
+    r.audio_seek = await realtime(16, 10, async (stop, node, p) => {
+      const got: any[] = [], waits: number[] = []
+      let arrived: (() => void) | null = null
+      node.port.addEventListener('message', e => { if (e.data.type === 'sought') { got.push(e.data); arrived?.() } })
+      let k = 0
+      while (!stop()) {
+        const at = 1 + ((k++ * 7.3) % Math.max(1, p.duration_s - 2)), t = performance.now()
+        node.port.postMessage({ type: 'seek', plan: p, at_s: at })
+        const ok = await new Promise<boolean>(res => { const to = setTimeout(() => res(false), 3000); arrived = () => { clearTimeout(to); res(true) } })
+        arrived = null
+        if (ok) waits.push(performance.now() - t)
+        await sleep(300)
+      }
+      const calls = got.map(x => x.ff_calls), mx = got.map(x => x.ff_ms_max)
+      return { seeks_sent: k, seeks_arrived: got.length, arrival_ms_median: waits.length ? +med(waits).toFixed(1) : null, arrival_ms_max: waits.length ? +Math.max(...waits).toFixed(1) : null,
+        ff_callbacks_median: calls.length ? med(calls) : null, ff_callbacks_max: calls.length ? Math.max(...calls) : null,
+        slowest_ff_callback_ms_median: mx.length ? med(mx) : null, slowest_ff_callback_ms_max: mx.length ? Math.max(...mx) : null,
+        callback_budget_ms: +((128 / p.audio_hz) * 1000).toFixed(3), ff_blocks_last: got.at(-1)?.ff_blocks ?? null, clock: got.at(-1)?.clock ?? null }
+    })
+  } catch (e) { r.audio_seek = { error: String(e) } }
+  await mark('audio-loop')
+  try {
+    r.audio_loop = await realtime(16, 10, async (stop, node, p) => {
+      const got: any[] = []
+      node.port.addEventListener('message', e => { if (e.data.type === 'loop' || e.data.type === 'loop-ready') got.push(e.data) })
+      const a = Math.min(2, p.duration_s / 3), b = a + 1
+      node.port.postMessage({ type: 'loop', plan: p, a_s: a, b_s: b })
+      while (!stop()) await sleep(100)
+      return { a_s: a, b_s: b, loop_answers: got }
+    })
+  } catch (e) { r.audio_loop = { error: String(e) } }
   if (dev) {
     await mark('live-view')
     try { r.live_view = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10) } catch (e) { r.live_view = { error: String(e) } }

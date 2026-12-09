@@ -33,6 +33,10 @@ import { OutputGuard } from '../core/outguard.ts'
 declare const registerProcessor: (name: string, ctor: unknown) => void
 declare const sampleRate: number
 declare const currentTime: number
+/** finest clock the audio thread offers (performance.now where the worklet scope has it, else Date.now in 1 ms steps) */
+const perf = (globalThis as any).performance
+const now: () => number = perf && typeof perf.now === 'function' ? () => perf.now() : () => Date.now()
+const CLOCK = perf && typeof perf.now === 'function' ? 'performance.now' : 'Date.now (1 ms steps)'
 declare class AudioWorkletProcessor { readonly port: MessagePort }
 
 class RenatGraphProcessor extends AudioWorkletProcessor {
@@ -44,6 +48,9 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
   private ramp = 0
   private rampTo = 1
   private ffCalls = 0
+  /** this seek's fast-forward cost, reported with 'sought' (callbacks spent, slowest callback in ms) */
+  private ffSeekCalls = 0
+  private ffSeekMax = 0
   private on = true
   private tick = 0
   private taps: Float64Array | null = null
@@ -92,10 +99,11 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         if (!this.shared) this.taps = this.taps && this.taps.length >= tapBufferSize(plan.taps?.length ?? 0) ? this.taps : new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
         next.setTapBuffer(this.taps, false)
         this.live.seek(next, Number(m.at_s) * sampleRate)
-        this.ffMs = 0; this.ffCalls = 0
+        this.ffMs = 0; this.ffCalls = 0; this.ffSeekCalls = 0; this.ffSeekMax = 0
       } else if (m.type === 'loop') {
         // repeat [a_s, b_s): a fresh graph of this plan runs silently to a_s once, its state starts every pass
         if (m.off) { this.live.clearLoop(); this.port.postMessage({ type: 'loop', ok: true, off: true }); return }
+        this.ffMs = 0; this.ffCalls = 0; this.ffSeekCalls = 0; this.ffSeekMax = 0
         const ok = this.live.setLoop(new RtGraph(m.plan as RtPlan, 128), Number(m.a_s) * sampleRate, Number(m.b_s) * sampleRate)
         this.port.postMessage({ type: 'loop', ok, a_s: m.a_s, b_s: m.b_s, waiting: !ok && (this.live.pending !== null || this.live.seeking !== null) })
       } else if (m.type === 'fadeout') {
@@ -114,18 +122,23 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     const out = outputs[0]
     if (!out || !this.live.g || !this.on) return true
     const frames = out[0]!.length
-    const seeking = this.live.seeking !== null, t0 = seeking ? Date.now() : 0
+    // a seek and a repeat's first approach both run a fresh graph silently: both are kept within time
+    const ff = this.live.fastForwarding, loopFF = ff && this.live.seeking === null, t0 = ff ? now() : 0
     const sw = this.live.process(out, frames, currentTime, sampleRate)
-    if (seeking) {
-      // keep the fast-forward within about a third of the callback's time: adjust the blocks per callback
-      this.ffMs += Date.now() - t0
-      if (++this.ffCalls === 16) {
-        const per = this.ffMs / 16, budget = (frames / sampleRate) * 1000 * 0.35
+    if (ff) {
+      // keep the callback within about a third of its time: adjust the fast-forward blocks per callback
+      const dt = now() - t0, period = (frames / sampleRate) * 1000
+      this.ffMs += dt; this.ffSeekCalls++
+      if (dt > this.ffSeekMax) this.ffSeekMax = dt
+      if (dt > period) { this.live.ffBlocks = Math.max(1, Math.round(this.live.ffBlocks * 0.5)); this.ffMs = 0; this.ffCalls = 0 } // one overrun: cut now
+      else if (++this.ffCalls === 16) {
+        const per = this.ffMs / 16, budget = period * 0.35
         this.live.ffBlocks = Math.max(1, Math.min(1024, Math.round(this.live.ffBlocks * (per > budget ? 0.6 : per < budget * 0.5 ? 1.5 : 1))))
         this.ffMs = 0; this.ffCalls = 0
       }
+      if (loopFF && this.live.loopArmed) this.port.postMessage({ type: 'loop-ready', ff_calls: this.ffSeekCalls, ff_ms_max: +this.ffSeekMax.toFixed(3), ff_blocks: this.live.ffBlocks, clock: CLOCK })
     }
-    if (sw?.sought) this.port.postMessage({ type: 'sought', at_s: sw.at / sampleRate, monitor: this.live.monitored })
+    if (sw?.sought) this.port.postMessage({ type: 'sought', at_s: sw.at / sampleRate, monitor: this.live.monitored, ff_calls: this.ffSeekCalls, ff_ms_max: +this.ffSeekMax.toFixed(3), ff_blocks: this.live.ffBlocks, clock: CLOCK })
     else if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate, monitor: this.live.monitored })
     if (this.guard.process(out, frames)) this.port.postMessage({ type: 'guard', reason: this.guard.reason, peak: this.guard.peak })
     if (this.ramp !== this.rampTo || this.ramp !== 1) {

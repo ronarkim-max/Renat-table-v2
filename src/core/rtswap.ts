@@ -73,6 +73,10 @@ export class LiveGraph {
     return true
   }
   clearLoop(): void { this.loop = null }
+  /** True while a fresh graph is being run silently to a position (a seek, or a repeat's start not reached yet). */
+  get fastForwarding(): boolean { return this.seeking !== null || (this.loop !== null && !this.loop.ready && !this.pending) }
+  /** True once the repeat's start graph is at its section start. */
+  get loopArmed(): boolean { return this.loop?.ready === true }
   /** Advance the loop's start graph to `a`; true once it is there. */
   private loopReady(): boolean {
     const L = this.loop!

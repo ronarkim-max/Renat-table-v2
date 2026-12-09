@@ -162,3 +162,19 @@ test('random sequences of live actions (plans now / at a boundary / at a bar edg
     assert.deepEqual(got, ref.slice(7777, 7777 + got.length), `seed ${seed}: the final jump is exact`)
   }
 })
+
+test('fastForwarding covers a repeat approaching its start, not only a seek (the worklet budgets both)', t => {
+  const p = plan(t)
+  const live = new LiveGraph(); live.set(new RtGraph(p, 128)); blocks(live, 2)
+  assert.equal(live.fastForwarding, false, 'plain playback')
+  live.ffBlocks = 1
+  assert.ok(live.setLoop(new RtGraph(p, 128), 4000, 5000))
+  assert.equal(live.fastForwarding, true, 'start graph not at the section yet')
+  assert.equal(live.loopArmed, false)
+  let calls = 0
+  while (live.fastForwarding && calls < 1000) { blocks(live, 1); calls++ }
+  assert.equal(live.loopArmed, true)
+  assert.ok(calls >= Math.floor(4000 / 128) - 1, `1 block per callback takes about 31 callbacks, took ${calls}`)
+  live.seek(new RtGraph(p, 128), 2000)
+  assert.equal(live.fastForwarding, true, 'a seek')
+})
