@@ -2,7 +2,7 @@
  * Realtime = batch for every native signal primitive, across clock rates, audio rates, block sizes and
  * both domains (where the primitive allows either). Each case: one node of the primitive, every input
  * fed by its own square-ish oscillator (starts away from 0, has edges), all outputs compared sample by
- * sample, and a reload mid-playback (adopt) must continue bit-identically. Written after the to_audio defect (only 100 Hz was ever compared) to find the same kind of
+ * sample, and a reload mid-playback (adopt, and the exported state of the seek worker) must continue bit-identically. Written after the to_audio defect (only 100 Hz was ever compared) to find the same kind of
  * gap elsewhere instead of one at a time.
  */
 import assert from 'node:assert/strict'
@@ -82,19 +82,22 @@ test('every signal primitive: realtime = batch at several clock rates, audio rat
       })
       // the same plan reloaded mid-playback (adopt) must continue bit-identically
       if (block === 128) {
-        const play = (swapAt: number) => {
+        const play = (swapAt: number, viaState = false) => {
           let h = new RtGraph(plan, 128) as any
           const L: number[] = [], b2 = [new Float32Array(128), new Float32Array(128)]
           const grab = (gr: any) => { const nd = gr.n.find((x: any) => x.plan.id === 'p'); const o = nd.k.process.bind(nd.k); nd.k.process = (ins: any, inN: any, outs: Float64Array[], n: number) => { o(ins, inN, outs, n); for (const out of outs) for (let i = 0; i < n; i++) L.push(out[i]!) } }
           grab(h)
           for (let i = 0; i < audio_hz; i += 128) {
-            if (i === swapAt) { const nh = new RtGraph(plan, 128) as any; nh.adopt(h); grab(nh); h = nh }
+            if (i === swapAt) { const nh = new RtGraph(plan, 128) as any; if (viaState) { if (!nh.importState(structuredClone(h.exportState()))) failures.push(`${label}: state import refused`) } else nh.adopt(h); grab(nh); h = nh }
             h.process(b2, Math.min(128, audio_hz - i))
           }
           return L
         }
         const ref2 = play(-1), cont = play(128 * Math.floor(audio_hz / 128 / 2))
         if (cont.length !== ref2.length || cont.some((x, i) => x !== ref2[i])) failures.push(`${label}: reload mid-playback does not continue bit-identically`)
+        // the seek worker's path: the whole state exported, cloned (postMessage), imported into a fresh graph
+        const viaSt = play(128 * Math.floor(audio_hz / 128 / 2), true)
+        if (viaSt.length !== ref2.length || viaSt.some((x, i) => x !== ref2[i])) failures.push(`${label}: exported/imported state does not continue bit-identically`)
       }
       s.close()
       cases++
