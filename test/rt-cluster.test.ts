@@ -122,3 +122,19 @@ test('a 1-sample loop no longer makes the rest of the graph run in 1-sample bloc
   // cost is ~5 nodes × 128 calls per block; before clusters the whole graph took 128 calls per block (> 20×)
   assert.ok(one < none * 6, `without loop ${none.toFixed(1)} ms, with a 1-sample loop ${one.toFixed(1)} ms`)
 })
+
+test('a structural edit during playback (unrelated nodes added) continues a 1-sample loop identically', async t => {
+  const s = WorkStore.create(tmp(t), 'cle'); t.after(() => s.close())
+  build(s, [1, 9])
+  const eng = new Engine(s.registry); t.after(() => eng.dispose())
+  const p0 = buildRtPlan(s.current.content, s.registry, await eng.render(s.current.content), true)
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  assert.ok(s.commit(cmd(s, [{ op: 'addNode', node: { id: 'zz', module: H('oscillator'), label: 'zz', params: { freq: 3 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }])).ok)
+  const p1 = buildRtPlan(s.current.content, s.registry, await eng.render(s.current.content), true)
+  const ref = new RtGraph(p0, 128), a = new RtGraph(p0, 128)
+  const x = [new Float32Array(128), new Float32Array(128)], y = [new Float32Array(128), new Float32Array(128)]
+  for (let i = 0; i < 30; i++) { a.process(x, 128); ref.process(y, 128) }
+  const b = new RtGraph(p1, 128); const carried = b.adopt(a)
+  assert.ok(carried.rings >= 4 && carried.nodes >= 4, JSON.stringify(carried))
+  for (let i = 0; i < 30; i++) { b.process(x, 128); ref.process(y, 128); assert.deepEqual([...x[0]!], [...y[0]!], `block ${i}`) }
+})
