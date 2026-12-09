@@ -248,6 +248,21 @@ async function run() {
             shaped.push({ shape: src, t, s, yaw, pitch, ...comparePixels(g, c), moved_vs_plain_coverage_diff: comparePixels(c, plain).coverage_diff })
           }
         }
+        // colours: the same, a colour field per vertex (with and without a shape, noise shared)
+        for (const [shape, colour, t, s] of [['', 'vec3(0.5 + 0.5 * sin(p.z * 6.0 + t), 0.4, 0.5 + 0.5 * cos(p.x * 4.0))', 0.9, [0, 0, 0, 0]],
+          ['p + n * 0.1 * noise(p * 3.0)', 'mix(vec3(1.0, 0.3, 0.1), vec3(0.1, 0.5, 1.0), noise(p * 5.0 + vec3(t, 0.0, 0.0)) * s3)', 0.4, [0, 0, 0.8, 0]]] as const) {
+          const cf = await rust({ cmd: 'field', src: colour, type: 'v3', name: 'colour' })
+          const cv = Float32Array.from((await rust({ cmd: 'field_eval', src: colour, vertices: Array.from(tp), normals: Array.from(un), t, s })).vertices)
+          const sf = shape ? await rust({ cmd: 'field', src: shape, type: 'v3' }) : null
+          const moved = shape ? Float32Array.from((await rust({ cmd: 'field_eval', src: shape, vertices: Array.from(tp), normals: Array.from(un), t, s })).vertices) : undefined
+          for (const [yaw, pitch] of [[0.6, 0.5], [2.1, 0.9]] as const) {
+            const tint = [0.5, 0.82, 0.78]
+            const g = await pr.pixels(320, 200, yaw, pitch, tint, 1, 0, { wgsl: sf?.wgsl ?? '', colour: cf.wgsl, t, s: [...s] })
+            const c = rasterize(tp, ti, 320, 200, { yaw, pitch, tint, scale: 1, swell: 0, ...(moved ? { moved } : {}), colours: cv })
+            const plainColour = rasterize(tp, ti, 320, 200, { yaw, pitch, tint, scale: 1, swell: 0, ...(moved ? { moved } : {}) })
+            shaped.push({ shape, colour, t, s, yaw, pitch, ...comparePixels(g, c), colour_vs_tint_mean: comparePixels(c, plainColour).colour_mean })
+          }
+        }
       } catch (e) { shaped.push({ skipped: String(e) }) }
       r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases, shaped }
     } catch (e) { r.render_pixels = { error: String(e) } }

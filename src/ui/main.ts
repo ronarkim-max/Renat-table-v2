@@ -684,15 +684,20 @@ function shapeOf(node: string): string | null {
   const c = view?.surfaces[node]?.controls.find(x => x.id === 'shape'), v = typeof c?.value === 'string' ? c.value.trim() : ''
   return v && v !== 'p' ? v : null
 }
-/** Compiled shapes (the host's Rust engine turns the expression into WGSL), by expression text. */
+/** A mesh_view's colour expression (mesh_view ≥ 0.1.2; "" = the hue). */
+function colourOf(node: string): string | null {
+  const c = view?.surfaces[node]?.controls.find(x => x.id === 'colour'), v = typeof c?.value === 'string' ? c.value.trim() : ''
+  return v || null
+}
+/** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
-function fieldFor(src: string, ready: () => void): { wgsl: string } | { error: string } | null {
-  const have = fields.get(src)
+function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' = 'field'): { wgsl: string } | { error: string } | null {
+  const key = `${name}\n${src}`, have = fields.get(key)
   if (have === 'pending') return null
   if (have) return have
-  fields.set(src, 'pending')
-  api(`/api/field?src=${encodeURIComponent(src)}`).then((r: any) => { fields.set(src, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at}번째 글자: ${r.error}` : r.error }); ready() },
-    () => { fields.set(src, { error: '호스트에 닿지 않음' }); ready() })
+  fields.set(key, 'pending')
+  api(`/api/field?src=${encodeURIComponent(src)}${name === 'colour' ? '&name=colour' : ''}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at}번째 글자: ${r.error}` : r.error }); ready() },
+    () => { fields.set(key, { error: '호스트에 닿지 않음' }); ready() })
   return null
 }
 /** The time a shape sees: the playhead (with the sound on it follows what is heard). */
@@ -778,9 +783,12 @@ function paintLane(el: HTMLElement) {
       if (isMeshView(w.node)) {
         const c = viewControls(w.node)
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
-        const field: FieldDraw | undefined = f && 'wgsl' in f ? { wgsl: f.wgsl, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
+        const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
+        const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : ''
+        const field: FieldDraw | undefined = sw || cw ? { wgsl: sw, colour: cw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
-        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${shape ? (f && 'error' in f ? ` · 모양 식 오류: ${f.error}` : field ? ' · 모양 식' : ' · 모양 식 준비 중') : ''}`
+        const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}`
       } else {
         st.draw(v.yaw, v.pitch)
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`

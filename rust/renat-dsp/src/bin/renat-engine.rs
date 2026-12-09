@@ -8,7 +8,8 @@
 //!   {"id":3,"cmd":"seek","plan":{…},"at_s":12.5}
 //!       → {"id":3,"ok":true,"state":{…exportState layout…},"ms":…}   (the browser's worklet imports it)
 //!   {"id":4,"cmd":"field","src":"p + n * 0.1 * s1","type":"v3"}
-//!       → {"id":4,"ok":true,"wgsl":"fn field(…)…","signals":[1],"uses_time":false}  or ok:false with "at"
+//!       → {"id":4,"ok":true,"wgsl":"fn field(…)…","fn":…,"noise":…|null,"signals":[1],"uses_time":false}  or ok:false with "at"
+//!       ("name":"colour" names the function; "fn" alone + "noise" once per shader when several fields share one)
 //!   {"id":5,"cmd":"field_eval","src":…,"vertices":[x,y,z,…],"normals":[…],"t":0.5,"s":[a,b,c,d]}
 //!       → {"id":5,"ok":true,"vertices":[…]}   (the CPU reference of the GPU deformation)
 //! Errors: {"id":…,"ok":false,"error":"…"}.
@@ -58,7 +59,15 @@ fn handle(req: &Value) -> Result<Value, String> {
         "field" | "field_eval" => {
             let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };
             let e = match renat_ir::compile(req["src"].as_str().unwrap_or(""), ty) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
-            if cmd == "field" { return Ok(json!({ "wgsl": renat_ir::wgsl(&e), "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time, "nodes": e.nodes })) }
+            if cmd == "field" {
+                // "name": the WGSL function name (default "field"); "fn" is that function alone, "noise" the
+                // helper it needs (once per shader) or null; "wgsl" = both (one field per shader)
+                let name = req["name"].as_str().unwrap_or("field");
+                if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.starts_with(|c: char| c.is_ascii_digit()) { return Err("bad function name".into()) }
+                let (f, noise) = (renat_ir::wgsl_fn(&e, name), renat_ir::uses_noise(&e));
+                return Ok(json!({ "wgsl": format!("{}{}", if noise { renat_ir::NOISE_WGSL } else { "" }, f), "fn": f, "noise": if noise { Some(renat_ir::NOISE_WGSL) } else { None },
+                    "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time, "nodes": e.nodes }))
+            }
             let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
             let (vs, ns, sv) = (f("vertices"), f("normals"), f("s"));
             let s = [0, 1, 2, 3].map(|k| sv.get(k).copied().unwrap_or(0.0));

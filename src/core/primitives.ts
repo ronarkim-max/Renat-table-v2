@@ -292,7 +292,9 @@ const DEFS: Def[] = [
     parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),
       // where each vertex goes: a field expression of p (position), n (normal), t (time, s) and s1..s4 (src/core/../rust/renat-ir); "p" = unchanged
-      { id: 'shape', type: 'string', default: 'p', update: 'live', modulatable: false }],
+      { id: 'shape', type: 'string', default: 'p', update: 'live', modulatable: false },
+      // the colour of each vertex (rgb 0..1), same inputs as shape; "" = the hue
+      { id: 'colour', type: 'string', default: '', update: 'live', modulatable: false }],
   },
 ]
 

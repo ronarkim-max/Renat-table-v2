@@ -1,6 +1,6 @@
 //! The generated WGSL is valid WGSL (naga, the shader compiler wgpu uses), for a spread of expressions,
 //! wrapped in a vertex shader like the workspace's.
-use renat_ir::{compile, wgsl, Ty};
+use renat_ir::{compile, uses_noise, wgsl, wgsl_fn, Ty, NOISE_WGSL};
 
 fn validate(src: &str, ty: Ty) {
     let e = compile(src, ty).unwrap_or_else(|e| panic!("{src}: {e:?}"));
@@ -47,4 +47,16 @@ fn random_expressions_give_valid_wgsl() {
     let mut n = 0;
     for _ in 0..400 { let s = gen(&mut r, 0, true); if compile(&s, Ty::V3).is_ok() { validate(&s, Ty::V3); n += 1 } }
     assert!(n > 300, "{n} compiled");
+}
+
+/// Two fields in one shader (shape and colour), both using noise: the helper goes in once.
+#[test]
+fn two_fields_share_the_noise_helper() {
+    let a = compile("p + n * noise(p * 2)", Ty::V3).unwrap();
+    let b = compile("mix(vec3(1, 0.2, 0.1), vec3(0.1, 0.4, 1), noise(p * 4 + vec3(t, 0, 0)))", Ty::V3).unwrap();
+    assert!(uses_noise(&a) && uses_noise(&b));
+    let shader = format!("{NOISE_WGSL}{}{}\nstruct U {{ t: f32, s: vec4f }}\n@group(0) @binding(0) var<uniform> u: U;\nstruct O {{ @builtin(position) pos: vec4f, @location(0) c: vec3f }}\n@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f) -> O {{ var o: O; o.pos = vec4f(field(p, n, u.t, u.s), 1.0); o.c = colour(p, n, u.t, u.s); return o; }}\n",
+        wgsl_fn(&a, "field"), wgsl_fn(&b, "colour"));
+    let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap();
 }

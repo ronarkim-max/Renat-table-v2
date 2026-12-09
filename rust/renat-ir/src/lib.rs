@@ -239,14 +239,23 @@ fn ev(n: &Node, x: &Inputs) -> Val {
 /// The expression as WGSL: `fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f` (or `-> f32`),
 /// plus the noise helper when used. The workspace's vertex shader calls `field`.
 pub fn wgsl(e: &Expr) -> String {
-    let mut uses_noise = false;
-    walk(&e.root, &mut |n| if let Node::Call(Func::Noise, _) = n { uses_noise = true });
-    let body = cg(&e.root);
-    let ret = match e.ty { Ty::F => "f32", Ty::V3 => "vec3f" };
     let mut s = String::new();
-    if uses_noise { s.push_str(NOISE_WGSL) }
-    s.push_str(&format!("fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> {ret} {{ return {}; }}\n", wrap(&e.root, &body, e.ty)));
+    if uses_noise(e) { s.push_str(NOISE_WGSL) }
+    s.push_str(&wgsl_fn(e, "field"));
     s
+}
+/// Whether the expression calls `noise` (its WGSL then needs [`NOISE_WGSL`], once per shader).
+pub fn uses_noise(e: &Expr) -> bool {
+    let mut u = false;
+    walk(&e.root, &mut |n| if let Node::Call(Func::Noise, _) = n { u = true });
+    u
+}
+/// The expression as one WGSL function `fn <name>(p: vec3f, n: vec3f, t: f32, s: vec4f) -> …`, without the
+/// noise helper: several fields (shape, colour) go in one shader and share it. `name` must be an identifier.
+pub fn wgsl_fn(e: &Expr, name: &str) -> String {
+    assert!(!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()), "bad function name");
+    let ret = match e.ty { Ty::F => "f32", Ty::V3 => "vec3f" };
+    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f) -> {ret} {{ return {}; }}\n", wrap(&e.root, &cg(&e.root), e.ty))
 }
 fn wrap(_n: &Node, body: &str, ty: Ty) -> String { match ty { Ty::V3 => format!("vec3f({body})"), Ty::F => format!("f32({body})") } }
 fn lit(v: f32) -> String { let s = format!("{v:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
@@ -275,7 +284,8 @@ fn cg(n: &Node) -> String {
     }
 }
 
-const NOISE_WGSL: &str = r#"fn rn_hash(x: i32, y: i32, z: i32) -> f32 {
+/// The WGSL of `noise` (integer hash, identical to the CPU evaluation).
+pub const NOISE_WGSL: &str = r#"fn rn_hash(x: i32, y: i32, z: i32) -> f32 {
   var n: u32 = (u32(x) * 0x8da6b343u) ^ (u32(y) * 0xd8163841u) ^ (u32(z) * 0xcb1ab31fu);
   n = (n ^ (n >> 13u)) * 0x5bd1e995u; n = n ^ (n >> 15u);
   return f32(n & 0x00ffffffu) / 16777215.0 * 2.0 - 1.0;

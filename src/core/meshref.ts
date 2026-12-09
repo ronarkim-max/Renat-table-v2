@@ -1,7 +1,7 @@
 /**
  * CPU reference of the workspace's mesh drawing (src/ui/gpu.ts MESH_WGSL), for checking what the GPU
  * actually draws pixel by pixel: same camera (meshMvp), same vertex transform (scale about the center,
- * swell along the normal), same shading (tint × (0.25 + 0.75·|n·l|)), depth test "less", clear to 0.
+ * swell along the normal), same shading (tint or vertex colour × (0.25 + 0.75·|n·l|)), depth test "less", clear to 0.
  * Pixel centers are sampled; perspective-correct normals. Edge pixels may differ from a GPU's exact fill
  * rule, so a comparison counts coverage differences separately from colour differences.
  */
@@ -56,6 +56,8 @@ export interface DrawSpec {
   /** positions after a shape field (`field(p, normalize(n), t, s)`, evaluated elsewhere — the Rust engine's
    *  `field_eval`). The camera still frames the original mesh and shading keeps the original normals, as on the GPU. */
   moved?: Float32Array
+  /** per-vertex rgb from a colour field (evaluated elsewhere), clamped to 0..1 and interpolated in place of the tint */
+  colours?: Float32Array
 }
 
 /** RGBA8 pixels (row 0 at the top) of the mesh drawn at w × h. */
@@ -96,7 +98,11 @@ export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: num
       const n = [0, 1, 2].map(i => (pa * nrm[a * 3 + i]! + pb * nrm[b * 3 + i]! + pc * nrm[c * 3 + i]!) / s)
       const nl = Math.hypot(n[0]!, n[1]!, n[2]!) || 1
       const dd = Math.abs((n[0]! * l[0]! + n[1]! * l[1]! + n[2]! * l[2]!) / nl)
-      for (let k = 0; k < 3; k++) px[o * 4 + k] = Math.round(Math.min(1, Math.max(0, d.tint[k]! * (0.25 + 0.75 * dd))) * 255)
+      const C = d.colours, cl = (v: number) => Math.min(1, Math.max(0, v))
+      for (let k = 0; k < 3; k++) {
+        const base = C ? (pa * cl(C[a * 3 + k]!) + pb * cl(C[b * 3 + k]!) + pc * cl(C[c * 3 + k]!)) / s : d.tint[k]!
+        px[o * 4 + k] = Math.round(cl(base * (0.25 + 0.75 * dd)) * 255)
+      }
       px[o * 4 + 3] = 255
     }
   }

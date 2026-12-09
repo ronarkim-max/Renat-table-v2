@@ -37,6 +37,10 @@ test('agent shapes: a broken one is refused with its position, a good one applie
   assert.deepEqual(s.store.current.head, before, 'nothing changed')
   const badAdd = s.badShapes([{ op: 'addNode', node: { id: 'v2', module: H('mesh_view'), params: { shape: 'p + q' } } }])
   assert.equal((await badAdd)[0]?.error.includes('unknown name q'), true)
+  // colour (mesh_view 0.1.2): checked the same way; "" (the hue) is not an expression
+  const badC = await s.badShapes([{ op: 'setParam', node: 'show', param: 'colour', value: 'vec3(1, 2)' }])
+  assert.equal(badC[0]?.param, 'colour')
+  assert.deepEqual(await s.badShapes([{ op: 'setParam', node: 'show', param: 'colour', value: '' }]), [])
   const good = await commit('a2', 'p + n * 0.2 * s1', 'ai:x')
   assert.equal(good.status, 200)
   assert.equal(s.store.current.content.nodes['show']!.params['shape'], 'p + n * 0.2 * s1')

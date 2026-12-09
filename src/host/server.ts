@@ -190,7 +190,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/field') {
         // a field expression (mesh_view shape) compiled by the Rust engine: WGSL for the GPU, or where it is wrong
-        const q = url.searchParams, r = await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3')
+        // name=colour: the WGSL function is called `colour` (mesh_view `colour`)
+        const q = url.searchParams, r = await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3', q.get('name') === 'colour' ? 'colour' : 'field')
         return json(r.ok ? 200 : 422, r)
       }
       if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])

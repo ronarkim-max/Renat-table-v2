@@ -32,27 +32,35 @@ const MAP = (globalThis as any).GPUMapMode ?? {}
 /**
  * The mesh shader. `field` (optional) is a field expression compiled by the Rust engine (rust/renat-ir):
  * `fn field(p, n, t, s) -> vec3f` moves each vertex before the view's scale and swell. Without one the
- * vertex stays where it is.
+ * vertex stays where it is. `colour` (optional, `fn colour(p, n, t, s) -> vec3f`, same inputs) gives each
+ * vertex's rgb, clamped to 0..1 and interpolated; without one every vertex has the tint. Both may carry the
+ * noise helper (`fn rn_hash`…): it goes in once.
  */
-const meshWgsl = (field: string | null) => /* wgsl */ `
+const meshWgsl = (field: string | null, colour: string | null = null) => {
+  let col = colour
+  if (col && field?.includes('fn rn_hash')) col = col.slice(col.indexOf('fn colour('))
+  return /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
-struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32 }
-${field ?? 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
+struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32, @location(2) c: vec3f }
+${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
+${col || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u.tint.rgb; }'}
 // view.x = scale about the mesh center, view.y = swell along the vertex normal (absolute units)
 @vertex fn vs(@location(0) p0: vec3f, @location(1) n: vec3f) -> V {
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
   let p = field(p0, nn, u.ft.x, u.fs);
   let q = u.center.xyz + (p - u.center.xyz) * u.view.x + nn * u.view.y;
-  var o: V; o.pos = u.mvp * vec4f(q, 1.0); o.n = n; o.z = o.pos.z / o.pos.w; return o;
+  var o: V; o.pos = u.mvp * vec4f(q, 1.0); o.n = n; o.z = o.pos.z / o.pos.w;
+  o.c = clamp(colour(p0, nn, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)); return o;
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let d = abs(dot(normalize(v.n), normalize(u.light.xyz)));
-  return vec4f(u.tint.rgb * (0.25 + 0.75 * d), 1.0);
+  return vec4f(v.c * (0.25 + 0.75 * d), 1.0);
 }`
+}
 
-/** A shape for the vertex shader: the field's WGSL (from the Rust engine), the time and s1..s4. */
-export interface FieldDraw { wgsl: string; t: number; s: number[] }
+/** A shape and/or colour for the shader: their WGSL (from the Rust engine; "" = none), the time and s1..s4. */
+export interface FieldDraw { wgsl: string; t: number; s: number[]; colour?: string }
 
 /** Orbit-camera mesh renderer on a canvas. */
 export class MeshRenderer {
@@ -83,12 +91,12 @@ export class MeshRenderer {
   private format = ''
   /** pipelines by output format and field (a new shape compiles a new one; a few are kept) */
   private pipes = new Map<string, { pipe: any; bind: any }>()
-  private pipeline(format: string, field: string | null): { pipe: any; bind: any } {
-    const key = `${format}\n${field ?? ''}`
+  private pipeline(format: string, field: string | null, colour: string | null = null): { pipe: any; bind: any } {
+    const key = `${format}\n${field ?? ''}\n${colour ?? ''}`
     const have = this.pipes.get(key)
     if (have) return have
     const device = this.device
-    const mod = device.createShaderModule({ code: meshWgsl(field) })
+    const mod = device.createShaderModule({ code: meshWgsl(field, colour) })
     const pipe = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: mod, entryPoint: 'vs', buffers: [
@@ -104,8 +112,8 @@ export class MeshRenderer {
     return { pipe, bind }
   }
   /** WebGPU's compile errors of a field, if any (null when it compiled) */
-  async fieldError(field: string): Promise<string | null> {
-    const m = this.device.createShaderModule({ code: meshWgsl(field) })
+  async fieldError(field: string, colour: string | null = null): Promise<string | null> {
+    const m = this.device.createShaderModule({ code: meshWgsl(field, colour) })
     const info = await m.getCompilationInfo?.()
     const errs = (info?.messages ?? []).filter((x: any) => x.type === 'error')
     return errs.length ? errs.map((x: any) => x.message).join('; ') : null
@@ -156,7 +164,7 @@ export class MeshRenderer {
       this.depth = this.device.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     }
     this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
-    const pp = this.pipeline(this.format, field?.wgsl ?? null)
+    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null)
     const enc = this.device.createCommandEncoder()
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
@@ -175,7 +183,7 @@ export class MeshRenderer {
    */
   async pixels(w: number, h: number, yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0, field?: FieldDraw): Promise<Uint8Array> {
     const dev = this.device
-    const pp = this.pipeline('rgba8unorm', field?.wgsl ?? null)
+    const pp = this.pipeline('rgba8unorm', field?.wgsl || null, field?.colour || null)
     const tex = dev.createTexture({ size: [w, h], format: 'rgba8unorm', usage: TEX.RENDER_ATTACHMENT | TEX.COPY_SRC })
     const dep = dev.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     const row = Math.ceil((w * 4) / 256) * 256
