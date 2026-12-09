@@ -539,6 +539,7 @@ function armLoop() {
 function setLoopOn(on: boolean) {
   loopOn = on
   const b = $('loop-toggle'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '구간 반복 중' : '구간 반복'
+  for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
 }
 $('loop-toggle').onclick = () => {
   if (!view) return
@@ -548,7 +549,7 @@ $('loop-toggle').onclick = () => {
   if (!audio) { if (loopOn) toast('소리를 켜면 이 구간을 반복합니다'); return }
   if (loopOn) armLoop(); else audio.node.port.postMessage({ type: 'loop', off: true })
 }
-for (const id of ['loop-a', 'loop-b']) $(id).addEventListener('change', () => { if (loopOn) armLoop() })
+for (const id of ['loop-a', 'loop-b']) $(id).addEventListener('change', () => { if (loopOn) { armLoop(); setLoopOn(true) } })
 
 /** With the sound on: jump the audio to this position (exactly what playback from the start plays there). */
 let seekingAudio = false
@@ -667,6 +668,9 @@ function paintLane(el: HTMLElement) {
       wave = { key, data: s, bmp }; (el as any).__wave = wave
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wave.bmp, 0, 0); g.restore()
+    // the repeated section, when on
+    const lr = loopOn && view ? loopRange() : null
+    if (lr) { const d = view!.content.clock.duration_s; g.fillStyle = css('--human') + '22'; g.fillRect((lr[0] / d) * W, 0, ((lr[1] - lr[0]) / d) * W, H) }
     const x = t01 * W
     g.strokeStyle = css('--text'); g.lineWidth = 1
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke()

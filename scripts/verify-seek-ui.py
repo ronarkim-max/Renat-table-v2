@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-chrome, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--out")
+chrome, out, shot = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), arg("--shot")
 work = Path(tempfile.mkdtemp(prefix="renat-seek-ui-")) / "w"
 subprocess.run(["node", "--input-type=module", "-e", f"""import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'
 const s = WorkStore.create(process.argv[1], 'seek', 'Seek'); const H = m => s.registry.native('renat.prim.' + m).manifest.module.hash
@@ -62,6 +62,7 @@ try:
         seen = []
         for _ in range(16): pg.wait_for_timeout(200); seen.append(clock())
         check("repeat 2–3 s: over 3.2 s the playhead stays in the section and wraps", all(1.95 <= x <= 3.05 for x in seen[2:]) and any(seen[i + 1] < seen[i] for i in range(2, len(seen) - 1)), seen)
+        if shot: pg.screenshot(path=shot)
         pg.click("#loop-toggle"); pg.wait_for_timeout(1500)
         check("repeat off: playback runs on past 3 s", clock() > 3.05, clock())
         check("no page errors", not errs, errs)
