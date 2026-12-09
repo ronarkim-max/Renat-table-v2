@@ -1,0 +1,61 @@
+{
+ "browser": "real Chrome (headless), workspace UI, no AI",
+ "passed": true,
+ "steps": [
+  {
+   "step": "add oscillator and math from the palette",
+   "passed": true,
+   "detail": [
+    "oscillator",
+    "math"
+   ]
+  },
+  {
+   "step": "drag a wire out → a",
+   "passed": true,
+   "detail": [
+    {
+     "id": "emxg6ij15",
+     "from": {
+      "node": "oscillator",
+      "port": "out"
+     },
+     "to": {
+      "node": "math",
+      "port": "a"
+     }
+    }
+   ]
+  },
+  {
+   "step": "type freq = 3",
+   "passed": true
+  },
+  {
+   "step": "phase slider moves the value",
+   "passed": true,
+   "detail": 0.046
+  },
+  {
+   "step": "protect freq",
+   "passed": true
+  },
+  {
+   "step": "Ctrl+Z removes the protection",
+   "passed": true
+  },
+  {
+   "step": "Ctrl+Shift+Z brings it back",
+   "passed": true
+  },
+  {
+   "step": "reopen after host restart: same head and content",
+   "passed": true
+  },
+  {
+   "step": "reopened page shows both nodes",
+   "passed": true,
+   "detail": 2
+  }
+ ]
+}

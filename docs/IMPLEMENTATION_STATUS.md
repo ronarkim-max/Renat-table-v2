@@ -40,6 +40,7 @@
 | **경계 예약 적용**(V1 Shadow에서 가져옴): 재생 중 구조 편집을 다음 경계(1초, 반복 시작 등)에 표본 단위로 반영. 기록은 즉시 저장. 준비는 메시지 처리에서, 경계에서는 숫자 복사만(콜백 내 할당 없음). 실제 Chrome에서 1.9 s 편집 → 정확히 2.0 s에 반영, 그 전 차이 0, 그 뒤 ×0.5와 차이 0.0 | `test/realtime-continue.test.ts`, `evidence/worklet-edit-boundary-chrome-linux.json` | 시험 + 실행 |
 | 실제 브라우저에서 재생 중 구조 편집: 제품 worklet이 2초 시점에 API로 삽입한 ×0.5 게인을 이어받음. 편집 전 차이 0, 편집 후 끊김 없는 소리 × 0.5와 차이 0.0, 재시작 대조군 0.3 | `scripts/verify-worklet-edit.py`, `evidence/worklet-edit-chrome-linux.json` | 실행 |
 | **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사. **같은 충돌의 반복 제안 억제**(같은 제안자·같은 op면 기존 후보, 거절 뒤에는 새 후보). **대상이 사라진 op 표시**(orphaned, 자동 재바인딩·폐기 없음). **부분 채택 의존성 제안**(V1 D6: 후보 안 addNode에 기대는 connect 등은 그 항목 번호와 함께 거절, 몰래 포함하지 않음) | `test/pending.test.ts`(6) | 시험 |
+| **사람 편집 기본 루프(AI 없음), 실제 Chrome**: 팔레트로 노드 2개 추가 → 포트를 끌어 연결 → 숫자 입력 → 슬라이더(키보드) → 보호 → Ctrl+Z / Ctrl+Shift+Z → 호스트 재시작 후 재열기에서 같은 head·내용, 화면에 노드 2개. 단계마다 API로 다시 읽어 확인 | `scripts/verify-workspace-ui.py`, `evidence/workspace-ui-loop-chrome-linux.json` | 실행 |
 | 작업 공간의 충돌 대기 패널: op별 체크(현재값 → 제안값, 보호 표시), 고른 항목 채택·거절. 실제 Chrome에서 보호 op 해제 후 채택 → freq 유지·amp 적용·사람 revision·출처 | `scripts/verify-pending-ui.py`, `evidence/pending-ui-2026-12-09.png` | 실행 |
 | **실제 GPU(WebGPU, GTX 1660 SUPER, Chrome 159)**: compute 1M×vec4 GPU 17 ms(전송 포함) vs JS 100 ms, 오차 1.9e-4. 1,023,488 삼각형 메시 프레임 중앙 3.5 ms·p95 6.9 ms, 업로드 98 ms | `evidence/pc-2026-12-09/` | **실기** |
 | **실제 오디오 장치 실시간 재생**(제품 worklet, 64보이스·384노드, 48 kHz, 무음 gain): 오디오 시계/벽시계 1.00007, worklet 보고 111/111, 출력 지연 40 ms. **동시에** 1M 삼각형 연속 그리기 2,795회(중앙 3.3 ms): 시계 비 0.99965, 보고 101/101 | 동일 | **실기** (언더런 직접 측정 아님, 아래 3절) |
@@ -58,7 +59,7 @@
 - **GPU 여유**: nvidia-smi 사용률이 유휴(다른 앱, 약 32 %)와 실측 중(약 37 %)이 거의 같다. 원인 미해명(작은 캔버스·샘플링 주기 가능). VRAM은 실행 중 최대 +0.4 GB(1.9 → 2.36 GB).
 - **화면 표시 속도에 맞춘 프레임 시간**: 원격 실행 창이 배경으로 취급돼 rAF가 보류되고 타이머가 1 Hz로 줄었다(run1). 동시 부하는 큐 완료 기준 연속 그리기로 측정했고, 보이는 창의 디스플레이 동기 프레임은 미측정.
 - 메시 렌더의 시각 정확성(픽셀 비교) 미검증. 측정된 것은 시간뿐이다.
-- UI 상호작용(드래그 연결, 슬라이더 → 오디오 스레드 live 파라미터): 스크린샷 수준, 자동 시험 없음.
+- UI 상호작용: 사람 편집 기본 루프는 실제 Chrome(헤드리스, 컨테이너)에서 자동 확인했다. 확인 못 한 것: 사용자 PC 화면에서의 조작(PC에는 브라우저 자동화 도구를 들이지 않았다), 소리 켠 상태의 슬라이더 → 오디오 스레드 live 파라미터, 좁은 화면 배치.
 - `npm run conformance`의 참조 호스트 실행은 Windows에서 Windows Python을 쓴다(제품 경로는 WSL). Windows에서 미실행.
 
 ## 4. 미구현과 알려진 문제

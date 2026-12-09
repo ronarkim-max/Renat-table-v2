@@ -1,0 +1,98 @@
+"""The human editing loop in the real workspace, without AI, in a real browser.
+
+    python scripts/verify-workspace-ui.py [--chrome PATH] [--shot out.png] [--out evidence.json]
+
+Empty throwaway work → add an oscillator and a math node from the palette → drag a wire from the
+oscillator's output to the math node's input → type a frequency → nudge the phase slider with the
+keyboard → protect freq → Ctrl+Z / Ctrl+Shift+Z → stop the host, start a new one on the same folder,
+open the new launch link: same head, same nodes, edges, values and protection. Every step is read
+back through the host API (agent token), not from the page.
+"""
+import json, re, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+chrome, shot, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--shot"), arg("--out")
+work = Path(tempfile.mkdtemp(prefix="renat-ui-loop-")) / "w"
+subprocess.run(["node", "--input-type=module", "-e",
+                f"import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'; WorkStore.create(process.argv[1], 'uiloop', 'UI loop').close()", str(work)], check=True)
+
+def host():
+    srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
+    launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+    return srv, launch
+
+def api(launch, path="/api/work"):
+    token = json.loads((work / ".table-session.json").read_text())["token"]
+    return json.load(urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + path, headers={"x-renat-token": token})))
+
+steps, ok = [], True
+def check(name, cond, detail=None):
+    global ok
+    steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})})
+    ok = ok and bool(cond)
+
+srv, launch = host()
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        pg.goto(launch); pg.wait_for_selector("#palette option", state="attached", timeout=10000)
+        settle = lambda: pg.wait_for_timeout(700)
+        # 1. add two nodes from the palette
+        pg.select_option("#palette", label="Oscillator (native)"); pg.click("#add"); settle()
+        pg.select_option("#palette", label="Math (native)"); pg.click("#add"); settle()
+        w = api(launch); ids = list(w["content"]["nodes"])
+        check("add oscillator and math from the palette", len(ids) == 2, ids)
+        osc = next(i for i in ids if w["content"]["nodes"][i]["label"] == "Oscillator")
+        mth = next(i for i in ids if i != osc)
+        # 2. drag a wire: oscillator out → math input a
+        src = pg.locator(f"#graph circle.port.out").first
+        dst = pg.locator(f'#graph circle.port.in[data-node="{mth}"][data-port="a"]')
+        sb, db = src.bounding_box(), dst.bounding_box()
+        pg.mouse.move(sb["x"] + sb["width"] / 2, sb["y"] + sb["height"] / 2); pg.mouse.down()
+        pg.mouse.move(db["x"] + db["width"] / 2, db["y"] + db["height"] / 2, steps=8); pg.mouse.up(); settle()
+        edges = list(api(launch)["content"]["edges"].values())
+        check("drag a wire out → a", any(e["from"]["node"] == osc and e["to"]["node"] == mth and e["to"]["port"] == "a" for e in edges), edges)
+        # 3. select the oscillator, type a frequency
+        pg.locator("#graph g.gnode").first.click(); settle()
+        freq_row = pg.locator("#inspector .ctl", has=pg.locator("label[title^='freq ']"))
+        freq_row.locator("input[type=number]").fill("3"); freq_row.locator("input[type=number]").press("Enter"); settle()
+        check("type freq = 3", api(launch)["content"]["nodes"][osc]["params"].get("freq") == 3)
+        # 4. keyboard on the phase slider (live value, then the command)
+        phase = pg.locator("#inspector .ctl", has=pg.locator("label[title^='phase ']")).locator("input[type=range]")
+        phase.focus(); [phase.press("ArrowRight") for _ in range(50)]; pg.wait_for_timeout(1200)
+        ph = api(launch)["content"]["nodes"][osc]["params"].get("phase")
+        check("phase slider moves the value", isinstance(ph, (int, float)) and ph > 0, ph)
+        # 5. protect freq
+        pg.locator("#inspector .ctl", has=pg.locator("label[title^='freq ']")).locator("button.lock").click(); settle()
+        check("protect freq", api(launch)["content"]["nodes"][osc]["protected"] == ["freq"])
+        # 6. undo / redo with the keyboard
+        pg.locator("body").click(position={"x": 5, "y": 900}); pg.keyboard.press("Control+z"); settle()
+        check("Ctrl+Z removes the protection", api(launch)["content"]["nodes"][osc]["protected"] == [])
+        pg.keyboard.press("Control+Shift+z"); settle()
+        w = api(launch)
+        check("Ctrl+Shift+Z brings it back", w["content"]["nodes"][osc]["protected"] == ["freq"])
+        before = {"head": w["head"]["hash"], "content": w["content"]}
+        if shot: pg.screenshot(path=shot)
+        b.close()
+    # 7. stop the host, start a new one on the same folder, open the new launch link
+    srv.terminate(); srv.wait(10)
+    srv, launch = host()
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        pg.goto(launch); pg.wait_for_selector("#graph g.gnode", timeout=10000); pg.wait_for_timeout(800)
+        nodes_on_page = pg.locator("#graph g.gnode").count()
+        b.close()
+    w = api(launch)
+    check("reopen after host restart: same head and content", w["head"]["hash"] == before["head"] and w["content"] == before["content"])
+    check("reopened page shows both nodes", nodes_on_page == 2, nodes_on_page)
+finally:
+    srv.terminate()
+report = {"browser": "real Chrome (headless), workspace UI, no AI", "passed": ok, "steps": steps}
+print(json.dumps(report, indent=1, ensure_ascii=False))
+if out: Path(out).write_text(json.dumps(report, indent=1, ensure_ascii=False))
+sys.exit(0 if ok else 1)
