@@ -72,9 +72,9 @@ export class RustEngine {
   }
 
   /** The graph's whole state at `at_s` (the exportState layout; a worklet can import it). */
-  async seekState(plan: RtPlan, at_s: number): Promise<{ state: any; ms: number }> {
-    const r = await this.request({ cmd: 'seek', plan: wire(plan), at_s })
-    return { state: r.state, ms: r.ms }
+  async seekState(plan: RtPlan, at_s: number, from?: unknown, every_s?: number): Promise<{ state: any; ms: number; checkpoints: { at_s: number; state: any }[] }> {
+    const r = await this.request({ cmd: 'seek', plan: wire(plan), at_s, ...(from ? { state: from } : {}), ...(every_s ? { every_s } : {}) })
+    return { state: r.state, ms: r.ms, checkpoints: r.checkpoints ?? [] }
   }
 
   close(): void { this.p.stdin.end(); this.p.kill() }

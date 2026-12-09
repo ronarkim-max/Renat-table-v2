@@ -424,7 +424,7 @@ export class RtGraph {
     if (this.splits.length) this.rewindSplits()
     for (const k of s.kernels) {
       const to = this.n[k.node]!.k as any
-      for (const f in k.v) { const v = k.v[f]; if (v instanceof Float64Array) { const d = to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v); else to[f] = v.slice() } else to[f] = v }
+      for (const f in k.v) { const v = k.v[f]; if (v instanceof Float64Array) { const d = to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v); else to[f] = v.slice() } else to[f] = Array.isArray(v) ? v.slice() : v }
     }
     for (const r of s.rings) { const ring = this.n[r.node]!.feeds[r.feed]!.ring!; ring.buf.set(r.buf); ring.w = r.w }
     // the tap header is left alone: the graph still playing writes the live view until the takeover (resumeTaps)

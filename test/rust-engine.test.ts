@@ -35,11 +35,23 @@ test('Rust engine: render = TypeScript realtime graph; Rust jump state continues
     // a jump computed in Rust, continued by the TypeScript graph
     const at = Math.floor(n / 3)
     const { state } = await eng.seekState(plan, at / plan.audio_hz)
+    const stateJson = JSON.stringify(state)
     const ts = new RtGraph(plan, 128)
     assert.ok(ts.importState({ ...state, rings: state.rings.map((x: any) => ({ ...x, buf: Float64Array.from(x.buf) })) }), `seed ${seed}: TypeScript takes the Rust state`)
     const o = [new Float32Array(128), new Float32Array(128)], got: number[] = []
     for (let i = 0; i < 4; i++) { ts.process(o, 128); got.push(...o[0]!) }
+    assert.equal(JSON.stringify(state), stateJson, `seed ${seed}: the TypeScript graph does not change the state it took`)
     assert.deepEqual(got, [...L.subarray(at, at + 512)], `seed ${seed}: continues exactly`)
+    // checkpoints: the states passed on the way; a jump from one of them = the jump from the start
+    const every = (plan.duration_s / 7)
+    const withMarks = await eng.seekState(plan, at / plan.audio_hz, undefined, every)
+    assert.equal(JSON.stringify(withMarks.state), stateJson, `seed ${seed}: marks do not change the result`)
+    if (withMarks.checkpoints.length) {
+      const c = withMarks.checkpoints[withMarks.checkpoints.length - 1]!
+      assert.ok(c.at_s < at / plan.audio_hz)
+      const fromMark = await eng.seekState(plan, at / plan.audio_hz, c.state)
+      assert.equal(JSON.stringify(fromMark.state), stateJson, `seed ${seed}: from a checkpoint = from the start`)
+    }
     s.close(); compared++
   }
   assert.ok(compared >= 4, `compared ${compared} graphs`)

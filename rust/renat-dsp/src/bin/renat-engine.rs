@@ -6,7 +6,8 @@
 //!   {"id":2,"cmd":"render","plan":{…RtPlan…},"frames":N,"block":128}
 //!       → {"id":2,"ok":true,"frames":N,"ms":…,"left":"<base64 f32 LE>","right":"…","peak":…}
 //!   {"id":3,"cmd":"seek","plan":{…},"at_s":12.5}
-//!       → {"id":3,"ok":true,"state":{…exportState layout…},"ms":…}   (the browser's worklet imports it)
+//!       → {"id":3,"ok":true,"state":{…exportState layout…},"ms":…,"checkpoints":[…]}   (the browser's worklet imports it)
+//!       optional "state" (start from a checkpoint of the same plan) and "every_s" (return the states passed at its multiples)
 //!   {"id":4,"cmd":"field","src":"p + n * 0.1 * s1","type":"v3"}
 //!       → {"id":4,"ok":true,"wgsl":"fn field(…)…","fn":…,"noise":…|null,"signals":[1],"uses_time":false}  or ok:false with "at"
 //!       ("name":"colour" names the function; "fn" alone + "noise" once per shader when several fields share one)
@@ -44,11 +45,23 @@ fn handle(req: &Value) -> Result<Value, String> {
             let mut g = Graph::new(plan, 128).map_err(|e| e.0)?;
             let t0 = std::time::Instant::now();
             if cmd == "seek" {
+                // optional "state": start from it (a checkpoint taken earlier for the same plan) instead of 0;
+                // optional "every_s": also return the states at each multiple of it passed on the way
+                if req["state"].is_object() && !g.import_state(&req["state"]) { return Err("state does not fit this plan".into()) }
                 let l = g.loop_len(); let raw = f64::max(0.0, (req["at_s"].as_f64().unwrap_or(0.0) * rate).round());
                 let target = if g.plan.looping && l > 0.0 { f64::min(raw, l - 1.0) } else { raw };
+                if g.position() > target { return Err("the state is past the target".into()) }
+                let every = req["every_s"].as_f64().filter(|x| *x > 0.0).map(|x| (x * rate).round());
+                let mut marks = vec![];
                 let (mut a, mut b) = (vec![0f32; 128], vec![0f32; 128]);
-                while g.position() < target { let m = f64::min(128.0, target - g.position()) as usize; g.process(&mut [&mut a[..], &mut b[..]], m, None, 0) }
-                return Ok(json!({ "state": g.export_state(), "ms": t0.elapsed().as_secs_f64() * 1e3 }));
+                while g.position() < target {
+                    let mut stop = target;
+                    if let Some(e) = every { let next = (g.position() / e).floor() * e + e; if next < stop { stop = next } }
+                    let m = f64::min(128.0, stop - g.position()) as usize;
+                    g.process(&mut [&mut a[..], &mut b[..]], m, None, 0);
+                    if let Some(e) = every { if g.position() < target && g.position() % e == 0.0 { marks.push(json!({ "at_s": g.position() / rate, "state": g.export_state() })) } }
+                }
+                return Ok(json!({ "state": g.export_state(), "ms": t0.elapsed().as_secs_f64() * 1e3, "checkpoints": marks }));
             }
             let frames = req["frames"].as_u64().ok_or("frames")? as usize;
             let block = usize::clamp(req["block"].as_u64().unwrap_or(128) as usize, 1, 128);

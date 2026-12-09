@@ -20,6 +20,7 @@ import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertRes
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'
+import type { RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
@@ -374,6 +375,24 @@ export class Session extends EventEmitter {
    */
   private rust: RustEngine | null = null
   private rustFailed: string | null = null
+  /** The graph's state at `at_s` for a plan the workspace plays (a jump or a repeat start), computed by the Rust engine. */
+  async seekState(plan: RtPlan, at_s: number, planId?: string): Promise<{ state: unknown; ms: number; from_s: number } | null> {
+    const rust = this.rustEngine()
+    if (!rust) return null
+    // checkpoints every 5 s per plan (a few plans kept): a later jump starts from the nearest one before it
+    const EVERY = 5
+    const cp = planId ? (this.seekPoints.get(planId) ?? new Map<number, unknown>()) : null
+    let from_s = 0, from: unknown
+    if (cp) for (const [t, st] of cp) if (t <= at_s + 1e-9 && t > from_s) { from_s = t; from = st }
+    const r = await rust.seekState(plan, at_s, from, cp ? EVERY : undefined)
+    if (cp && planId) {
+      for (const c of r.checkpoints) cp.set(c.at_s, c.state)
+      this.seekPoints.delete(planId); this.seekPoints.set(planId, cp)
+      while (this.seekPoints.size > 4) this.seekPoints.delete(this.seekPoints.keys().next().value!)
+    }
+    return { state: r.state, ms: r.ms, from_s }
+  }
+  private seekPoints = new Map<string, Map<number, unknown>>()
   private rustEngine(): RustEngine | null {
     if (this.rust || this.rustFailed || process.env.RENAT_RUST === '0') return this.rust
     try { this.rust = RustEngine.find() } catch (e) { this.rustFailed = (e as Error).message }

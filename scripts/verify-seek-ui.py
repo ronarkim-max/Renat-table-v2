@@ -58,8 +58,9 @@ try:
         took_ms = round(sought["wall"] - sent)
         check("the audio thread took over at 14 s", abs(sought["at_s"] - 14) < 1e-6, {"at_s": sought["at_s"], "wall_ms_to_takeover": took_ms})
         seeks = [m for m in pg.evaluate("window.__out") if m["type"] == "seek"]
-        check("the jump was computed off the audio thread (seek worker): the worklet got the state and ran no fast-forward of its own",
-              bool(seeks) and seeks[-1]["state"] and sought.get("ff_calls", 99) <= 1, {"sent_with_state": seeks[-1]["state"] if seeks else None, "worklet_ff_callbacks": sought.get("ff_calls")})
+        engine = pg.evaluate("window.__seekEngine")
+        check("the jump was computed off the audio thread (by the host's Rust engine when built, else the seek worker): the worklet got the state and ran no fast-forward of its own",
+              bool(seeks) and seeks[-1]["state"] and sought.get("ff_calls", 99) <= 1 and engine in ("rust", "worker"), {"sent_with_state": seeks[-1]["state"] if seeks else None, "worklet_ff_callbacks": sought.get("ff_calls"), "computed_by": engine})
         check("the page says it", "14.00 s부터" in (pg.locator("#toast").text_content() or ""), pg.locator("#toast").text_content())
         pg.wait_for_timeout(1500)
         t_after = clock()

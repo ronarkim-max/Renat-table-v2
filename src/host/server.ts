@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 /**
  * Local Table host: serves the workspace UI and the command/observation API that the UI, RENAT AI and
  * tools share. Binds to 127.0.0.1 only; every mutating call needs the per-session token (kept in
@@ -15,6 +16,7 @@ import { Session } from './session.ts'
 import type { RenderResult } from '../core/engine.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import { planSignature } from './plansig.ts'
+import type { RtPlan } from '../core/rtgraph.ts'
 import { noteOf, pitchAt } from '../core/features.ts'
 
 const UI_DIR = fileURLToPath(new URL('../../dist/ui', import.meta.url))
@@ -99,6 +101,16 @@ async function body(req: IncomingMessage): Promise<any> {
  * Every /api call (GET included, since a render runs module code) needs one of the two.
  */
 export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
+  /** realtime plans served to the workspace, by id (the hash of the whole plan): a jump's state is computed for exactly that plan */
+  const served = new Map<string, RtPlan>()
+  const servePlan = (plan: RtPlan) => {
+    const wire = { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }
+    const id = createHash('sha256').update(JSON.stringify(wire)).digest('hex').slice(0, 32)
+    served.delete(id); served.set(id, plan)
+    while (served.size > 6) served.delete(served.keys().next().value!)
+    return { ...wire, sig: planSignature(plan), id }
+  }
+
   const token = randomBytes(24).toString('base64url')
   const launchKey = randomBytes(24).toString('base64url')
   const humanSessions = new Set<string>()
@@ -182,11 +194,22 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         req.on('close', () => clients.delete(res))
         return
       }
+      if (req.method === 'POST' && p === '/api/seek-state') {
+        // a jump's start state for a plan this host served (by id), computed by the Rust engine on the host:
+        // the workspace imports it into its worklet. Unknown plan or no Rust engine: 404/503, the workspace
+        // computes it itself (its seek worker).
+        const b = await body(req), plan = typeof b?.id === 'string' ? served.get(b.id) : undefined
+        if (!plan) return json(404, { error: 'unknown plan' })
+        const at = Number(b.at_s)
+        if (!Number.isFinite(at) || at < 0) return json(400, { error: 'at_s' })
+        const r = await session.seekState(plan, at, b.id)
+        return r ? json(200, { ...r, engine: 'rust' }) : json(503, { error: 'no Rust engine' })
+      }
       if (req.method === 'GET' && p === '/api/realtime-plan') {
         // only what the audio thread cannot run is rendered first: the sound follows an edit without waiting for a full render
         const r = await session.renderForRealtime()
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
-        return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+        return json(200, servePlan(plan))
       }
       if (req.method === 'GET' && p === '/api/field') {
         // a field expression (mesh_view shape) compiled by the Rust engine: WGSL for the GPU, or where it is wrong
@@ -221,7 +244,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!r) return json(404, { error: 'unknown candidate' })
         if ('error' in r) return json(409, { code: 'invalid-op', message: r.error })
         const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
-        return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+        return json(200, servePlan(plan))
       }
       const sc = req.method === 'GET' ? p.match(/^\/api\/sweeps\/([\w-]+)\/(\d+)\/realtime-plan$/) : null
       if (sc) {
@@ -229,7 +252,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = await session.sweepCandidateForRealtime(sc[1]!, Number(sc[2]))
         if (!r) return json(404, { error: 'unknown sweep candidate' })
         const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
-        return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+        return json(200, servePlan(plan))
       }
       const cw = req.method === 'GET' ? p.match(/^\/api\/captures\/([\w-]+)\.wav$/) : null
       if (cw) {

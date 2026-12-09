@@ -609,13 +609,34 @@ function warmSeek(plan: RtPlan | null) {
   if (!plan || plan.duration_s < 20) return
   warmTimer = setTimeout(() => { warmTimer = null; if (audio && soundingPlan() === plan) getSeekWorker()?.postMessage({ warm: plan }) }, 1000)
 }
+/**
+ * A jump's start state, off the audio thread: first the host (its Rust engine runs the plan it served,
+ * several times faster than the browser), else this page's seek worker. A later request for the same
+ * purpose supersedes an earlier one.
+ */
+let hostSeek: 'unknown' | 'yes' | 'no' = 'unknown'
+let lastSeekEngine = ''
 function prepareAt(plan: RtPlan, at_s: number, done: (state: unknown | null) => void, purpose: string) {
-  getSeekWorker()
-  if (!seekWorker) return done(null)
   const id = ++prepId
   prepWant[purpose] = id
-  prepDone.set(id, { purpose, done })
-  seekWorker.postMessage({ id, plan, at_s })
+  const viaWorker = () => {
+    if (prepWant[purpose] !== id) return
+    getSeekWorker()
+    if (!seekWorker) return done(null)
+    lastSeekEngine = 'worker'; (window as any).__seekEngine = 'worker'
+    prepDone.set(id, { purpose, done })
+    seekWorker.postMessage({ id, plan, at_s })
+  }
+  const pid = (plan as any).id
+  if (typeof pid !== 'string' || hostSeek === 'no') return viaWorker()
+  fetch('/api/seek-state', { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-human': '1' }, body: JSON.stringify({ id: pid, at_s }) })
+    .then(async r => {
+      if (r.status === 503) hostSeek = 'no'
+      if (!r.ok) return viaWorker()
+      const j = await r.json()
+      hostSeek = 'yes'; lastSeekEngine = 'rust'; (window as any).__seekEngine = 'rust'
+      if (prepWant[purpose] === id) done(j.state)
+    }, viaWorker)
 }
 /** The WAV link takes the repeated section when repeat is on, else the whole piece. */
 function updateExportLink() {
