@@ -135,6 +135,12 @@
 | `run-hidden.vbs`에 전체 경로 전달 | 아무것도 실행 안 됨 | 인자는 vbs 폴더 안의 파일 이름 |
 | agent-desktop로 PowerShell 직접 실행 | 같은 이름 프로세스 다수로 거부 | `wscript scripts/windows/run-hidden.vbs <ps1>` |
 | Obsidian 볼트 쓰기 | 접근 요청 거부 | GitHub 문서를 정본으로 유지 |
+| 되먹임 제안의 첫 판정(2026-12-10) | 오디오 노드에 제어 1표본(10 ms라고 잘못 표시) 제안 | 포트 정의만 보고 노드의 실행 영역(node.domain)을 안 봄 → `portDomain` 하나로 판정(포트 설명도 같은 결함이었다) |
+| 스피커 보호 알림(1표본 고리) | 보호 안내가 "잘림" 알림에 덮임 | 같은 콜백에서 잘림 알림을 보호 알림 뒤에 보냄 → 보호가 걸리면 잘림 알림을 보내지 않음 |
+| 클러스터 첫 구현 | 모든 실시간 시험 실패 | 순서표에서 "단일 노드"와 "클러스터 0"을 같은 값(−1)으로 표시 → 단일 노드는 0, 클러스터는 −(k+1) |
+| `verify-all-ui.py` 첫 실행 | 400초 시간 초과 | `verify-*-ui.py` 패턴이 자기 자신을 포함해 재귀 실행 → 자기 이름 제외 |
+| 모니터 화면 검증(발진기 0.1.2 뒤) | 다른 노드를 지움 | `has_text="lp"`가 포트 설명의 "contro**lp**hase_mod"와 맞음 → 노드 이름 텍스트를 정확히 비교 |
+| 되먹임 FM 첫 측정 | "밝기"가 k와 함께 줄어드는 것처럼 보임 | 차분 기반 밝기 추정이 음높이 하강·직류에 속음 → 창 DFT로 음높이·배음·직류를 따로 잼(numpy FFT로 대조) |
 
 ## 6. 조사·채택한 기술과 출처
 RFC 8785 JCS와 공식 벡터([cyberphone/json-canonicalization](https://github.com/cyberphone/json-canonicalization), Apache-2.0, `contracts/lce-01/vectors/rfc8785/SOURCE.md`), RFC 7493 I-JSON, Audio EQ Cookbook(RBJ) biquad, PolyBLEP, Tarjan SCC, util-linux `unshare`/`prlimit`·mount namespace·chroot, WSL2 interop(binfmt `WSLInterop`, `WSLENV` 경로 변환), AudioWorklet, WebGPU(WGSL), Node 내장 type stripping, A2UI 1.0(교환 규격 후보, 렌더러 미도입). 넓은 후보는 [TECHNOLOGY_PORTFOLIO](TECHNOLOGY_PORTFOLIO.md).
