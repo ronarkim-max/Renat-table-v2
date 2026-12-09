@@ -18,7 +18,7 @@ interface View {
   issues: { errors: { code: string; message: string; at?: string }[]; warnings: { code: string; message: string; at?: string }[] }
   history: { undo: { label: string; origin: string; first: number; last: number }[]; redo: { label: string; origin: string }[] }
   /** conflict-pending candidates (store.ts): AI changes kept, not applied, until a human decides */
-  pending: { id: string; origin: string; label: string; ops: any[]; base: { revision: number }; reason: { code: string; message: string }; orphaned?: number[] }[]
+  pending: { id: string; origin: string; label: string; ops: any[]; base: { revision: number }; reason: { code: string; message: string }; orphaned?: number[]; needs?: Record<number, number[]> }[]
 }
 type SignalOut = { kind: 'signal'; length: number; min: number; max: number; lo: number[]; hi: number[]; last: number }
 type MeshOut = { kind: 'mesh'; vertices: number[][]; faces: number[][] }
@@ -883,7 +883,8 @@ function drawPending(root: HTMLElement = $('pending')) {
       const lab = document.createElement('label')
       const gone = c.orphaned?.includes(i) ?? false
       const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !gone; cb.dataset.op = String(i)
-      lab.append(cb, document.createTextNode(' ' + describeOp(op) + (gone ? ' (대상 없음: 그 사이 삭제됨)' : '')))
+      const need = c.needs?.[i]
+      lab.append(cb, document.createTextNode(' ' + describeOp(op) + (gone ? ' (대상 없음: 그 사이 삭제됨)' : '') + (need ? ` (필요: ${need.map((j: number) => j + 1).join(', ')}번 항목)` : '')))
       li.append(lab); ul.append(li)
     })
     const acts = d.querySelector('.acts')!
@@ -902,7 +903,8 @@ function wirePending(root: HTMLElement) {
     if (!ops.length) return toast('채택할 항목을 하나 이상 고르세요', true)
     const r = await api(`/api/pending/${b.dataset.adopt}/adopt`, { expected: { revision: view!.head.revision, hash: view!.head.hash }, ops })
     if (r.ok) toast('채택했습니다. 되돌리기로 취소할 수 있습니다.')
-    else toast(r.code === 'protected' ? `${r.message} — 보호를 먼저 풀어야 채택할 수 있습니다` : r.message ?? '채택하지 못했습니다', true)
+    else toast(r.code === 'protected' ? `${r.message} — 보호를 먼저 풀어야 채택할 수 있습니다`
+      : r.code === 'needs-ops' ? `고른 항목이 ${r.needs.map((j: number) => j + 1).join(', ')}번 항목에 기댑니다. 그 항목도 고르세요.` : r.message ?? '채택하지 못했습니다', true)
     refresh()
   }))
   root.querySelectorAll<HTMLButtonElement>('[data-reject-pending]').forEach(b => (b.onclick = async () => {

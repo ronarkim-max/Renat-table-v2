@@ -181,3 +181,24 @@ test('the same conflict proposed again is suppressed; candidates whose target wa
   const b2 = s2.commitOrQuarantine(cmd(s2, ops, { origin: 'ai:renat', commandId: 'ai-f' })) as any
   assert.equal(b2.code, 'unknown-node', 'after the node is gone the command is malformed, not a conflict')
 })
+
+test('partial adoption: an op that relies on another op of the candidate is refused with that op named (suggest only, V1 D6)', t => {
+  const s = WorkStore.create(tmp(t), 'p6')
+  t.after(() => s.close())
+  build(s)
+  const mod = s.current.content.nodes['o']!.module
+  const ops: Op[] = [
+    { op: 'setParam', node: 'o', param: 'freq', value: 9 }, // protected → the whole command conflicts
+    { op: 'addNode', node: { id: 'lfo', module: mod, label: 'lfo', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'm1', from: { node: 'lfo', port: 'out' }, to: { node: 'o', port: 'freq_mod' } } },
+    { op: 'setParam', node: 'o', param: 'amp', value: 0.2 },
+  ]
+  const id = (s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-dep' })) as any).pending
+  assert.deepEqual(s.pending()[0]!.needs, { 2: [1] })
+  const at = () => ({ revision: s.current.head.revision, hash: s.current.head.hash })
+  const r = s.adoptPending(id, 'human', at(), [2, 3]) as any
+  assert.equal(r.code, 'needs-ops'); assert.deepEqual(r.needs, [1])
+  assert.equal(s.current.content.nodes['lfo'], undefined, 'nothing added silently')
+  assert.ok(s.adoptPending(id, 'human', at(), [1, 2, 3]).ok)
+  assert.ok(s.current.content.edges['m1']); assert.equal(s.current.content.nodes['o']!.params['freq'], 0.5)
+})

@@ -101,6 +101,11 @@ export interface PendingCandidate {
   resolved?: { decision: 'adopted' | 'rejected'; at: string; ops?: number[]; revision?: number }
   /** derived on read: op indices whose target (node or edge) no longer exists in the current head */
   orphaned?: number[]
+  /**
+   * derived on read: op index → the earlier ops of this candidate it relies on (they create the node or
+   * edge it acts on, absent from the head). A hint for partial adoption only — never added silently.
+   */
+  needs?: Record<number, number[]>
 }
 
 type PendingLine =
@@ -424,16 +429,22 @@ export class WorkStore {
     return [...this.pendingById.values()].filter(c => all || c.status === 'pending').map(c => {
       const x = structuredClone(c)
       if (x.status === 'pending') {
-        // nodes/edges the candidate itself adds count as present for its later ops
-        const addedN = new Set<string>(), addedE = new Set<string>()
+        // nodes/edges the candidate itself adds count as present for its later ops (and are their needs)
+        const addedN = new Map<string, number>(), addedE = new Map<string, number>()
+        const needs: Record<number, number[]> = {}
         const orphaned = x.ops.flatMap((op, i) => {
           const t = opTargets(op)
+          const dep = new Set<number>()
+          for (const n of t.nodes) if (!content.nodes[n] && addedN.has(n)) dep.add(addedN.get(n)!)
+          for (const e of t.edges) if (!content.edges[e] && addedE.has(e)) dep.add(addedE.get(e)!)
+          if (dep.size) needs[i] = [...dep].sort((a, b) => a - b)
           const lost = t.nodes.some(n => !content.nodes[n] && !addedN.has(n)) || t.edges.some(e => !content.edges[e] && !addedE.has(e))
-          if (op.op === 'addNode') addedN.add(op.node.id)
-          if (op.op === 'connect') addedE.add(op.edge.id)
+          if (op.op === 'addNode') addedN.set(op.node.id, i)
+          if (op.op === 'connect') addedE.set(op.edge.id, i)
           return lost ? [i] : []
         })
         if (orphaned.length) x.orphaned = orphaned
+        if (Object.keys(needs).length) x.needs = needs
       }
       return x
     })
@@ -456,6 +467,10 @@ export class WorkStore {
       return { ok: false, code: 'invalid-command', message: `ops must be distinct indices in 0..${c.ops.length - 1}`, head }
     }
     const chosen = [...pick].sort((a, b) => a - b)
+    // a chosen op that relies on an unchosen one of this candidate: say which, do not add it silently
+    const need = this.pending(true).find(x => x.id === id)?.needs ?? {}
+    const missing = [...new Set(chosen.flatMap(i => (need[i] ?? []).filter(j => !chosen.includes(j))))].sort((a, b) => a - b)
+    if (missing.length) return { ok: false, code: 'needs-ops', message: `the chosen ops rely on op(s) ${missing.join(', ')} of this candidate (they create what is used); choose them too`, head, needs: missing } as CommitResult
     const r = this.commitWith({
       commandId: `adopt-${id}-${chosen.join('.')}`.slice(0, 80), expectedRevision: expected.revision, expectedHash: expected.hash,
       origin: 'human', label: `adopt ${c.origin}: ${c.label}${chosen.length < c.ops.length ? ` (${chosen.length}/${c.ops.length} ops)` : ''}`,
