@@ -855,6 +855,7 @@ async function startAudio() {
     else if (e.data.type === 'sought') {
       seekingAudio = false
       if (seekPlan) { live.taps = seekPlan.taps ?? []; live.nextTaps = null }
+      if ((e.data.monitor ?? null) !== monitorNode) setMonitor(e.data.monitor ?? null) // the heard node is not in that plan
       // the jump played the plan that was sounding; a change still waiting for its moment (held, at a bar…) waits again
       if (waitingMsg && !hearingVersion) { audio?.node.port.postMessage(waitingMsg); live.nextTaps = waitingMsg.plan.taps ?? [] }
       toast(hearingVersion ? `버전 "${hearingVersion.label}": ${Number(e.data.at_s).toFixed(2)} s부터 듣습니다` : `${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`)
