@@ -8,6 +8,9 @@
  *   2. Does the burst follow the kick (peak displacement after each hit)?
  *   3. Same points whatever the stepping (one run vs pieces) — the view restarts on a jump back.
  *   4. What an edit costs: a stiffer form = one number in the expression.
+ *   5. Half a burst (only the points with r.x > 0 kicked): does the surface tear at the boundary? Without
+ *      neighbours every point moves alone; with `l` (added after this trial: the neighbour term) the
+ *      surface carries the burst across. Measured as the largest edge stretch (length / rest length).
  *   node scripts/trials/burst-reform.ts <dir>
  */
 import { Session } from '../../src/host/session.ts'
@@ -37,8 +40,9 @@ const ops: Op[] = [...['oscillator', 'envelope', 'to_audio', 'math', 'audio_out'
 const nOps = commit(ops, 'burst and reform')
 
 const r = await s.render()
-const mesh = r.nodes['form']!.outputs['mesh'] as { vertices: number[][] }
+const mesh = r.nodes['form']!.outputs['mesh'] as { vertices: number[][]; faces: number[][] }
 const rest = Float32Array.from(mesh.vertices.flat()), nv = rest.length / 3
+const tris = Uint32Array.from(mesh.faces.flatMap(f => { const o: number[] = []; for (let k = 1; k + 1 < f.length; k++) o.push(f[0]!, f[k]!, f[k + 1]!); return o }))
 const s1 = r.nodes['show']!.outputs['s1_now'] as Float64Array
 const steps = DUR * HZ, sig = new Float32Array(steps * 4)
 for (let i = 0; i < steps; i++) sig[i * 4] = s1[Math.min(s1.length - 1, Math.floor((i / HZ) * CR))]!
@@ -51,7 +55,7 @@ async function trace(src: string, every = steps) {
   let st: Float32Array | null = null
   for (let a = 0; a < steps; a += every) {
     const piece = sig.subarray(a * 4, Math.min(steps, a + every) * 4)
-    st = st ? await s.runMotion(src, { state: st, rest }, dt, damp, a, piece) : await s.runMotion(src, { positions: rest }, dt, damp, a, piece)
+    st = st ? await s.runMotion(src, { state: st, rest }, dt, damp, a, piece, tris) : await s.runMotion(src, { positions: rest }, dt, damp, a, piece, tris)
     if (every === 1) { let d = 0; for (let i = 0; i < nv; i++) d += Math.hypot(st[i * 8]! - rest[i * 3]!, st[i * 8 + 1]! - rest[i * 3 + 1]!, st[i * 8 + 2]! - rest[i * 3 + 2]!); dist.push(d / nv) }
   }
   return { state: st!, dist }
@@ -75,7 +79,24 @@ const stiff = B.replace('* 40.0', '* 120.0')
 const editCost = commit([{ op: 'setParam', node: 'show', param: 'motion', value: stiff } as Op], 'stiffer')
 const c = await trace(stiff, 1)
 
+// 5. half a burst: the largest edge stretch over the piece (sampled each 5 steps)
+const edges: [number, number, number][] = []
+for (let f = 0; f < tris.length; f += 3) for (const [i, j] of [[tris[f]!, tris[f + 1]!], [tris[f + 1]!, tris[f + 2]!]] as const) edges.push([i, j, Math.hypot(rest[i * 3]! - rest[j * 3]!, rest[i * 3 + 1]! - rest[j * 3 + 1]!, rest[i * 3 + 2]! - rest[j * 3 + 2]!)])
+async function stretch(src: string) {
+  let st: Float32Array | null = null, worst = 1
+  for (let a = 0; a < steps; a += 5) {
+    const piece = sig.subarray(a * 4, Math.min(steps, a + 5) * 4)
+    st = st ? await s.runMotion(src, { state: st, rest }, dt, damp, a, piece, tris) : await s.runMotion(src, { positions: rest }, dt, damp, a, piece, tris)
+    for (const [i, j, L] of edges) if (L > 0) worst = Math.max(worst, Math.hypot(st[i * 8]! - st[j * 8]!, st[i * 8 + 1]! - st[j * 8 + 1]!, st[i * 8 + 2]! - st[j * 8 + 2]!) / L)
+  }
+  return +worst.toFixed(3)
+}
+const HALF = '(r - p) * 40.0 + normalize(vec3(r.x, r.y, 0.0)) * s1 * 60.0 * step(0.0, r.x)'
+const HALF_L = 'l * 600.0 + ' + HALF
+const half = { alone: await stretch(HALF), with_l: await stretch(HALF_L), expression_with_l: HALF_L }
+
 console.log(JSON.stringify({
+  half_burst_max_edge_stretch: half,
   build: { commands: nOps, nodes: Object.keys(s.store.current.content.nodes).length, vertices: nv, motion: B, damping: 6, steps_per_s: HZ },
   A_no_rest: { expression: A, before_next_kick_rel: before(a.dist), peaks: peak(a.dist).slice(0, 3) },
   B_rest: { before_next_kick_rel: before(b.dist), peaks: peak(b.dist).slice(0, 3) },

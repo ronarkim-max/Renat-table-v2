@@ -189,6 +189,7 @@ export class MeshRenderer {
    */
   async stepMotion(kernel: string, start: number, sig: Float32Array, dt: number, damp: number): Promise<void> {
     if (!this.st) return
+    if (kernel.includes('fn motion_step')) return this.stepCoupled(kernel, start, sig, dt, damp)
     const dev = this.device
     let pipe = this.kernels.get(kernel)
     if (!pipe) {
@@ -213,6 +214,51 @@ export class MeshRenderer {
     }
     await dev.queue.onSubmittedWorkDone()
   }
+  /**
+   * A force that uses its neighbours (`l`): one dispatch per step, each reading the step before (ping-pong
+   * between st and st2), the step's values at a dynamic offset of one uniform buffer. Ends in st.
+   */
+  private coupled: { kernel: string; pipe: any; layout: any } | null = null
+  private st2: any = null
+  private muDyn: any = null
+  private async stepCoupled(kernel: string, start: number, sig: Float32Array, dt: number, damp: number): Promise<void> {
+    const dev = this.device, STAGE = (globalThis as any).GPUShaderStage ?? { COMPUTE: 4 }, CH = 1024, n = this.startState.length / 8
+    if (this.coupled?.kernel !== kernel) {
+      const ro = { type: 'read-only-storage' }
+      const layout = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: STAGE.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true } },
+        { binding: 1, visibility: STAGE.COMPUTE, buffer: ro }, { binding: 2, visibility: STAGE.COMPUTE, buffer: { type: 'storage' } },
+        ...[3, 4, 5, 6].map(b => ({ binding: b, visibility: STAGE.COMPUTE, buffer: ro }))] })
+      const pipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module: dev.createShaderModule({ code: kernel }), entryPoint: 'motion_step' } })
+      this.coupled = { kernel, pipe, layout }
+    }
+    const { pipe, layout } = this.coupled
+    if (!this.st2 || this.st2.size !== this.st.size) { this.st2?.destroy(); this.st2 = dev.createBuffer({ size: this.st.size, usage: GPU.STORAGE | GPU.COPY_SRC | GPU.COPY_DST }) }
+    this.muDyn ??= dev.createBuffer({ size: CH * 256, usage: GPU.UNIFORM | GPU.COPY_DST })
+    if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: CH * 16, usage: GPU.STORAGE | GPU.COPY_DST })
+    const B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
+    const common = [B(3, this.sigBuf), B(4, this.vbuf), B(5, this.nbOff), B(6, this.nbr)]
+    const ab = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st), B(2, this.st2), ...common] })
+    const ba = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st2), B(2, this.st), ...common] })
+    const steps = sig.length / 4
+    let inSt2 = false
+    for (let k0 = 0; k0 < steps; k0 += CH) {
+      const m = Math.min(CH, steps - k0), mu = new ArrayBuffer(m * 256)
+      for (let k = 0; k < m; k++) { const f = new Float32Array(mu, k * 256, 2), u = new Uint32Array(mu, k * 256 + 8, 3); f[0] = dt; f[1] = damp; u[0] = n; u[1] = start + k0 + k; u[2] = k }
+      dev.queue.writeBuffer(this.muDyn, 0, mu)
+      dev.queue.writeBuffer(this.sigBuf, 0, sig.subarray(k0 * 4, (k0 + m) * 4))
+      const enc = dev.createCommandEncoder()
+      for (let k = 0; k < m; k++) {
+        const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, inSt2 ? ba : ab, [k * 256]); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
+        inSt2 = !inSt2
+      }
+      dev.queue.submit([enc.finish()])
+    }
+    if (inSt2) { const enc = dev.createCommandEncoder(); enc.copyBufferToBuffer(this.st2, 0, this.st, 0, this.st.size); dev.queue.submit([enc.finish()]) }
+    await dev.queue.onSubmittedWorkDone()
+  }
+  private nbOff: any = null
+  private nbr: any = null
+
   /** the motion state read back (8 floats per point): for checking against the CPU reference */
   async motionState(): Promise<Float32Array> {
     const dev = this.device, rd = dev.createBuffer({ size: this.startState.byteLength, usage: GPU.MAP_READ | GPU.COPY_DST })
@@ -260,6 +306,13 @@ export class MeshRenderer {
     for (let f = 0; f < idx.length / 3; f++) for (let k = 0; k < 3; k++) adj[fill[idx[f * 3 + k]!]!++] = f
     this.adjOff?.destroy(); this.adj?.destroy(); this.pout?.destroy(); this.nout?.destroy()
     this.adjOff = mk(off, GPU.STORAGE); this.adj = mk(adj.length ? adj : new Uint32Array(1), GPU.STORAGE)
+    // the neighbours of each vertex for a motion's `l` (as rust/renat-ir motion::neighbours: ascending, each once)
+    const sets: number[][] = Array.from({ length: nv }, () => [])
+    for (let f = 0; f + 2 < idx.length; f += 3) for (const [a, b] of [[idx[f]!, idx[f + 1]!], [idx[f + 1]!, idx[f + 2]!], [idx[f + 2]!, idx[f]!]] as const) if (a !== b) { sets[a]!.push(b); sets[b]!.push(a) }
+    const nOff = new Uint32Array(nv + 1), flat: number[] = []
+    sets.forEach((x, i) => { const u = [...new Set(x)].sort((p, q) => p - q); for (const v of u) flat.push(v); nOff[i + 1] = flat.length })
+    this.nbOff?.destroy(); this.nbr?.destroy()
+    this.nbOff = mk(nOff, GPU.STORAGE); this.nbr = mk(flat.length ? Uint32Array.from(flat) : new Uint32Array(1), GPU.STORAGE)
     this.pout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE }); this.nout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE })
     const st = new Float32Array((pos.length / 3) * 8)
     for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }

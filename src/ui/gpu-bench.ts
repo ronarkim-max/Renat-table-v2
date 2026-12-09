@@ -270,7 +270,7 @@ async function run() {
       try {
         pr.setMesh(tp, ti)
         const hz = 60, dt = Math.fround(1 / hz)
-        for (const [src, damping] of [['(r - p) * 30.0 + normalize(r) * s1 * 20.0', 3.0], ['-p * 2.0 - v * 0.3 + vec3(0.0, 0.0, s1)', 0.5], ['cross(v, vec3(0.0, 0.0, 1.0)) * 2.0 - p * 0.5 + n3', 0.2],
+        for (const [src, damping] of [['l * 60.0 + (r - p) * 4.0 + normalize(r) * s1 * 20.0 * step(0.0, r.x)', 3.0], ['(r - p) * 30.0 + normalize(r) * s1 * 20.0', 3.0], ['-p * 2.0 - v * 0.3 + vec3(0.0, 0.0, s1)', 0.5], ['cross(v, vec3(0.0, 0.0, 1.0)) * 2.0 - p * 0.5 + n3', 0.2],
           ['vec3(noise(p * 2.0 + vec3(t, 0.0, 0.0)), noise(p * 2.0 + vec3(0.0, t, 0.0)), -0.5) * (1.0 + s2)', 1.0]] as const) {
           const code = src.replace('n3', 'vec3(0.0, 0.0, 0.0)'), damp = Math.fround(Math.exp(-damping / hz))
           const k = await rust({ cmd: 'motion', src: code })
@@ -281,8 +281,8 @@ async function run() {
           const g1 = await pr.motionState()
           await pr.stepMotion(k.wgsl, 120, sig.subarray(480), dt, damp)
           const g2 = await pr.motionState()
-          const c1 = Float32Array.from((await rust({ cmd: 'motion_run', src: code, positions: Array.from(tp), dt, damp, from: 0, sig: Array.from(sig.subarray(0, 480)) })).state)
-          const c2 = Float32Array.from((await rust({ cmd: 'motion_run', src: code, state: Array.from(c1), rest: Array.from(tp), dt, damp, from: 120, sig: Array.from(sig.subarray(480)) })).state)
+          const c1 = Float32Array.from((await rust({ cmd: 'motion_run', src: code, positions: Array.from(tp), faces: Array.from(ti), dt, damp, from: 0, sig: Array.from(sig.subarray(0, 480)) })).state)
+          const c2 = Float32Array.from((await rust({ cmd: 'motion_run', src: code, state: Array.from(c1), rest: Array.from(tp), faces: Array.from(ti), dt, damp, from: 120, sig: Array.from(sig.subarray(480)) })).state)
           const diff = (a: Float32Array, b: Float32Array) => { let m = 0, moved = 0; for (let i = 0; i < a.length; i += 8) for (let c = 0; c < 3; c++) { m = Math.max(m, Math.abs(a[i + c]! - b[i + c]!)); moved = Math.max(moved, Math.abs(b[i + c]! - tp[(i / 8) * 3 + c]!)) } return { max_abs: m, moved_max: moved } }
           const pos2 = new Float32Array(tp.length); for (let i = 0; i < tp.length / 3; i++) for (let c = 0; c < 3; c++) pos2[i * 3 + c] = c2[i * 8 + c]!
           const tint = [0.5, 0.82, 0.78]

@@ -62,7 +62,7 @@ fn handle(req: &Value) -> Result<Value, String> {
         "motion" | "motion_run" => {
             // a force field (mesh_view `motion`): the GPU kernel, or the CPU reference of `steps` steps
             let e = match renat_ir::compile_motion(req["src"].as_str().unwrap_or("")) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
-            if cmd == "motion" { return Ok(json!({ "wgsl": renat_ir::motion::wgsl(&e), "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time })) }
+            if cmd == "motion" { return Ok(json!({ "wgsl": if renat_ir::uses_neighbours(&e) { renat_ir::motion::wgsl_coupled(&e) } else { renat_ir::motion::wgsl(&e) }, "coupled": renat_ir::uses_neighbours(&e), "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time })) }
             let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
             // "positions": the rest positions (the start, at rest); with "state", give them as "rest"
             let rest = if req["rest"].is_array() { f("rest") } else { f("positions") };
@@ -72,7 +72,10 @@ fn handle(req: &Value) -> Result<Value, String> {
             let sig: Vec<[f32; 4]> = f("sig").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
             if sig.len() > 1_000_000 { return Err("too many steps".into()) }
             let (dt, damp) = (req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32, req["damp"].as_f64().unwrap_or(1.0) as f32);
-            renat_ir::motion::run(&e, &mut state, &rest, dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
+            // "faces": triangles (3 indices each) for the neighbour lists when the force uses l
+            let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
+            let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
+            renat_ir::motion::run(&e, &mut state, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
             Ok(json!({ "state": state }))
         }
         "field" | "field_eval" => {
@@ -95,7 +98,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             for i in 0..vs.len() / 3 {
                 let p = [vs[3 * i], vs[3 * i + 1], vs[3 * i + 2]];
                 let n = if ns.len() >= 3 * i + 3 { [ns[3 * i], ns[3 * i + 1], ns[3 * i + 2]] } else { [0.0; 3] };
-                let v = e.eval(&renat_ir::Inputs { p, n, t, s, r: p });
+                let v = e.eval(&renat_ir::Inputs { p, n, t, s, r: p, l: [0.0; 3] });
                 match ty { renat_ir::Ty::V3 => out.extend_from_slice(&v.as_v3()), renat_ir::Ty::F => out.push(v.as_f()) }
             }
             Ok(json!({ "vertices": out }))
