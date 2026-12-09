@@ -826,6 +826,7 @@ async function startAudio() {
     else if (e.data.type === 'sought') {
       seekingAudio = false
       if (seekPlan) { live.taps = seekPlan.taps ?? []; live.nextTaps = null }
+      ;($('fire') as HTMLButtonElement).hidden = true // a held or scheduled change is in: the jump took the newest plan
       toast(hearingVersion ? `버전 "${hearingVersion.label}": ${Number(e.data.at_s).toFixed(2)} s부터 듣습니다` : `${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`)
       armLoop()
     }
