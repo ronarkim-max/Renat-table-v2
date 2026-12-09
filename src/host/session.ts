@@ -61,6 +61,13 @@ const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
 
 export interface Capture { id: string; label: string; revision: number; hash: string; from_s: number; to_s: number; by: string; at: string; sound: 'recomputed from the revision' }
 
+/** A node and everything it depends on (delayed connections included): all a measurement of its output needs rendered. */
+function upstreamOf(c: { edges: Record<string, EdgeDoc> }, id: string): Set<string> {
+  const need = new Set([id]), stack = [id]
+  while (stack.length) { const x = stack.pop()!; for (const e of Object.values(c.edges)) if (e.to.node === x && !need.has(e.from.node)) { need.add(e.from.node); stack.push(e.from.node) } }
+  return need
+}
+
 /** One exploration run: candidates for one value, each measured on the same engine (a record, replayable). */
 export interface Sweep {
   id: string; base_revision: number; base_hash: string; node: string; param: string; current: number; values: number[]
@@ -442,7 +449,7 @@ export class Session extends EventEmitter {
       const tag = value2 !== null ? { value2 } : {}
       try {
         const { next } = applyOps(content, ops, this.store.registry, 'human')
-        const r: RenderResult = await this.sweepEngine.render(next)
+        const r: RenderResult = await this.sweepEngine.render(next, { only: upstreamOf(next, out.node) }) // only what the measured output depends on
         const res: RenderResult["nodes"][string] | undefined = r.nodes[out.node]
         const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
         const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
@@ -477,7 +484,7 @@ export class Session extends EventEmitter {
     const out = spec.output ?? { node: spec.node, port: '' }
     const d = content.clock.duration_s, from = Math.max(0, spec.from_s ?? 0), to = Math.min(d, spec.to_s ?? d)
     const measure = async (c: typeof content) => {
-      const r: RenderResult = await this.sweepEngine!.render(c)
+      const r: RenderResult = await this.sweepEngine!.render(c, { only: upstreamOf(c, out.node) })
       const res: RenderResult['nodes'][string] | undefined = r.nodes[out.node]
       const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
       const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
