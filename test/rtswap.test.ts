@@ -39,7 +39,7 @@ function work(t: any) {
   return { p0, p1: plan() }
 }
 
-function play(p0: any, p1: any, block: number, armAt: number, how: { every?: number; edge?: { node: string; port: string } }) {
+function play(p0: any, p1: any, block: number, armAt: number, how: { every?: number; at?: number; edge?: { node: string; port: string } }) {
   const live = new LiveGraph()
   live.set(new RtGraph(p0, 128))
   const N = AR * 4, L = new Float32Array(N), out = [new Float32Array(128), new Float32Array(128)]
@@ -108,4 +108,50 @@ test('now / every behave as before; a newer plan replaces a waiting one; an unkn
   assert.equal(live.set(new RtGraph(p1, 128), { edge: { node: 'bar', port: 'out' } }).kind, 'armed')
   assert.equal(live.set(new RtGraph(p1, 128), { every: AR }).kind, 'scheduled', 'replaces the armed one')
   assert.equal(live.pending!.edge, false)
+})
+
+test('at a position: exact sample at any callback size; a passed position waits for the next pass of a loop', t => {
+  AR = 16000; CR = 500
+  const { p0, p1 } = work(t)
+  const X = Math.round(AR * 2.345)
+  const runs = [128, 100, 37].map(b => play(p0, p1, b, Math.round(AR * 1.1), { at: X }))
+  for (const r of runs) { assert.equal(r.armed.kind, 'scheduled'); assert.equal(r.swap.at, X) }
+  assert.ok(runs[1]!.L.every((x, i) => x === runs[0]!.L[i]) && runs[2]!.L.every((x, i) => x === runs[0]!.L[i]))
+  // past it on a looping piece: the next pass (p0 is built with loop = true)
+  const live = new LiveGraph(); live.set(new RtGraph(p0, 128))
+  const out = [new Float32Array(128), new Float32Array(128)]
+  for (let i = 0; i < AR * 3; i += 128) live.process(out, 128)
+  const r = live.set(new RtGraph(p1, 128), { at: AR }) as any
+  assert.equal(r.kind, 'scheduled')
+  assert.equal(r.at, AR, 'reported as the position on the timeline')
+  assert.equal(live.pending!.left, AR * 4 - AR * 3 + AR, 'reached one second into the next pass')
+})
+
+test('hold: the old sound plays on until a person fires it; then now / at the next edge', t => {
+  AR = 16000; CR = 500
+  const { p0, p1 } = work(t)
+  const ref = play(p0, p1, 128, Infinity, {}).L
+  const live = new LiveGraph(); live.set(new RtGraph(p0, 128))
+  assert.equal(live.fire().kind, 'error', 'nothing held yet')
+  const N = AR * 4, L = new Float32Array(N), out = [new Float32Array(128), new Float32Array(128)]
+  let swap: any = null, fireAt = Math.round(AR * 2.5 / 128) * 128
+  for (let i = 0; i < N; i += 128) {
+    if (i === 128 * 40) assert.equal(live.set(new RtGraph(p1, 128), { hold: true }).kind, 'held')
+    if (i === fireAt) assert.equal(live.fire().kind, 'scheduled')
+    const r = live.process(out, 128); if (r) swap = r
+    L.set(out[0]!, i)
+  }
+  assert.equal(swap.at, fireAt, 'fired now: swaps at the start of the next callback')
+  for (let i = 0; i < fireAt; i++) assert.equal(L[i], ref[i], 'held: unchanged')
+  let after = 0; for (let i = fireAt; i < N; i++) after = Math.max(after, Math.abs(L[i]! - 0.5 * ref[i]!))
+  assert.ok(after < 1e-7)
+  // held, then fired at the next bar edge
+  const live2 = new LiveGraph(); live2.set(new RtGraph(p0, 128))
+  let sw2: any = null
+  for (let i = 0; i < N; i += 128) {
+    if (i === 128 * 40) live2.set(new RtGraph(p1, 128), { hold: true })
+    if (i === 128 * 100) assert.equal(live2.fire({ edge: { node: 'bar', port: 'out' } }).kind, 'armed')
+    const r = live2.process(out, 128); if (r) sw2 = r
+  }
+  assert.ok(sw2 && sw2.at > 128 * 100, 'swapped at the first bar edge after firing')
 })

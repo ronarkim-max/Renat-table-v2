@@ -8,26 +8,59 @@
  */
 import { RtGraph, type AdoptPlan } from './rtgraph.ts'
 
-export type SwapResult = { kind: 'now'; carried: { nodes: number; rings: number } } | { kind: 'fresh' } | { kind: 'scheduled'; at: number } | { kind: 'armed'; node: string; port: string } | { kind: 'error'; message: string }
+export type SwapResult = { kind: 'now'; carried: { nodes: number; rings: number } } | { kind: 'fresh' } | { kind: 'scheduled'; at: number } | { kind: 'armed'; node: string; port: string } | { kind: 'held' } | { kind: 'error'; message: string }
+export type SwapWhen = { every?: number; edge?: { node: string; port: string }; at?: number }
 
 export class LiveGraph {
   g: RtGraph | null = null
-  pending: { left: number; edge: boolean; next: RtGraph; prep: AdoptPlan } | null = null
+  pending: { left: number; edge: boolean; held?: boolean; next: RtGraph; prep: AdoptPlan } | null = null
 
-  set(next: RtGraph, o: { fresh?: boolean; every?: number; edge?: { node: string; port: string } } = {}): SwapResult {
+  /**
+   * `at`: at that timeline sample (if it has passed: the next pass of a looping piece, else now).
+   * `hold`: keep playing the old graph until fire() — the record already holds the change; the person
+   * decides when the sound takes it.
+   */
+  set(next: RtGraph, o: { fresh?: boolean; hold?: boolean } & SwapWhen = {}): SwapResult {
     if (this.pending?.edge) this.g?.unwatch()
     this.pending = null
+    if (this.g && !o.fresh && o.hold) {
+      this.pending = { left: Infinity, edge: false, held: true, next, prep: next.prepareAdopt(this.g) }
+      return { kind: 'held' }
+    }
+    return this.schedule(next, o)
+  }
+
+  /** A held plan goes in now, at the next boundary, at the next edge, or at a position. */
+  fire(o: SwapWhen = {}): SwapResult {
+    const p = this.pending
+    if (!p?.held) return { kind: 'error', message: 'nothing is held' }
+    this.pending = null
+    return this.schedule(p.next, o, p.prep)
+  }
+
+  private schedule(next: RtGraph, o: { fresh?: boolean } & SwapWhen, prep?: AdoptPlan): SwapResult {
+    if (this.g && !o.fresh && o.at !== undefined && Number.isFinite(o.at)) {
+      const pos = this.g.position, len = Math.round(this.g.plan.duration_s * this.g.plan.audio_hz)
+      const left = o.at >= pos ? o.at - pos : this.g.plan.loop ? o.at + len - pos : 0
+      this.pending = { left, edge: false, next, prep: prep ?? next.prepareAdopt(this.g) }
+      return { kind: 'scheduled', at: left === 0 ? pos : o.at }
+    }
     if (this.g && !o.fresh && o.edge) {
       if (!this.g.watch(o.edge.node, o.edge.port)) return { kind: 'error', message: `no output ${o.edge.node}.${o.edge.port} in the playing graph to wait for` }
-      this.pending = { left: Infinity, edge: true, next, prep: next.prepareAdopt(this.g) }
+      this.pending = { left: Infinity, edge: true, next, prep: prep ?? next.prepareAdopt(this.g) }
       return { kind: 'armed', ...o.edge }
     }
     if (this.g && !o.fresh && o.every && o.every > 0) {
       const pos = this.g.position, left = o.every - (pos % o.every)
-      this.pending = { left, edge: false, next, prep: next.prepareAdopt(this.g) }
+      this.pending = { left, edge: false, next, prep: prep ?? next.prepareAdopt(this.g) }
       return { kind: 'scheduled', at: pos + left }
     }
     const prev = this.g
+    if (prev && !o.fresh && prep) {
+      // fired now: copy the prepared state at the next callback start (never inside this message handler mid-block)
+      this.pending = { left: 0, edge: false, next, prep }
+      return { kind: 'scheduled', at: prev.position }
+    }
     this.g = next
     if (prev && !o.fresh) return { kind: 'now', carried: next.adopt(prev) }
     return { kind: 'fresh' }
@@ -65,6 +98,7 @@ export class LiveGraph {
       p.left -= frames - done
       return null
     }
+    if (p?.held) { g.process(out, frames, clock); return null }
     if (p && p.left < frames) {
       if (p.left > 0) g.process(out, p.left, clock, 0)
       return this.swap(out, p, p.left, frames, at(p.left))

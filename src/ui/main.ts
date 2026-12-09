@@ -168,6 +168,8 @@ document.addEventListener('click', e => {
   if (b) revertStep(Number(b.dataset.first), Number(b.dataset.last), b.parentElement?.firstChild?.textContent ?? '')
 })
 
+$('fire').onclick = () => { audio?.node.port.postMessage({ type: 'fire' }) }
+
 $('layout').onclick = async () => {
   if (!view) return
   const nodes = picked.size > 1 ? [...picked] : undefined
@@ -590,10 +592,11 @@ async function loadPlan() {
   const sel = ($('apply-at') as HTMLSelectElement).value
   // "edge:node.port" — at the next rising edge of a gate of this work (a bar clock follows the tempo)
   const edge = sel.startsWith('edge:') ? { node: sel.slice(5, sel.lastIndexOf('.')), port: sel.slice(sel.lastIndexOf('.') + 1) } : null
-  const every_s = edge ? 0 : sel === 'loop' ? view.content.clock.duration_s : Number(sel)
-  audio.node.port.postMessage({ type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}), ...(edge ? { edge } : {}) })
+  const hold = sel === 'hold', atPos = sel === 'at'
+  const every_s = edge || hold || atPos ? 0 : sel === 'loop' ? view.content.clock.duration_s : Number(sel)
+  audio.node.port.postMessage({ type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}), ...(edge ? { edge } : {}), ...(hold ? { hold: true } : {}), ...(atPos ? { at_s: t01 * view.content.clock.duration_s } : {}) })
   // the tap layout changes when the audio thread actually switches (now, or at the boundary)
-  if (every_s > 0 || edge) live.nextTaps = plan.taps ?? []
+  if (every_s > 0 || edge || hold || atPos) live.nextTaps = plan.taps ?? []
   else { live.taps = plan.taps ?? []; live.nextTaps = null }
   planHead = view.head.hash
   if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
@@ -610,7 +613,8 @@ async function startAudio() {
     if (e.data.type === 'time' && view) {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
       if (!live.shared && !e.data.taps) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
-    } else if (e.data.type === 'adopted' && live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null }
+    } else if (e.data.type === 'adopted' && live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
+    else if (e.data.type === 'held') { ($('fire') as HTMLButtonElement).hidden = false; toast('구조 변경은 기록되었고, 소리는 "보류된 변경 반영"을 누를 때까지 그대로입니다.') }
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'error') toast(e.data.message, true)

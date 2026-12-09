@@ -1,7 +1,7 @@
 /**
  * AudioWorklet processor: Table's realtime DSP path. Runs the RtGraph (shared kernels) in the audio
  * thread. Everything is allocated when a plan arrives (message handler), never inside process().
- * Messages in:  {type:'plan', plan, fresh?, every_s?, edge?}  {type:'param', node, id, value}  {type:'run', on}
+ * Messages in:  {type:'plan', plan, fresh?, every_s?, edge?, at_s?, hold?}  {type:'fire', every_s?, edge?, at_s?}  {type:'param', node, id, value}  {type:'run', on}
  *   every_s: apply at the next timeline boundary that is a multiple of every_s seconds (e.g. a bar, or
  *   the loop length), sample-accurately: the callback is split there. Prepared now (allocations in this
  *   handler); at the boundary process() only copies numbers. A newer plan replaces a waiting one.
@@ -12,10 +12,11 @@
  *   taps); without one (page not cross-origin isolated) the latest values ride on the 'time' message.
  *   edge: {node, port}: apply at the first control sample after that output of the playing graph rises
  *   through 0.5 (e.g. a bar clock driven by a tempo signal: "next bar" follows the tempo).
+ *   at_s: at that timeline position. hold: keep the old sound until a 'fire' message (the person decides).
  *   The swap logic itself is LiveGraph (src/core/rtswap.ts), tested in Node.
  * Messages out: {type:'time', t, taps?} roughly every 100 ms of audio (one small object per ~37 callbacks);
  *   {type:'adopted', nodes, rings, at_s?} after a continued plan; {type:'scheduled', at_s} when one waits;
- *   {type:'armed', node, port} when one waits for an edge.
+ *   {type:'armed', node, port} when one waits for an edge; {type:'held'} while one is held.
  */
 import { RtGraph, TAP_HEADER, tapBufferSize, type RtPlan } from '../core/rtgraph.ts'
 import { LiveGraph } from '../core/rtswap.ts'
@@ -41,16 +42,18 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         const next = new RtGraph(plan, 128)
         if (this.shared && this.taps && this.taps.length < TAP_HEADER + (plan.taps?.length ?? 0)) this.port.postMessage({ type: 'error', message: 'tap buffer too small for this plan' })
         const every = Math.round(Number(m.every_s ?? 0) * sampleRate)
-        const waits = this.live.g && !m.fresh && (every > 0 || m.edge)
+        const at = m.at_s !== undefined ? Math.round(Number(m.at_s) * sampleRate) : undefined
+        const waits = this.live.g && !m.fresh && (every > 0 || m.edge || at !== undefined || m.hold)
         if (waits) {
           // the old graph keeps writing the taps until the swap; the new one takes the layout then
           if (!this.shared) this.taps = this.taps && this.taps.length >= tapBufferSize(plan.taps?.length ?? 0) ? this.taps : new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
           next.setTapBuffer(this.taps, false)
         }
-        const r = this.live.set(next, { fresh: Boolean(m.fresh), every, ...(m.edge ? { edge: m.edge } : {}) })
+        const r = this.live.set(next, { fresh: Boolean(m.fresh), hold: Boolean(m.hold), every, ...(m.edge ? { edge: m.edge } : {}), ...(at !== undefined ? { at } : {}) })
         if (r.kind === 'error') { this.port.postMessage({ type: 'error', message: r.message }); return }
         if (r.kind === 'scheduled') this.port.postMessage({ type: 'scheduled', at_s: r.at / sampleRate })
         else if (r.kind === 'armed') this.port.postMessage({ type: 'armed', node: r.node, port: r.port })
+        else if (r.kind === 'held') this.port.postMessage({ type: 'held' })
         else {
           if (r.kind === 'now') this.port.postMessage({ type: 'adopted', ...r.carried })
           if (!this.shared) this.taps = new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
@@ -60,6 +63,12 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         this.taps = new Float64Array(m.buffer as SharedArrayBuffer); this.shared = true
         this.live.g?.setTapBuffer(this.taps)
         this.live.pending?.next.setTapBuffer(this.taps, false)
+      } else if (m.type === 'fire') {
+        const every = Math.round(Number(m.every_s ?? 0) * sampleRate)
+        const r = this.live.fire({ every, ...(m.edge ? { edge: m.edge } : {}), ...(m.at_s !== undefined ? { at: Math.round(Number(m.at_s) * sampleRate) } : {}) })
+        if (r.kind === 'error') this.port.postMessage({ type: 'error', message: r.message })
+        else if (r.kind === 'scheduled') this.port.postMessage({ type: 'scheduled', at_s: r.at / sampleRate })
+        else if (r.kind === 'armed') this.port.postMessage({ type: 'armed', node: r.node, port: r.port })
       } else if (m.type === 'param') this.live.setParam(m.node, m.id, m.value)
       else if (m.type === 'run') this.on = m.on
     }

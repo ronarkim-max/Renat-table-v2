@@ -30,8 +30,11 @@
           <option value="0">즉시</option>
           <option value="1">다음 1초 경계</option>
           <option value="loop">반복 시작</option>
+          <option value="at">재생 막대 위치에서</option>
+          <option value="hold">보류 (직접 반영)</option>
         </select>
       </label>
+      <button id="fire" hidden title="보류해 둔 구조 변경을 지금 소리에 반영합니다">보류된 변경 반영</button>
       <button id="capture" title="재생 위치 앞 8초(이 revision)를 붙잡아 둡니다. 나중에 다시 듣거나 WAV로 받을 수 있습니다.">붙잡기</button>
       <a id="export" class="button" href="/api/export.wav" download title="지금 작품의 소리 전체를 WAV(32비트 float)로 받습니다">WAV</a>
       <input id="time" type="range" min="0" max="1000" value="0" aria-label="시간">
