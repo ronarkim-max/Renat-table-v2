@@ -1927,7 +1927,21 @@ function drawPending(root: HTMLElement = $('pending')) {
       if (!ops.length) return toast('들을 항목을 하나 이상 고르세요', true)
       void listenAlternative(`pending:${c.id}`, `후보 "${c.label || c.id}"`, `/api/pending/${encodeURIComponent(c.id)}/realtime-plan?ops=${ops.join(',')}`)
     }
-    acts.append(a, h, r)
+    // measure it against the work (speaker level and pitch): numbers beside the ears
+    const mz = document.createElement('button'); mz.textContent = '고른 항목 재기'; mz.className = 'pending-measure'
+    const mres = document.createElement('p'); mres.className = 'quiet pending-result'
+    mz.onclick = async () => {
+      const ops = [...d.querySelectorAll<HTMLInputElement>('input[data-op]')].filter(x => x.checked).map(x => Number(x.dataset.op))
+      if (!ops.length) return toast('잴 항목을 하나 이상 고르세요', true)
+      mres.textContent = '지금 작품과 후보를 렌더하는 중…'
+      const m = await api(`/api/pending/${encodeURIComponent(c.id)}/measure`, { ops })
+      if (!m.ok) { mres.textContent = refusal(m, '재지 못했습니다'); return }
+      const dl = (m.candidate.rms_db ?? -120) - (m.now.rms_db ?? -120)
+      const dp = m.now.pitch_hz && m.candidate.pitch_hz ? 1200 * Math.log2(m.candidate.pitch_hz / m.now.pitch_hz) : null
+      mres.textContent = `${m.output.node}.${m.output.port}: 크기 ${dl >= 0 ? '+' : '−'}${Math.abs(dl).toFixed(2)} dB${dp !== null ? ` · 음높이 ${dp >= 0 ? '+' : '−'}${Math.abs(dp).toFixed(0)} cent (${m.now.pitch_hz.toFixed(1)} → ${m.candidate.pitch_hz.toFixed(1)} Hz)` : ''} · 최대 ${fmt(m.now.peak)} → ${fmt(m.candidate.peak)}`
+    }
+    acts.append(a, h, mz, r)
+    d.append(mres)
     root.append(d)
   }
   wirePending(root)

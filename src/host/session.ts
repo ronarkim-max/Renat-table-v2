@@ -546,6 +546,34 @@ export class Session extends EventEmitter {
     return { content: next, render: await this.engine.render(next, { only: realtimeBatchNodes(next, this.store.registry), urgent: true }) }
   }
 
+  /**
+   * Measure a waiting candidate against the work (the same features as the sweep) on one output — by
+   * default the first speaker's left channel. Nothing changes.
+   */
+  async measurePending(id: string, opIdx?: number[], output?: { node: string; port: string }) {
+    const c = this.store.pending().find(x => x.id === id)
+    if (!c) return { ok: false as const, code: 'unknown-candidate', message: `no waiting candidate ${id}` }
+    const { content } = this.store.current
+    const spk = Object.entries(content.nodes).find(([, n]) => this.store.registry.get(n.module)?.manifest.module.id === 'renat.prim.audio_out')?.[0]
+    const out = output ?? (spk ? { node: spk, port: 'out_left' } : null)
+    if (!out) return { ok: false as const, code: 'invalid-command', message: 'no output to measure (no speaker node)' }
+    const ops = opIdx ? c.ops.filter((_, i) => opIdx.includes(i)) : c.ops
+    const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
+    let next
+    try { next = applyOps(content, [...unprotect, ...ops], this.store.registry, 'human').next } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
+    this.sweepEngine ??= new Engine(this.store.registry)
+    const d = content.clock.duration_s
+    const feat = async (c2: typeof content) => {
+      const r: RenderResult = await this.sweepEngine!.render(c2, { only: upstreamOf(c2, out.node) })
+      const v = r.nodes[out.node]?.outputs[out.port]
+      if (!(v instanceof Float64Array)) throw new Error(r.nodes[out.node]?.error ?? `${out.node}.${out.port} gives no signal`)
+      const f = signalFeatures(v, v.length / d, 0, v.length, true)
+      return { ...f, rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null }
+    }
+    try { return { ok: true as const, output: out, now: await feat(content), candidate: await feat(next) } }
+    catch (e) { return { ok: false as const, code: 'render-failed', message: (e as Error).message } }
+  }
+
   /** A sweep candidate's content (its base revision with the candidate's commands), rendered for the realtime plan: to listen to it. */
   async sweepCandidateForRealtime(id: string, k: number) {
     const sw = this.sweeps().find(x => x.id === id), c = sw?.candidates[k]

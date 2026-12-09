@@ -328,6 +328,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = session.revertStep(b.seq, 'human', expected(b.expected), b.includeLater === true, Number.isSafeInteger(b.through) ? b.through : b.seq)
         return json(r.ok ? 200 : 409, r)
       }
+      const pme = p.match(/^\/api\/pending\/([\w-]+)\/measure$/)
+      if (pme) { const r = await session.measurePending(pme[1]!, Array.isArray(b.ops) ? b.ops.map(Number) : undefined, b.output); return json(r.ok ? 200 : 409, r) }
       const pm = p.match(/^\/api\/pending\/([\w-]+)\/(adopt|reject)$/)
       if (pm) {
         if (principal !== 'human') return json(403, { error: 'resolving a conflict-pending candidate is a human decision' })

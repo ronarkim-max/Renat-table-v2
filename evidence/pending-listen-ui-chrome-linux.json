@@ -47,6 +47,11 @@
    ]
   },
   {
+   "step": "measuring the candidate: +702 cent (220 → 330 Hz) at the speaker, level about the same",
+   "passed": true,
+   "detail": "spk.out_left: 크기 +0.00 dB · 음높이 +702 cent (220.1 → 330.1 Hz) · 최대 0.0600 → 0.0600"
+  },
+  {
    "step": "no page errors",
    "passed": true,
    "detail": []

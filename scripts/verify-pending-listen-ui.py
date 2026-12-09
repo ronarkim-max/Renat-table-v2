@@ -51,6 +51,11 @@ try:
         check("the work and the candidate are unchanged", api()["head"] == head and len(pend) == 1 and pend[0]["status"] == "pending", {"pending": len(pend)})
         vb.click(); pg.wait_for_timeout(1200)
         check("back to the work (220 Hz)", pg.evaluate("window.__out")[-1:] == [220], pg.evaluate("window.__out"))
+        pg.locator("#pending button.pending-measure").first.click()
+        pg.wait_for_function("() => /cent|dB/.test(document.querySelector('#pending .pending-result')?.textContent || '')", timeout=20000)
+        mt = pg.locator("#pending .pending-result").first.text_content() or ""
+        m = re.search(r"음높이 \+(\d+) cent", mt)
+        check("measuring the candidate: +702 cent (220 → 330 Hz) at the speaker, level about the same", m is not None and abs(int(m.group(1)) - 702) <= 3, mt)
         check("no page errors", not errs, errs)
         b.close()
 finally:
