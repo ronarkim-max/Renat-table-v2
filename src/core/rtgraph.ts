@@ -427,7 +427,7 @@ export class RtGraph {
       for (const f in k.v) { const v = k.v[f]; if (v instanceof Float64Array) { const d = to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v); else to[f] = v.slice() } else to[f] = v }
     }
     for (const r of s.rings) { const ring = this.n[r.node]!.feeds[r.feed]!.ring!; ring.buf.set(r.buf); ring.w = r.w }
-    if (this.tapBuf) this.writeTapHeader()
+    // the tap header is left alone: the graph still playing writes the live view until the takeover (resumeTaps)
     return true
   }
 
