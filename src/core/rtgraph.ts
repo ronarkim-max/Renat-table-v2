@@ -5,8 +5,11 @@
  *
  * Domains: audio nodes run at the device rate; control nodes run at the work's control rate, their
  * samples falling on the shared timeline (a control sample k happens at k / control_hz). Delayed edges
- * read from ring buffers, so feedback loops close with the declared delay (sub-blocks are shortened to
- * the smallest delay so a delayed read never reaches samples not yet produced).
+ * read from ring buffers, so feedback loops close with the declared delay. A delayed read must never reach
+ * samples not yet produced: a loop closed by a delay shorter than the block runs alone in sub-blocks of
+ * that delay (a cluster, all audio rate); a delayed connection outside any loop runs its producer first
+ * and reads the producer's current block; only a loop that cannot be clustered (control-rate nodes)
+ * still shortens the whole graph's block (planSchedule).
  * Nodes whose module is not realtime-capable (python workers, geometry) are fed in as pre-rendered
  * "external" buffers indexed by timeline position (LCE-01 §5: precompute/cache), never called live.
  */
