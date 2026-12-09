@@ -26,5 +26,18 @@ for f in sorted(x for x in (ROOT / "scripts").glob("verify-*-ui.py") if x.name !
     results.append({"check": f.name, "passed": passed, "seconds": round(time.time() - t, 1), **({"failed": failed} if failed else {}), **({"stderr": p.stderr[-400:]} if not passed else {})})
     ok = ok and passed
     print(("PASS " if passed else "FAIL ") + f.name + (f"  {failed}" if failed else ""), flush=True)
+# the product worklet against Node, sample by sample, on a work with a 1-sample feedback loop (trial 6)
+import tempfile
+wd = Path(tempfile.mkdtemp(prefix="renat-verify-worklet-")) / "w"
+subprocess.run(["node", str(ROOT / "scripts/trials/pluck-piece.ts"), str(wd)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+t = time.time()
+p = subprocess.run([sys.executable, str(ROOT / "scripts/verify_worklet.py"), str(wd), *extra], cwd=ROOT, capture_output=True, text=True, timeout=400)
+out = p.stdout.strip()
+try: d = json.loads(out[out.index("{"):]) if "{" in out else {}
+except ValueError: d = {}
+passed = p.returncode == 0 and d.get("passed") is True
+results.append({"check": "verify_worklet.py (pluck work)", "passed": passed, "seconds": round(time.time() - t, 1)})
+ok = ok and passed
+print(("PASS " if passed else "FAIL ") + "verify_worklet.py (pluck work)", flush=True)
 print(json.dumps({"passed": ok, "checks": len(results), "failed": [r["check"] for r in results if not r["passed"]]}, ensure_ascii=False))
 sys.exit(0 if ok else 1)

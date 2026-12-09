@@ -152,6 +152,7 @@
 | `verify-all-ui.py` 첫 실행 | 400초 시간 초과 | `verify-*-ui.py` 패턴이 자기 자신을 포함해 재귀 실행 → 자기 이름 제외 |
 | 모니터 화면 검증(발진기 0.1.2 뒤) | 다른 노드를 지움 | `has_text="lp"`가 포트 설명의 "contro**lp**hase_mod"와 맞음 → 노드 이름 텍스트를 정확히 비교 |
 | "지난 탐색" 목록 | 기록이 있는데 목록이 비어 있음 | 화면의 `api()`가 JSON 배열을 `{0: …, status}` 객체로 펼침(다른 목록들은 이미 되살리고 있었다) → 같은 방식으로 되살림 |
+| 소리 켜기 5 ms 페이드 첫 구현 | `verify_worklet.py`가 Node와 0.31 차이로 실패 | 페이드는 장치 출력이고 비교는 그래프 출력이어야 함 → 점검은 `noramp`로 끄고, 이 점검을 `npm run verify:ui`에 넣었다(빠뜨리지 않게) |
 | 되먹임 FM 첫 측정 | "밝기"가 k와 함께 줄어드는 것처럼 보임 | 차분 기반 밝기 추정이 음높이 하강·직류에 속음 → 창 DFT로 음높이·배음·직류를 따로 잼(numpy FFT로 대조) |
 
 ## 6. 조사·채택한 기술과 출처
@@ -166,7 +167,7 @@ node scripts/smoke-session.ts                 # 제품 경로 smoke
 python scripts/verify_worklet.py <workDir>    # 실제 브라우저 AudioWorklet 비교 (python playwright + Chrome)
 node scripts/gpu-bench.ts                     # 출력된 URL을 WebGPU 브라우저로 열기 (Windows: scripts/windows/gpu-bench.ps1)
 python scripts/verify-pending-ui.py           # 충돌 대기 패널을 실제 Chrome으로 확인
-npm run verify:ui                             # 실제 Chrome 작업 공간 점검 21개 전부 (약 4분)
+npm run verify:ui                             # 실제 Chrome 작업 공간 점검 21개 + worklet = Node 비교 (약 4분)
 python scripts/verify-worklet-edit.py <dir> --from <node> --to <audio_out>   # 제품 worklet 재생 중 구조 편집
 node scripts/rt-loop-bench.ts 16 64           # 큰 그래프 + 1표본 고리의 실시간 부하
 node scripts/trials/<이름>.ts <dir>          # 창작 시험 1~9 (scripts/trials, P2_TRIAL)
