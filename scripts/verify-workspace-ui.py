@@ -84,6 +84,11 @@ try:
         rel("amp").click(); settle()
         n = api(launch)["content"]["nodes"][osc]
         check("relative override amp × 2 (base unchanged)", n.get("overrides", {}).get("amp") == {"mode": "mul", "amount": 2} and n["params"].get("amp", 1) == 1 and rel("amp").inner_text() == "×2", rel("amp").inner_text())
+        # 7b. time-range override: offset = 0.5 between 0.2 s and 0.4 s
+        pg.once("dialog", lambda d: d.accept("0.2-0.4=0.5"))
+        pg.locator("#inspector .ctl", has=pg.locator("label[title^='offset ']")).locator("button.reg").click(); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        check("time-range override offset=0.5 in 0.2–0.4 s", n.get("regions", {}).get("offset") == [{"from_s": 0.2, "to_s": 0.4, "mode": "set", "amount": 0.5}], n.get("regions"))
         # 8. pin the node; an agent's change to it becomes a candidate, not an edit
         pg.locator("#inspector button.pin").click(); settle()
         check("pin the node", api(launch)["content"]["nodes"][osc].get("pinned") is True)

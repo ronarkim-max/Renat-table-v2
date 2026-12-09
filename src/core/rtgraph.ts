@@ -22,6 +22,8 @@ export interface RtNodePlan {
   domain: 'audio' | 'control'
   ins: string[]
   outs: string[]
+  /** time-range overrides: per parameter, the sample indices (in this node's rate) where its value changes */
+  breaks?: { param: string; at: number[]; values: number[] }[]
 }
 
 export interface RtEdgePlan { from: string; fromPort: string; to: string; toPort: string; delay: number }
@@ -128,6 +130,13 @@ export class RtGraph {
   private t = 0 // audio samples rendered
   private ctlTmp: Float64Array
   readonly maxBlock: number
+  /**
+   * Value changes from time-range overrides, as audio-sample positions on the timeline (sorted), each
+   * with the kernel and the value to set. A position is where the block is split, so a control-rate
+   * change lands exactly on its control sample (the block starting there holds it first).
+   */
+  private splits: { pos: number; k: RtKernel; param: string; value: number }[] = []
+  private splitAt = 0 // index of the next split to apply
   private tapBuf: Float64Array | null = null
   private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control' }[] = []
 
@@ -150,6 +159,19 @@ export class RtGraph {
       if (p.state) k.restore?.(p.state)
       this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel.split('@')[0] === 'ToControl' })
     }
+    // time-range overrides → split positions (audio samples); control sample k is first in the block starting at floor(k·ar/cr)
+    const ar = plan.audio_hz, cr = plan.control_hz
+    for (const node of this.n) {
+      for (const b of node.plan.breaks ?? []) {
+        b.at.forEach((k, i) => {
+          if (i === 0 && k === 0) return // the start value is already in params
+          const pos = node.plan.domain === 'audio' ? k : Math.floor((k * ar) / cr)
+          this.splits.push({ pos, k: node.k, param: b.param, value: b.values[i]! })
+        })
+      }
+    }
+    this.splits.sort((x, y) => x.pos - y.pos)
+    this.rewindSplits() // start values (a region may cover t = 0)
     for (const node of this.n) {
       node.feeds = node.plan.ins.map(port => {
         const e = plan.edges.find(x => x.to === node.plan.id && x.toPort === port)
@@ -205,6 +227,7 @@ export class RtGraph {
     const prev = a.prev
     this.t = prev.t
     if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    if (this.splits.length) this.rewindSplits() // process() applies those already due at the new position
     for (let i = 0; i < a.copies.length; i++) {
       const c = a.copies[i]!
       for (let j = 0; j < c.fields.length; j++) {
@@ -250,6 +273,12 @@ export class RtGraph {
     if (tb[3] !== B || tb[2] !== H) { tb[2] = H; tb[3] = B }
   }
 
+  /** Back to the start values of the time-range overrides (loop wrap, or a continued plan at t). */
+  private rewindSplits(): void {
+    this.splitAt = 0
+    for (const node of this.n) for (const b of node.plan.breaks ?? []) node.k.set(b.param, b.values[0]!)
+  }
+
   /** Timeline position in samples (for scheduling a plan swap at a boundary). */
   get position(): number { return this.t }
 
@@ -271,7 +300,11 @@ export class RtGraph {
     for (const ch of out) ch.fill(0, offset, offset + frames)
     let done = 0
     while (done < frames) {
-      const m = Math.min(this.sub, frames - done)
+      // apply value changes that are due, and cut the block at the next one
+      const sp = this.splits
+      while (this.splitAt < sp.length && sp[this.splitAt]!.pos <= this.t) { const s = sp[this.splitAt++]!; s.k.set(s.param, s.value) }
+      let m = Math.min(this.sub, frames - done)
+      if (this.splitAt < sp.length) m = Math.min(m, sp[this.splitAt]!.pos - this.t)
       this.step(m)
       for (const o of this.plan.outputs) {
         const ch = out[o.channel]
@@ -282,7 +315,7 @@ export class RtGraph {
       }
       done += m
       this.t += m
-      if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+      if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) { this.t = 0; this.rewindSplits() }
     }
     // one history record per callback (not per sub-block: a short feedback delay would shrink it)
     const tb = this.tapBuf

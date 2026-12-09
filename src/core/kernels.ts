@@ -47,9 +47,11 @@ export class Oscillator implements RtKernel {
       else if (shape === 'square') w = (x < 0.5 ? 1 : -1) + (blepOn ? blep(x, dt) - blep((x + 0.5) % 1, dt) : 0)
       else w = 1 - 4 * Math.abs(x - 0.5)
       out[i] = offset + amp * w
+      // wrap every sample: the same phase sequence whatever the block split (0.1.0 wrapped per block,
+      // so a whole-timeline batch and 128-sample realtime blocks could disagree at exact integer phases)
       this.phase += dt
+      if (this.phase >= 1) this.phase -= Math.floor(this.phase)
     }
-    this.phase -= Math.floor(this.phase)
   }
   snapshot() { return { phase: this.phase } }
   restore(s: any) { this.phase = Number(s.phase) }

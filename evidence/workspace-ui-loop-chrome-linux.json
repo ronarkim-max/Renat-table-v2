@@ -15,7 +15,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxg7gu00",
+     "id": "emxg7pow3",
      "from": {
       "node": "oscillator",
       "port": "out"
@@ -58,6 +58,20 @@
    "detail": "×2"
   },
   {
+   "step": "time-range override offset=0.5 in 0.2–0.4 s",
+   "passed": true,
+   "detail": {
+    "offset": [
+     {
+      "from_s": 0.2,
+      "to_s": 0.4,
+      "mode": "set",
+      "amount": 0.5
+     }
+    ]
+   }
+  },
+  {
    "step": "pin the node",
    "passed": true
   },
@@ -66,7 +80,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "kmxg7h186",
+     "id": "kmxg7pwr0",
      "a": {
       "node": "oscillator",
       "param": "freq"
@@ -85,7 +99,7 @@
    "passed": true,
    "detail": {
     "code": "constraint",
-    "message": "breaks the pinned relation kmxg7h186 (oscillator.freq ratio 0.333333333333 math.b); only a human can change it"
+    "message": "breaks the pinned relation kmxg7pwr0 (oscillator.freq ratio 0.333333333333 math.b); only a human can change it"
    }
   },
   {

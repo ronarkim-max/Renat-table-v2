@@ -90,7 +90,7 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 .ctl input[type=range] { grid-column: 1 / span 3; accent-color: var(--human); width: 100%; }
 .ctl input[type=number], .ctl select, .ctl input[type=text] { width: 9ch; background: var(--ground); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; }
 .ctl select { width: auto; text-align: left; }
-.ctl .lock, .ctl .rel { padding: 1px 7px; font-size: 12px; }
+.ctl .lock, .ctl .rel, .ctl .reg { padding: 1px 7px; font-size: 12px; }
 .ctl.locked label { color: var(--dim); }
 .ctl .tag { font-size: 11px; color: var(--dim); }
 .scrub { cursor: ew-resize; user-select: none; }

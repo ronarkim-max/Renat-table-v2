@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import { CLOCK_HINT } from './primitives.ts'
-import { domainRate, effectiveManifest, nodeDomain, nodeParams } from './contract.ts'
+import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { canonical } from './jcs.ts'
 import type { Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
@@ -165,7 +165,7 @@ export class Engine {
 
   private nodeKey(c: WorkContent, n: NodeDoc, upstream: Record<string, string>): string {
     // everything that changes what the node computes: values used (base + overrides), rate domain, …
-    return sha(canonical({ m: n.module, p: n.params, o: n.overrides ?? null, d: n.domain ?? null, s: n.seed, st: n.state, clk: c.clock, up: upstream }))
+    return sha(canonical({ m: n.module, p: n.params, o: n.overrides ?? null, r: n.regions ?? null, d: n.domain ?? null, s: n.seed, st: n.state, clk: c.clock, up: upstream }))
   }
 
   private queue: Promise<unknown> = Promise.resolve()
@@ -290,7 +290,7 @@ export class Engine {
       ;(extIn[e.to.node] ??= {})[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
       up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${e.delay ?? 0}`
     }
-    const key = sha(canonical({ loop: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, o: x.overrides ?? null, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
+    const key = sha(canonical({ loop: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, o: x.overrides ?? null, r: x.regions ?? null, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
     const prev = this.cache.get(unit[0]!)
     if (prev && prev.key === key && (prev.status === 'ok' || prev.status === 'cached')) {
       for (const id of unit) nodes[id] = { ...this.cache.get(id)!, status: 'cached', ms: 0, stale }
@@ -305,7 +305,8 @@ export class Engine {
           const inst = entry.create!()
           inst.init(nodeParams(man, node), node.seed)
           if (node.state) inst.restore?.(structuredClone(node.state.value))
-          steppers.set(id, async (ins, m) => inst.step(ins, m, rate) as Record<string, unknown>)
+          let pos = 0
+          steppers.set(id, async (ins, m) => { const r = node.regions ? regionalStep(inst, man, node, ins, rate, n, pos, m) : inst.step(ins, m, rate) as Record<string, unknown>; pos += m; return r })
         } else {
           const w = await this.worker(id, entry.dir!, man)
           const must = async (op: Record<string, unknown>) => { const r = await w.call(op); if (!r.ok) throw new Error(`${id} ${r.op}: ${r.error}`); return r.value }
@@ -347,6 +348,7 @@ export class Engine {
 
   private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }) {
     inst.init(nodeParams(man, node), node.seed)
+    if (node.regions) return { outputs: regionalStep(inst, man, node, inputs, rate, n, 0, n), isolation: 'in-process' as const }
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
       inst.restore(structuredClone(node.state.value))
@@ -430,3 +432,26 @@ function concatOutputs(man: Manifest, a: Record<string, any>, b: Record<string, 
   }
   return out
 }
+
+/**
+ * Run samples [from, from+m) of a native kernel node with time-range overrides: split at the value
+ * changes (paramBreaks) and set the value before each piece — the same samples at which the realtime
+ * graph switches. Inputs sliced to each piece; outputs joined.
+ */
+function regionalStep(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, from: number, m: number): Record<string, Float64Array> {
+  const set = (inst as { setParam?: (id: string, v: unknown) => void }).setParam
+  if (!set) throw new Error('time-range overrides need a native realtime kernel')
+  const breaks = paramBreaks(man, node, rate, n)
+  const cuts = [...new Set([from, from + m, ...breaks.flatMap(b => b.at).filter(k => k > from && k < from + m)])].sort((a, b) => a - b)
+  const valueAt = (b: { at: number[]; values: number[] }, k: number) => { let v = b.values[0]!; for (let i = 0; i < b.at.length && b.at[i]! <= k; i++) v = b.values[i]!; return v }
+  const outs: Record<string, Float64Array> = {}
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const a = cuts[i]!, z = cuts[i + 1]!
+    for (const b of breaks) set.call(inst, b.param, valueAt(b, a))
+    const slice = Object.fromEntries(Object.entries(inputs).map(([p, v]) => [p, v instanceof Float64Array ? v.subarray(a - from, z - from) : Array.isArray(v) ? (v as number[]).slice(a - from, z - from) : v]))
+    const r = inst.step(slice, z - a, rate) as Record<string, Float64Array>
+    for (const [p, v] of Object.entries(r)) { (outs[p] ??= new Float64Array(m)).set(v as Float64Array, a - from) }
+  }
+  return outs
+}
+

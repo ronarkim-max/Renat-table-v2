@@ -50,7 +50,7 @@ const body = `/**
  */
 /* eslint-disable */
 import type { Manifest } from '../types.ts'
-
+${realtime ? "import type { RtKernel } from '../kernels.ts'\n" : ''}
 export const manifest = ${JSON.stringify(man, null, 1)} as unknown as Manifest
 
 ${helpers}export ${cls}

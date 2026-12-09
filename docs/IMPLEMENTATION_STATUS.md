@@ -44,9 +44,12 @@
 | 실제 브라우저에서 재생 중 구조 편집: 제품 worklet이 2초 시점에 API로 삽입한 ×0.5 게인을 이어받음. 편집 전 차이 0, 편집 후 끊김 없는 소리 × 0.5와 차이 0.0, 재시작 대조군 0.3 | `scripts/verify-worklet-edit.py`, `evidence/worklet-edit-chrome-linux.json` | 실행 |
 | **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사. **같은 충돌의 반복 제안 억제**(같은 제안자·같은 op면 기존 후보, 거절 뒤에는 새 후보). **대상이 사라진 op 표시**(orphaned, 자동 재바인딩·폐기 없음). **부분 채택 의존성 제안**(V1 D6: 후보 안 addNode에 기대는 connect 등은 그 항목 번호와 함께 거절, 몰래 포함하지 않음) | `test/pending.test.ts`(6) | 시험 |
 | **Relative Override(파라미터)**: 사람이 거는 "기본값 × 비율" 또는 "+ 차이". 기본값이 바뀌어도(AI가 바꿔도) 그대로 적용되고, 사용값은 파라미터 범위 안으로 맞춘다. 거는 것도 푸는 것도 사람만 한다. 배치·실시간·live 슬라이더·선택적 되돌리기(별도 change key)·버전 diff에 반영 | `test/override.test.ts`, `verify-workspace-ui.py` | 시험 + 실행 |
+| **Regional Override(시간 구간)**: 사람이 타임라인의 [from, to) 구간에서만 값을 정하거나(=) 더하거나(+) 곱한다(×). 배치는 구간 경계에서 나눠 실행하고, 실시간은 같은 표본에서 블록을 나눈다. 제어 속도 표본은 그 표본이 처음인 블록에서 바뀐다. 실시간 = 배치(1e-6), 반복 재생과 계획 이어받기 포함. 네이티브 신호 커널의 live 숫자 값만 된다(변환 노드·파이썬 모듈은 이유와 함께 거절) | `test/regions.test.ts`, `verify-workspace-ui.py` | 시험 + 실행 |
+| **수정한 기존 결함**: 오실레이터가 위상을 블록 끝에서만 감아, 전체 실행(배치)과 128표본 블록(실시간)의 결과가 정확한 정수 위상에서 달랐다(naive saw에서 1.0). 블록 크기에 따라 결과가 달라지는 문제였다. 커널 0.1.1에서 매 표본 감는다. 0.1.0은 보관 장치로 그대로 남겨 옛 작품은 같은 결과를 낸다(첫 실제 사용) | `test/archive.test.ts` | 시험 |
+| **수정한 기존 결함**: 엔진 캐시 키에 override와 domain이 빠져, 그것만 바뀌면 이전 결과를 돌려줬다 | `test/override.test.ts` | 시험 |
 | **Constraint Pin(관계 고정)**: 사람이 두 숫자 값의 관계(비율 b = a×k, 차이 b = a+k, 순서 a ≤ b)를 고정한다. 기준은 실제로 쓰이는 값(override 포함)이다. 사람이 아닌 명령이 성립하던 관계를 깨면 적용하지 않고 후보로 둔다. 함께 바꿔 관계를 지키면 된다. 사람은 깰 수 있고 경고로 표시된다. 노드를 지워 깨지는 것도 막는다 | `test/constraint.test.ts`, `verify-workspace-ui.py` | 시험 + 실행 |
 | **Structural Pin(노드 고정)**: 사람만 켜고 끈다. AI·도구가 고정된 노드의 값·이름/위치·seed·상태·모듈·연결(들어오고 나감)을 바꾸거나 노드를 지우면, 적용하지 않고 충돌 대기 후보로 둔다. 사람은 편집과 후보 채택이 가능하다 | `test/pending.test.ts` | 시험 |
-| **사람 편집 기본 루프(AI 없음), 실제 Chrome**: 팔레트로 노드 2개 추가 → 포트를 끌어 연결 → 숫자 입력 → 슬라이더(키보드) → 보호 → Ctrl+Z / Ctrl+Shift+Z → 노드 고정(에이전트 변경은 후보로) → 호스트 재시작 후 재열기에서 같은 head·내용, 화면에 노드 2개. 단계마다 API로 다시 읽어 확인 | `scripts/verify-workspace-ui.py`(15/15), `evidence/workspace-ui-loop-chrome-linux.json` | 실행 |
+| **사람 편집 기본 루프(AI 없음), 실제 Chrome**: 팔레트로 노드 2개 추가 → 포트를 끌어 연결 → 숫자 입력 → 슬라이더(키보드) → 보호 → Ctrl+Z / Ctrl+Shift+Z → 노드 고정(에이전트 변경은 후보로) → 호스트 재시작 후 재열기에서 같은 head·내용, 화면에 노드 2개. 단계마다 API로 다시 읽어 확인 | `scripts/verify-workspace-ui.py`(16/16), `evidence/workspace-ui-loop-chrome-linux.json` | 실행 |
 | 작업 공간의 충돌 대기 패널: op별 체크(현재값 → 제안값, 보호 표시), 고른 항목 채택·거절. 실제 Chrome에서 보호 op 해제 후 채택 → freq 유지·amp 적용·사람 revision·출처 | `scripts/verify-pending-ui.py`, `evidence/pending-ui-2026-12-09.png` | 실행 |
 | **실제 GPU(WebGPU, GTX 1660 SUPER, Chrome 159)**: compute 1M×vec4 GPU 17 ms(전송 포함) vs JS 100 ms, 오차 1.9e-4. 1,023,488 삼각형 메시 프레임 중앙 3.5 ms·p95 6.9 ms, 업로드 98 ms | `evidence/pc-2026-12-09/` | **실기** |
 | **실제 오디오 장치 실시간 재생**(제품 worklet, 64보이스·384노드, 48 kHz, 무음 gain): 오디오 시계/벽시계 1.00007, worklet 보고 111/111, 출력 지연 40 ms. **동시에** 1M 삼각형 연속 그리기 2,795회(중앙 3.3 ms): 시계 비 0.99965, 보고 101/101 | 동일 | **실기** (언더런 직접 측정 아님, 아래 3절) |
@@ -71,9 +74,9 @@
 ## 4. 미구현과 알려진 문제
 - **계약 분기**: PR #5(`contracts/lce-01-draft1`, ee76fc7)와 RENAT AI `genesis/lce-01`(8d2a483 등)은 `01-draft.1`에 "실패 메시지에 관측값 요약"을 추가했고 LCE-001 실측(c3c91c2)도 그 위에서 진행됐다. 이 브랜치의 `01-draft.2`(JCS·serve·plan/score·엄격 파싱·Apache-2.0)와 합쳐지지 않았다.
 - **계약 재합류 상태**: draft.1의 "실패 메시지 관측값"은 draft.2에 반영(85d5de6, 판정·digest 불변). RENAT AI 쪽 사본 갱신과 두 갈래 통합은 RENAT AI `claude/handoff-2026-12-09`의 첫 작업으로 남아 있다(이 브랜치는 RENAT AI 저장소를 바꾸지 않음).
-- Override & Pin: 파라미터 보호, 노드 단위 Structural Pin, Relative Override(파라미터), Constraint Pin(두 값의 비율·차이·순서), 충돌 대기 후보가 있다. Functional/Regional Override와 그 밖의 관계(식, 셋 이상)는 미구현이다. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
+- Override & Pin: 파라미터 보호, 노드 단위 Structural Pin, Relative Override(파라미터), Regional Override(시간 구간, 네이티브 커널), Constraint Pin(두 값의 비율·차이·순서), 충돌 대기 후보가 있다. Functional Override, 공간·주파수 구간, 변환 노드와 파이썬 모듈의 구간 값, 셋 이상의 관계식은 미구현이다. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
 - 에이전트 계약 변화: 충돌 시 `/api/commit`이 409 `conflict-pending`. RENAT AI `table_link.py`는 아직 이 코드를 모른다.
-- 네이티브 primitive 버전: 이전 버전 보관 장치를 만들었다(`src/core/primitives-archive`, `scripts/archive-primitive.ts`, 보관 없이는 lock이 버전을 올리지 않음). 옛 pin은 옛 커널로 배치·실시간 모두 실행되고, 사람이 replaceModule로 올린다(시험). 실제로 보관된 버전은 아직 없다(커널을 바꾼 적이 없음). 자동 migration(파라미터 변환)은 없다.
+- 네이티브 primitive 버전: 이전 버전 보관 장치를 만들었다(`src/core/primitives-archive`, `scripts/archive-primitive.ts`, 보관 없이는 lock이 버전을 올리지 않음). 옛 pin은 옛 커널로 배치·실시간 모두 실행되고, 사람이 replaceModule로 올린다(시험). 첫 실제 보관: oscillator@0.1.0(블록 크기 의존 결함 수정 전 버전). 자동 migration(파라미터 변환)은 없다.
 - 재생 중 편집: 계획 재적재는 이제 상태를 이어받는다. 단, 노드 종류가 바뀐 노드와 지연 길이가 바뀐 지연선은 새로 시작한다. 파이썬 노드(사전 렌더)의 변경은 배치 재렌더 뒤에 반영된다.
 - `frame`·`event` 시간영역은 선언만. GPU 시각은 `mesh_view`의 4가지 제어(회전·크기·부풀림·색)만 있다. 메시 형상 자체(배치 결과)는 실시간으로 바뀌지 않는다.
 - 격리 없는 플랫폼에서 시간 초과 시 손자 프로세스 잔존 가능. 디렉터리 fsync 미실시. 동시 AI 추론 부하 미측정.

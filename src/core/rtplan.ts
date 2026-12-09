@@ -3,7 +3,7 @@
  * every other node (python worker, geometry) contributes its last rendered outputs as pre-rendered
  * buffers. Audio reaches the device only through `audio_out` nodes.
  */
-import { domainRate, effectiveManifest, nodeDomain, nodeParams } from './contract.ts'
+import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { topoOrder, type RenderResult } from './engine.ts'
 import type { Registry } from './registry.ts'
 import type { RtPlan } from './rtgraph.ts'
@@ -23,7 +23,8 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
     if (e.kind === 'native' && signal && (d === 'audio' || d === 'control')) {
       native.add(id)
       plan.nodes.push({ id, kernel, params: nodeParams(man, n), seed: n.seed, state: n.state?.value ?? null, domain: d,
-        ins: man.ports.filter(p => p.direction === 'in').map(p => p.id), outs: man.ports.filter(p => p.direction === 'out').map(p => p.id) })
+        ins: man.ports.filter(p => p.direction === 'in').map(p => p.id), outs: man.ports.filter(p => p.direction === 'out').map(p => p.id),
+        ...(n.regions ? { breaks: paramBreaks(man, n, domainRate(c.clock, d), Math.round(c.clock.duration_s * domainRate(c.clock, d))) } : {}) })
       if (e.manifest.module.id === 'renat.prim.audio_out') {
         plan.outputs.push({ node: id, port: 'out_left', channel: 0, gain: 1 }, { node: id, port: 'out_right', channel: 1, gain: 1 })
       }

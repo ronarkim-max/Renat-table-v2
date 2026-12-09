@@ -113,9 +113,16 @@ export interface NodeDoc {
    * Only a human sets or clears it.
    */
   overrides?: Record<string, ParamOverride>
+  /**
+   * Regional Override (time ranges), set by a human: within [from_s, to_s) of the timeline the value
+   * used is set to / plus / times `amount` (after the relative override; regions apply in order).
+   * Native realtime kernels and live number parameters only; batch and realtime switch at the same sample.
+   */
+  regions?: Record<string, RegionOverride[]>
 }
 
 export interface ParamOverride { mode: 'add' | 'mul'; amount: number }
+export interface RegionOverride { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul'; amount: number }
 
 export interface EdgeDoc {
   id: EdgeId
@@ -185,6 +192,7 @@ export type Op =
   | { op: 'setPinned'; node: NodeId; pinned: boolean }
   | { op: 'setOverride'; node: NodeId; param: string; mode: 'add' | 'mul'; amount: number }
   | { op: 'clearOverride'; node: NodeId; param: string }
+  | { op: 'setRegions'; node: NodeId; param: string; regions: RegionOverride[] }
   | { op: 'putConstraint'; constraint: ConstraintPin }
   | { op: 'removeConstraint'; id: string }
   | { op: 'setNodeMeta'; node: NodeId; label?: string; at?: { x: number; y: number } }

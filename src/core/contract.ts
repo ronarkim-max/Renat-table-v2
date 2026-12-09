@@ -4,7 +4,7 @@
  * (contracts/lce-01/tools/lce_conformance.py) — one implementation; this file only enforces what the
  * editor and the engine need at every edit, and mirrors `resolve_params` exactly (tested on fixtures).
  */
-import type { Issue, Manifest, ParamOverride, ParamSpec, ParamValue, PortSpec } from './types.ts'
+import type { Issue, Manifest, ParamOverride, ParamSpec, ParamValue, PortSpec, RegionOverride } from './types.ts'
 import { unitRelation, UNITS } from './units.ts'
 
 export class ContractError extends Error {
@@ -99,6 +99,36 @@ export function nodeParams(man: Manifest, node: { params: Record<string, unknown
     if (hi !== null && hi !== undefined) v = Math.min(hi, v)
     if (p.type === 'integer') v = Math.round(v)
     out[id] = v
+  }
+  return out
+}
+
+/**
+ * Where a node's values change over the timeline because of its regional overrides, in samples of the
+ * node's own rate: for each parameter, `at[i]` is the first sample index from which `values[i]` holds
+ * (at[0] = 0: the value at the start). Sample k is at time k / rate; a region [from, to) covers it when
+ * from ≤ k/rate < to. Values are kept in the parameter's range.
+ */
+export function paramBreaks(man: Manifest, node: { params: Record<string, unknown>; overrides?: Record<string, ParamOverride>; regions?: Record<string, RegionOverride[]> }, rate: number, n: number): { param: string; at: number[]; values: number[] }[] {
+  const base = nodeParams(man, node), out: { param: string; at: number[]; values: number[] }[] = []
+  for (const [id, regs] of Object.entries(node.regions ?? {})) {
+    const p = paramSpec(man, id)
+    if (!p || typeof base[id] !== 'number' || !regs.length) continue
+    const idx = (t: number) => Math.max(0, Math.min(n, Math.ceil(t * rate - 1e-9)))
+    const cuts = [...new Set([0, ...regs.flatMap(r => [idx(r.from_s), idx(r.to_s)])])].filter(k => k < n).sort((a, b) => a - b)
+    const at: number[] = [], values: number[] = []
+    for (const k of cuts) {
+      let v = base[id] as number
+      const t = k / rate
+      for (const r of regs) if (t >= r.from_s - 1e-12 && idx(r.from_s) <= k && k < idx(r.to_s)) v = r.mode === 'set' ? r.amount : r.mode === 'mul' ? v * r.amount : v + r.amount
+      const [lo, hi] = p.range ?? [null, null]
+      if (lo !== null && lo !== undefined) v = Math.max(lo, v)
+      if (hi !== null && hi !== undefined) v = Math.min(hi, v)
+      if (p.type === 'integer') v = Math.round(v)
+      if (values.length && values[values.length - 1] === v) continue
+      at.push(k); values.push(v)
+    }
+    out.push({ param: id, at, values })
   }
   return out
 }

@@ -84,6 +84,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (n.protected.length && !isHuman(origin)) throw new OpError('forbidden', 'only a human can protect parameters', at)
         if (n.pinned !== undefined && n.pinned !== true) throw new OpError('invalid-op', 'pinned is true or absent', at)
         if (n.pinned && !isHuman(origin)) throw new OpError('forbidden', 'only a human can pin a node', at)
+        if (n.regions !== undefined && !isHuman(origin)) throw new OpError('forbidden', 'time-range overrides are set by a human', at)
         if (n.overrides !== undefined && (!isHuman(origin) || typeof n.overrides !== 'object' || Array.isArray(n.overrides))) throw new OpError(isHuman(origin) ? 'invalid-op' : 'forbidden', 'overrides are set by a human, as an object', at)
         if (n.domain !== undefined && (!['control', 'audio'].includes(n.domain) || !reg.get(n.module)?.manifest.capabilities.includes(POLYMORPHIC))) {
           throw new OpError('invalid-domain', 'only domain-polymorphic signal modules take a domain (control|audio)', at)
@@ -179,6 +180,27 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         }
         // its own key: a base-value change of the same parameter is another thing (selective revert)
         changed.add(`node:${n.id}#${op.param}~override`)
+        break
+      }
+      case 'setRegions': {
+        const n = node(op.node, at)
+        if (!isHuman(origin)) throw new OpError('forbidden', 'only a human sets time-range overrides', at)
+        const e = reg.get(n.module), m = man(n), p = paramSpec(m, op.param)
+        if (!p) throw new OpError('unknown-param', `unknown parameter ${op.param}`, at)
+        if (p.type !== 'number' && p.type !== 'integer') throw new OpError('invalid-op', 'only number parameters take a time-range override', at)
+        if (p.update !== 'live') throw new OpError('invalid-op', `${op.param} needs a restart to change; it cannot change within the timeline`, at)
+        const kernel = e?.kind === 'native' ? (e.manifest.source.entrypoint ?? '').replace(/^native:/, '') : ''
+        if (!kernel || !m.ports.every(x => x.type === 'signal' && x.time_domain !== 'static') || ['ToAudio', 'ToControl'].includes(kernel)) {
+          throw new OpError('invalid-op', 'time-range overrides run on native signal kernels (not converters or worker modules) for now', at)
+        }
+        if (!Array.isArray(op.regions) || op.regions.length > 32) throw new OpError('invalid-op', 'regions: a list of at most 32', at)
+        for (const r of op.regions) {
+          if (!(Number.isFinite(r.from_s) && Number.isFinite(r.to_s) && r.from_s >= 0 && r.to_s > r.from_s)) throw new OpError('invalid-op', 'a region needs 0 ≤ from_s < to_s', at)
+          if (!['set', 'add', 'mul'].includes(r.mode) || !Number.isFinite(r.amount)) throw new OpError('invalid-op', 'mode set|add|mul and a finite amount', at)
+        }
+        if (op.regions.length) n.regions = { ...(n.regions ?? {}), [op.param]: op.regions.map(r => ({ from_s: r.from_s, to_s: r.to_s, mode: r.mode, amount: r.amount })) }
+        else if (n.regions?.[op.param]) { const { [op.param]: _g, ...rest } = n.regions; void _g; if (Object.keys(rest).length) n.regions = rest; else delete n.regions }
+        changed.add(`node:${n.id}#${op.param}~regions`)
         break
       }
       case 'putConstraint': case 'removeConstraint': {

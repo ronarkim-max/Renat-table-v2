@@ -633,7 +633,27 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     const mode = '+-'.includes(m[1]!) ? 'add' : 'mul', amount = Number(m[1] === '-' ? '-' + m[2] : m[2])
     commit(`${c.label} ${mode === 'mul' ? '×' : '+'}${amount}`, [{ op: 'setOverride', node, param: c.id, mode, amount }])
   }
-  row.append(label, numIn, lock, rel)
+  // Regional Override: values only within time ranges of the timeline (batch and realtime switch at the same sample)
+  const regs = view?.content.nodes[node]?.regions?.[c.id] ?? []
+  const reg = document.createElement('button')
+  reg.className = 'reg'
+  reg.textContent = regs.length ? `구간 ${regs.length}` : '구간'
+  const fmtR = (r: any) => `${r.from_s}-${r.to_s}${r.mode === 'set' ? '=' : r.mode === 'mul' ? '*' : '+'}${r.amount}`
+  reg.title = regs.length ? `시간 구간 값: ${regs.map(fmtR).join('; ')} (초). 누르면 고치거나 비워서 해제` : '시간 구간에서만 값을 바꿉니다: 예) 2-4=2000; 5-6*0.5 (초)'
+  if (c.control === 'text' || !c.editable || c.update !== 'live' || view?.surfaces[node]?.module.runtime !== 'native') reg.disabled = true
+  reg.onclick = () => {
+    const t = prompt('시간 구간(초)별 값: 2-4=2000 (값), 5-6*0.5 (배), 1-3+100 (더함). ;로 여럿. 비우면 해제', regs.map(fmtR).join('; '))
+    if (t === null) return
+    const parts = t.split(';').map(x => x.trim()).filter(Boolean)
+    const out: { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul'; amount: number }[] = []
+    for (const p of parts) {
+      const m = /^([\d.]+)\s*-\s*([\d.]+)\s*([=*+])\s*(-?[\d.]+(?:e-?\d+)?)$/i.exec(p)
+      if (!m) return toast(`"${p}" 를 읽지 못했습니다. 예) 2-4=2000`, true)
+      out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: m[3] === '=' ? 'set' : m[3] === '*' ? 'mul' : 'add', amount: Number(m[4]) })
+    }
+    commit(out.length ? `${c.label} 구간 ${out.map(fmtR).join('; ')}` : `${c.label} 구간 해제`, [{ op: 'setRegions', node, param: c.id, regions: out }])
+  }
+  row.append(label, numIn, lock, rel, reg)
   if (c.control === 'slider') {
     const r = document.createElement('input')
     r.type = 'range'
@@ -1051,6 +1071,7 @@ function describeOp(op: any): string {
     case 'setPinned': return `${name} 노드 ${op.pinned ? '고정' : '고정 해제'}`
     case 'putConstraint': return `관계 고정 ${op.constraint.id}`
     case 'removeConstraint': return `관계 해제 ${op.id}`
+    case 'setRegions': return `${name} · ${op.param}: 시간 구간 ${op.regions.length}개`
     case 'setOverride': return `${name} · ${op.param}: 기본값 ${op.mode === 'mul' ? '×' : '+'} ${op.amount}`
     case 'clearOverride': return `${name} · ${op.param}: 비율 해제`
     case 'removeNode': return `${name} 노드 삭제`

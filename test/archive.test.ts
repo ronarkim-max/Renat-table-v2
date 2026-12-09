@@ -76,3 +76,24 @@ test('an old pin keeps its exact kernel in batch and realtime; palette shows onl
   assert.ok(sess.undo().ok)
   assert.equal(sess.store.current.content.nodes['oldsum']!.module, old.module.hash, 'undo returns to the old pin')
 })
+
+test('oscillator 0.1.1: same output whatever the block split (naive saw at exact integer phases); 0.1.0 kept for old pins', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const run = (Ctor: new () => any, block: number) => {
+    const k = new Ctor(); k.init({ freq: 110, amp: 0.5, offset: 0, phase: 0, shape: 'saw', bandlimit: false }, 0, 16000, block)
+    const out = new Float64Array(16000), buf = [new Float64Array(block)]
+    for (let i = 0; i < 16000; i += block) { const m = Math.min(block, 16000 - i); k.process([null], [0], buf, m); out.set(buf[0]!.subarray(0, m), i) }
+    return out
+  }
+  const whole = run(KERNELS['Oscillator']!, 16000), blocks = run(KERNELS['Oscillator']!, 128)
+  assert.deepEqual(Array.from(blocks), Array.from(whole), '0.1.1 is block-size invariant')
+  const old = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.oscillator' && a.manifest.module.version === '0.1.0')!
+  assert.ok(old, 'the earlier version is archived')
+  let jumps = 0
+  const ow = run(old.kernel, 16000), ob = run(old.kernel, 128)
+  for (let i = 0; i < ow.length; i++) if (Math.abs(ow[i]! - ob[i]!) > 0.5) jumps++
+  assert.ok(jumps > 0, '0.1.0 had the block-size dependence (kept as it was for works pinned to it)')
+  const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.oscillator')!.manifest
+  assert.equal(cur.module.version, '0.1.1')
+  assert.notEqual(cur.module.hash, old.manifest.module.hash)
+})

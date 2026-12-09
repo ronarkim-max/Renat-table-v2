@@ -76,6 +76,8 @@ export class KernelInstance implements Instance {
     return Object.fromEntries(this.outs.map((id, i) => [id, outs[i]!]))
   }
   snapshot() { return this.k?.snapshot?.() ?? null }
+  /** live parameter change between steps (time-range overrides); before the first step it sets the init value */
+  setParam(id: string, v: unknown) { if (this.k) this.k.set(id, v); else this.params = { ...this.params, [id]: v } }
   restore(s: any) { if (this.k) this.k.restore?.(s); else this.pending = s; return { restored: true } }
   reset() { this.k?.reset?.(); return { reset: true } }
 }
