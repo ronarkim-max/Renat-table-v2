@@ -129,7 +129,7 @@ test('random sequences of live actions (plans now / at a boundary / at a bar edg
   const p = plan(t), q = plan(t, true) // two plans (the second loops)
   const ref = blocks(new RtGraph(p, 128), 200)
   const rng = (seed: number) => { let x = seed; return () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32) }
-  for (let seed = 1; seed <= 40; seed++) {
+  for (let seed = 1; seed <= Number(process.env.LIVE_FUZZ_N ?? 40); seed++) {
     const r = rng(seed), live = new LiveGraph()
     live.seekFade = r() < 0.5 ? 0 : 50; live.loopFade = r() < 0.5 ? 0 : 20
     live.set(new RtGraph(p, 128))
