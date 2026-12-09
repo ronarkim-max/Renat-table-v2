@@ -60,13 +60,30 @@ export interface PendingCandidate {
   reason: { code: string; message: string; at?: string }
   created: string
   resolved?: { decision: 'adopted' | 'rejected'; at: string; ops?: number[]; revision?: number }
+  /** derived on read: op indices whose target (node or edge) no longer exists in the current head */
+  orphaned?: number[]
 }
 
 type PendingLine =
   | { kind: 'pending'; cand: Omit<PendingCandidate, 'status' | 'resolved'> }
   | { kind: 'resolve'; id: string; decision: 'adopted' | 'rejected'; at: string; ops?: number[]; revision?: number }
 
-export type QuarantineResult = CommitResult | { ok: false; code: 'conflict-pending'; message: string; pending: string; reason: PendingCandidate['reason']; head: WorkHead }
+export type QuarantineResult = CommitResult | { ok: false; code: 'conflict-pending'; message: string; pending: string; reason: PendingCandidate['reason']; head: WorkHead; duplicate?: boolean }
+
+/** Same proposer + same ops = the same conflict, whatever the commandId or label (repeats are suppressed). */
+const payloadHash = (origin: string, ops: Op[]) => createHash('sha256').update(canonical({ origin, ops })).digest('hex')
+
+/** The node / edge ids an op acts on (for spotting candidates whose target was removed meanwhile). */
+function opTargets(op: Op): { nodes: string[]; edges: string[] } {
+  const o = op as any
+  switch (op.op) {
+    case 'connect': return { nodes: [o.edge.from.node, o.edge.to.node], edges: [] }
+    case 'disconnect': return { nodes: [], edges: [o.id] }
+    case 'addNode': case 'pinModule': case 'unpinModule': case 'setClock': return { nodes: [], edges: [] }
+    case 'removeNode': return { nodes: [o.id], edges: [] }
+    default: return { nodes: typeof o.node === 'string' ? [o.node] : [], edges: [] }
+  }
+}
 
 /** Read an append-only JSON-lines file; a torn final line (never acknowledged) is cut off. */
 function readJsonl<T>(path: string, each: (e: T) => void): void {
@@ -126,6 +143,7 @@ export class WorkStore {
   private byCommand = new Map<string, JournalEntry>()
   private pendingById = new Map<string, PendingCandidate>()
   private pendingByCommand = new Map<string, PendingCandidate>()
+  private pendingByPayload = new Map<string, PendingCandidate>()
   private cache = new Map<string, WorkContent>()
   private head!: WorkHead
   private lockPath: string
@@ -227,6 +245,7 @@ export class WorkStore {
       const c: PendingCandidate = { ...structuredClone(e.cand), status: 'pending' }
       this.pendingById.set(c.id, c)
       this.pendingByCommand.set(c.commandId, c)
+      this.pendingByPayload.set(payloadHash(c.origin, c.ops), c)
     } else {
       const c = this.pendingById.get(e.id)
       if (!c || c.status !== 'pending') throw new Error(`pending journal: resolve of unknown or resolved ${e.id}`)
@@ -343,6 +362,12 @@ export class WorkStore {
     const r = this.commit(cmd)
     if (r.ok || cmd.origin === 'human' || !CONFLICT_CODES.has(r.code)) return r
     if (!Array.isArray(cmd.ops) || cmd.ops.length === 0 || cmd.ops.length > 500) return r
+    // the same conflict proposed again (new commandId, same proposer and ops) while it still waits:
+    // no second candidate — the human sees it once
+    const same = this.pendingByPayload.get(payloadHash(cmd.origin, cmd.ops))
+    if (same && same.status === 'pending') {
+      return { ok: false, code: 'conflict-pending', message: `same change already waits as candidate ${same.id}`, pending: same.id, reason: same.reason, head: this.current.head, duplicate: true }
+    }
     const id = `pc-${createHash('sha256').update(cmd.commandId).digest('hex').slice(0, 12)}`
     const at = (r as { at?: string }).at
     const cand = {
@@ -356,7 +381,23 @@ export class WorkStore {
   }
 
   pending(all = false): PendingCandidate[] {
-    return [...this.pendingById.values()].filter(c => all || c.status === 'pending').map(c => structuredClone(c))
+    const { content } = this.current
+    return [...this.pendingById.values()].filter(c => all || c.status === 'pending').map(c => {
+      const x = structuredClone(c)
+      if (x.status === 'pending') {
+        // nodes/edges the candidate itself adds count as present for its later ops
+        const addedN = new Set<string>(), addedE = new Set<string>()
+        const orphaned = x.ops.flatMap((op, i) => {
+          const t = opTargets(op)
+          const lost = t.nodes.some(n => !content.nodes[n] && !addedN.has(n)) || t.edges.some(e => !content.edges[e] && !addedE.has(e))
+          if (op.op === 'addNode') addedN.add(op.node.id)
+          if (op.op === 'connect') addedE.add(op.edge.id)
+          return lost ? [i] : []
+        })
+        if (orphaned.length) x.orphaned = orphaned
+      }
+      return x
+    })
   }
 
   /**

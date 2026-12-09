@@ -144,3 +144,40 @@ test('host API: agent conflict → 409 conflict-pending; agent cannot resolve; h
   assert.equal(s.store.current.content.nodes['o']!.params['freq'], 0.5)
   assert.equal(((await (await fetch(`${base}/api/work`, { headers: agent })).json()) as any).pending.length, 0)
 })
+
+test('the same conflict proposed again is suppressed; candidates whose target was removed are marked', t => {
+  const dir = tmp(t)
+  const s = WorkStore.create(dir, 'p5')
+  build(s)
+  const ops: Op[] = [{ op: 'setParam', node: 'o', param: 'freq', value: 3 }]
+  const a = s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-a', label: 'faster' })) as any
+  const b = s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-b', label: 'faster, again' })) as any
+  assert.equal(b.code, 'conflict-pending'); assert.equal(b.duplicate, true); assert.equal(b.pending, a.pending)
+  assert.equal(s.pending().length, 1, 'shown once')
+  // another proposer with the same ops is a different candidate
+  assert.notEqual((s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:other', commandId: 'ai-c' })) as any).pending, a.pending)
+  // after a rejection the same change may be proposed again (a new decision)
+  assert.ok(s.rejectPending(a.pending, 'human').ok)
+  const d = s.commitOrQuarantine(cmd(s, ops, { origin: 'ai:renat', commandId: 'ai-d' })) as any
+  assert.notEqual(d.pending, a.pending); assert.equal(d.duplicate, undefined)
+  // a candidate that also adds a node and wires it: not orphaned while its targets exist
+  const add: Op[] = [
+    { op: 'setParam', node: 'o', param: 'freq', value: 7 },
+    { op: 'addNode', node: { id: 'n2', module: s.current.content.nodes['o']!.module, label: 'n2', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'e9', from: { node: 'n2', port: 'out' }, to: { node: 'o', port: 'freq_mod' } } },
+  ]
+  const e = (s.commitOrQuarantine(cmd(s, add, { origin: 'ai:renat', commandId: 'ai-e' })) as any).pending
+  assert.equal(s.pending().find(c => c.id === e)!.orphaned, undefined)
+  // the human removes the target node: the waiting candidates are marked, nothing else changes
+  assert.ok(s.commit(cmd(s, [{ op: 'removeNode', id: 'o' }])).ok)
+  const after = s.pending()
+  assert.deepEqual(after.find(c => c.id === e)!.orphaned, [0, 2])
+  assert.deepEqual(after.find(c => c.id === d.pending)!.orphaned, [0])
+  assert.equal((s.adoptPending(e, 'human', { revision: s.current.head.revision, hash: s.current.head.hash }, [0]) as any).code, 'unknown-node')
+  assert.equal(s.pending().length, 3, 'still waiting for an explicit decision')
+  s.close()
+  const s2 = WorkStore.open(dir)
+  t.after(() => s2.close())
+  const b2 = s2.commitOrQuarantine(cmd(s2, ops, { origin: 'ai:renat', commandId: 'ai-f' })) as any
+  assert.equal(b2.code, 'unknown-node', 'after the node is gone the command is malformed, not a conflict')
+})

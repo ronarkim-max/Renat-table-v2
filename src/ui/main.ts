@@ -18,7 +18,7 @@ interface View {
   issues: { errors: { code: string; message: string; at?: string }[]; warnings: { code: string; message: string; at?: string }[] }
   history: { undo: { label: string; origin: string }[]; redo: { label: string; origin: string }[] }
   /** conflict-pending candidates (store.ts): AI changes kept, not applied, until a human decides */
-  pending: { id: string; origin: string; label: string; ops: any[]; base: { revision: number }; reason: { code: string; message: string } }[]
+  pending: { id: string; origin: string; label: string; ops: any[]; base: { revision: number }; reason: { code: string; message: string }; orphaned?: number[] }[]
 }
 type SignalOut = { kind: 'signal'; length: number; min: number; max: number; lo: number[]; hi: number[]; last: number }
 type MeshOut = { kind: 'mesh'; vertices: number[][]; faces: number[][] }
@@ -848,8 +848,9 @@ function drawPending(root: HTMLElement = $('pending')) {
     c.ops.forEach((op: any, i: number) => {
       const li = document.createElement('li')
       const lab = document.createElement('label')
-      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.op = String(i)
-      lab.append(cb, document.createTextNode(' ' + describeOp(op)))
+      const gone = c.orphaned?.includes(i) ?? false
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !gone; cb.dataset.op = String(i)
+      lab.append(cb, document.createTextNode(' ' + describeOp(op) + (gone ? ' (대상 없음: 그 사이 삭제됨)' : '')))
       li.append(lab); ul.append(li)
     })
     const acts = d.querySelector('.acts')!
