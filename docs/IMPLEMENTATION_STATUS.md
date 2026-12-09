@@ -167,7 +167,8 @@ python scripts/verify-pending-ui.py           # 충돌 대기 패널을 실제 C
 npm run verify:ui                             # 실제 Chrome 작업 공간 점검 21개 전부 (약 4분)
 python scripts/verify-worklet-edit.py <dir> --from <node> --to <audio_out>   # 제품 worklet 재생 중 구조 편집
 node scripts/rt-loop-bench.ts 16 64           # 큰 그래프 + 1표본 고리의 실시간 부하
-node scripts/trials/<이름>.ts <dir>          # 창작 시험 1~8 (scripts/trials, P2_TRIAL)
+node scripts/trials/<이름>.ts <dir>          # 창작 시험 1~9 (scripts/trials, P2_TRIAL)
+npm run trials                                # 창작 시험 10개가 지금 코드에서 끝까지 도는지 (2026-12-10: 10/10)
 node scripts/make-example-work.ts <dir> && node src/host/server.ts <dir>   # 예시 작품(스프링·소리·라이브 뷰)
 ```
 Windows: WSL2 + `scripts/setup-wsl-python.sh`(Table 전용 venv `~/.renat-table/py`, numpy 2.5.3, jsonschema 4.26.0). 실측 도구: [scripts/windows](../scripts/windows/README.md).

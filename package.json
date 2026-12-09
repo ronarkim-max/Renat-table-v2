@@ -14,7 +14,8 @@
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\" && python3 -m pytest -q contracts/lce-01/tools",
     "conformance": "node src/host/conformance-cli.ts",
     "check": "npm run typecheck && npm run build:ui && npm test && npm run conformance",
-    "verify:ui": "python3 scripts/verify-all-ui.py"
+    "verify:ui": "python3 scripts/verify-all-ui.py",
+    "trials": "node scripts/run-trials.ts"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
