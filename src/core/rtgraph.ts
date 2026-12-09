@@ -119,7 +119,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; internal?: boolean }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; internal?: boolean; ahead?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -244,9 +244,10 @@ export class RtGraph {
     this.n.forEach((node, i) => node.feeds.forEach(f => {
       if (f.src < 0 || f.delay <= 0) return
       const d = inAudio(f)
-      if (d >= maxBlock) return
+      if (d >= maxBlock) { if (comp[f.src] !== comp[i]) f.ahead = true; return }
       if (comp[f.src] === comp[i]) loopD.set(comp[i]!, Math.min(loopD.get(comp[i]!) ?? maxBlock, d))
-      else globalShort = Math.min(globalShort, d)
+      // not in a loop: run the producer first and read its current block for the part younger than the delay
+      else f.ahead = true
     }))
     const members = new Map<number, number[]>()
     for (let i = 0; i < N; i++) if (loopD.has(comp[i]!)) { const m = members.get(comp[i]!) ?? []; m.push(i); members.set(comp[i]!, m) }
@@ -287,7 +288,7 @@ export class RtGraph {
     const deps = new Map<number, Set<number>>()
     for (const [k, nodes] of units) {
       const d = new Set<number>()
-      for (const i of nodes) for (const f of this.n[i]!.feeds) if (f.src >= 0 && !f.ring) { const u = unitKey(f.src); if (u !== k) d.add(u) }
+      for (const i of nodes) for (const f of this.n[i]!.feeds) if (f.src >= 0 && (!f.ring || f.ahead)) { const u = unitKey(f.src); if (u !== k) d.add(u) }
       deps.set(k, d)
     }
     const done = new Set<number>(), keys = [...units.keys()].sort((a, b) => Math.min(...units.get(a)!) - Math.min(...units.get(b)!))
@@ -525,10 +526,23 @@ export class RtGraph {
         const sn = counts[src.plan.domain]
         if (!f.ring) { node.ins[k] = src.outs[f.srcPort]!; node.inN[k] = sn; continue }
         // delayed: read sn samples written f.delay samples ago (the ring holds the producer's history)
-        const L = f.ring.buf.length
-        for (let i = 0; i < sn; i++) { let r = f.ring.w - f.delay + i; r = ((r % L) + L) % L; f.scratch[i] = f.ring.buf[r]! }
+        this.readRing(f, src.outs[f.srcPort]!, sn)
         node.ins[k] = f.scratch; node.inN[k] = sn
       }
+    }
+  }
+
+  /**
+   * Read `sn` samples of a delayed connection into its scratch: sample i is the producer's output f.delay
+   * samples earlier. Older than this block → the delay line; within it (a producer run earlier, `ahead`) →
+   * the producer's current block.
+   */
+  private readRing(f: NodeRt['feeds'][number], cur: Float64Array, sn: number): void {
+    const ring = f.ring!, L = ring.buf.length
+    for (let i = 0; i < sn; i++) {
+      const j = i - f.delay
+      if (j >= 0 && f.ahead) f.scratch[i] = cur[j]!
+      else { let r = ring.w + j; r = ((r % L) + L) % L; f.scratch[i] = ring.buf[r]! }
     }
   }
 
@@ -548,7 +562,7 @@ export class RtGraph {
         const f = node.feeds[k]!
         if (f.internal || (f.src >= 0 && this.n[f.src]!.plan.domain === 'audio' && !f.ring && c.nodes.includes(f.src))) continue
         if (f.ext) { for (let j = 0; j < m; j++) { const q = this.t + j - f.delay; f.scratch[j] = q >= 0 && q < f.ext.length ? f.ext[q]! : 0 } continue }
-        if (f.ring) { const L = f.ring.buf.length; for (let j = 0; j < m; j++) { let r = f.ring.w - f.delay + j; r = ((r % L) + L) % L; f.scratch[j] = f.ring.buf[r]! } }
+        if (f.ring) this.readRing(f, this.n[f.src]!.outs[f.srcPort]!, m)
       }
     }
     const d = c.d

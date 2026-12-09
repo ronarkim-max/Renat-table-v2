@@ -16,7 +16,7 @@ import type { Op } from '../src/core/types.ts'
 import { cmd, tmp } from './helpers.ts'
 
 type S = ReturnType<typeof WorkStore.create>
-function build(s: S, loops: number[], opts: { controlLoop?: number; plainDelay?: number; filler?: number } = {}) {
+function build(s: S, loops: number[], opts: { controlLoop?: number; plainDelay?: number; filler?: number; lateProducer?: number } = {}) {
   const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
   const n = (id: string, m: string, params: Record<string, unknown>, audio = true): Op =>
     ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 3, protected: [], state: null, at: { x: 0, y: 0 }, ...(audio ? { domain: 'audio' } : {}) } })
@@ -28,6 +28,8 @@ function build(s: S, loops: number[], opts: { controlLoop?: number; plainDelay?:
   ops.push(n('gate', 'oscillator', { freq: 6, shape: 'square', amp: 0.5, offset: 0.5 }, false), n('env', 'envelope', { attack_s: 0, decay_s: 0.01, sustain: 0, release_s: 0.002 }, false), e('gate', 'out', 'env', 'gate'),
     n('envA', 'to_audio', {}, false), e('env', 'out', 'envA', 'in'), n('nz', 'noise', { kind: 'white' }), n('exc', 'math', { op: 'mul' }), e('nz', 'out', 'exc', 'a'), e('envA', 'out', 'exc', 'b'))
   ops.push(n('out', 'mix', { gain: 0.3 }))
+  // a consumer added before its producer (a loop node), connected with a short delay: not a loop, so the producer must run first
+  if (opts.lateProducer) ops.push(n('pe', 'math', { op: 'mul', b: 0.7 }), e('pe', 'out', 'out', 'in6'))
   loops.forEach((d, i) => {
     const p = `L${i}`
     // sum → low-pass → ×0.6 → back to sum through d samples; a second zero-delay node hangs off the loop and feeds back in too
@@ -36,6 +38,7 @@ function build(s: S, loops: number[], opts: { controlLoop?: number; plainDelay?:
       e(`${p}f`, 'out', `${p}h`, 'a'), e(`${p}h`, 'out', `${p}t`, 'b', d + 3), // a second, longer path in the same loop
       e(`${p}s`, 'out', 'out', `in${i + 1}`))
   })
+  if (opts.lateProducer) ops.push(e('L0s', 'out', 'pe', 'a', opts.lateProducer))
   if (opts.plainDelay) ops.push(n('pd', 'math', { op: 'mul', b: 0.5 }), e('exc', 'out', 'pd', 'a', opts.plainDelay), e('pd', 'out', 'out', 'in7'))
   if (opts.controlLoop) ops.push(n('ca', 'math', { op: 'add' }, false), n('cb', 'math', { op: 'mul', b: 0.9 }, false), e('gate', 'out', 'ca', 'a'), e('ca', 'out', 'cb', 'a'), e('cb', 'out', 'ca', 'b', opts.controlLoop),
     n('caA', 'to_audio', {}, false), e('cb', 'out', 'caA', 'in'), e('caA', 'out', 'out', 'in8'))
@@ -80,11 +83,13 @@ test('a control-rate loop: its delay counts in control samples (1 at 441 Hz = 10
   }
 })
 
-test('a clustered loop with a plain short delayed connection elsewhere (the whole graph shrinks to it) still matches', async t => {
-  const s = WorkStore.create(tmp(t), 'clp'); t.after(() => s.close())
-  build(s, [1, 40], { plainDelay: 20 })
-  const g = await compare(t, s, 128, 'plain 20')
-  assert.equal(g.schedule().sub, 20); assert.deepEqual(g.schedule().clusters.map(c => c.d), [1])
+test('short delayed connections that are not loops no longer shrink anything (producer runs first), and still match', async t => {
+  for (const block of [128, 37]) {
+    const s = WorkStore.create(tmp(t), `clp${block}`); t.after(() => s.close())
+    build(s, [1, 40], { plainDelay: 20, lateProducer: 5 })
+    const g = await compare(t, s, block, 'plain 20 + late producer 5')
+    assert.equal(g.schedule().sub, 128); assert.deepEqual(g.schedule().clusters.map(c => c.d), [1, 40])
+  }
 })
 
 test('reloading mid-playback continues bit-exactly through a 1-sample loop', async t => {
