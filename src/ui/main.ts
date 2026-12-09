@@ -1495,7 +1495,7 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
     for (const v of r.values) {
       const c = nums.find(x => x.id === v.param)
       const li = document.createElement('li'); li.dataset.param = v.param
-      const what = v.protected ? '보호됨(바꾸지 않음)' : v.error ? `실패: ${v.error}` : v.none ? '반응 없음' :
+      const what = v.protected ? '보호됨(바꾸지 않음)' : v.error ? `실패: ${v.error}` : v.none ? '반응 없음' : v.d_area_pct != null ? `넓이 ±${v.d_area_pct.toFixed(1)} % · 크기 ±${(v.d_size_pct ?? 0).toFixed(1)} %` :
         [v.d_pitch_cents != null && v.d_pitch_cents >= 0.5 ? `음높이 ±${v.d_pitch_cents.toFixed(0)} cent` : '', v.d_rms_db != null && v.d_rms_db >= 0.01 ? `크기 ±${v.d_rms_db.toFixed(2)} dB` : '', v.d_crossings_pct != null && v.d_crossings_pct >= 0.1 && !(v.d_pitch_cents >= 0.5) ? `교차 ±${v.d_crossings_pct.toFixed(1)} %` : ''].filter(Boolean).join(' · ')
       li.textContent = `${c?.label ?? v.param}: ${what}`
       if (v.none) li.className = 'quiet'

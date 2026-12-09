@@ -105,6 +105,19 @@
    ]
   },
   {
+   "step": "영향 보기 on a mesh: area and size changes per value",
+   "passed": true,
+   "detail": [
+    "Tube: 넓이 ±5.0 % · 크기 ±0.7 %",
+    "Radius: 넓이 ±4.9 % · 크기 ±4.3 %",
+    "Turns: 넓이 ±4.7 % · 크기 ±1.5 %",
+    "Height: 넓이 ±0.1 % · 크기 ±4.3 %",
+    "Segments: 넓이 ±0.3 % · 크기 ±1.3 %",
+    "Sides: 넓이 ±0.8 % · 크기 ±1.2 %",
+    "Depth: 반응 없음"
+   ]
+  },
+  {
    "step": "a past run replays from its record with the same numbers",
    "passed": true,
    "detail": {

@@ -99,4 +99,10 @@ test('the visual side: a sweep measured on a mesh (counts, size, area, a small p
   assert.ok(m[0]!.size[0] < m[1]!.size[0] && m[1]!.size[0] < m[2]!.size[0], `wider with the radius: ${m.map(x => x.size[0])}`)
   assert.ok(m[2]!.area > m[0]!.area * 2, `more surface: ${m.map(x => x.area)}`)
   assert.ok(r.sweep.candidates[0]!.meshPreview!.points.length > 10)
+  // which values change the shape: radius (width and surface) and height (size)
+  const se = await s.sensitivity({ node: 'tube' })
+  assert.ok(se.ok, JSON.stringify(se)); if (!se.ok) return
+  const by = Object.fromEntries(se.values.map(v => [v.param, v]))
+  assert.ok(by.radius!.d_area_pct! > 1 && by.radius!.d_size_pct! > 1, JSON.stringify(by.radius))
+  assert.ok(by.height!.d_size_pct! > 1, JSON.stringify(by.height))
 })

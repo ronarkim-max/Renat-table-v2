@@ -467,7 +467,7 @@ export class Session extends EventEmitter {
    * and up a little (±5 % of its size, or of its range when it is 0), rendered on the same engine, the
    * change in level and pitch measured. Values that change nothing are marked, not hidden. Nothing changes.
    */
-  async sensitivity(spec: { node: string; output?: { node: string; port: string }; from_s?: number; to_s?: number }): Promise<{ ok: true; base: SignalFeatures | null; values: { param: string; at: number; down: number; up: number; d_rms_db: number | null; d_pitch_cents: number | null; d_crossings_pct: number | null; none: boolean; protected?: boolean; error?: string }[] } | { ok: false; code: string; message: string }> {
+  async sensitivity(spec: { node: string; output?: { node: string; port: string }; from_s?: number; to_s?: number }): Promise<{ ok: true; base: SignalFeatures | null; values: { param: string; at: number; down: number; up: number; d_rms_db: number | null; d_pitch_cents: number | null; d_crossings_pct: number | null; d_area_pct?: number | null; d_size_pct?: number | null; none: boolean; protected?: boolean; error?: string }[] } | { ok: false; code: string; message: string }> {
     const { content } = this.store.current
     const n = content.nodes[spec.node]
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
@@ -479,17 +479,23 @@ export class Session extends EventEmitter {
     const measure = async (c: typeof content) => {
       const r: RenderResult = await this.sweepEngine!.render(c)
       const res: RenderResult['nodes'][string] | undefined = r.nodes[out.node]
-      const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+      const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
+      const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
       const v = res?.outputs[port]
+      if (isMesh(v)) {
+        // a mesh: its surface area and size stand in (level in dB of area, so the same "how much" scale; no pitch)
+        const m = meshFeatures(v)
+        return { rms_db: m.area > 0 ? 10 * Math.log10(m.area) : -Infinity, peak: Math.max(...m.size), mean: 0, crossings_hz: 0, pitch_hz: null, mesh: m } as SignalFeatures & { mesh?: MeshFeatures }
+      }
       if (!(v instanceof Float64Array)) throw new Error(res?.error ?? `${out.node} gives no signal`)
       const audio = v.length === Math.round(d * (c.clock.audio_hz ?? 48000)) && c.clock.audio_hz !== c.clock.rate_hz
       const rate = v.length / d
-      return signalFeatures(v, rate, Math.round(from * rate), Math.max(1, Math.round((to - from) * rate)), audio)
+      return signalFeatures(v, rate, Math.round(from * rate), Math.max(1, Math.round((to - from) * rate)), audio) as SignalFeatures & { mesh?: MeshFeatures }
     }
-    let base: SignalFeatures
+    let base: SignalFeatures & { mesh?: MeshFeatures }
     try { base = await measure(content) } catch (err) { return { ok: false, code: 'render-failed', message: (err as Error).message } }
     const db = (x: number) => (Number.isFinite(x) ? x : -120)
-    const values = []
+    const values: any[] = []
     for (const p of man.parameters) {
       if (p.type !== 'number' && p.type !== 'integer') continue
       const at = Number(n.params[p.id] ?? p.default)
@@ -505,11 +511,14 @@ export class Session extends EventEmitter {
         const dr = Math.max(Math.abs(db(fu.rms_db) - db(base.rms_db)), Math.abs(db(fd.rms_db) - db(base.rms_db)))
         const dp = base.pitch_hz && fu.pitch_hz && fd.pitch_hz ? Math.max(Math.abs(1200 * Math.log2(fu.pitch_hz / base.pitch_hz)), Math.abs(1200 * Math.log2(fd.pitch_hz / base.pitch_hz))) : null
         const dc = base.crossings_hz > 0 ? 100 * Math.max(Math.abs(fu.crossings_hz - base.crossings_hz), Math.abs(fd.crossings_hz - base.crossings_hz)) / base.crossings_hz : null
-        values.push({ param: p.id, at, down, up, d_rms_db: dr, d_pitch_cents: dp, d_crossings_pct: dc, none: dr < 0.01 && (dp ?? 0) < 0.5 && (dc ?? 0) < 0.1 })
+        const dsz = base.mesh && fu.mesh && fd.mesh ? 100 * Math.max(...[0, 1, 2].map(k => Math.max(Math.abs(fu.mesh!.size[k]! - base.mesh!.size[k]!), Math.abs(fd.mesh!.size[k]! - base.mesh!.size[k]!)) / Math.max(1e-12, base.mesh!.size[k]!))) : null
+        const dar = base.mesh && fu.mesh && fd.mesh ? 100 * Math.max(Math.abs(fu.mesh.area - base.mesh.area), Math.abs(fd.mesh.area - base.mesh.area)) / Math.max(1e-12, base.mesh.area) : null
+        values.push({ param: p.id, at, down, up, d_rms_db: base.mesh ? null : dr, d_pitch_cents: dp, d_crossings_pct: base.mesh ? null : dc, ...(base.mesh ? { d_area_pct: dar, d_size_pct: dsz } : {}), none: base.mesh ? (dar ?? 0) < 0.01 && (dsz ?? 0) < 0.01 : dr < 0.01 && (dp ?? 0) < 0.5 && (dc ?? 0) < 0.1 })
       } catch (err) { values.push({ param: p.id, at, down, up, d_rms_db: null, d_pitch_cents: null, d_crossings_pct: null, none: false, error: (err as Error).message }) }
     }
     // strongest first (pitch in cents and level in dB weighed alike: 1 dB ≈ 10 cent, a rough common scale for sorting only)
-    values.sort((x, y) => Math.max(y.d_rms_db ?? 0, (y.d_pitch_cents ?? 0) / 10) - Math.max(x.d_rms_db ?? 0, (x.d_pitch_cents ?? 0) / 10))
+    const w = (v: any) => Math.max(v.d_rms_db ?? 0, (v.d_pitch_cents ?? 0) / 10, (v.d_area_pct ?? 0) / 10, (v.d_size_pct ?? 0) / 10)
+    values.sort((x, y) => w(y) - w(x))
     return { ok: true, base: { ...base, rms_db: Number.isFinite(base.rms_db) ? base.rms_db : (null as unknown as number) }, values }
   }
 

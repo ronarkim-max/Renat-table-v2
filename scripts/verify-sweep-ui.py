@@ -119,6 +119,10 @@ try:
         mf = pg.locator("#inspector .sweep-card .sweep-f").all_text_contents()
         w = [float(re.search(r"크기 ([\d.]+)×", t).group(1)) for t in mf]
         check("a mesh sweep: each candidate's vertices, size and area; wider with the radius", w[0] < w[1] < w[2], mf)
+        pg.locator("#inspector button.sens").click()
+        pg.wait_for_function("() => document.querySelectorAll('#inspector .sens-list li[data-param]').length >= 5", timeout=20000)
+        items = pg.locator("#inspector .sens-list li[data-param]").all_text_contents()
+        check("영향 보기 on a mesh: area and size changes per value", any(t.startswith("Radius") and "넓이" in t for t in items), items)
         # replay a past run from its record: same revision → the same numbers
         pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.wait_for_timeout(200)
         pick("saw"); pg.wait_for_selector("#inspector .sweep-past:not([hidden])", timeout=10000)
