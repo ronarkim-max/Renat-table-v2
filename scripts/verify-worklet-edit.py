@@ -1,0 +1,90 @@
+"""Editing during playback in a real browser: the production worklet continues across a structural edit.
+
+    python scripts/verify-worklet-edit.py <workDir> --from <node> --to <audio_out node> [--at 2.0] [--out evidence.json] [--chrome PATH]
+
+Opens the work in the host (human launch link), renders the realtime plan in an OfflineAudioContext with
+dist/ui/worklet.js. Mid-render (ctx.suspend at --at seconds) it makes a structural edit through the API:
+it inserts a ×0.5 gain stage between <node> and the audio_out <to>. The new plan is posted to the
+running worklet, which must continue from it (RtGraph.adopt) rather than restart.
+Checks:
+  - before the edit: identical to an uninterrupted render
+  - after it: the uninterrupted sound × 0.5 (no restart, no phase or filter or echo reset)
+  - control: the same edit with {fresh: true} (restart) differs, so the test can fail
+The edit is undone afterwards, so the work is left as it was.
+"""
+import json, re, subprocess, sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+work = sys.argv[1]
+arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+src, dst, at = arg("--from"), arg("--to"), float(arg("--at", "2.0"))
+out, chrome = arg("--out"), arg("--chrome", "/usr/bin/google-chrome")
+srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), work, "--port", "0"], stdout=subprocess.PIPE, text=True)
+try:
+    launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page()
+        pg.goto(launch)
+        pg.wait_for_timeout(800)
+        res = pg.evaluate("""async ([src, dst, at]) => {
+          const H = { 'content-type': 'application/json', 'x-renat-human': '1' }
+          const get = async p => (await fetch(p)).json()
+          const post = async (p, b) => (await fetch(p, { method: 'POST', headers: H, body: JSON.stringify(b) })).json()
+          const planA = await get('/api/realtime-plan'); planA.loop = false
+          const secs = 4, rate = planA.audio_hz, N = rate * secs
+          const view = await get('/api/work')
+          const edge = Object.values(view.content.edges).find(e => e.from.node === src && e.to.node === dst)
+          if (!edge) return { error: `no edge ${src} -> ${dst}` }
+          const math = view.palette.find(m => m.id === 'renat.prim.math')
+          const ops = [{ op: 'disconnect', id: edge.id },
+            { op: 'addNode', node: { id: 'trim_vwe', module: math.hash, label: 'trim', params: { op: 'mul', b: 0.5 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+            { op: 'connect', edge: { id: 'vwe1', from: edge.from, to: { node: 'trim_vwe', port: 'a' } } },
+            { op: 'connect', edge: { id: 'vwe2', from: { node: 'trim_vwe', port: 'out' }, to: edge.to } }]
+          const c = await post('/api/commit', { commandId: 'vwe-' + Date.now(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label: 'verify: insert trim', ops })
+          if (!c.ok) return { error: 'edit failed: ' + c.message }
+          const planB = await get('/api/realtime-plan'); planB.loop = false
+          await post('/api/undo', { origin: 'human' })
+          async function render(withEdit, fresh) {
+            const ctx = new OfflineAudioContext(2, N, rate)
+            await ctx.audioWorklet.addModule('worklet.js')
+            const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
+            node.connect(ctx.destination)
+            let adopted = null
+            node.port.onmessage = e => { if (e.data.type === 'adopted') adopted = e.data }
+            node.port.postMessage({ type: 'plan', plan: planA })
+            await new Promise(r => setTimeout(r, 50))
+            if (withEdit) ctx.suspend(at).then(async () => {
+              node.port.postMessage({ type: 'plan', plan: planB, fresh })
+              await new Promise(r => setTimeout(r, 100)) // the worklet takes the message while suspended
+              ctx.resume()
+            })
+            const buf = await ctx.startRendering()
+            return { left: Array.from(buf.getChannelData(0)), adopted }
+          }
+          const ref = await render(false), cont = await render(true, false), fresh = await render(true, true)
+          return { rate, N, at, nodesA: planA.nodes.length, nodesB: planB.nodes.length, ref: ref.left, cont: cont.left, fresh: fresh.left, adopted: cont.adopted }
+        }""", [src, dst, at])
+        b.close()
+    if "error" in res:
+        print(json.dumps(res)); sys.exit(1)
+    cut = int(round(res["at"] * res["rate"] / 128) * 128)  # suspend happens on a render quantum
+    ref, cont, fresh = res["ref"], res["cont"], res["fresh"]
+    before = max(abs(a - b) for a, b in zip(cont[:cut], ref[:cut]))
+    after = max(abs(a - 0.5 * b) for a, b in zip(cont[cut:], ref[cut:]))
+    after_fresh = max(abs(a - 0.5 * b) for a, b in zip(fresh[cut:], ref[cut:]))
+    jump = lambda x: abs(x[cut] - x[cut - 1])
+    peak = max(abs(x) for x in ref)
+    report = {"browser": "real Chrome AudioWorklet (OfflineAudioContext)", "rate": res["rate"], "edit_at_s": cut / res["rate"],
+              "nodes_before_edit": res["nodesA"], "nodes_after_edit": res["nodesB"], "adopted": res["adopted"], "peak": peak,
+              "max_diff_before_edit": before, "max_diff_after_edit_vs_uninterrupted_x0.5": after,
+              "control_fresh_restart_diff": after_fresh, "sample_step_at_edit": jump(cont), "same_step_uninterrupted_x0.5": 0.5 * jump(ref), "sample_step_at_edit_fresh": jump(fresh),
+              "passed": before == 0 and after < 1e-6 and after_fresh > 1e-3 and peak > 0.01}
+    print(json.dumps(report, indent=1))
+    if out:
+        Path(out).write_text(json.dumps(report, indent=1))
+    sys.exit(0 if report["passed"] else 1)
+finally:
+    srv.terminate()
