@@ -54,7 +54,8 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
       const o = op as any
       const touched: string[] = op.op === 'connect' ? [o.edge.from.node, o.edge.to.node]
         : op.op === 'disconnect' ? (c.edges[o.id] ? [c.edges[o.id]!.from.node, c.edges[o.id]!.to.node] : [])
-        : op.op === 'removeNode' ? [o.id]
+        // removing a node also drops its connections: a pinned neighbour would be rewired
+        : op.op === 'removeNode' ? [o.id, ...Object.values(c.edges).filter(e => e.from.node === o.id || e.to.node === o.id).flatMap(e => [e.from.node, e.to.node])]
         : typeof o.node === 'string' ? [o.node] : []
       const hit = touched.find(id => c.nodes[id]?.pinned)
       if (hit) throw new OpError('pinned', `node ${hit} is pinned; only a human can change it or its connections`, at)

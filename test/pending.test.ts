@@ -220,6 +220,8 @@ test('Structural Pin: an AI cannot change a pinned node or its connections; it b
     ['move', { op: 'setNodeMeta', node: 'o', at: { x: 9, y: 9 } }],
     ['unwire', { op: 'disconnect', id: 'e1' }],
     ['remove', { op: 'removeNode', id: 'o' }],
+    // removing a neighbour drops its connection to the pinned node (found by the store fuzz, seeds 15/22/24/33)
+    ['remove-neighbour', { op: 'removeNode', id: 'q' }],
     ['unpin', { op: 'setPinned', node: 'o', pinned: false }],
   ]
   for (const [name, op] of tries) {

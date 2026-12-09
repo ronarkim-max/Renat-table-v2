@@ -41,7 +41,8 @@ function violations(before: WorkContent, after: WorkContent, reg: any): string[]
   return v
 }
 
-for (const seed of [1, 2, 3, 4]) test(`store fuzz seed ${seed}: agents never take what a person protected; undo/redo and reopen are exact`, t => {
+// 4 seeds missed a defect that 40 found (removing a pinned node's neighbour); STORE_FUZZ_N for more
+for (const seed of Array.from({ length: Number(process.env.STORE_FUZZ_N ?? 40) }, (_, i) => i + 1)) test(`store fuzz seed ${seed}: agents never take what a person protected; undo/redo and reopen are exact`, t => {
   const dir = tmp(t)
   let s = WorkStore.create(dir, 'fuzz')
   t.after(() => { try { s.close() } catch {} })
