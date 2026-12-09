@@ -13,8 +13,6 @@ const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min
 const R: any = {}
 /** Phase start mark + the result so far (the host keeps the latest, so a hang still leaves evidence). */
 const mark = (phase: string) => fetch('/mark', { method: 'POST', body: JSON.stringify({ phase, partial: R }) })
-/** Animation frame, or 250 ms if the browser withholds frames (hidden/occluded window). */
-const frame = () => new Promise<number>(res => { const t = setTimeout(() => res(-1), 250); requestAnimationFrame(x => { clearTimeout(t); res(x) }) })
 function timed<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what}: no answer in ${ms} ms`)), ms))])
 }
@@ -76,7 +74,8 @@ async function run() {
   const r = R
   r.ua = navigator.userAgent; r.started = Date.now()
   const dev = await gpuDevice()
-  r.adapter = dev ? dev.__info : null
+  const info = dev?.__info
+  r.adapter = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description } : null
   let mr: MeshRenderer | null = null
   if (dev) {
     await mark('gpu-compute')
@@ -154,15 +153,17 @@ async function run() {
     await mark('audio+gpu')
     const m = mr
     r.audio_with_gpu = await realtime(64, 10, async stop => {
+      // Saturating GPU load: draw the 1M-triangle mesh again as soon as the queue finishes the last one.
+      // Not paced by requestAnimationFrame, which a background/occluded window withholds.
       const ft: number[] = []
-      let last = performance.now(), f = 0, withheld = 0
+      let f = 0
       while (!stop()) {
-        if ((await frame()) < 0) withheld++
-        const now = performance.now(); ft.push(now - last); last = now
+        const t = performance.now()
         m.draw(f++ * 0.03, 0.5)
+        await m.done()
+        ft.push(performance.now() - t)
       }
-      await m.done()
-      return { frames: ft.length, frames_withheld: withheld, frame_interval_ms_median: +med(ft).toFixed(2), frame_interval_ms_p95: +pct(ft, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
+      return { pacing: 'queue-done (saturating)', draws: ft.length, draw_ms_median: +med(ft).toFixed(2), draw_ms_p95: +pct(ft, 0.95).toFixed(2), draw_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
     }).catch(e => ({ error: String(e) }))
   }
   await mark('end')
