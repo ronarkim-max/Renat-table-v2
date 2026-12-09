@@ -145,6 +145,27 @@ export class Session extends EventEmitter {
     return { ok: true }
   }
 
+  /** Put a registered tool in the shared library so other works can take it. A person's decision. */
+  shareTool(id: string, by: string): { ok: true; id: string } | { ok: false; message: string } {
+    if (by !== 'human') return { ok: false, message: 'sharing a tool with other works is a human decision' }
+    const t = this.tools.get(id)
+    if (!t) return { ok: false, message: `no tool ${id}` }
+    if (t.status !== 'registered') return { ok: false, message: 'only a registered tool can be shared' }
+    return { ok: true, id: this.library.saveTool(t, { workId: this.store.current.content.workId, title: this.store.current.content.title }) }
+  }
+
+  /** Take a shared tool into this work (registered, with where it came from). A person's decision. */
+  importTool(libId: string, by: string): { ok: true; tool: Tool } | { ok: false; message: string } {
+    if (by !== 'human') return { ok: false, message: 'taking a shared tool into a work is a human decision' }
+    const e = this.library.getTool(libId)
+    if (!e) return { ok: false, message: `no shared tool ${libId}` }
+    const have = [...this.tools.values()].find(t => t.imported?.library === libId)
+    if (have) return { ok: true, tool: have }
+    const tool: Tool = { ...e.tool, id: `lib-${libId}`, status: 'registered', imported: { library: libId, ...e.source } }
+    this.saveTool(tool)
+    return { ok: true, tool }
+  }
+
   /** Run a registered tool with roles bound to nodes of this work: one command, one undo step. */
   runTool(id: string, bind: Record<string, string>, by: string, expected: { revision: number; hash: string }): QuarantineResult | { ok: false; code: string; message: string; head: any } {
     const t = this.tools.get(id)
@@ -153,7 +174,7 @@ export class Session extends EventEmitter {
     if (t.status !== 'registered') return { ok: false, code: 'not-registered', message: 'a tool runs after a human registered it', head }
     const used = new Set([...Object.keys(content.nodes), ...Object.keys(content.edges), ...Object.keys(content.surfaces)])
     const fresh = (_k: string, orig: string) => { let k = 2, x = `${orig}_${k}`; while (used.has(x)) x = `${orig}_${++k}`; used.add(x); return x }
-    const inst = instantiate(t, content, bind, fresh, this.moduleId)
+    const inst = instantiate(t, content, bind, fresh, this.moduleId, h => { try { return this.store.registry.pinOf(h) } catch { return null } })
     if (!inst.ok) return { ok: false, code: 'role-mismatch', message: inst.message, head }
     if (!inst.ops.length) return { ok: false, code: 'nothing-to-do', message: 'the tool changes nothing here', head }
     return this.commit({ commandId: `tool-${id}-${expected.revision}-${Object.values(bind).join('.')}`.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80), expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: `tool: ${t.name}`, ops: inst.ops })

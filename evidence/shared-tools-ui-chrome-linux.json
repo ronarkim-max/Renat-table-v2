@@ -1,0 +1,53 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "share: the library lists the tool from work A",
+   "passed": true,
+   "detail": [
+    {
+     "id": "c4795f6fff7d3afe",
+     "name": "wobble filter",
+     "roles": [
+      "$1 renat.prim.filter"
+     ],
+     "source": {
+      "title": "Tool source",
+      "workId": "toolsrc"
+     }
+    }
+   ]
+  },
+  {
+   "step": "take into work B: registered, marked as from work A",
+   "passed": true,
+   "detail": {
+    "status": "registered",
+    "imported": {
+     "library": "c4795f6fff7d3afe",
+     "title": "Tool source",
+     "workId": "toolsrc"
+    }
+   }
+  },
+  {
+   "step": "the role offers B's filter",
+   "passed": true
+  },
+  {
+   "step": "run on B's filter: new LFO wired to the cutoff, q = 6, oscillator pinned, one revision",
+   "passed": true,
+   "detail": {
+    "rev": 2,
+    "nodes": [
+     "ff",
+     "lfo_2"
+    ]
+   }
+  },
+  {
+   "step": "Ctrl+Z undoes the run",
+   "passed": true
+  }
+ ]
+}

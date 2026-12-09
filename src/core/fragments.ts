@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { canonical } from './jcs.ts'
 import type { Registry } from './registry.ts'
 import type { ConstraintPin, EdgeDoc, ModulePin, NodeDoc, Op, WorkContent } from './types.ts'
+import type { Tool } from './tools.ts'
 
 export interface CutInput { node: string; port: string; required: boolean; was: { node: string; port: string } }
 export interface CutOutput { node: string; port: string; to: { node: string; port: string }[] }
@@ -120,6 +121,30 @@ export class FragmentLibrary {
     if (!/^[0-9a-f]{16}$/.test(id)) return null
     const path = join(this.folder, `${id}.json`)
     return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+  }
+  /** A registered tool shared with other works. Same tool (ops, roles, name), same id. */
+  saveTool(tool: Tool, source: { workId: string; title: string }): string {
+    const entry = { tool: { ...tool, id: '', imported: undefined, status: 'registered' as const }, source }
+    const text = canonical(JSON.parse(JSON.stringify(entry)))
+    const id = createHash('sha256').update(text).digest('hex').slice(0, 16)
+    const folder = join(this.dir, 'tools')
+    mkdirSync(folder, { recursive: true })
+    const path = join(folder, `${id}.json`)
+    if (!existsSync(path)) { const tmp = `${path}.${process.pid}.tmp`; writeFileSync(tmp, text); renameSync(tmp, path) }
+    return id
+  }
+  getTool(id: string): { tool: Tool; source: { workId: string; title: string } } | null {
+    if (!/^[0-9a-f]{16}$/.test(id)) return null
+    const path = join(this.dir, 'tools', `${id}.json`)
+    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+  }
+  tools(): { id: string; name: string; roles: string[]; source: { workId: string; title: string } }[] {
+    const folder = join(this.dir, 'tools')
+    if (!existsSync(folder)) return []
+    return readdirSync(folder).filter(n => /^[0-9a-f]{16}\.json$/.test(n)).map(n => {
+      const e = JSON.parse(readFileSync(join(folder, n), 'utf8'))
+      return { id: n.slice(0, 16), name: e.tool.name, roles: e.tool.roles.map((r: any) => `${r.var} ${r.module}`), source: e.source }
+    }).sort((a, b) => a.name.localeCompare(b.name))
   }
   list(): { id: string; title: string; verdict: Verdict; nodes: number; source: Fragment['source']; cut_inputs: string[]; reasons: string[] }[] {
     if (!existsSync(this.folder)) return []

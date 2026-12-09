@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Session } from '../src/host/session.ts'
 import type { Op } from '../src/core/types.ts'
+import { join } from 'node:path'
+import { FragmentLibrary } from '../src/core/fragments.ts'
 import { tmp } from './helpers.ts'
 
 function setup(t: any) {
@@ -92,4 +94,48 @@ test('a relation pin made in the recording is rebound to the run’s nodes with 
   const k2 = ks.find(k => k.id !== 'k1')!
   assert.deepEqual([k2.a.node, k2.b.node], ['lfo_2', 'f2'])
   s.close()
+})
+
+test('a registered tool shared through the library runs in another work (pins what it needs); people decide', t => {
+  const root = tmp(t)
+  const lib = new FragmentLibrary(join(root, 'lib'))
+  const A = Session.create(join(root, 'a'), 'a', 'Work A'); A.library = lib; t.after(() => A.close())
+  const H = (m: string) => A.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const cA = (ops: Op[], label = 'edit') => { const h = A.store.current.head; const r = A.commit({ commandId: `a${h.revision}`, expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label, ops }); assert.ok(r.ok, JSON.stringify(r)); return A.store.current.head.revision }
+  const node = (id: string, m: string, params = {}): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  // oscillator is already pinned before the demonstration: the recorded tool has no pinModule for it
+  cA([...['oscillator', 'filter', 'noise'].map(m => ({ op: 'pinModule', pin: A.store.registry.pinOf(H(m)) }) as Op), node('src', 'noise'), node('f1', 'filter')], 'build')
+  const a = cA([node('lfo', 'oscillator', { freq: 0.5 })], 'add LFO')
+  const b = cA([{ op: 'connect', edge: { id: 'm1', from: { node: 'lfo', port: 'out' }, to: { node: 'f1', port: 'cutoff_mod' } } }], 'wire')
+  const r = A.recordTool(a, b, 'wobble filter', 'human')
+  assert.ok(r.ok && r.tool.status === 'tested')
+  const tid = (r as any).tool.id
+  assert.equal(A.shareTool(tid, 'human').ok, false, 'only registered tools are shared')
+  assert.ok(A.registerTool(tid, 'human').ok)
+  assert.equal(A.shareTool(tid, 'agent').ok, false, 'an agent cannot share')
+  const sh = A.shareTool(tid, 'human')
+  assert.ok(sh.ok)
+  assert.equal((A.shareTool(tid, 'human') as any).id, (sh as any).id, 'same tool, same library id')
+  assert.deepEqual(lib.tools().map(x => [x.name, x.roles, x.source.title]), [['wobble filter', ['$1 renat.prim.filter'], 'Work A']])
+  // work B: a filter but no oscillator pinned
+  const B = Session.create(join(root, 'b'), 'b', 'Work B'); B.library = lib; t.after(() => B.close())
+  const hB = B.store.current.head
+  assert.ok(B.commit({ commandId: 'b0', expectedRevision: hB.revision, expectedHash: hB.hash, origin: 'human', label: 'build', ops: [{ op: 'pinModule', pin: B.store.registry.pinOf(H('filter')) }, node('ff', 'filter')] }).ok)
+  const lid = (sh as any).id
+  assert.equal(B.importTool(lid, 'agent').ok, false, 'an agent cannot take a tool into a work')
+  const im = B.importTool(lid, 'human')
+  assert.ok(im.ok)
+  const bt = (im as any).tool
+  assert.equal(bt.status, 'registered'); assert.deepEqual(bt.imported, { library: lid, workId: 'a', title: 'Work A' })
+  assert.equal((B.importTool(lid, 'human') as any).tool.id, bt.id, 'taking it twice keeps one copy')
+  const h = B.store.current.head
+  const run = B.runTool(bt.id, { $1: 'ff' }, 'human', { revision: h.revision, hash: h.hash })
+  assert.ok(run.ok, JSON.stringify(run))
+  const w = B.store.current.content
+  assert.ok(w.modules[H('oscillator')], 'the run pinned the oscillator this work lacked')
+  const lfo = Object.values(w.nodes).find(n => n.module === H('oscillator'))!
+  assert.ok(lfo && Object.values(w.edges).some(e => e.from.node === lfo.id && e.to.node === 'ff' && e.to.port === 'cutoff_mod'))
+  B.close()
+  const again = Session.open(join(root, 'b')); t.after(() => again.close())
+  assert.ok(again.tools.get(bt.id)?.imported, 'the imported tool survives reopen')
 })

@@ -127,6 +127,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])
       if (req.method === 'GET' && p === '/api/fragments') return json(200, session.library.list())
+      if (req.method === 'GET' && p === '/api/library/tools') return json(200, session.library.tools())
       const fg = req.method === 'GET' ? p.match(/^\/api\/fragments\/([0-9a-f]{16})$/) : null
       if (fg) { const f = session.library.get(fg[1]!); return json(f ? 200 : 404, f ?? { error: 'unknown fragment' }) }
       if (req.method === 'GET' && p === '/api/versions') return json(200, session.store.versions())
@@ -180,8 +181,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return json(400, { error: 'at must be numbers' })
         const r = session.insertFragment(fi[1]!, at, b.bind ?? {}, originOf(b.origin), expected(b.expected)); return json(r.ok ? 200 : 409, r)
       }
-      const tm = p.match(/^\/api\/tools\/([\w-]+)\/(register|run)$/)
+      const lt = p.match(/^\/api\/library\/tools\/([0-9a-f]{16})\/import$/)
+      if (lt) { const r = session.importTool(lt[1]!, principal === 'human' ? 'human' : 'agent'); return json(r.ok ? 200 : 409, r) }
+      const tm = p.match(/^\/api\/tools\/([\w-]+)\/(register|run|share)$/)
       if (tm) {
+        if (tm[2] === 'share') { const r = session.shareTool(tm[1]!, principal === 'human' ? 'human' : 'agent'); return json(r.ok ? 200 : 409, r) }
         if (tm[2] === 'register') { const r = session.registerTool(tm[1]!, principal === 'human' ? 'human' : 'agent'); return json(r.ok ? 200 : 409, r) }
         const r = session.runTool(tm[1]!, b.bind ?? {}, originOf(b.origin), expected(b.expected)); return json(r.ok ? 200 : 409, r)
       }

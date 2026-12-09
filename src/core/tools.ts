@@ -14,7 +14,7 @@
  */
 import { diffOps } from './diff.ts'
 import { canonical } from './jcs.ts'
-import type { EdgeDoc, Op, SurfaceControl, WorkContent } from './types.ts'
+import type { ModulePin, EdgeDoc, Op, SurfaceControl, WorkContent } from './types.ts'
 
 export interface ToolRole { var: string; module: string; label: string; from: string; at?: { x: number; y: number } }
 /** A command of the tool: an ordinary op over role vars / placeholders, or "disconnect the input of a role". */
@@ -30,6 +30,8 @@ export interface Tool {
   ops: ToolOp[]
   recorded: { from: number; to: number; base: string; result: string }
   test?: { ok: boolean; message: string }
+  /** taken from the shared library: where it was recorded and registered */
+  imported?: { library: string; workId: string; title: string }
 }
 
 const isRole = (s: string) => /^\$\d+$/.test(s)
@@ -100,7 +102,7 @@ export function recordTool(id: string, name: string, origin: string, steps: { se
 }
 
 /** Concrete commands for one run: roles bound to node ids of `content`, new ids for what the tool creates. */
-export function instantiate(tool: Tool, content: WorkContent, bind: Record<string, string>, fresh: (kind: 'node' | 'edge' | 'surface', orig: string) => string, moduleId: (hash: string) => string): { ok: true; ops: Op[] } | { ok: false; message: string } {
+export function instantiate(tool: Tool, content: WorkContent, bind: Record<string, string>, fresh: (kind: 'node' | 'edge' | 'surface', orig: string) => string, moduleId: (hash: string) => string, pinOf?: (hash: string) => ModulePin | null): { ok: true; ops: Op[] } | { ok: false; message: string } {
   for (const r of tool.roles) {
     const nid = bind[r.var]
     const n = nid ? content.nodes[nid] : undefined
@@ -127,7 +129,18 @@ export function instantiate(tool: Tool, content: WorkContent, bind: Record<strin
     if (o.op === 'addNode' && (dx || dy)) o.node.at = { x: o.node.at.x + dx, y: o.node.at.y + dy }
     ops.push(o)
   }
-  return { ok: true, ops }
+  // a tool recorded where a module was already pinned has no pinModule for it; in another work, add it
+  const pinned = new Set([...Object.keys(content.modules), ...ops.flatMap(o => (o.op === 'pinModule' ? [o.pin.hash] : []))])
+  const need: Op[] = []
+  for (const o of ops) {
+    if (o.op !== 'addNode' && o.op !== 'replaceModule') continue
+    const h = o.op === 'addNode' ? o.node.module : o.to
+    if (pinned.has(h)) continue
+    const pin = pinOf?.(h)
+    if (!pin) return { ok: false, message: `the tool uses module ${h.slice(0, 12)}…, which this work cannot pin` }
+    need.push({ op: 'pinModule', pin }); pinned.add(h)
+  }
+  return { ok: true, ops: [...need, ...ops] }
 }
 
 /** Binding that reproduces the recording on its own start state (roles to the original nodes, original ids). */

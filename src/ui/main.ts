@@ -201,10 +201,11 @@ function drawFragments() {
 }
 
 // ---------------------------------------------------------------- tools from demonstrated edits
-let tools: any[] = []
+let tools: any[] = [], sharedTools: any[] = []
 async function loadTools() {
-  const r = await api('/api/tools')
+  const r = await api('/api/tools'), l = await api('/api/library/tools')
   tools = Array.isArray(r) ? r : Object.values(r).filter((x: any) => x && x.id)
+  sharedTools = Array.isArray(l) ? l : Object.values(l).filter((x: any) => x && x.id)
   drawTools()
 }
 async function recordTool(from: number, to: number) {
@@ -228,6 +229,12 @@ function drawTools() {
       const b = document.createElement('button'); b.textContent = '등록'; b.dataset.register = t.id
       b.onclick = async () => { const r = await api(`/api/tools/${t.id}/register`, {}); if (!r.ok) toast(r.message, true); loadTools() }
       li.append(' ', b)
+    }
+    if (t.imported) li.querySelector('.st')!.textContent += ` · ${t.imported.title}에서 가져옴`
+    if (t.status === 'registered' && !t.imported) {
+      const sh = document.createElement('button'); sh.textContent = '다른 작품과 공유'; sh.dataset.share = t.id
+      sh.onclick = async () => { const r = await api(`/api/tools/${t.id}/share`, {}); toast(r.ok ? `"${t.name}"을(를) 라이브러리에 올렸습니다. 다른 작품에서 가져올 수 있습니다.` : r.message, !r.ok); loadTools() }
+      li.append(' ', sh)
     }
     if (t.status === 'registered' && view) {
       const roles = li.querySelector('.roles')!
@@ -254,6 +261,17 @@ function drawTools() {
       roles.append(run)
     }
     ul.append(li)
+  }
+  const mine = new Set(tools.map(t => t.imported?.library).filter(Boolean))
+  for (const st of sharedTools) {
+    if (mine.has(st.id) || st.source.workId === view?.content.workId) continue
+    const li = document.createElement('li')
+    li.innerHTML = '<span class="name"></span> <span class="quiet st"></span>'
+    li.querySelector('.name')!.textContent = st.name
+    li.querySelector('.st')!.textContent = `라이브러리 · ${st.source.title}`
+    const b = document.createElement('button'); b.textContent = '이 작품으로 가져오기'; b.dataset.import = st.id
+    b.onclick = async () => { const r = await api(`/api/library/tools/${st.id}/import`, {}); toast(r.ok ? `"${st.name}"을(를) 가져왔습니다. 역할에 노드를 고르고 실행하세요.` : r.message, !r.ok); loadTools() }
+    li.append(' ', b); ul.append(li)
   }
 }
 
