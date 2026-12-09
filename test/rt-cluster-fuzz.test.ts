@@ -1,0 +1,93 @@
+/**
+ * Random graphs with feedback (seeded): realtime = batch for the new loop scheduling (clusters, producers
+ * run ahead of short delayed readers, the whole-graph fallback for control loops). Each graph: a few
+ * sources, a chain of audio math/filter nodes with forward connections (zero delay) and backward ones
+ * (delays 1..200, sometimes across loops), a control-rate loop now and then, all summed into the speaker.
+ * Callbacks of 128 and 37 samples. A failure prints the seed.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Engine } from '../src/core/engine.ts'
+import { RtGraph } from '../src/core/rtgraph.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import { WorkStore } from '../src/core/store.ts'
+import type { Op } from '../src/core/types.ts'
+import { cmd, tmp } from './helpers.ts'
+
+function rng(seed: number) { let x = seed >>> 0 || 1; return () => ((x ^= x << 13, x ^= x >>> 17, x ^= x << 5) >>> 0) / 2 ** 32 }
+
+test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37)', async t => {
+  const failures: string[] = []
+  const shapes: Record<string, number> = {}
+  const only = Number(process.env.FUZZ_SEED ?? 0)
+  for (let seed = 1; seed <= Number(process.env.FUZZ_N ?? 30); seed++) {
+    if (only && seed !== only) continue
+    const r = rng(seed * 7919)
+    const s = WorkStore.create(tmp(t), `fz${seed}`)
+    const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+    const ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'mix', 'audio_out', 'to_audio', 'delay'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op)
+    ops.push({ op: 'setClock', rate_hz: [100, 441, 1000][Math.floor(r() * 3)]!, duration_s: 0.25, audio_hz: 8000 })
+    const node = (id: string, m: string, params: Record<string, unknown>, audio = true): Op =>
+      ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed, protected: [], state: null, at: { x: 0, y: 0 }, ...(audio ? { domain: 'audio' } : {}) } })
+    let ek = 0
+    const taken = new Set<string>()
+    const edge = (a: string, b: string, bp: string, delay?: number): Op | null => {
+      if (taken.has(`${b}.${bp}`)) return null
+      taken.add(`${b}.${bp}`)
+      return { op: 'connect', edge: { id: `e${ek++}`, from: { node: a, port: 'out' }, to: { node: b, port: bp }, ...(delay ? { delay } : {}) } }
+    }
+    const push = (o: Op | null) => { if (o) ops.push(o) }
+    ops.push(node('src0', 'oscillator', { freq: 50 + r() * 400, shape: ['sine', 'saw', 'square'][Math.floor(r() * 3)] }), node('src1', 'noise', { kind: 'white', amp: 0.5 }))
+    const N = 4 + Math.floor(r() * 7), ids: string[] = []
+    for (let i = 0; i < N; i++) {
+      const id = `n${i}`; ids.push(id)
+      const kind = r()
+      ops.push(kind < 0.4 ? node(id, 'math', { op: 'add' }) : kind < 0.7 ? node(id, 'math', { op: 'mul', b: 0.2 + r() * 0.3 }) : node(id, 'filter', { freq: 200 + r() * 3000, q: 0.5 + r() }))
+    }
+    const inPort = (id: string, k: number) => (ops.find(o => o.op === 'addNode' && (o as any).node.id === id) as any).node.params.op === undefined ? (k === 0 ? 'in' : 'cutoff_mod') : (k === 0 ? 'a' : 'b')
+    for (let i = 0; i < N; i++) {
+      // first input: a source or an earlier node (zero delay)
+      const from = i === 0 || r() < 0.3 ? (r() < 0.5 ? 'src0' : 'src1') : ids[Math.floor(r() * i)]!
+      push(edge(from, ids[i]!, inPort(ids[i]!, 0)))
+      // second input: maybe a backward (delayed) or forward connection
+      if (r() < 0.6 && inPort(ids[i]!, 1) !== 'cutoff_mod') {
+        const j = Math.floor(r() * N)
+        if (j >= i) push(edge(ids[j]!, ids[i]!, 'b', 1 + Math.floor(r() < 0.5 ? r() * 8 : r() * 200)))
+        else push(edge(ids[j]!, ids[i]!, 'b', r() < 0.3 ? 1 + Math.floor(r() * 50) : undefined))
+      }
+    }
+    // keep loops stable: every feedback path goes through at least one ×(≤0.5) or a filter; add/sum nodes can grow, so scale the output
+    if (r() < 0.3) {
+      ops.push(node('ca', 'math', { op: 'add' }, false), node('cb', 'math', { op: 'mul', b: 0.5 }, false), node('cosc', 'oscillator', { freq: 3 }, false))
+      push(edge('cosc', 'ca', 'a')); push(edge('ca', 'cb', 'a')); push(edge('cb', 'ca', 'b', 1 + Math.floor(r() * 3)))
+      ops.push(node('cA', 'to_audio', {}, false)); push(edge('cb', 'cA', 'in')); ids.push('cA')
+    }
+    ops.push(node('mx', 'mix', { gain: 0.05 }))
+    ids.slice(-8).forEach((id, k) => push(edge(id, 'mx', `in${k + 1}`)))
+    ops.push({ op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: { gain: 1 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+    push(edge('mx', 'spk', 'left'))
+    if (only) console.error(JSON.stringify(ops.filter(o => o.op !== 'pinModule').map(o => o.op === 'addNode' ? `${(o as any).node.id}:${JSON.stringify((o as any).node.params)}` : o.op === 'connect' ? `${(o as any).edge.from.node}->${(o as any).edge.to.node}.${(o as any).edge.to.port}${(o as any).edge.delay ? '@' + (o as any).edge.delay : ''}` : JSON.stringify(o))))
+    const c = s.commit(cmd(s, ops))
+    if (!c.ok) { s.close(); continue } // a zero-delay cycle by chance: refused, nothing to compare
+    const eng = new Engine(s.registry)
+    try {
+      const res = await eng.render(s.current.content)
+      const bad = Object.entries(res.nodes).filter(([, x]) => x.status !== 'ok')
+      if (bad.length) { shapes.unstable = (shapes.unstable ?? 0) + 1; continue } // grew without bound: batch refuses non-finite output
+      const want = res.nodes['mx']!.outputs['out'] as Float64Array
+      // a loop of plain sums grows without bound (finite in f64, past f32 in the device buffer): not comparable
+      if (want.some(v => Math.abs(v) > 1e3)) { shapes.unstable = (shapes.unstable ?? 0) + 1; continue }
+      for (const block of [128, 37]) {
+        const g = new RtGraph(buildRtPlan(s.current.content, s.registry, res, true), 128)
+        const sch = g.schedule(); shapes[`sub${sch.sub < 128 ? '<128' : '128'}+clusters${sch.clusters.length ? '>0' : '0'}`] = (shapes[`sub${sch.sub < 128 ? '<128' : '128'}+clusters${sch.clusters.length ? '>0' : '0'}`] ?? 0) + 1
+        const L = new Float32Array(block), R = new Float32Array(block)
+        let worst = 0
+        for (let i = 0; i + block <= want.length; i += block) { g.process([L, R], block); for (let j = 0; j < block; j++) worst = Math.max(worst, Math.abs(L[j]! - Math.fround(want[i + j]!))) }
+        if (!(worst < 1e-5)) failures.push(`seed ${seed} block ${block}: worst ${worst} (schedule ${JSON.stringify(sch)})`)
+      }
+    } finally { eng.dispose(); s.close() }
+  }
+  assert.deepEqual(failures, [])
+  // the generator must actually exercise clusters
+  assert.ok(Object.keys(shapes).some(k => k.endsWith('clusters>0')), JSON.stringify(shapes))
+})

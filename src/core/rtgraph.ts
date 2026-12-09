@@ -508,7 +508,11 @@ export class RtGraph {
   private step(m: number): void {
     const ar = this.plan.audio_hz, cr = this.plan.control_hz
     // control sample k belongs to the block holding time k/cr: indices ceil(t·cr/ar) .. ceil((t+m)·cr/ar)-1
-    const cStart = Math.ceil((this.t * cr) / ar - 1e-9), cEnd = Math.ceil(((this.t + m) * cr) / ar - 1e-9)
+    let cStart = Math.ceil((this.t * cr) / ar - 1e-9), cEnd = Math.ceil(((this.t + m) * cr) / ar - 1e-9)
+    // the piece has round(duration·control) control samples (as the batch render): none past its end, so a
+    // control signal holds its last value over the final audio samples instead of running on
+    const nCtl = Math.round(this.plan.duration_s * cr)
+    if (cEnd > nCtl && this.t < this.loopLen) { cEnd = Math.max(cStart, nCtl); cStart = Math.min(cStart, cEnd) }
     const counts = { audio: m, control: cEnd - cStart }
     this.cStart = cStart
     for (let u = 0; u < this.order.length; u++) {
