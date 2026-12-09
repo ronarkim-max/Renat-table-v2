@@ -13,6 +13,7 @@ import { canonical } from './jcs.ts'
 import type { Manifest, ParamSpec, PortSpec } from './types.ts'
 import { KERNELS, type RtKernel } from './kernels.ts'
 import * as K from './kernels.ts'
+import { ARCHIVE, archivedKernelKey } from './primitives-archive/index.ts'
 
 export type Value = Float64Array | number[] | Record<string, unknown> | unknown
 export interface Instance {
@@ -323,18 +324,26 @@ export interface NativeModule {
   manifest: Manifest
   source: string
   create(): Instance
+  /** key of the realtime kernel (RtGraph): the class name, or `<Class>@<version>` for an archived version */
+  kernelKey: string
+  /** an earlier version kept for old pins (primitives-archive): resolvable by hash, not offered in palettes */
+  archived?: boolean
 }
 
 export const PRIMITIVE_DEFS: readonly { name: string; kernel: Ctor | string }[] = DEFS
 
 function instanceOf(d: Def): Instance {
   if (typeof d.kernel !== 'string') return new d.kernel()
-  const ins = d.ports.filter(p => p.direction === 'in').map(p => p.id)
-  const outs = d.ports.filter(p => p.direction === 'out').map(p => p.id)
-  const ctor = KERNELS[d.kernel]!
+  return kernelInstance(KERNELS[d.kernel]!, d.kernel, d.ports)
+}
+
+/** Batch adapter for a realtime kernel class (current or archived). */
+function kernelInstance(ctor: new () => RtKernel, kernelName: string, ports: PortSpec[]): Instance {
+  const ins = ports.filter(p => p.direction === 'in').map(p => p.id)
+  const outs = ports.filter(p => p.direction === 'out').map(p => p.id)
   // rate converters need the other side's rate: it is the clock of the other domain
-  const other = d.kernel === 'ToAudio' ? (r: number) => (r === CLOCK_HINT.audio ? CLOCK_HINT.control : CLOCK_HINT.control)
-    : d.kernel === 'ToControl' ? () => CLOCK_HINT.audio : undefined
+  const other = kernelName === 'ToAudio' ? (r: number) => (r === CLOCK_HINT.audio ? CLOCK_HINT.control : CLOCK_HINT.control)
+    : kernelName === 'ToControl' ? () => CLOCK_HINT.audio : undefined
   return new KernelInstance(ctor, ins, outs, other)
 }
 
@@ -345,12 +354,24 @@ function instanceOf(d: Def): Instance {
 export const CLOCK_HINT = { audio: 48000, control: 100 }
 
 let cache: NativeModule[] | null = null
-/** All native primitives (manifests built on first use from primitives.lock.json). */
+/** All current native primitives (manifests built on first use from primitives.lock.json). */
 export function primitives(): NativeModule[] {
   cache ??= DEFS.map(d => ({
     manifest: manifestFor(d),
     source: kernelSource(d),
     create: () => instanceOf(d),
+    kernelKey: typeof d.kernel === 'string' ? d.kernel : d.kernel.name,
   }))
   return cache
+}
+
+/** Earlier versions kept for old pins (src/core/primitives-archive). */
+export function archivedPrimitives(): NativeModule[] {
+  return ARCHIVE.map(a => {
+    const name = a.manifest.source.entrypoint.replace(/^native:/, '')
+    return {
+      manifest: a.manifest, source: a.source, archived: true, kernelKey: archivedKernelKey(a),
+      create: () => (a.realtime ? kernelInstance(a.kernel, name, a.manifest.ports) : new a.kernel()),
+    }
+  })
 }

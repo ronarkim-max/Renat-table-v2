@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkManifestShape, ContractError } from './contract.ts'
-import { manifestHash, primitives, type Instance } from './primitives.ts'
+import { archivedPrimitives, manifestHash, primitives, type Instance } from './primitives.ts'
 import { parseStrict } from './jcs.ts'
 import { runTool } from './python-worker.ts'
 import type { Manifest, ModulePin } from './types.ts'
@@ -26,6 +26,10 @@ export interface ModuleEntry {
   /** native modules: kernel factory */
   create?: () => Instance
   source?: string
+  /** native modules: realtime kernel key (`<Class>` or `<Class>@<version>` for an archived version) */
+  kernelKey?: string
+  /** an earlier native version kept for old pins: resolves by hash, not offered as new */
+  archived?: boolean
 }
 
 const sha256File = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex')
@@ -71,8 +75,9 @@ export class Registry {
 
   constructor(storeDir: string | null) {
     this.storeDir = storeDir
-    for (const p of primitives()) {
-      this.entries.set(p.manifest.module.hash, { manifest: p.manifest, kind: 'native', create: p.create, source: p.source })
+    for (const p of [...primitives(), ...archivedPrimitives()]) {
+      if (this.entries.has(p.manifest.module.hash)) continue // the current version wins a (never expected) tie
+      this.entries.set(p.manifest.module.hash, { manifest: p.manifest, kind: 'native', create: p.create, source: p.source, kernelKey: p.kernelKey, ...(p.archived ? { archived: true } : {}) })
     }
     if (storeDir && existsSync(storeDir)) {
       for (const h of readdirSync(storeDir)) {
@@ -95,7 +100,7 @@ export class Registry {
 
   /** Latest native primitive by module id (for palettes and tests). */
   native(id: string): ModuleEntry {
-    const e = this.list().find(x => x.kind === 'native' && x.manifest.module.id === id)
+    const e = this.list().find(x => x.kind === 'native' && !x.archived && x.manifest.module.id === id)
     if (!e) throw new Error(`no native primitive ${id}`)
     return e
   }

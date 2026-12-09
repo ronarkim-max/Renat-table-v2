@@ -26,6 +26,7 @@
 | 실행 중 능력 추가: 제안(소스+manifest+fixture) → 공유 도구 검증 → 격리 fixture 실행 → 사람 승인 → 한 번의 Undo 단계로 적용, 모듈 버전 교체(파라미터·보호·연결 유지) | `test/session.test.ts`, RENAT AI `claude/lce-01-draft2` `research/genesis/lce/e2e-2026-12-05/` | 시험 + 실행 |
 | 사람/에이전트 주체 분리(실행 링크 쿠키 vs 세션 토큰; 에이전트는 `ai:`/`tool:`만, 제안 적용·사람 사칭 불가), Host 검사 | `session.test.ts` | 시험 |
 | **선택적 되돌리기**(V1 D7에서 가져옴): 과거 한 단계(사람·AI)만 되돌리고 이후 변경은 유지, 새 사람 revision(Undo 가능, `reverts` 기록). 같은 것을 바꾼 이후 단계가 있으면 목록과 함께 멈추고, 사람이 함께 되돌리기를 고를 수 있다. 파라미터·입력 단위 change key | `test/revert.test.ts`(3), `scripts/verify-revert-ui.py`(실제 Chrome) | 시험 + 실행 |
+| **네이티브 커널 버전 보관**: 옛 버전의 manifest와 원래 커널 소스를 그대로 보관해, 옛 pin을 가진 작품이 같은 코드로 열리고 실행된다(배치·실시간). 팔레트에는 현재 버전만 나오고, replaceModule로 올리며 Undo 가능. 스크립트로 만든 보관본의 해시가 pin과 일치함을 실제 커널(filter, sweep_tube)로 확인 | `test/archive.test.ts`, `test/contract.test.ts` | 시험 |
 | **능력 제안 영속화**(`proposals.jsonl`): 호스트 재시작 뒤 검증된 제안은 증거와 함께 남아 적용 가능, 저장 파일이 바뀐 제안·검증 중 끊긴 제안은 거절로 표시 | `session.test.ts` | 시험 |
 | 독립 검토 결함 18개 수정(치명 2: 저널 유실, 승인 전 제안 코드의 파일시스템 접근) | `review-regressions.test.ts` | 시험 |
 | 공유 계약 교차 런타임: fixture 4/4 Table 런타임 통과, 비교 가능한 7개 사례 digest 참조 호스트와 일치 | `npm run conformance`, `evidence/lce01-conformance-linux.json` | 실행 |
@@ -67,7 +68,7 @@
 - **계약 재합류 상태**: draft.1의 "실패 메시지 관측값"은 draft.2에 반영(85d5de6, 판정·digest 불변). RENAT AI 쪽 사본 갱신과 두 갈래 통합은 RENAT AI `claude/handoff-2026-12-09`의 첫 작업으로 남아 있다(이 브랜치는 RENAT AI 저장소를 바꾸지 않음).
 - Override & Pin: 보호(값 고정)와 충돌 대기 후보만 있다. Relative/Functional/Regional Override, Structural/Constraint Pin 미구현. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
 - 에이전트 계약 변화: 충돌 시 `/api/commit`이 409 `conflict-pending`. RENAT AI `table_link.py`는 아직 이 코드를 모른다.
-- 네이티브 primitive 커널이 바뀌면 버전이 올라가고 기존 작품 pin이 깨진다(이전 버전 보관·자동 migration 없음).
+- 네이티브 primitive 버전: 이전 버전 보관 장치를 만들었다(`src/core/primitives-archive`, `scripts/archive-primitive.ts`, 보관 없이는 lock이 버전을 올리지 않음). 옛 pin은 옛 커널로 배치·실시간 모두 실행되고, 사람이 replaceModule로 올린다(시험). 실제로 보관된 버전은 아직 없다(커널을 바꾼 적이 없음). 자동 migration(파라미터 변환)은 없다.
 - 재생 중 편집: 계획 재적재는 이제 상태를 이어받는다. 단, 노드 종류가 바뀐 노드와 지연 길이가 바뀐 지연선은 새로 시작한다. 파이썬 노드(사전 렌더)의 변경은 배치 재렌더 뒤에 반영된다.
 - `frame`·`event` 시간영역은 선언만. GPU 시각은 `mesh_view`의 4가지 제어(회전·크기·부풀림·색)만 있다. 메시 형상 자체(배치 결과)는 실시간으로 바뀌지 않는다.
 - 격리 없는 플랫폼에서 시간 초과 시 손자 프로세스 잔존 가능. 디렉터리 fsync 미실시. 동시 AI 추론 부하 미측정.

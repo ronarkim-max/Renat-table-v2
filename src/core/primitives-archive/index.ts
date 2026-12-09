@@ -1,0 +1,41 @@
+/**
+ * Earlier versions of native primitives, kept so that a work pinned to an old version still opens and
+ * runs exactly as before (result reproducibility) after a kernel is changed.
+ *
+ * Each archived version is one file `<name>@<version>.ts` holding the version's exact manifest (JSON,
+ * with its module.hash) and the kernel class with its original source text (same class name, same
+ * text, so the pinned source sha256 still matches; test/contract.test.ts checks both hashes). Made by
+ * `node scripts/archive-primitive.ts <name>` before a kernel is edited; `scripts/lock-primitives.ts`
+ * refuses to bump a version whose predecessor is not archived.
+ *
+ * Archived versions resolve by module hash only: the palette offers the current version, and a person
+ * upgrades a node with an ordinary replaceModule edit (undoable).
+ * No imports but types: this module is bundled into the AudioWorklet with the realtime graph.
+ */
+import type { Manifest } from '../types.ts'
+
+export interface ArchivedPrimitive {
+  manifest: Manifest
+  /** realtime kernel class (kernels.ts style) or batch-only Instance class (geometry, views) */
+  kernel: new () => any
+  /** true: an RtKernel (runs in RtGraph and, adapted, in batch); false: a batch Instance */
+  realtime: boolean
+  /** the exact source text whose sha256 is pinned (shared helper + class) */
+  source: string
+}
+
+/** Key a realtime plan uses for an archived kernel: `<Class>@<version>` (the current one is `<Class>`). */
+export const archivedKernelKey = (a: ArchivedPrimitive) => `${a.manifest.source.entrypoint.replace(/^native:/, '')}@${a.manifest.module.version}`
+
+export const ARCHIVE: ArchivedPrimitive[] = [
+  // import * as x from './<name>@<version>.ts' and add { manifest: x.manifest, kernel: x.<Class>, realtime, source: x.source }
+]
+
+export const ARCHIVED_KERNELS: Record<string, new () => any> = {}
+
+/** Add an archived version (the list above at load; tests add synthetic ones). */
+export function registerArchived(a: ArchivedPrimitive): void {
+  if (!ARCHIVE.includes(a)) ARCHIVE.push(a)
+  if (a.realtime) ARCHIVED_KERNELS[archivedKernelKey(a)] = a.kernel
+}
+for (const a of ARCHIVE) registerArchived(a)

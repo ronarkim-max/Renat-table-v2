@@ -11,6 +11,7 @@
  * "external" buffers indexed by timeline position (LCE-01 §5: precompute/cache), never called live.
  */
 import { KERNELS, type RtKernel } from './kernels.ts'
+import { ARCHIVED_KERNELS } from './primitives-archive/index.ts'
 
 export interface RtNodePlan {
   id: string
@@ -140,14 +141,14 @@ export class RtGraph {
     this.ctlTmp = new Float64Array(ctlMax)
     plan.nodes.forEach((p, i) => this.index.set(p.id, i))
     for (const p of plan.nodes) {
-      const Ctor = KERNELS[p.kernel]
+      const Ctor = KERNELS[p.kernel] ?? ARCHIVED_KERNELS[p.kernel]
       if (!Ctor) throw new Error(`no realtime kernel ${p.kernel}`)
       const k = new Ctor()
       const rate = p.domain === 'audio' ? plan.audio_hz : plan.control_hz
       const mb = p.domain === 'audio' ? maxBlock : ctlMax
-      k.init({ ...p.params }, p.seed, rate, mb, p.kernel === 'ToControl' ? plan.audio_hz : undefined)
+      k.init({ ...p.params }, p.seed, rate, mb, p.kernel.split('@')[0] === 'ToControl' ? plan.audio_hz : undefined)
       if (p.state) k.restore?.(p.state)
-      this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel === 'ToControl' })
+      this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel.split('@')[0] === 'ToControl' })
     }
     for (const node of this.n) {
       node.feeds = node.plan.ins.map(port => {
@@ -185,7 +186,7 @@ export class RtGraph {
       if (j === undefined) continue
       const old = prev.n[j]!
       if (old.plan.kernel !== node.plan.kernel || old.plan.domain !== node.plan.domain) continue
-      const fields = STATE_FIELDS[node.plan.kernel]
+      const fields = STATE_FIELDS[node.plan.kernel] ?? STATE_FIELDS[node.plan.kernel.split('@')[0]!]
       if (fields) copies.push({ to: node.k as any, from: old.k as any, fields })
       node.feeds.forEach((f, k) => {
         if (!f.ring) return

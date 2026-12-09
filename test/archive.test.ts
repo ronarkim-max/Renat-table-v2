@@ -1,0 +1,78 @@
+/**
+ * Native primitive versions: a work pinned to an earlier version of a kernel keeps running that exact
+ * code (batch and realtime) after the kernel changed; palettes offer only the current version; a person
+ * upgrades a node with replaceModule (undoable). Uses a synthetic archived version of `math`.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import { registerArchived, ARCHIVE } from '../src/core/primitives-archive/index.ts'
+import { manifestHash, primitives } from '../src/core/primitives.ts'
+import { Engine } from '../src/core/engine.ts'
+import { RtGraph } from '../src/core/rtgraph.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import { WorkStore } from '../src/core/store.ts'
+import { Session } from '../src/host/session.ts'
+import type { Op } from '../src/core/types.ts'
+import { cmd, tmp } from './helpers.ts'
+
+// "math 0.0.9": the same ports and parameters, but its kernel added 1 to every result
+class MathOp {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const a = ins[0], b = ins[1], out = outs[0]!
+    for (let i = 0; i < n; i++) out[i] = (a ? a[i]! : 0) * this.p.scale_a + (b ? b[i]! : this.p.b) + 1
+  }
+}
+const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.math')!.manifest
+const old = structuredClone(cur)
+old.module.version = '0.0.9'
+old.source.files[0]!.sha256 = createHash('sha256').update(MathOp.toString()).digest('hex')
+old.module.hash = manifestHash(old)
+registerArchived({ manifest: old, kernel: MathOp, realtime: true, source: MathOp.toString() })
+
+test('an old pin keeps its exact kernel in batch and realtime; palette shows only the current; upgrade by replaceModule', async t => {
+  assert.ok(ARCHIVE.some(a => a.manifest.module.hash === old.module.hash))
+  const dir = tmp(t)
+  const s = WorkStore.create(dir, 'arch')
+  const osc = s.registry.native('renat.prim.oscillator').manifest.module.hash
+  assert.equal(s.registry.native('renat.prim.math').manifest.module.hash, cur.module.hash, 'the current version is the one offered')
+  const node = (id: string, h: string, params = {}): Op => ({ op: 'addNode', node: { id, module: h, label: id, params, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  assert.ok(s.commit(cmd(s, [
+    { op: 'pinModule', pin: s.registry.pinOf(osc) }, { op: 'pinModule', pin: s.registry.pinOf(old.module.hash) }, { op: 'pinModule', pin: s.registry.pinOf(cur.module.hash) },
+    { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 8000 },
+    node('o', osc, { freq: 2 }), node('oldsum', old.module.hash, { op: 'add', b: 0 }), node('newsum', cur.module.hash, { op: 'add', b: 0 }),
+    { op: 'connect', edge: { id: 'e1', from: { node: 'o', port: 'out' }, to: { node: 'oldsum', port: 'a' } } },
+    { op: 'connect', edge: { id: 'e2', from: { node: 'o', port: 'out' }, to: { node: 'newsum', port: 'a' } } },
+  ])).ok)
+  const eng = new Engine(s.registry)
+  t.after(() => eng.dispose())
+  const r = await eng.render(s.current.content)
+  const o = r.nodes['o']!.outputs['out'] as Float64Array, a = r.nodes['oldsum']!.outputs['out'] as Float64Array, b = r.nodes['newsum']!.outputs['out'] as Float64Array
+  for (let i = 0; i < o.length; i += 9) { assert.ok(Math.abs(a[i]! - (o[i]! + 1)) < 1e-12); assert.ok(Math.abs(b[i]! - o[i]!) < 1e-12) }
+  // realtime: the plan names the archived kernel and RtGraph runs it
+  const plan = buildRtPlan(s.current.content, s.registry, r, false)
+  assert.equal(plan.nodes.find(n => n.id === 'oldsum')!.kernel, 'MathOp@0.0.9')
+  assert.equal(plan.nodes.find(n => n.id === 'newsum')!.kernel, 'MathOp')
+  plan.taps = [{ view: 'v', input: 'a', node: 'oldsum', port: 'out', domain: 'control' }, { view: 'v', input: 'b', node: 'newsum', port: 'out', domain: 'control' }]
+  const g = new RtGraph(plan, 128), buf = new Float64Array(64)
+  g.setTapBuffer(buf)
+  g.process([new Float32Array(128)], 128)
+  assert.ok(Math.abs(buf[4]! - buf[5]! - 1) < 1e-12, 'old kernel = new + 1 in the realtime graph too')
+  s.close()
+  // the palette does not offer the archived version; reopening still resolves it
+  const sess = Session.open(dir)
+  t.after(() => sess.close())
+  const pal = sess.view().palette.filter(p => p.id === 'renat.prim.math')
+  assert.deepEqual(pal.map(p => p.version), [cur.module.version])
+  // a person upgrades the old node: params kept, output now the current kernel's
+  const h = sess.store.current.head
+  assert.ok(sess.commit({ commandId: 'up', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'upgrade', ops: [{ op: 'replaceModule', node: 'oldsum', to: cur.module.hash, params: { op: 'add', b: 0 } }] }).ok)
+  const r2 = await sess.render()
+  const a2 = r2.nodes['oldsum']!.outputs['out'] as Float64Array
+  for (let i = 0; i < o.length; i += 9) assert.ok(Math.abs(a2[i]! - o[i]!) < 1e-12)
+  assert.ok(sess.undo().ok)
+  assert.equal(sess.store.current.content.nodes['oldsum']!.module, old.module.hash, 'undo returns to the old pin')
+})

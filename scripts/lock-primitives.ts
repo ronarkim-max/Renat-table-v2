@@ -1,6 +1,6 @@
 /** Re-lock native primitive kernel sources: `node scripts/lock-primitives.ts [--bump name...]`. */
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { kernelSource, PRIMITIVE_DEFS } from '../src/core/primitives.ts'
 
 const path = new URL('../src/core/primitives.lock.json', import.meta.url)
@@ -11,6 +11,11 @@ for (const d of PRIMITIVE_DEFS) {
   const prev = old[d.name]
   let version = prev?.version ?? '0.1.0'
   if (prev && prev.sha256 !== sha256) {
+    // works pinned to the old version must keep running it: it has to be archived first
+    if (!existsSync(new URL(`../src/core/primitives-archive/${d.name}@${prev.version}.ts`, import.meta.url))) {
+      console.error(`${d.name}: kernel changed but ${d.name}@${prev.version} is not archived. Restore the kernel, run\n  node scripts/archive-primitive.ts ${d.name}\nthen change it again and re-run this script.`)
+      process.exit(1)
+    }
     const [a, b, c] = version.split('.').map(Number)
     version = `${a}.${b}.${(c ?? 0) + 1}`
     console.log(`${d.name}: kernel changed -> ${version}`)

@@ -116,7 +116,7 @@ export class Session extends EventEmitter {
       const e = this.store.registry.get(n.module)
       if (e) surfaces[n.id] = nodeSurface(e.manifest, n)
     }
-    const palette = this.store.registry.list().map(e => ({
+    const palette = this.store.registry.list().filter(e => !e.archived).map(e => ({
       hash: e.manifest.module.hash, id: e.manifest.module.id, version: e.manifest.module.version,
       title: e.manifest.module.title ?? e.manifest.module.id, runtime: e.manifest.source.runtime,
       capabilities: e.manifest.capabilities, trust: e.manifest.rights.trust,

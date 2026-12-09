@@ -18,7 +18,7 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
     if (!e) continue
     const man = effectiveManifest(e.manifest, n)
     const d = nodeDomain(man)
-    const kernel = e.kind === 'native' ? e.manifest.source.entrypoint.replace(/^native:/, '') : ''
+    const kernel = e.kind === 'native' ? (e.kernelKey ?? e.manifest.source.entrypoint.replace(/^native:/, '')) : ''
     const signal = man.ports.every(p => p.type === 'signal' && p.time_domain !== 'static')
     if (e.kind === 'native' && signal && (d === 'audio' || d === 'control')) {
       native.add(id)

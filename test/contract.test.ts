@@ -1,6 +1,7 @@
 /** Cross-language contract parity: Table (TypeScript) vs the shared Python tool, on the same inputs. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { ARCHIVE } from '../src/core/primitives-archive/index.ts'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -64,5 +65,10 @@ test('native primitive pins: lock matches kernel text and manifests self-verify'
   for (const p of primitives()) {
     assert.equal(manifestHash(p.manifest), p.manifest.module.hash)
     assert.equal(p.manifest.lce, '01-draft.2')
+  }
+  // archived versions: the kept source still hashes to its pin, the kept manifest to its module.hash
+  for (const a of ARCHIVE) {
+    assert.equal(createHash('sha256').update(a.source).digest('hex'), a.manifest.source.files[0]!.sha256, `${a.manifest.module.id}@${a.manifest.module.version} source`)
+    assert.equal(manifestHash(a.manifest), a.manifest.module.hash, `${a.manifest.module.id}@${a.manifest.module.version} manifest`)
   }
 })
