@@ -48,7 +48,10 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 }
 .side-inline { margin-top: 18px; }
 
-.transport { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.transport { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 10px; }
+.transport > button, .transport > a.button, .transport > label { white-space: nowrap; flex: none; }
+.transport input[type=range] { min-width: 160px; }
+.transport #render-info { white-space: nowrap; }
 .transport input[type=range] { flex: 1; accent-color: var(--signal); }
 .transport output { font-variant-numeric: tabular-nums; min-width: 12ch; }
 
@@ -144,3 +147,7 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 
 #inspector .constraints .new-constraint { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 #inspector .constraints select { font-size: 12px; max-width: 9em; }
+
+a.button { display: inline-block; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; color: var(--text); text-decoration: none; }
+a.button:hover { border-color: var(--dim); }
+#captures a.wav { font-size: 12px; color: var(--signal); margin-left: 4px; }

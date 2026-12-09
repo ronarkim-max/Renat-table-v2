@@ -1,0 +1,43 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "WAV downloads the whole piece: float32, 2 ch, 48 kHz, 60 s, not silent",
+   "passed": true,
+   "detail": {
+    "format": "float",
+    "channels": 2,
+    "rate": 48000,
+    "bits": 32,
+    "seconds": 60.0,
+    "peak_first_part": 0.4934617877006531
+   }
+  },
+  {
+   "step": "capture: the 8 s before the playhead (22\u201330 s), this revision",
+   "passed": true,
+   "detail": {
+    "id": "c3-mxga50hn",
+    "label": "drift moment",
+    "revision": 3,
+    "hash": "f53723aacf5c853896397a320f1427276c7404408a2524e4eb1486d37b327efb",
+    "from_s": 22,
+    "to_s": 30,
+    "by": "human",
+    "at": "2026-12-09T15:25:16.091Z",
+    "sound": "recomputed from the revision"
+   }
+  },
+  {
+   "step": "the work changes after the capture",
+   "passed": true
+  },
+  {
+   "step": "the capture's WAV from the list = the export of that range before the change (byte-identical)",
+   "passed": true,
+   "detail": {
+    "bytes": 3072044
+   }
+  }
+ ]
+}

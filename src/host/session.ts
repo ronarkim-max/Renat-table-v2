@@ -1,3 +1,5 @@
+import { encodeWav } from '../core/wav.ts'
+import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
 /**
  * Session: one open work = store + engine + capability proposals. Every client (workspace UI, RENAT AI,
@@ -53,6 +55,8 @@ export interface Proposal {
 }
 
 const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
+
+export interface Capture { id: string; label: string; revision: number; hash: string; from_s: number; to_s: number; by: string; at: string; sound: 'recomputed from the revision' }
 
 export class Session extends EventEmitter {
   readonly store: WorkStore
@@ -321,6 +325,50 @@ export class Session extends EventEmitter {
   }
 
   /** Render the current head (deduplicated; cached per head hash). */
+  // ------------------------------------------------- sound out: WAV export and captured moments (<work>/captures.jsonl)
+  /** The work's speaker output (all audio_out nodes summed, as the realtime path plays them) for a revision. */
+  async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
+    const head = this.store.current.head
+    const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content
+    const r = hash && hash !== head.hash ? await this.engine.render(content) : await this.render()
+    const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
+    const left = new Float64Array(n), right = new Float64Array(n)
+    for (const [id, node] of Object.entries(content.nodes)) {
+      if (this.store.registry.get(node.module)?.manifest.module.id !== 'renat.prim.audio_out') continue
+      const L = r.nodes[id]?.outputs['out_left'], R = r.nodes[id]?.outputs['out_right']
+      if (L instanceof Float64Array) for (let i = 0; i < Math.min(n, L.length); i++) left[i]! += L[i]!
+      if (R instanceof Float64Array) for (let i = 0; i < Math.min(n, R.length); i++) right[i]! += R[i]!
+    }
+    return { left, right, rate, revisionHash: hash ?? head.hash }
+  }
+
+  /** A WAV of the speaker output, whole or [from_s, to_s), of the current or a given revision. */
+  async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string } | { ok: false; message: string }> {
+    try {
+      const a = await this.audio(o.hash)
+      const from = Math.max(0, Math.round((o.from_s ?? 0) * a.rate)), to = Math.min(a.left.length, Math.round((o.to_s ?? Infinity) * a.rate))
+      if (!(to > from)) return { ok: false, message: 'empty interval' }
+      const w = encodeWav([a.left.subarray(from, to), a.right.subarray(from, to)], a.rate, o.bits ?? 32)
+      return { ok: true, bytes: w.bytes, clipped: w.clipped, seconds: (to - from) / a.rate, revisionHash: a.revisionHash }
+    } catch (e) { return { ok: false, message: (e as Error).message } }
+  }
+
+  private get captureLog(): string { return join(this.store.dir, 'captures.jsonl') }
+  /** Hold on to a moment: this revision and a time range. Its sound is recomputed from the revision (deterministic engine), not recorded. */
+  capture(from_s: number, to_s: number, label: string, by: string): { ok: true; capture: Capture } | { ok: false; message: string } {
+    const d = this.store.current.content.clock.duration_s
+    if (!(Number.isFinite(from_s) && Number.isFinite(to_s)) || from_s < 0 || to_s > d + 1e-9 || to_s <= from_s) return { ok: false, message: `range must lie in [0, ${d}] s and not be empty` }
+    const h = this.store.current.head
+    const c: Capture = { id: `c${h.revision}-${Date.now().toString(36)}`, label: label.trim() || `${from_s.toFixed(1)}–${to_s.toFixed(1)} s`, revision: h.revision, hash: h.hash, from_s, to_s, by, at: new Date().toISOString(), sound: 'recomputed from the revision' }
+    appendLine(this.captureLog, c)
+    return { ok: true, capture: c }
+  }
+  captures(): Capture[] {
+    const out: Capture[] = []
+    if (existsSync(this.captureLog)) readJsonl<Capture>(this.captureLog, c => out.push(c))
+    return out
+  }
+
   /** Only what the realtime plan needs from batch (see realtimeBatchNodes); not kept as the work's render. */
   renderForRealtime(): Promise<RenderResult> {
     const { content } = this.store.current

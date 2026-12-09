@@ -168,6 +168,33 @@ document.addEventListener('click', e => {
   if (b) revertStep(Number(b.dataset.first), Number(b.dataset.last), b.parentElement?.firstChild?.textContent ?? '')
 })
 
+// ---------------------------------------------------------------- captured moments and WAV export
+let captures: any[] = []
+async function loadCaptures() {
+  const r = await api('/api/captures')
+  captures = Array.isArray(r) ? r : Object.values(r).filter((x: any) => x && x.id)
+  const ul = document.querySelector('#captures ul')!
+  ul.innerHTML = ''
+  for (const c of [...captures].reverse()) {
+    const li = document.createElement('li')
+    li.innerHTML = '<span class="name"></span> <span class="quiet st"></span> <a class="wav" download>WAV</a>'
+    li.querySelector('.name')!.textContent = c.label
+    li.querySelector('.st')!.textContent = `${c.from_s.toFixed(1)}–${c.to_s.toFixed(1)} s · r${c.revision}`
+    ;(li.querySelector('a.wav') as HTMLAnchorElement).href = `/api/captures/${encodeURIComponent(c.id)}.wav`
+    ul.append(li)
+  }
+}
+$('capture').onclick = async () => {
+  if (!view) return
+  const d = view.content.clock.duration_s, to = Math.max(Math.min(d, t01 * d), Math.min(d, 8)), from = Math.max(0, to - 8)
+  const label = prompt(`붙잡을 이름 (${from.toFixed(1)}–${to.toFixed(1)} s)`, '')
+  if (label === null) return
+  const r = await api('/api/captures', { from_s: from, to_s: to, label })
+  if (!r.ok) return toast(r.message ?? '붙잡지 못했습니다', true)
+  toast(`"${r.capture.label}"을(를) 붙잡았습니다 (r${r.capture.revision}, ${from.toFixed(1)}–${to.toFixed(1)} s).`)
+  loadCaptures()
+}
+
 // ---------------------------------------------------------------- fragments (a library shared by works)
 let fragments: any[] = []
 async function loadFragments() {
@@ -1309,3 +1336,4 @@ loadProposals()
 loadVersions()
 loadTools()
 loadFragments()
+loadCaptures()
