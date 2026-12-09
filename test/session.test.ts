@@ -170,3 +170,34 @@ test('host API: two principals — launch-link human vs token agent; agents cann
   const intent = await fetch(`${base}/api/intent`, { method: 'POST', headers: { cookie, 'x-renat-human': '1' }, body: '{"text":"hi"}' })
   assert.equal(intent.status, 503, 'no AI connected is an explicit state, not a failure of the work')
 })
+
+test('proposals survive a host restart: validated can still be applied, tampered or interrupted ones cannot', async t => {
+  const work = tmp(t)
+  let s = Session.create(work, 'live4')
+  const a = await s.propose({ intent: 'ball A', origin: 'ai:t', files: files(ballModule(join(tmp(t), 'a')), NAMES) })
+  const b = await s.propose({ intent: 'ball B', origin: 'ai:t', files: files(ballModule(join(tmp(t), 'b')), NAMES) })
+  const c = await s.propose({ intent: 'no tests', origin: 'ai:t', files: files(ballModule(join(tmp(t), 'c')), ['module.json', 'module.py']) })
+  assert.equal(a.status, 'validated'); assert.equal(b.status, 'validated'); assert.equal(c.status, 'rejected')
+  s.close()
+  // tamper with B's staged source while the host is down; leave a fake "validating" record behind
+  const { appendFileSync, writeFileSync: wf, readFileSync: rf } = await import('node:fs')
+  const staged = join(work, 'staging', b.id, 'module.py')
+  wf(staged, rf(staged, 'utf8') + '\nimport os\n')
+  appendFileSync(join(work, 'proposals.jsonl'), JSON.stringify({ ...a, id: 'p-interrupted', status: 'validating', intent: 'cut off' }) + '\n')
+
+  s = Session.open(work)
+  t.after(() => s.close())
+  const got = (id: string) => s.proposals.get(id)!
+  assert.equal(got(a.id).status, 'validated', 'still validated, with its evidence')
+  assert.equal(got(a.id).evidence.conformance!.passed, true)
+  assert.equal(got(b.id).status, 'rejected'); assert.match(got(b.id).error!, /no longer verify|changed/)
+  assert.equal(got(c.id).status, 'rejected')
+  assert.equal(got('p-interrupted').status, 'rejected'); assert.match(got('p-interrupted').error!, /stopped during validation/)
+  const h = s.store.current.head
+  assert.equal(s.apply(b.id, 'human', { revision: h.revision, hash: h.hash }).ok, false, 'a tampered proposal cannot be applied')
+  const r = s.apply(a.id, 'human', { revision: h.revision, hash: h.hash })
+  assert.ok(r.ok, JSON.stringify(r))
+  s.close()
+  s = Session.open(work)
+  assert.equal(s.proposals.get(a.id)!.status, 'applied')
+})

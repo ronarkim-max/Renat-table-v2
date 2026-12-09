@@ -86,7 +86,7 @@ function opTargets(op: Op): { nodes: string[]; edges: string[] } {
 }
 
 /** Read an append-only JSON-lines file; a torn final line (never acknowledged) is cut off. */
-function readJsonl<T>(path: string, each: (e: T) => void): void {
+export function readJsonl<T>(path: string, each: (e: T) => void): void {
   const raw = readFileSync(path, 'utf8')
   const lines = raw.split('\n')
   let goodBytes = 0
@@ -108,7 +108,7 @@ function readJsonl<T>(path: string, each: (e: T) => void): void {
   }
 }
 
-function appendLine(path: string, obj: unknown): void {
+export function appendLine(path: string, obj: unknown): void {
   const fd = openSync(path, 'a')
   try {
     writeSync(fd, JSON.stringify(obj) + '\n')

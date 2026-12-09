@@ -10,7 +10,7 @@ import { tableConformance, type ConformanceReport } from '../core/conformance.ts
 import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
-import { WorkStore, type QuarantineResult } from '../core/store.ts'
+import { appendLine, readJsonl, WorkStore, type QuarantineResult } from '../core/store.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
 import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
 
@@ -61,7 +61,42 @@ export class Session extends EventEmitter {
   }
 
   static open(dir: string): Session {
-    return new Session(WorkStore.open(dir))
+    const s = new Session(WorkStore.open(dir))
+    s.loadProposals()
+    return s
+  }
+
+  // ------------------------------------------------- proposal persistence (<work>/proposals.jsonl)
+  private get proposalLog(): string { return join(this.store.dir, 'proposals.jsonl') }
+
+  /** Durable record of a proposal's current state (append-only; the last line per id wins on reopen). */
+  private saveProposal(p: Proposal): void {
+    appendLine(this.proposalLog, p)
+  }
+
+  /**
+   * Reopen: proposals come back with their status and evidence. One left mid-validation by a stopped
+   * host is marked rejected (interrupted). A validated one whose staged files no longer verify is
+   * rejected too, so nothing unverified can be applied after a restart.
+   */
+  private loadProposals(): void {
+    if (!existsSync(this.proposalLog)) return
+    readJsonl<Proposal>(this.proposalLog, p => this.proposals.set(p.id, p))
+    for (const p of this.proposals.values()) {
+      let why = ''
+      if (p.status === 'validating') why = 'host stopped during validation; propose again'
+      else if (p.status === 'validated') {
+        try {
+          const man = verifyStored(this.stagingDir(p.id))
+          if (man.module.hash !== p.module?.hash) why = 'staged files changed since validation'
+        } catch (e) { why = `staged files no longer verify: ${(e as Error).message}` }
+      }
+      if (why) {
+        p.status = 'rejected'; p.error = why
+        rmSync(this.stagingDir(p.id), { recursive: true, force: true })
+        this.saveProposal(p)
+      }
+    }
   }
 
   static create(dir: string, workId: string, title?: string): Session {
@@ -173,6 +208,7 @@ export class Session extends EventEmitter {
       evidence: {}, created: new Date().toISOString(),
     }
     this.proposals.set(id, p)
+    this.saveProposal(p)
     this.emit('proposal', p)
     const t0 = performance.now()
     const dir = this.stagingDir(id)
@@ -214,6 +250,7 @@ export class Session extends EventEmitter {
       rmSync(dir, { recursive: true, force: true })
     }
     p.evidence.validate_ms = Math.round(performance.now() - t0)
+    this.saveProposal(p)
     this.emit('proposal', p)
     return p
   }
@@ -273,6 +310,7 @@ export class Session extends EventEmitter {
     if (r.ok) {
       p.status = 'applied'
       p.appliedAt = { revision: r.head.revision, node: nodeId }
+      this.saveProposal(p)
       this.emit('proposal', p)
       rmSync(this.stagingDir(id), { recursive: true, force: true })
     }
@@ -285,6 +323,7 @@ export class Session extends EventEmitter {
     p.status = 'rejected'
     p.error = p.error ?? 'declined'
     if (existsSync(this.stagingDir(id))) rmSync(this.stagingDir(id), { recursive: true, force: true })
+    this.saveProposal(p)
     this.emit('proposal', p)
     return true
   }
