@@ -1172,6 +1172,26 @@ async function drawInspector() {
     const del = document.createElement('button'); del.textContent = '연결 삭제'
     del.onclick = () => { commit('연결 삭제', [{ op: 'disconnect', id: e.id }]).then(() => { selectedEdge = null; drawInspector() }) }
     root.append(h, p, row, del)
+    // a delayed connection usually closes a loop: measure the pitch it rings at (at the playhead) to tune it by number
+    if (e.delay) {
+      const box = document.createElement('div'); box.className = 'pitch'
+      const go = document.createElement('button'); go.textContent = '음높이 재기'; go.title = '연결이 들어가는 노드의 출력을 재생 위치에서 재고, 가장 가까운 음에 맞추는 지연을 제안합니다(배치 렌더 기준)'
+      const res = document.createElement('p'); res.className = 'quiet pitch-result'
+      go.onclick = async () => {
+        const port = view!.surfaces[e.to.node]?.outputs[0]?.id
+        if (!port) { res.textContent = '이 노드에는 잴 출력이 없습니다'; return }
+        const at = Math.max(0, t01 * view!.content.clock.duration_s)
+        res.textContent = '재는 중…'
+        const r = await api(`/api/pitch?node=${encodeURIComponent(e.to.node)}&port=${encodeURIComponent(port)}&at=${at.toFixed(3)}`)
+        if (!r || r.hz == null) { res.textContent = r?.reason === 'silent or too short' ? '그 위치에 소리가 없습니다. 재생 막대를 소리가 나는 곳에 두세요' : (r?.error ?? '재지 못했습니다'); return }
+        const target = 440 * 2 ** (Math.round(69 + 12 * Math.log2(r.hz / 440)) / 12 - 69 / 12)
+        // the loop's period is the connection's delay plus what the nodes in the loop add (filters…): change the delay by the difference
+        const want = e.delay! + r.rate / target - r.rate / r.hz
+        res.textContent = `${r.hz.toFixed(2)} Hz · ${r.note} ${r.cents >= 0 ? '+' : '−'}${Math.abs(r.cents).toFixed(0)} cent (${at.toFixed(2)} s, 선명도 ${r.clarity.toFixed(2)}). ${r.note}(${target.toFixed(2)} Hz)에 맞추려면 지연 약 ${want.toFixed(1)}표본` + (Math.abs(want - Math.round(want)) > 0.05 ? ` (연결 지연은 정수라 ${Math.round(want)}: 더 맞추려면 고리 안 delay 노드로)` : '')
+        res.dataset.hz = String(r.hz)
+      }
+      box.append(go, res); root.append(box)
+    }
     return
   }
   if (!view || !selected || !view.surfaces[selected]) {

@@ -1,0 +1,20 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the loop rings low (filter delay): about 430 Hz, A4 minus some cents; a delay for A4 is suggested",
+   "passed": true,
+   "detail": "428.73 Hz · A4 −45 cent (0.10 s, 선명도 1.00). A4(440.00 Hz)에 맞추려면 지연 약 106.1표본 (연결 지연은 정수라 106: 더 맞추려면 고리 안 delay 노드로)"
+  },
+  {
+   "step": "with the suggested delay (106) it rings at A4 within 10 cent",
+   "passed": true,
+   "detail": "440.71 Hz · A4 +3 cent (0.10 s, 선명도 1.00). A4(440.00 Hz)에 맞추려면 지연 약 106.2표본 (연결 지연은 정수라 106: 더 맞추려면 고리 안 delay 노드로)"
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

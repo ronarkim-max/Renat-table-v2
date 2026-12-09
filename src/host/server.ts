@@ -144,6 +144,31 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
       }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
+      if (req.method === 'GET' && p === '/api/pitch') {
+        // the pitch of one signal output around a time (autocorrelation, parabolic peak): tuning a feedback loop by number
+        const q = url.searchParams, r = await session.render()
+        const v = r.nodes[q.get('node') ?? '']?.outputs[q.get('port') ?? '']
+        if (!(v instanceof Float64Array)) return json(404, { error: 'no such signal output' })
+        const c = session.store.current.content.clock, node = session.store.current.content.nodes[q.get('node') ?? '']
+        const rate = (node as { domain?: string } | undefined)?.domain === 'audio' || v.length === Math.round(c.duration_s * (c.audio_hz ?? 48000)) ? (c.audio_hz ?? 48000) : c.rate_hz
+        const at = Math.max(0, Number(q.get('at') ?? 0)), len = Math.min(0.5, Math.max(0.02, Number(q.get('len') ?? 0.15)))
+        const a = Math.min(v.length - 2, Math.round(at * rate)), n = Math.min(Math.round(len * rate), v.length - a - 1)
+        const maxLag = Math.min(Math.round(rate / 20), Math.floor(n / 2)), minLag = Math.max(2, Math.round(rate / 5000))
+        let mean = 0; for (let i = a; i < a + n; i++) mean += v[i]!; mean /= Math.max(1, n)
+        const ac = (L: number) => { let x = 0; for (let i = a; i + L < a + n; i++) x += (v[i]! - mean) * (v[i + L]! - mean); return x / (n - L) }
+        const e0 = ac(0)
+        if (!(e0 > 1e-12) || maxLag <= minLag) return json(200, { hz: null, reason: 'silent or too short' })
+        // the first strong peak (≥ 80 % of the best): avoids picking an octave below
+        const vals: number[] = []; for (let L = minLag; L <= maxLag; L++) vals.push(ac(L))
+        const best = Math.max(...vals)
+        let k = vals.findIndex((x, i) => x >= 0.8 * best && i > 0 && x >= vals[i - 1]! && x >= (vals[i + 1] ?? -Infinity))
+        if (k < 0) k = vals.indexOf(best)
+        const y0 = vals[k - 1] ?? vals[k]!, y1 = vals[k]!, y2 = vals[k + 1] ?? vals[k]!, d = y0 - 2 * y1 + y2
+        const lag = minLag + k + (d !== 0 ? 0.5 * (y0 - y2) / d : 0)
+        const hz = rate / lag, midi = 69 + 12 * Math.log2(hz / 440), near = Math.round(midi)
+        const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+        return json(200, { hz, note: `${names[((near % 12) + 12) % 12]}${Math.floor(near / 12) - 1}`, cents: 100 * (midi - near), clarity: y1 / e0, rate, at, len })
+      }
       if (req.method === 'GET' && p === '/api/lane') {
         // one signal output in detail over a window of the piece (fractions from..to), for a zoomed lane
         const q = url.searchParams, r = await session.render()
