@@ -1503,7 +1503,27 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
       sl.append(li)
     }
   }
-  box.append(row, row2, outSel, go, sens, sl, note, grid)
+  // past runs on this node: pick one to put its settings back and run it again (the same revision gives the same numbers)
+  const past = document.createElement('select'); past.className = 'sweep-past'; past.hidden = true
+  let replayOf: any = null
+  api('/api/sweeps').then((all: any[]) => {
+    // api() spreads a JSON array into an object with a status: take the records back out
+    const list = (Array.isArray(all) ? all : Object.values(all ?? {}).filter((x: any) => x && typeof x === 'object' && x.id)) as any[]
+    const mine = list.filter(x => x.node === node).reverse().slice(0, 20)
+    if (!mine.length) return
+    past.hidden = false
+    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = `지난 탐색 ${mine.length}개…`; past.append(o0)
+    mine.forEach((x, k) => { const o = document.createElement('option'); o.value = String(k); o.textContent = `r${x.base_revision} · ${x.param} ${fmt(Math.min(...x.values))}–${fmt(Math.max(...x.values))}×${x.values.length}${x.param2 ? ` × ${x.node2 && x.node2 !== node ? x.node2 + '.' : ''}${x.param2} ×${x.values2.length}` : ''}`; past.append(o) })
+    past.onchange = () => {
+      const x = mine[Number(past.value)]; if (!x) return
+      sel.value = x.param; lo.value = String(Math.min(...x.values)); hi.value = String(Math.max(...x.values)); cnt.value = String(x.values.length)
+      if (x.param2) { sel2.value = `${x.node2 ?? node}\u0000${x.param2}`; sel2.onchange?.(new Event('change')); lo2.value = String(Math.min(...x.values2)); hi2.value = String(Math.max(...x.values2)); cnt2.value = String(x.values2.length) }
+      else { sel2.value = ''; sel2.onchange?.(new Event('change')) }
+      outSel.value = `${x.output.node}\u0000${x.output.port || (view!.surfaces[x.output.node]?.outputs[0]?.id ?? '')}`
+      replayOf = x; go.click()
+    }
+  })
+  box.append(row, row2, outSel, go, past, sens, sl, note, grid)
   go.onclick = async () => {
     const n = Math.max(2, Math.min(12, Math.round(Number(cnt.value)))), a = Number(lo.value), b = Number(hi.value)
     if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) { note.textContent = '시작값과 끝값을 다르게 적으세요'; return }
@@ -1520,9 +1540,12 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
     const d = view!.content.clock.duration_s
     note.textContent = `후보 ${values.length * (values2?.length ?? 1)}개를 렌더하는 중…`; grid.innerHTML = ''
     const r = await api('/api/sweep', { node, param: c.id, values, ...(c2 && values2 ? { node2: p2!.node, param2: c2.id, values2 } : {}), output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}), origin: 'human' })
-    if (!r.ok) { note.textContent = refusal(r, '탐색하지 못했습니다'); return }
+    if (!r.ok) { note.textContent = refusal(r, '탐색하지 못했습니다'); replayOf = null; return }
     const sw = r.sweep
-    note.textContent = `${sw.param2 ? '' : `${c.label} 후보 ${sw.candidates.length}개 · `}잰 출력 ${view!.content.nodes[sw.output.node]?.label ?? sw.output.node}.${sw.candidates.find((x: any) => x.port)?.port ?? ''} · ${sw.from_s.toFixed(2)}–${sw.to_s.toFixed(2)} s${sw.to_s - sw.from_s < d - 1e-9 ? '(반복 구간)' : ''} · 작품은 그대로입니다`
+    // a replay: on the same revision the numbers must be the record's
+    const rec = replayOf; replayOf = null
+    const same = rec && rec.base_hash === sw.base_hash ? JSON.stringify(rec.candidates.map((x: any) => x.features)) === JSON.stringify(sw.candidates.map((x: any) => x.features)) : null
+    note.textContent = `${same === true ? '기록과 같은 결과(같은 revision) · ' : same === false ? '기록과 다른 결과! · ' : rec ? `기록은 r${rec.base_revision}, 지금은 r${sw.base_revision} 기준 · ` : ''}${sw.param2 ? '' : `${c.label} 후보 ${sw.candidates.length}개 · `}잰 출력 ${view!.content.nodes[sw.output.node]?.label ?? sw.output.node}.${sw.candidates.find((x: any) => x.port)?.port ?? ''} · ${sw.from_s.toFixed(2)}–${sw.to_s.toFixed(2)} s${sw.to_s - sw.from_s < d - 1e-9 ? '(반복 구간)' : ''} · 작품은 그대로입니다`
     if (sw.param2) { drawSweepGrid(grid, note, sw, c, { ...c2!, label: p2!.node === node ? c2!.label : `${view!.content.nodes[p2!.node]?.label ?? p2!.node}.${c2!.label}` }); return }
     for (const cand of sw.candidates) {
       const card = document.createElement('div'); card.className = 'sweep-card' + (cand.value === sw.current ? ' current' : '')

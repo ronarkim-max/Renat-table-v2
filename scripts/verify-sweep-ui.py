@@ -109,6 +109,14 @@ try:
         check("listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so", pg.evaluate("window.__out")[-1:] == [880] and vb.is_visible() and "880" in (vb.text_content() or ""), {"seeks": pg.evaluate("window.__out"), "bar": vb.text_content()})
         vb.click(); pg.wait_for_timeout(1200)
         check("back to the work (220 Hz)", pg.evaluate("window.__out")[-1:] == [220] and not vb.is_visible(), pg.evaluate("window.__out"))
+        # replay a past run from its record: same revision → the same numbers
+        pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.wait_for_timeout(200)
+        pick("saw"); pg.wait_for_selector("#inspector .sweep-past:not([hidden])", timeout=10000)
+        opts = pg.locator("#inspector .sweep-past option").all_text_contents()
+        pg.select_option("#inspector .sweep-past", "0")
+        pg.wait_for_function("() => /기록과/.test(document.querySelector('#inspector .sweep-note')?.textContent || '')", timeout=20000)
+        nt = pg.locator("#inspector .sweep-note").text_content() or ""
+        check("a past run replays from its record with the same numbers", "기록과 같은 결과" in nt, {"options": opts[:3], "note": nt})
         check("no page errors", not errs, errs)
         b.close()
 finally:

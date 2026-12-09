@@ -96,6 +96,18 @@
    ]
   },
   {
+   "step": "a past run replays from its record with the same numbers",
+   "passed": true,
+   "detail": {
+    "options": [
+     "지난 탐색 4개…",
+     "r5 · freq 110.0–880.0×4",
+     "r5 · freq 110.0–880.0×2 × lp.freq ×2"
+    ],
+    "note": "기록과 같은 결과(같은 revision) · Freq 후보 4개 · 잰 출력 lp.out · 0.00–1.00 s · 작품은 그대로입니다"
+   }
+  },
+  {
    "step": "no page errors",
    "passed": true,
    "detail": []
