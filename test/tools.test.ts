@@ -76,3 +76,20 @@ test('a removed connection is generalised to "the input of the role"; tools surv
   assert.ok(edges.some(e => e.from.node === 'o' && e.to.node === 'f2' && e.to.port === 'in'))
   void at
 })
+
+test('a relation pin made in the recording is rebound to the run’s nodes with a new id', t => {
+  const { s, H, c, node, at } = setup(t)
+  c([...['oscillator', 'filter'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op), node('f1', 'filter', { freq: 500 }), node('f2', 'filter', { freq: 700 })], 'build')
+  const a = c([node('lfo', 'oscillator', { freq: 1 })], 'add LFO')
+  const b = c([{ op: 'putConstraint', constraint: { id: 'k1', a: { node: 'lfo', param: 'freq' }, b: { node: 'f1', param: 'freq' }, rel: 'ratio', value: 500 } }], 'pin ratio')
+  const r = s.recordTool(a, b, 'lfo tied to cutoff', 'human')
+  assert.ok(r.ok && r.tool.status === 'tested', JSON.stringify(r.ok ? r.tool.test : r))
+  s.registerTool(r.ok ? r.tool.id : '', 'human')
+  const run = s.runTool(r.ok ? r.tool.id : '', { $1: 'f2' }, 'human', at())
+  assert.ok(run.ok, JSON.stringify(run))
+  const ks = Object.values(s.store.current.content.constraints ?? {})
+  assert.equal(ks.length, 2)
+  const k2 = ks.find(k => k.id !== 'k1')!
+  assert.deepEqual([k2.a.node, k2.b.node], ['lfo_2', 'f2'])
+  s.close()
+})

@@ -50,6 +50,8 @@ function mapIds(op: ToolOp, node: (id: string) => string, edge: (id: string) => 
     case 'connect': ed(o.edge); break
     case 'disconnect': o.id = edge(o.id); break
     case 'putSurface': o.surface.id = surface(o.surface.id); o.surface.controls.forEach(ctl); break
+    case 'putConstraint': o.constraint.id = surface(o.constraint.id); o.constraint.a.node = node(o.constraint.a.node); o.constraint.b.node = node(o.constraint.b.node); break
+    case 'removeConstraint': o.id = surface(o.id); break
     case 'removeSurface': o.id = surface(o.id); break
     case 'pinModule': case 'unpinModule': case 'setClock': case 'setTitle': break
     default: if (typeof o.node === 'string') o.node = node(o.node)
@@ -67,6 +69,8 @@ export function recordTool(id: string, name: string, origin: string, steps: { se
     if (op.op === 'addNode' && !base.nodes[op.node.id]) createdN.push(op.node.id)
     if (op.op === 'connect' && !base.edges[op.edge.id]) createdE.push(op.edge.id)
     if (op.op === 'putSurface' && !base.surfaces[op.surface.id]) createdS.push(op.surface.id)
+    // relation pins made in the recording get new ids per run, like panels (same id space as placeholders @s)
+    if (op.op === 'putConstraint' && !base.constraints?.[op.constraint.id]) createdS.push(op.constraint.id)
   }
   const roles: ToolRole[] = []
   const role = (nid: string) => {

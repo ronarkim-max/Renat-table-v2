@@ -25,7 +25,10 @@ test('diffOps reproduces the target: params, protection, structure, modules, sta
     { op: 'disconnect', id: 'e1' }, { op: 'connect', edge: { id: 'e2', from: { node: 'a', port: 'out' }, to: { node: 'd', port: 'in' } } },
     { op: 'setNodeMeta', node: 'b', label: 'Bee', at: { x: 50, y: 9 } }, { op: 'setSeed', node: 'a', seed: 4 },
     { op: 'setClock', rate_hz: 200, duration_s: 3 }, { op: 'setTitle', title: 'Later' },
-    { op: 'putSurface', surface: { id: 'p', title: 'Panel', origin: 'human', controls: [{ kind: 'slider', id: 's', bind: { node: 'a', param: 'amp' } }] } }])
+    { op: 'putSurface', surface: { id: 'p', title: 'Panel', origin: 'human', controls: [{ kind: 'slider', id: 's', bind: { node: 'a', param: 'amp' } }] } },
+    { op: 'setRegions', node: 'a', param: 'amp', regions: [{ from_s: 1, to_s: 2, mode: 'set', amount: 0.1 }] },
+    { op: 'setOverride', node: 'b', param: 'b', mode: 'map', fn: 'map-linear/1', points: [[0, 0], [1, 2]] },
+    { op: 'putConstraint', constraint: { id: 'k1', a: { node: 'a', param: 'freq' }, b: { node: 'd', param: 'freq' }, rel: 'order' } }])
   const v2 = structuredClone(s.current.content)
   const norm = (w: WorkContent) => {
     const x = structuredClone(w)
