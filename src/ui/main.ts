@@ -44,18 +44,28 @@ let t01 = 0 // playhead 0..1
 const meshView = new Map<string, { yaw: number; pitch: number }>()
 
 // ---------------------------------------------------------------- transport to host
+let hostDown = false
 async function api(path: string, body?: unknown): Promise<any> {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-human': '1' }, body: JSON.stringify(body) })
+  let r: Response
+  try {
+    r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-human': '1' }, body: JSON.stringify(body) })
+  } catch {
+    // the host stopped (or the computer slept): say so once and keep the last view on screen
+    const message = 'Table 호스트에 연결할 수 없습니다. 호스트가 멈췄다면 터미널에서 다시 시작하고, 새로 나온 실행 링크를 여세요. 그 사이의 편집은 저장되지 않았습니다.'
+    if (!hostDown) { hostDown = true; toast(message, true, true) }
+    return { status: 0, ok: false, code: 'host-unreachable', message }
+  }
+  if (hostDown) { hostDown = false; toast('호스트에 다시 연결되었습니다.') }
   const data = await r.json().catch(() => ({}))
   return { status: r.status, ...data }
 }
 
-function toast(msg: string, bad = false) {
+function toast(msg: string, bad = false, stay = false) {
   const t = $('toast')
   t.textContent = msg
   t.className = 'show' + (bad ? ' bad' : '')
   clearTimeout((toast as any).timer)
-  ;(toast as any).timer = setTimeout(() => (t.className = ''), bad ? 5200 : 2600)
+  if (!stay) (toast as any).timer = setTimeout(() => (t.className = ''), bad ? 5200 : 2600)
 }
 
 let seq = 0
@@ -99,7 +109,9 @@ async function refresh() {
   if (refreshing) { again = true; return }
   refreshing = true
   try {
-    view = await api('/api/work')
+    const w = await api('/api/work')
+    if (w.status === 0) return // host unreachable: keep the last view (the message is shown by api())
+    view = w
     const rec = (view as any)?.recovered
     if (rec && !recoveredShown) {
       recoveredShown = true
@@ -111,6 +123,7 @@ async function refresh() {
     // never queues behind it (the engine runs one render at a time)
     if (audio && view && planHead !== view.head.hash) await loadPlan()
     const r = await api('/api/render')
+    if (r.status === 0) return
     // meshes come once in a table; outputs refer to them
     for (const n of Object.values<any>(r.nodes ?? {})) for (const [k, o] of Object.entries<any>(n.outputs ?? {})) if (o?.kind === 'mesh' && o.ref !== undefined) n.outputs[k] = { kind: 'mesh', ...r.meshes[o.ref] }
     if (r.hash === view!.head.hash || !render) render = r
