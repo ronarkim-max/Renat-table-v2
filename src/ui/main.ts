@@ -737,6 +737,8 @@ async function startAudio() {
       // speaker protection: the work is unchanged; the person decides when to listen again
       toast(e.data.reason === 'non-finite'
         ? '출력에 숫자가 아닌 값(NaN/무한대)이 나와 스피커 보호로 소리를 껐습니다. 작품은 바뀌지 않았습니다. 고친 뒤 "소리 켜기"를 누르세요.'
+        : monitorNode
+        ? `듣던 노드 ${view?.content.nodes[monitorNode]?.label ?? monitorNode}의 출력이 너무 커서(최대 ${Number(e.data.peak).toFixed(1)}, 정상 범위 ±1) 스피커 보호로 소리를 껐습니다. 한 노드만 들을 때는 스피커 이득이 적용되지 않습니다. 작품은 바뀌지 않았습니다. "소리 켜기"로 다시 들을 수 있습니다.`
         : `출력이 폭주해(최대 ${Number(e.data.peak).toFixed(1)}, 정상 범위 ±1) 스피커 보호로 소리를 껐습니다. 되먹임 고리의 이득이 1 이상인지 확인하세요. 작품은 바뀌지 않았습니다. 고친 뒤 "소리 켜기"를 누르세요.`, true, true)
       void stopAudio()
     } else if (e.data.type === 'clipped') toast(`출력이 ±1을 넘어(최대 ${Number(e.data.peak).toFixed(2)}) 스피커로 가는 소리는 잘립니다. WAV와 렌더는 그대로입니다.`)
