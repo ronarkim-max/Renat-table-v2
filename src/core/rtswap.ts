@@ -55,14 +55,16 @@ export class LiveGraph {
    * into the playing graph and the timeline returns to `a`. So each pass starts as playback from the start
    * would at `a` (live values as they are now). Any new plan or seek ends the repeat (the caller re-arms it).
    */
-  loop: { a: number; b: number; start: RtGraph; prep: AdoptPlan; ready: boolean } | null = null
+  loop: { a: number; b: number; start: RtGraph; prep: AdoptPlan; ready: boolean; wrapped: boolean } | null = null
+  /** samples of fade at the section's ends (0: none, exact output; the worklet uses ~2 ms against clicks) */
+  loopFade = 0
   /** False if it cannot be set now (no graph playing, a change waiting, or an empty section). */
   setLoop(start: RtGraph, a: number, b: number): boolean {
     a = Math.max(0, Math.round(a)); b = Math.round(b)
     if (!this.g || this.pending || this.seeking || !(b > a)) return false
     if (this.g.plan.loop && b > this.g.loopLen) b = this.g.loopLen
     start.tapsPaused = true
-    this.loop = { a, b, start, prep: this.g.prepareAdopt(start), ready: false }
+    this.loop = { a, b, start, prep: this.g.prepareAdopt(start), ready: false, wrapped: false }
     return true
   }
   clearLoop(): void { this.loop = null }
@@ -163,13 +165,19 @@ export class LiveGraph {
       return this.fastForward(this.ffBlocks) ? { nodes: 0, rings: 0, at: target, sought: true } : null
     }
     if (this.loop && !this.pending && this.loopReady()) {
-      const L = this.loop
+      const L = this.loop, F = Math.min(this.loopFade, Math.floor((L.b - L.a) / 4))
       let done = 0
       while (done < frames) {
         const pos = g.position, m = pos < L.b ? Math.min(frames - done, L.b - pos) : frames - done
         g.process(out, m, clock === undefined ? undefined : clock + done / sr, done)
+        // a short fade out before the end and in after the start, so the jump back does not click
+        // (device output only; the graph's state is exact either way)
+        if (F > 0) for (let i = 0; i < m; i++) {
+          const p = pos + i, k = p >= L.b - F && p < L.b ? (L.b - p) / F : p >= L.a && p < L.a + F && L.wrapped ? (p - L.a + 1) / F : 1
+          if (k !== 1) for (let c = 0; c < out.length; c++) out[c]![done + i]! *= k
+        }
         done += m
-        if (pos < L.b && pos + m === L.b) g.finishAdopt(L.prep) // back to the start of the section
+        if (pos < L.b && pos + m === L.b) { g.finishAdopt(L.prep); L.wrapped = true } // back to the start of the section
       }
       return null
     }

@@ -90,3 +90,19 @@ test('repeat a section: every pass is exactly playback-from-the-start over [a, b
   assert.equal(live.setLoop(new RtGraph(p, 128), 0, 100), false, 'nothing playing')
   live.set(new RtGraph(p, 128)); assert.equal(live.setLoop(new RtGraph(p, 128), 500, 500), false, 'empty section')
 })
+
+test('repeat with a fade: only the last and first F samples of the section are scaled (device output); the rest is exact', t => {
+  const p = plan(t)
+  const ref = blocks(new RtGraph(p, 128), 40)
+  const a = 1000, b = 3037, F = 32
+  const live = new LiveGraph(); live.set(new RtGraph(p, 128)); blocks(live, 3)
+  live.ffBlocks = 1000; live.loopFade = F
+  assert.ok(live.setLoop(new RtGraph(p, 128), a, b))
+  const got = blocks(live, Math.ceil((2.2 * (b - a)) / 128))
+  const n = b - a
+  for (let i = 0; i < got.length; i++) {
+    const p0 = a + (i % n), pass = Math.floor(i / n)
+    const k = p0 >= b - F ? (b - p0) / F : p0 < a + F && pass > 0 ? (p0 - a + 1) / F : 1
+    assert.ok(Math.abs(got[i]! - Math.fround(ref[p0]! * k)) < 1e-6, `sample ${i} (position ${p0}): ${got[i]} vs ${ref[p0]! * k}`)
+  }
+})

@@ -34,7 +34,7 @@ declare const currentTime: number
 declare class AudioWorkletProcessor { readonly port: MessagePort }
 
 class RenatGraphProcessor extends AudioWorkletProcessor {
-  private live = new LiveGraph()
+  private live = (() => { const l = new LiveGraph(); l.loopFade = Math.round(0.002 * sampleRate); return l })() // ~2 ms fade at repeat ends
   private guard = new OutputGuard() // speaker protection: clip ±1, NaN → 0, a runaway loop silences until the sound is turned on again
   private clipSent = 0
   private ffMs = 0
