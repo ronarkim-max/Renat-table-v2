@@ -100,3 +100,12 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - **에이전트 쪽 계약 변화**: 충돌 시 `/api/commit`이 409 `{code: "conflict-pending", pending, reason}`를 돌려준다(이전: 409 `protected`/`stale`). RENAT AI `genesis/table_link.py`는 이 코드를 "사람 결정 대기"로 다뤄야 한다(RENAT AI 쪽 작업).
 - 미구현: Relative/Functional/Regional Override, Structural/Constraint Pin, 대상이 사라진 후보의 자동 표시, 후보 만료.
 
+## V2-IMPL-04 · 2026-12-09 · 재생 중 편집·A/V 동기·네이티브 커널 동결 (구현 브랜치 `claude/v2-p0-03`)
+
+구현 에이전트의 기술 선택이며 사용자 확정 결정이 아니다. 근거: `evidence/pc-2026-12-09/`, `evidence/worklet-edit-*.json`, `test/realtime-continue.test.ts`, `test/live-view.test.ts`.
+- **재생 중 구조 편집 = 상태를 이어받는 계획 교체**. 기록은 즉시, 소리는 즉시 또는 고른 경계(`every_s`)에서 바뀐다. 경계 교체는 메시지 처리에서 준비하고, 콜백 안에서는 숫자 복사만 한다. 상태 필드 표(`STATE_FIELDS`)는 커널 밖에 둔다.
+- **오디오 → 시각 연결은 작품 그래프의 노드(`mesh_view`)**. UI 전용 바인딩을 따로 두지 않는다. 실시간 값은 공유 메모리 탭(COOP/COEP)으로 전달한다.
+- **A/V 동기 = 들리는 순간의 값**. 탭 이력을 AudioContext 시각으로 기록하고 `getOutputTimestamp`로 조회한다. PC에서 최신 블록은 스피커보다 45~63 ms 앞섰고, 그린 그림의 앞섬은 0 ms였다(출력 타임스탬프 기준).
+- **live 파라미터 메시지의 지연은 최대 한 렌더 퀀텀(128 표본)**. 메시지가 퀀텀 사이에 처리되기 때문이며 실제 Chrome에서 확인했다. 표본 정확도가 필요한 변경은 경계 예약(`every_s`)을 쓴다.
+- **네이티브 커널 코드는 지금 동결한다**. 프로파일(64/256보이스 부하): biquad 계수 재계산(매 표본 cos/sin/pow)과 tanh 셰이퍼가 대부분이다. 커널 소스를 바꾸면 pin 해시가 바뀌어 저장된 작품이 열리지 않는다. 이전 버전 보관(같은 클래스 소스를 버전별 모듈로 보관하고 해시로 실행 커널 선택)을 구현하기 전에는 성능 때문에 커널을 고치지 않는다. 지금 부하(64보이스 34 %)는 작품 A에 충분하다.
+

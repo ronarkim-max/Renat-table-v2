@@ -61,6 +61,8 @@ try:
             await new Promise(r => setTimeout(r, 50))
             if (withEdit) ctx.suspend(at).then(async () => {
               node.port.postMessage({ type: 'plan', plan: planB, fresh, ...(every > 0 ? { every_s: every } : {}) })
+              // while it waits for the boundary, a live parameter change (halve the output gain) must reach both graphs
+              if (every > 0 && !fresh) node.port.postMessage({ type: 'param', node: dst, id: 'gain', value: planA.nodes.find(n => n.id === dst).params.gain / 2 })
               await new Promise(r => setTimeout(r, 100)) // the worklet takes the message while suspended
               ctx.resume()
             })
@@ -78,15 +80,25 @@ try:
         q = int(round(every * res["rate"]))
         cut = (cut // q + 1) * q if cut % q else cut + q
     ref, cont, fresh = res["ref"], res["cont"], res["fresh"]
-    before = max(abs(a - b) for a, b in zip(cont[:cut], ref[:cut]))
-    after = max(abs(a - 0.5 * b) for a, b in zip(cont[cut:], ref[cut:]))
-    after_fresh = max(abs(a - 0.5 * b) for a, b in zip(fresh[cut:], ref[cut:]))
+    edit_at = int(round(res["at"] * res["rate"] / 128) * 128)
+    if every > 0:  # gain halved at the edit (old graph), ×0.5 trim from the boundary (new graph, gain kept)
+        # a live param message lands between render quanta: allow one quantum (128 samples) of message latency
+        before = max([abs(a - b) for a, b in zip(cont[:edit_at], ref[:edit_at])] + [abs(a - 0.5 * b) for a, b in zip(cont[edit_at + 128:cut], ref[edit_at + 128:cut])])
+        after = max(abs(a - 0.25 * b) for a, b in zip(cont[cut:], ref[cut:]))
+    else:
+        before = max(abs(a - b) for a, b in zip(cont[:cut], ref[:cut]))
+        after = max(abs(a - 0.5 * b) for a, b in zip(cont[cut:], ref[cut:]))
+    after_fresh = max(abs(a - 0.5 * b) for a, b in zip(fresh[cut:], ref[cut:]))  # control: a restart differs from any continued sound
     jump = lambda x: abs(x[cut] - x[cut - 1])
     peak = max(abs(x) for x in ref)
+    if "--debug" in sys.argv:
+        bad = [i for i in range(len(cont)) if (abs(cont[i] - ref[i]) if i < edit_at else abs(cont[i] - 0.5 * ref[i]) if i < cut else 0) > 1e-6]
+        print("debug: edit_at", edit_at, "cut", cut, "first bad", bad[:3], "last bad", bad[-3:] if bad else None, "count", len(bad))
     report = {"browser": "real Chrome AudioWorklet (OfflineAudioContext)", "rate": res["rate"], "edit_posted_at_s": res["at"], "every_s": every or None,
               "applied_at_s_expected": cut / res["rate"], "scheduled": res.get("scheduled"),
               "nodes_before_edit": res["nodesA"], "nodes_after_edit": res["nodesB"], "adopted": res["adopted"], "peak": peak,
-              "max_diff_before_edit": before, "max_diff_after_edit_vs_uninterrupted_x0.5": after,
+              "max_diff_before_edit": before, "max_diff_after_edit_vs_expected": after,
+              "expected": "before: uninterrupted; from the edit (+≤1 render quantum of message latency): gain/2 (live param); from the boundary: gain/2 × trim 0.5" if every > 0 else "before: uninterrupted; after: × 0.5",
               "control_fresh_restart_diff": after_fresh, "sample_step_at_edit": jump(cont), "same_step_uninterrupted_x0.5": 0.5 * jump(ref), "sample_step_at_edit_fresh": jump(fresh),
               "passed": before == 0 and after < 1e-6 and after_fresh > 1e-3 and peak > 0.01}
     print(json.dumps(report, indent=1))

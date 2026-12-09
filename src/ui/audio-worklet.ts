@@ -55,7 +55,12 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
       } else if (m.type === 'taps') {
         this.taps = new Float64Array(m.buffer as SharedArrayBuffer); this.shared = true
         this.g?.setTapBuffer(this.taps)
-      } else if (m.type === 'param') this.g?.setParam(m.node, m.id, m.value)
+        this.pending?.next.setTapBuffer(this.taps, false)
+      } else if (m.type === 'param') {
+        this.g?.setParam(m.node, m.id, m.value)
+        // a plan waiting for its boundary must get the change too, or the value jumps back at the swap
+        this.pending?.next.setParam(m.node, m.id, m.value)
+      }
       else if (m.type === 'run') this.on = m.on
     }
   }
