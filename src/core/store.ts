@@ -63,7 +63,11 @@ function restoreKey(dst: WorkContent, src: WorkContent, key: string): void {
       if (part !== undefined) {
         const d = dst.nodes[id!], s = src.nodes[id!]
         if (!d) return
-        if (part.endsWith('~override')) {
+        if (part.endsWith('~regions')) {
+          const k = part.slice(0, -'~regions'.length), sr = s?.regions?.[k]
+          if (sr) d.regions = { ...(d.regions ?? {}), [k]: structuredClone(sr) }
+          else if (d.regions?.[k]) { delete d.regions[k]; if (!Object.keys(d.regions).length) delete d.regions }
+        } else if (part.endsWith('~override')) {
           const k = part.slice(0, -'~override'.length), so = s?.overrides?.[k]
           if (so) d.overrides = { ...(d.overrides ?? {}), [k]: { ...so } }
           else if (d.overrides?.[k]) { delete d.overrides[k]; if (!Object.keys(d.overrides).length) delete d.overrides }

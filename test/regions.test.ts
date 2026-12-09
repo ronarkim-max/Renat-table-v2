@@ -59,3 +59,17 @@ test('time-range overrides: piecewise values, realtime = batch at audio and cont
   // unsupported: a rate converter, a restart-only parameter
   assert.equal((s.commitOrQuarantine(cmd(s, [{ op: 'setRegions', node: 'lfo', param: 'phase', regions: [{ from_s: 0, to_s: 1, mode: 'set', amount: 0.5 }] }])) as any).code, 'invalid-op')
 })
+
+test('regression: selective revert of a time-range step puts the regions back (own change key)', t => {
+  const s = WorkStore.create(tmp(t), 'reg2')
+  t.after(() => s.close())
+  const osc = s.registry.native('renat.prim.oscillator').manifest.module.hash
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(osc) }, { op: 'addNode', node: { id: 'a', module: osc, label: 'a', params: { freq: 2 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }])).ok)
+  const r = s.commit(cmd(s, [{ op: 'setRegions', node: 'a', param: 'freq', regions: [{ from_s: 1, to_s: 2, mode: 'set', amount: 9 }] }]))
+  assert.ok(r.ok)
+  assert.ok(s.commit(cmd(s, [{ op: 'setParam', node: 'a', param: 'freq', value: 3 }])).ok, 'a later base change of the same parameter')
+  const rv = s.revertStep(r.ok ? r.head.revision : -1, 'human', { revision: s.current.head.revision, hash: s.current.head.hash })
+  assert.ok(rv.ok, JSON.stringify(rv))
+  assert.equal(s.current.content.nodes['a']!.regions, undefined, 'regions removed')
+  assert.equal(s.current.content.nodes['a']!.params['freq'], 3, 'the later base change kept')
+})
