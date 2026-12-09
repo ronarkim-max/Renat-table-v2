@@ -937,6 +937,29 @@ async function drawInspector() {
   const root = $('inspector')
   root.innerHTML = ''
   drawPanels(root)
+  if (view && selectedEdge && view.content.edges[selectedEdge]) {
+    // a selected connection: where it goes, and its delay (a feedback loop needs one)
+    const e = view.content.edges[selectedEdge]!
+    const d = defaultDelay(e.from)
+    const h = document.createElement('h2'); h.textContent = '연결'
+    const p = document.createElement('p'); p.className = 'quiet'
+    p.textContent = `${view.content.nodes[e.from.node]?.label ?? e.from.node}.${e.from.port} → ${view.content.nodes[e.to.node]?.label ?? e.to.node}.${e.to.port}`
+    const row = document.createElement('div'); row.className = 'ctl'
+    const lab = document.createElement('label'); lab.textContent = '지연(표본)'
+    const inp = document.createElement('input'); inp.type = 'number'; inp.min = '0'; inp.step = '1'; inp.value = String(e.delay ?? 0); inp.dataset.edgeDelay = e.id
+    const ms = document.createElement('span'); ms.className = 'quiet'; ms.textContent = `${(1000 * (e.delay ?? 0) / d.rate).toFixed(1)} ms`
+    inp.onchange = () => {
+      const n = Math.max(0, Math.round(Number(inp.value)))
+      if (!Number.isFinite(n) || n === (e.delay ?? 0)) return
+      const { delay: _old, ...rest } = e
+      commit(`연결 지연 ${n}`, [{ op: 'disconnect', id: e.id }, { op: 'connect', edge: { ...rest, ...(n ? { delay: n } : {}) } }])
+    }
+    row.append(lab, inp, ms)
+    const del = document.createElement('button'); del.textContent = '연결 삭제'
+    del.onclick = () => { commit('연결 삭제', [{ op: 'disconnect', id: e.id }]).then(() => { selectedEdge = null; drawInspector() }) }
+    root.append(h, p, row, del)
+    return
+  }
   if (!view || !selected || !view.surfaces[selected]) {
     const p = document.createElement('p')
     p.className = 'quiet'
@@ -1066,8 +1089,15 @@ function drawGraph() {
       p.setAttribute('d', d)
       p.setAttribute('class', cls)
       p.addEventListener('pointerdown', ev => { ev.stopPropagation(); selectedEdge = e.id; selected = null; drawGraph(); drawInspector() })
-      const t = document.createElementNS(ns, 'title'); t.textContent = `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`; p.append(t)
+      const t = document.createElementNS(ns, 'title'); t.textContent = `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}${e.delay ? ` · 지연 ${e.delay}` : ''}`; p.append(t)
       svg.append(p)
+    }
+    if (e.delay) {
+      // a delayed (feedback) connection says so on the wire
+      const lbl = document.createElementNS(ns, 'text')
+      lbl.setAttribute('x', String((a.x + b.x) / 2)); lbl.setAttribute('y', String((a.y + b.y) / 2 - 4)); lbl.setAttribute('class', 'edelay')
+      lbl.textContent = `지연 ${e.delay}`
+      svg.append(lbl)
     }
   }
   const wire = document.createElementNS(ns, 'path')
@@ -1125,6 +1155,34 @@ function drawGraph() {
 }
 
 let wireFrom: { node: string; port: string } | null = null
+
+/** Samples of delay that make a feedback connection possible: one audio block, or one control sample. */
+function defaultDelay(from: { node: string; port: string }): { n: number; rate: number } {
+  // a node placed in the audio domain (node.domain) runs its signal ports there, whatever its manifest default
+  const port = view?.surfaces[from.node]?.outputs.find(p => p.id === from.port)
+  const nd = (view?.content.nodes[from.node] as { domain?: string } | undefined)?.domain
+  const d = nd && port && port.domain !== 'static' ? nd : port?.domain
+  const rate = d === 'audio' ? (view?.content.clock.audio_hz ?? 48000) : (view?.content.clock.rate_hz ?? 100)
+  return { n: d === 'audio' ? 128 : 1, rate }
+}
+/** Drop a wire; a zero-delay loop is refused by the work, so offer the same connection with a delay (feedback). */
+async function connectWire(from: { node: string; port: string }, to: { node: string; port: string }, delay?: number) {
+  if (!view) return
+  const replace = Object.values(view.content.edges).filter(x => x.to.node === to.node && x.to.port === to.port)
+  const ops: Op[] = [...replace.map(x => ({ op: 'disconnect' as const, id: x.id })),
+    { op: 'connect', edge: { id: `e${Date.now().toString(36)}`, from, to, ...(delay ? { delay } : {}) } }]
+  const label = `연결 ${from.node}.${from.port} → ${to.node}.${to.port}${delay ? ` (지연 ${delay})` : ''}`
+  const r = await api('/api/commit', { commandId: cid(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label, ops })
+  if (r.ok) { view.head = r.head; scheduleRefresh(); return }
+  if (r.code === 'cycle' && !delay) {
+    const d = defaultDelay(from)
+    if (confirm(`이 연결은 되먹임 고리를 만듭니다. 지연 없이는 계산할 수 없습니다.\n지연 ${d.n} 표본(${(1000 * d.n / d.rate).toFixed(1)} ms)을 두고 연결할까요? 지연은 연결을 눌러 바꿀 수 있습니다.`)) return connectWire(from, to, d.n)
+    return
+  }
+  if (r.code === 'stale') { await refresh(); return connectWire(from, to, delay) }
+  toast(refusal(r, '연결하지 못했습니다'), true)
+  refresh()
+}
 function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: string, p: { id: string; type: string; unit: string; domain: string }) {
   const c = document.createElementNS(ns, 'circle')
   c.setAttribute('cx', String(x)); c.setAttribute('cy', String(y)); c.setAttribute('r', '5')
@@ -1145,11 +1203,7 @@ function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: stri
         const target = (document.elementFromPoint(e.clientX, e.clientY) as Element | null)
         const tnode = target?.getAttribute('data-node'), tport = target?.getAttribute('data-port')
         if (wireFrom && tnode && tport) {
-          const replace = Object.values(view!.content.edges).filter(x => x.to.node === tnode && x.to.port === tport)
-          commit(`연결 ${wireFrom.node}.${wireFrom.port} → ${tnode}.${tport}`, [
-            ...replace.map(x => ({ op: 'disconnect' as const, id: x.id })),
-            { op: 'connect', edge: { id: `e${Date.now().toString(36)}`, from: wireFrom, to: { node: tnode, port: tport } } },
-          ])
+          void connectWire(wireFrom, { node: tnode, port: tport })
         }
         wireFrom = null
       }

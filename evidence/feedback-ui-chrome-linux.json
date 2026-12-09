@@ -1,0 +1,60 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "a zero-delay loop is offered with a delay instead (asked once)",
+   "passed": true,
+   "detail": [
+    "이 연결은 되먹임 고리를 만듭니다. 지연 없이는 계산할 수 없습니다.\n지연 128 표본(2.7 ms)을 두고 연결할까요? 지연은 연결을 눌러 바꿀 수 있습니다."
+   ]
+  },
+  {
+   "step": "accepted: the loop exists with a 128-sample delay",
+   "passed": true,
+   "detail": [
+    {
+     "id": "emxgd2fhw",
+     "from": {
+      "node": "gain",
+      "port": "out"
+     },
+     "to": {
+      "node": "sum",
+      "port": "b"
+     },
+     "delay": 128
+    }
+   ]
+  },
+  {
+   "step": "the wire says so",
+   "passed": true
+  },
+  {
+   "step": "selecting the connection shows its delay",
+   "passed": true
+  },
+  {
+   "step": "delay 480, still one connection, one revision",
+   "passed": true,
+   "detail": [
+    {
+     "id": "emxgd2fhw",
+     "from": {
+      "node": "gain",
+      "port": "out"
+     },
+     "to": {
+      "node": "sum",
+      "port": "b"
+     },
+     "delay": 480
+    }
+   ]
+  },
+  {
+   "step": "Ctrl+Z → back to 128",
+   "passed": true
+  }
+ ]
+}

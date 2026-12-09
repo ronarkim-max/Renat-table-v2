@@ -157,3 +157,4 @@ a.button:hover { border-color: var(--dim); }
 #captures a.wav { font-size: 12px; color: var(--signal); margin-left: 4px; }
 #fragments .binds { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; font-size: 12px; }
 #fragments .binds select { max-width: 14em; }
+#graph text.edelay { font-size: 10px; fill: var(--human); text-anchor: middle; pointer-events: none; }
