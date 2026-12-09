@@ -116,3 +116,21 @@ test('oscillator 0.1.2 adds phase_mod: without it, bit-identical to 0.1.1 (kept 
   const q = run(KERNELS['Oscillator']!, new Float64Array(4800).fill(0.25)), base = run(KERNELS['Oscillator']!, null)
   for (let i = 0; i < 4800; i += 37) assert.ok(Math.abs(q[i]! - Math.cos(2 * Math.PI * 220 * i / 48000)) < 1e-9 && Math.abs(base[i]! - Math.sin(2 * Math.PI * 220 * i / 48000)) < 1e-9, 'a quarter-cycle shift turns sine into cosine')
 })
+
+test('slew 0.1.1 adds fall_s: 0 (default) is bit-identical to 0.1.0 (kept for old pins); > 0 falls with its own time', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const v10 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.slew' && a.manifest.module.version === '0.1.0')!
+  assert.ok(v10, '0.1.0 is archived')
+  const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.slew')!.manifest
+  assert.equal(cur.module.version, '0.1.1'); assert.ok(cur.parameters.some(p => p.id === 'fall_s'))
+  const x = Float64Array.from({ length: 2000 }, (_, i) => (Math.floor(i / 250) % 2 ? 1 : 0) + 0.1 * Math.sin(i / 7))
+  const run = (Ctor: new () => any, p: Record<string, number>) => { const k = new Ctor(); k.init({ time_s: 0.05, ...p }, 0, 1000, 64); const o = new Float64Array(2000), b = [new Float64Array(64)]; for (let i = 0; i < 2000; i += 64) { const m = Math.min(64, 2000 - i); k.process([x.subarray(i)], [m], b, m); o.set(b[0]!.subarray(0, m), i) } return o }
+  assert.deepEqual(Array.from(run(KERNELS['Slew']!, { fall_s: 0 })), Array.from(run(v10.kernel, {})), 'fall_s 0 → same as 0.1.0')
+  const fast = run(KERNELS['Slew']!, { fall_s: 0.002 }), sym = run(KERNELS['Slew']!, {})
+  // the step down at sample 500: with fall_s 2 ms it is (almost) there within 10 ms; the symmetric one is not
+  assert.ok(fast[510]! < 0.15 && sym[510]! > 0.5, `fast ${fast[510]} vs symmetric ${sym[510]}`)
+  // a rise only (no falling sample at all) is the same with or without fall_s
+  const up = new Float64Array(300).fill(1)
+  const runUp = (p: Record<string, number>) => { const k = new KERNELS['Slew']!(); k.init({ time_s: 0.05, ...p }, 0, 1000, 300); const b = [new Float64Array(300)]; k.process([up], [300], b, 300); return Array.from(b[0]!) }
+  assert.deepEqual(runUp({ fall_s: 0.002 }), runUp({}))
+})

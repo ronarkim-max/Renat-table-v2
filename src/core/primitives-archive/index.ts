@@ -13,6 +13,7 @@
  * No imports but types: this module is bundled into the AudioWorklet with the realtime graph.
  */
 import type { Manifest } from '../types.ts'
+import * as slew_0_1_0 from './slew@0.1.0.ts'
 import * as oscillator_0_1_1 from './oscillator@0.1.1.ts'
 import * as steps_0_1_0 from './steps@0.1.0.ts'
 import * as oscillator_0_1_0 from './oscillator@0.1.0.ts'
@@ -31,6 +32,7 @@ export interface ArchivedPrimitive {
 export const archivedKernelKey = (a: ArchivedPrimitive) => `${a.manifest.source.entrypoint.replace(/^native:/, '')}@${a.manifest.module.version}`
 
 export const ARCHIVE: ArchivedPrimitive[] = [
+  { manifest: slew_0_1_0.manifest, kernel: slew_0_1_0.kernel, realtime: slew_0_1_0.realtime, source: slew_0_1_0.source },
   { manifest: oscillator_0_1_1.manifest, kernel: oscillator_0_1_1.kernel, realtime: oscillator_0_1_1.realtime, source: oscillator_0_1_1.source },
   { manifest: steps_0_1_0.manifest, kernel: steps_0_1_0.kernel, realtime: steps_0_1_0.realtime, source: steps_0_1_0.source },
   { manifest: oscillator_0_1_0.manifest, kernel: oscillator_0_1_0.kernel, realtime: oscillator_0_1_0.realtime, source: oscillator_0_1_0.source },

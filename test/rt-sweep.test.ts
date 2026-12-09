@@ -25,7 +25,7 @@ const VARIANTS: Record<string, Record<string, unknown>[]> = {
   delay: [{ delay_s: 0.013, feedback: 0.5 }],
   envelope: [{ attack_s: 0.01, decay_s: 0.05, sustain: 0.4, release_s: 0.03 }],
   shaper: [{}, { mode: 'fold', drive: 3 }],
-  slew: [{ time_s: 0.02 }],
+  slew: [{ time_s: 0.02 }, { time_s: 0.05, fall_s: 0.005 }],
   to_audio: [{}],
   to_control: [{}, { mode: 'rms' }, { mode: 'peak' }],
   mix: [{ g1: 0.5, g4: -1, g8: 2, gain: 0.7 }],

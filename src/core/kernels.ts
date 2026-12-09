@@ -282,8 +282,10 @@ export class Slew implements RtKernel {
   set(id: string, v: any) { this.p[id] = v }
   process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
     const x = ins[0], out = outs[0]!
+    // 0.1.1: a separate time for falling (fall_s > 0), e.g. a ducking gain that drops fast and recovers slowly
     const k = 1 - Math.exp(-this.dt / Math.max(this.p.time_s, 1e-9))
-    for (let i = 0; i < n; i++) { this.y += ((x ? x[i]! : 0) - this.y) * k; out[i] = this.y }
+    const kf = this.p.fall_s > 0 ? 1 - Math.exp(-this.dt / Math.max(this.p.fall_s, 1e-9)) : k
+    for (let i = 0; i < n; i++) { const v = x ? x[i]! : 0; this.y += (v - this.y) * (v < this.y ? kf : k); out[i] = this.y }
   }
   snapshot() { return { y: this.y } }
   restore(s: any) { this.y = Number(s.y) }

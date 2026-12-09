@@ -228,7 +228,7 @@ const DEFS: Def[] = [
     name: 'slew', title: 'Slew / lag', kernel: 'Slew', capabilities: ['signal.smooth', POLY], stateful: true,
     state_schema: { y: 'output units' },
     ports: [sig('in', 'in', '1', { optional: true }), sig('out', 'out')],
-    parameters: [num('time_s', 0.05, [0, 60], 's')],
+    parameters: [num('time_s', 0.05, [0, 60], 's'), num('fall_s', 0, [0, 60], 's')],
   },
   {
     name: 'to_audio', title: 'Control → audio', kernel: 'ToAudio', capabilities: ['signal.rate-convert'], stateful: true,

@@ -36,8 +36,8 @@
   "sha256": "f5cad33aed179221e20808fea0a120f55e83759049e090ec7795511c79e1ba81"
  },
  "slew": {
-  "version": "0.1.0",
-  "sha256": "f5ab61b089412e94ac1b3b5bbaca9ad68f7ff0fb6fa8a02dc2d4ccd023611020"
+  "version": "0.1.1",
+  "sha256": "0233584d923eb2a97b199fba728e60933c92e0e01de5c7938ee16e8c9096ada8"
  },
  "to_audio": {
   "version": "0.1.2",
