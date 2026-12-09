@@ -158,3 +158,5 @@ a.button:hover { border-color: var(--dim); }
 #fragments .binds { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; font-size: 12px; }
 #fragments .binds select { max-width: 14em; }
 #graph text.edelay { font-size: 10px; fill: var(--human); text-anchor: middle; pointer-events: none; }
+
+#monitor-off.monitoring { background: var(--human); color: #111; }

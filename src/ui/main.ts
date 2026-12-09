@@ -37,6 +37,8 @@ let selected: string | null = null
 let recoveredShown = false
 /** the realtime plan the audio thread runs (for sending only changed live values) */
 let lastPlan: any = null
+/** the node the person is listening to instead of the speakers (monitor; the work is not changed) */
+let monitorNode: string | null = null
 /** nodes gathered with Shift-click (for a fragment) */
 const picked = new Set<string>()
 let selectedEdge: string | null = null
@@ -720,12 +722,18 @@ async function startAudio() {
     if (e.data.type === 'time' && view) {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
       if (!live.shared && !e.data.taps) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
-    } else if (e.data.type === 'adopted' && live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
+    } else if (e.data.type === 'adopted') {
+      if ((e.data.monitor ?? null) !== monitorNode) { setMonitor(e.data.monitor ?? null); toast('듣던 노드가 없어져 스피커 출력으로 돌아갔습니다') }
+      if (live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
+    }
     else if (e.data.type === 'held') { ($('fire') as HTMLButtonElement).hidden = false; toast('구조 변경은 기록되었고, 소리는 "보류된 변경 반영"을 누를 때까지 그대로입니다.') }
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'error') toast(e.data.message, true)
-    else if (e.data.type === 'guard') {
+    else if (e.data.type === 'monitor') {
+      if (!e.data.ok) toast('이 노드는 들을 수 없습니다(오디오 속도로 실시간 실행되는 출력만 들을 수 있습니다)', true)
+      setMonitor(e.data.node)
+    } else if (e.data.type === 'guard') {
       // speaker protection: the work is unchanged; the person decides when to listen again
       toast(e.data.reason === 'non-finite'
         ? '출력에 숫자가 아닌 값(NaN/무한대)이 나와 스피커 보호로 소리를 껐습니다. 작품은 바뀌지 않았습니다. 고친 뒤 "소리 켜기"를 누르세요.'
@@ -761,6 +769,19 @@ async function stopAudio() {
   paintMeshViews()
   $('sound').textContent = '소리 켜기'
   $('sound').setAttribute('aria-pressed', 'false')
+  setMonitor(null)
+}
+
+function setMonitor(node: string | null) {
+  monitorNode = node
+  const b = $('monitor-off') as HTMLButtonElement
+  b.hidden = !node
+  b.textContent = node ? `듣는 중: ${view?.content.nodes[node]?.label ?? node} · 스피커로` : ''
+  if (selected) drawInspector()
+}
+function listenTo(node: string | null) {
+  if (!audio) { toast('먼저 "소리 켜기"를 누르세요'); return }
+  audio.node.port.postMessage({ type: 'monitor', node })
 }
 
 /** A live parameter of a native node reaches the audio thread at once; the command follows. */
@@ -991,6 +1012,17 @@ async function drawInspector() {
   pin.title = 'AI와 자동화가 이 노드의 값·연결·모듈을 바꾸거나 지우지 못하게 합니다(제안은 충돌 대기로 남습니다)'
   pin.onclick = () => commit(`${nd.label} ${nd.pinned ? '고정 해제' : '고정'}`, [{ op: 'setPinned', node: nd.id, pinned: !nd.pinned }])
   root.append(pin)
+  // listen to this node alone (device monitoring; the work and its speakers are unchanged)
+  if (s.outputs.some(p => p.domain === 'audio' || (nd as { domain?: string }).domain === 'audio')) {
+    const lb = document.createElement('button')
+    const on = monitorNode === selected
+    lb.className = 'listen'; lb.setAttribute('aria-pressed', String(on))
+    lb.textContent = on ? '이 노드 듣는 중 · 스피커로' : '이 노드만 듣기'
+    lb.title = '이 노드의 소리만 스피커로 보냅니다. 작품은 바뀌지 않습니다'
+    const id = selected
+    lb.onclick = () => listenTo(on ? null : id)
+    root.append(lb)
+  }
   const rs = render?.nodes[selected]
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   for (const c of s.controls) root.append(controlEl(selected, c))
@@ -1463,6 +1495,7 @@ $('add').onclick = async () => {
 }
 $('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '되돌리지 못했습니다'), true); refresh() }
 $('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '다시 실행하지 못했습니다'), true); refresh() }
+$('monitor-off').onclick = () => listenTo(null)
 $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
 let playing = 0

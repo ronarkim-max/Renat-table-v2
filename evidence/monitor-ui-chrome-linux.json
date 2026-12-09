@@ -1,0 +1,70 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "a control-rate node offers no listen button",
+   "passed": true
+  },
+  {
+   "step": "an audio-rate node offers it",
+   "passed": true
+  },
+  {
+   "step": "the audio thread confirms listening to lp",
+   "passed": true,
+   "detail": [
+    {
+     "type": "monitor",
+     "ok": true,
+     "node": "lp",
+     "asked": "lp"
+    }
+   ]
+  },
+  {
+   "step": "the toolbar says what is heard",
+   "passed": true,
+   "detail": "듣는 중: lp · 스피커로"
+  },
+  {
+   "step": "the inspector button shows it",
+   "passed": true
+  },
+  {
+   "step": "the work is unchanged",
+   "passed": true
+  },
+  {
+   "step": "lp deleted → back to the speakers, the page says so",
+   "passed": true,
+   "detail": {
+    "deleted": true,
+    "toast": "듣던 노드가 없어져 스피커 출력으로 돌아갔습니다",
+    "bar": false
+   }
+  },
+  {
+   "step": "toolbar button → back to the speakers",
+   "passed": true,
+   "detail": [
+    {
+     "type": "monitor",
+     "ok": true,
+     "node": "saw",
+     "asked": "saw"
+    },
+    {
+     "type": "monitor",
+     "ok": true,
+     "node": null,
+     "asked": null
+    }
+   ]
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

@@ -206,6 +206,22 @@ export class RtGraph {
     this.planSchedule()
   }
 
+  private mon: Float64Array | null = null
+  /**
+   * Listen to one audio-rate output instead of the work's speakers (both channels, unity gain), or back
+   * to the speakers with null. A monitoring choice of the person at the device: the work is not changed.
+   * Returns false (and changes nothing) if that output is not an audio-rate output of a node running here.
+   */
+  monitor(node: string | null, port?: string): boolean {
+    if (node === null) { this.mon = null; return true }
+    const i = this.index.get(node), n = i === undefined ? undefined : this.n[i]
+    const k = n ? (port === undefined ? 0 : n.plan.outs.indexOf(port)) : -1
+    if (!n || k < 0 || k >= n.outs.length || n.plan.domain !== 'audio') return false
+    this.mon = n.outs[k]!
+    return true
+  }
+  get monitoring(): boolean { return this.mon !== null }
+
   /** How the graph is scheduled: the whole graph's block limit and each loop cluster's sub-block. */
   schedule(): { sub: number; clusters: { nodes: string[]; d: number }[] } {
     return { sub: this.sub, clusters: this.clusters.map(c => ({ nodes: c.nodes.map(i => this.n[i]!.plan.id), d: c.d })) }
@@ -455,7 +471,9 @@ export class RtGraph {
       // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
       if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
       this.step(m)
-      for (const o of this.plan.outputs) {
+      const mon = this.mon
+      if (mon) for (const ch of out) for (let i = 0; i < m; i++) ch[offset + done + i]! += mon[i]!
+      else for (const o of this.plan.outputs) {
         const ch = out[o.channel]
         const node = this.n[this.index.get(o.node)!]
         if (!ch || !node) continue

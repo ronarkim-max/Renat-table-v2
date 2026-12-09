@@ -18,6 +18,7 @@
  *   {type:'adopted', nodes, rings, at_s?} after a continued plan; {type:'scheduled', at_s} when one waits;
  *   {type:'armed', node, port} when one waits for an edge; {type:'held'} while one is held.
  *   {type:'guard', reason, peak} once when a runaway output silenced the speakers (OutputGuard);
+ *   {type:'monitor', ok, node, asked} after {type:'monitor', node|null, port?} (listen to one node's audio output; null = speakers).
  *   {type:'clipped', peak} the first time the output went over full scale (clipped to ±1).
  */
 import { RtGraph, TAP_HEADER, tapBufferSize, type RtPlan } from '../core/rtgraph.ts'
@@ -60,7 +61,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         else if (r.kind === 'armed') this.port.postMessage({ type: 'armed', node: r.node, port: r.port })
         else if (r.kind === 'held') this.port.postMessage({ type: 'held' })
         else {
-          if (r.kind === 'now') this.port.postMessage({ type: 'adopted', ...r.carried })
+          if (r.kind === 'now') this.port.postMessage({ type: 'adopted', ...r.carried, monitor: this.live.monitored })
           if (!this.shared) this.taps = new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
           next.setTapBuffer(this.taps)
         }
@@ -74,6 +75,9 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         if (r.kind === 'error') this.port.postMessage({ type: 'error', message: r.message })
         else if (r.kind === 'scheduled') this.port.postMessage({ type: 'scheduled', at_s: r.at / sampleRate })
         else if (r.kind === 'armed') this.port.postMessage({ type: 'armed', node: r.node, port: r.port })
+      } else if (m.type === 'monitor') {
+        const ok = this.live.monitor(m.node ?? null, m.port)
+        this.port.postMessage({ type: 'monitor', ok, node: this.live.monitored, asked: m.node ?? null })
       } else if (m.type === 'param') this.live.setParam(m.node, m.id, m.value)
       else if (m.type === 'run') this.on = m.on
     }
@@ -83,7 +87,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     if (!out || !this.live.g || !this.on) return true
     const frames = out[0]!.length
     const sw = this.live.process(out, frames, currentTime, sampleRate)
-    if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate })
+    if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate, monitor: this.live.monitored })
     if (this.guard.process(out, frames)) this.port.postMessage({ type: 'guard', reason: this.guard.reason, peak: this.guard.peak })
     if (this.guard.clipped && !this.clipSent && !this.guard.tripped) { this.clipSent = 1; this.port.postMessage({ type: 'clipped', peak: this.guard.peak }) }
     const g = this.live.g!

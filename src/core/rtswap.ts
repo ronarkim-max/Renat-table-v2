@@ -20,7 +20,22 @@ export class LiveGraph {
    * `hold`: keep playing the old graph until fire() — the record already holds the change; the person
    * decides when the sound takes it.
    */
+  /** what the person is listening to (RtGraph.monitor), kept across plan swaps; null = the work's speakers */
+  private mon: { node: string; port?: string } | null = null
+  /** Listen to one node's audio output (or null: the speakers). False if the playing graph cannot. */
+  monitor(node: string | null, port?: string): boolean {
+    const ok = this.g ? this.g.monitor(node, port) : node === null
+    if (!ok) return false
+    this.mon = node === null ? null : { node, ...(port !== undefined ? { port } : {}) }
+    this.pending?.next.monitor(node, port)
+    return true
+  }
+  /** the node listened to, if the newest graph still has it (else back to the speakers) */
+  private keepMonitor(next: RtGraph) { if (this.mon && !next.monitor(this.mon.node, this.mon.port)) next.monitor(null) }
+  get monitored(): string | null { return this.mon?.node ?? null }
+
   set(next: RtGraph, o: { fresh?: boolean; hold?: boolean } & SwapWhen = {}): SwapResult {
+    this.keepMonitor(next)
     if (this.pending?.edge) this.g?.unwatch()
     this.pending = null
     if (this.g && !o.fresh && o.hold) {
@@ -62,6 +77,7 @@ export class LiveGraph {
       return { kind: 'scheduled', at: prev.position }
     }
     this.g = next
+    if (this.mon && !next.monitoring) this.mon = null
     if (prev && !o.fresh) return { kind: 'now', carried: next.adopt(prev) }
     return { kind: 'fresh' }
   }
@@ -113,6 +129,7 @@ export class LiveGraph {
     const carried = p.next.finishAdopt(p.prep)
     const pos = p.next.position
     this.g = p.next; this.pending = null
+    if (this.mon && !this.g.monitoring) this.mon = null // the listened node is gone: back to the speakers
     if (done < frames) this.g.process(out, frames - done, clock, done)
     return { ...carried, at: pos }
   }
