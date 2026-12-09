@@ -106,3 +106,24 @@ test('the visual side: a sweep measured on a mesh (counts, size, area, a small p
   assert.ok(by.radius!.d_area_pct! > 1 && by.radius!.d_size_pct! > 1, JSON.stringify(by.radius))
   assert.ok(by.height!.d_size_pct! > 1, JSON.stringify(by.height))
 })
+
+test('sweep records survive reopening and a torn last record (the next record reads back)', async t => {
+  const { readFileSync, truncateSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const s = work(t)
+  const dir = s.store.dir
+  assert.ok((await s.sweep({ node: 'osc', param: 'freq', values: [110, 220] }, 'human')).ok)
+  assert.ok((await s.sweep({ node: 'osc', param: 'freq', values: [330, 440] }, 'human')).ok)
+  s.close()
+  const again = Session.open(dir); t.after(() => again.close())
+  assert.equal(again.sweeps().length, 2, 'kept across reopening')
+  again.close()
+  const f = join(dir, 'sweeps.jsonl'), text = readFileSync(f, 'utf8'), last = text.trimEnd().lastIndexOf('\n') + 1
+  truncateSync(f, Math.floor((last + Buffer.byteLength(text)) / 2)) // a crash in the middle of writing the second record
+  const torn = Session.open(dir); t.after(() => torn.close())
+  assert.deepEqual(torn.sweeps().map(x => x.values), [[110, 220]], 'the torn record is dropped, the first kept')
+  assert.ok((await torn.sweep({ node: 'osc', param: 'freq', values: [550, 660] }, 'human')).ok)
+  torn.close()
+  const after = Session.open(dir); t.after(() => after.close())
+  assert.deepEqual(after.sweeps().map(x => x.values), [[110, 220], [550, 660]], 'the next record reads back')
+})
