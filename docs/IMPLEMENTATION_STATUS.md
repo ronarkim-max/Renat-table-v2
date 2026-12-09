@@ -25,6 +25,7 @@
 | 장애 격리: 모듈 강제 종료·무한 대기 → 해당 노드만 실패, 마지막 정상 출력 유지, 다음 실행에서 새 worker | `work.test.ts` | 시험 |
 | 실행 중 능력 추가: 제안(소스+manifest+fixture) → 공유 도구 검증 → 격리 fixture 실행 → 사람 승인 → 한 번의 Undo 단계로 적용, 모듈 버전 교체(파라미터·보호·연결 유지) | `test/session.test.ts`, RENAT AI `claude/lce-01-draft2` `research/genesis/lce/e2e-2026-12-05/` | 시험 + 실행 |
 | 사람/에이전트 주체 분리(실행 링크 쿠키 vs 세션 토큰; 에이전트는 `ai:`/`tool:`만, 제안 적용·사람 사칭 불가), Host 검사 | `session.test.ts` | 시험 |
+| **능력 제안 영속화**(`proposals.jsonl`): 호스트 재시작 뒤 검증된 제안은 증거와 함께 남아 적용 가능, 저장 파일이 바뀐 제안·검증 중 끊긴 제안은 거절로 표시 | `session.test.ts` | 시험 |
 | 독립 검토 결함 18개 수정(치명 2: 저널 유실, 승인 전 제안 코드의 파일시스템 접근) | `review-regressions.test.ts` | 시험 |
 | 공유 계약 교차 런타임: fixture 4/4 Table 런타임 통과, 비교 가능한 7개 사례 digest 참조 호스트와 일치 | `npm run conformance`, `evidence/lce01-conformance-linux.json` | 실행 |
 | RFC 8785: 공식 벡터 6/6, 공식 ES6 숫자 파일 앞 5,000,000줄(TS·Python), 중복 키·lone surrogate·NaN/Inf 거부 | `test/jcs.test.ts`, `contracts/lce-01/tools/test_jcs.py`, `evidence/jcs-rfc8785-2026-12-05.md` | 시험(숫자 파일은 실행) |
@@ -36,7 +37,7 @@
 | 실시간 = 배치: 128프레임 콜백 RtGraph vs 배치(17노드, 다중 속도, 피드백, python 노드 사전 렌더) 최대 차 3e-8, Node 부하 1.2 %(16 kHz) | `test/realtime.test.ts` | 시험 |
 | 실제 브라우저 AudioWorklet(OfflineAudioContext, 헤드리스 Chrome 158) vs Node RtGraph 최대 차 7.5e-9, 오프라인 렌더 부하 1.35 %(12노드 48 kHz) | `scripts/verify_worklet.py`, `evidence/worklet-chrome-linux.json` | 실행(장치 출력 아님) |
 | 실제 브라우저에서 재생 중 구조 편집: 제품 worklet이 2초 시점에 API로 삽입한 ×0.5 게인을 이어받음. 편집 전 차이 0, 편집 후 끊김 없는 소리 × 0.5와 차이 0.0, 재시작 대조군 0.3 | `scripts/verify-worklet-edit.py`, `evidence/worklet-edit-chrome-linux.json` | 실행 |
-| **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사 | `test/pending.test.ts`(4) | 시험 |
+| **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사. **같은 충돌의 반복 제안 억제**(같은 제안자·같은 op면 기존 후보, 거절 뒤에는 새 후보). **대상이 사라진 op 표시**(orphaned, 자동 재바인딩·폐기 없음) | `test/pending.test.ts`(5) | 시험 |
 | 작업 공간의 충돌 대기 패널: op별 체크(현재값 → 제안값, 보호 표시), 고른 항목 채택·거절. 실제 Chrome에서 보호 op 해제 후 채택 → freq 유지·amp 적용·사람 revision·출처 | `scripts/verify-pending-ui.py`, `evidence/pending-ui-2026-12-09.png` | 실행 |
 | **실제 GPU(WebGPU, GTX 1660 SUPER, Chrome 159)**: compute 1M×vec4 GPU 17 ms(전송 포함) vs JS 100 ms, 오차 1.9e-4. 1,023,488 삼각형 메시 프레임 중앙 3.5 ms·p95 6.9 ms, 업로드 98 ms | `evidence/pc-2026-12-09/` | **실기** |
 | **실제 오디오 장치 실시간 재생**(제품 worklet, 64보이스·384노드, 48 kHz, 무음 gain): 오디오 시계/벽시계 1.00007, worklet 보고 111/111, 출력 지연 40 ms. **동시에** 1M 삼각형 연속 그리기 2,795회(중앙 3.3 ms): 시계 비 0.99965, 보고 101/101 | 동일 | **실기** (언더런 직접 측정 아님, 아래 3절) |
@@ -61,7 +62,7 @@
 ## 4. 미구현과 알려진 문제
 - **계약 분기**: PR #5(`contracts/lce-01-draft1`, ee76fc7)와 RENAT AI `genesis/lce-01`(8d2a483 등)은 `01-draft.1`에 "실패 메시지에 관측값 요약"을 추가했고 LCE-001 실측(c3c91c2)도 그 위에서 진행됐다. 이 브랜치의 `01-draft.2`(JCS·serve·plan/score·엄격 파싱·Apache-2.0)와 합쳐지지 않았다.
 - **계약 재합류 상태**: draft.1의 "실패 메시지 관측값"은 draft.2에 반영(85d5de6, 판정·digest 불변). RENAT AI 쪽 사본 갱신과 두 갈래 통합은 RENAT AI `claude/handoff-2026-12-09`의 첫 작업으로 남아 있다(이 브랜치는 RENAT AI 저장소를 바꾸지 않음).
-- Override & Pin: 보호(값 고정)와 충돌 대기 후보만 있다. Relative/Functional/Regional Override, Structural/Constraint Pin 미구현. 대상 노드가 사라진 후보의 표시·후보 만료 없음. 능력 제안은 여전히 메모리에만 있어 호스트 재시작 시 사라진다.
+- Override & Pin: 보호(값 고정)와 충돌 대기 후보만 있다. Relative/Functional/Regional Override, Structural/Constraint Pin 미구현. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
 - 에이전트 계약 변화: 충돌 시 `/api/commit`이 409 `conflict-pending`. RENAT AI `table_link.py`는 아직 이 코드를 모른다.
 - 네이티브 primitive 커널이 바뀌면 버전이 올라가고 기존 작품 pin이 깨진다(이전 버전 보관·자동 migration 없음).
 - 재생 중 편집: 계획 재적재는 이제 상태를 이어받는다. 단, 노드 종류가 바뀐 노드와 지연 길이가 바뀐 지연선은 새로 시작한다. 파이썬 노드(사전 렌더)의 변경은 배치 재렌더 뒤에 반영된다.
