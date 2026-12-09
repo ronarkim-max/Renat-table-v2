@@ -29,7 +29,7 @@
 - 사용자 PC의 다른 에이전트 로컬 작업(건드리지 말 것): `Documents\Codex\2026-12-05\...-2\work\Renat-table-v2` `codex/v2-native-lce-slice` 51ecfa5(미푸시, 이 브랜치에 c222bfa로 내용 반영), `...\work\RENAT-AI` `codex/genesis-lce-native-slice` c140b1b(미푸시; Table의 대체된 `lce-preview` 대상이라 옮기지 않음).
 
 ## 다른 RENAT 프로젝트와의 의존
-- **RENAT AI** (`ronarkim-max/RENAT-AI`): 브랜치 `claude/lce-01-draft2`(8782362) — 계약 사본(UPSTREAM 고정), `genesis/table_link.py`(에이전트 주체만), Table과의 종단 실행 기록. `genesis/lce-01`(7ecfbeb, 2026-12-09 21:07 다른 Genesis 에이전트가 실측 원본 보존 커밋 추가 — 진행 중일 수 있음) — L2 합성 루프·LCE-001 holdout 부분 실측(Windows 격리 부재로 PC GPU 경로 미사용 기록 → Table의 WSL2 격리를 재사용할 수 있음, 중복 구현 금지). 모델·학습·합성 지능은 RENAT AI 책임.
+- **RENAT AI** (`ronarkim-max/RENAT-AI`): 브랜치 `claude/lce-01-draft2`(2fdf2f8) — 계약 사본(UPSTREAM 고정), `genesis/table_link.py`(에이전트 주체만), Table과의 종단 실행 기록. `genesis/lce-01`(7ecfbeb, 2026-12-09 21:07 다른 Genesis 에이전트가 실측 원본 보존 커밋 추가 — 진행 중일 수 있음) — L2 합성 루프·LCE-001 holdout 부분 실측(Windows 격리 부재로 PC GPU 경로 미사용 기록 → Table의 WSL2 격리를 재사용할 수 있음, 중복 구현 금지). 모델·학습·합성 지능은 RENAT AI 책임.
 - **V1** (`ronarkim-max/creative-workstation`): 수정 금지. 단위 표만 ADAPT.
 - 공개 이슈: Table #1(지능 계획, 대기), #2(렌더 엔진 백로그). 열린 PR: #3(UCE 개정), #5(LCE draft.1).
 
