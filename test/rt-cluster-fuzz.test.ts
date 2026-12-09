@@ -65,6 +65,11 @@ test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37);
         else push(edge(ids[j]!, ids[i]!, p1, r() < 0.3 ? 1 + Math.floor(r() * 50) : undefined))
       }
     }
+    // time-range overrides on some gains (they split blocks in realtime and take the batch loop's general path)
+    for (const id of ids) {
+      const o = ops.find(x => x.op === 'addNode' && (x as any).node.id === id) as any
+      if (o?.node.params.op === 'mul' && r() < 0.4) { const f = r() * 0.15; ops.push({ op: 'setRegions', node: id, param: 'b', regions: [{ from_s: f, to_s: f + 0.02 + r() * 0.08, mode: 'mul', amount: 0.3 + r() }] } as Op) }
+    }
     // keep loops stable: every feedback path goes through at least one ×(≤0.5) or a filter; add/sum nodes can grow, so scale the output
     if (r() < 0.3) {
       ops.push(node('ca', 'math', { op: 'add' }, false), node('cb', 'math', { op: 'mul', b: 0.5 }, false), node('cosc', 'oscillator', { freq: 3 }, false))
@@ -77,7 +82,7 @@ test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37);
     push(edge('mx', 'spk', 'left'))
     if (only) console.error(JSON.stringify(ops.filter(o => o.op !== 'pinModule').map(o => o.op === 'addNode' ? `${(o as any).node.id}:${JSON.stringify((o as any).node.params)}` : o.op === 'connect' ? `${(o as any).edge.from.node}->${(o as any).edge.to.node}.${(o as any).edge.to.port}${(o as any).edge.delay ? '@' + (o as any).edge.delay : ''}` : JSON.stringify(o))))
     const c = s.commit(cmd(s, ops))
-    if (!c.ok) { s.close(); continue } // a zero-delay cycle by chance: refused, nothing to compare
+    if (!c.ok) { shapes[`refused:${(c as any).code}`] = (shapes[`refused:${(c as any).code}`] ?? 0) + 1; s.close(); continue } // e.g. a zero-delay cycle by chance: nothing to compare
     const eng = new Engine(s.registry)
     try {
       const res = await eng.render(s.current.content)
