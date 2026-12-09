@@ -1,6 +1,6 @@
 {
  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
- "started": 1796858107811,
+ "started": 1796858496835,
  "adapter": {
   "vendor": "google",
   "architecture": "swiftshader",
@@ -347,11 +347,79 @@
     "colour_over_2": 31,
     "colour_vs_tint_mean": 114.822
    }
+  ],
+  "motions": [
+   {
+    "motion": "-p * 2.0 - v * 0.3 + vec3(0.0, 0.0, s1)",
+    "damping": 0.5,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 2.265865206718445
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 1.5546973496675491
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 42,
+     "covered_b": 42,
+     "coverage_diff": 0,
+     "colour_max": 16,
+     "colour_mean": 2.5,
+     "colour_over_2": 16
+    }
+   },
+   {
+    "motion": "cross(v, vec3(0.0, 0.0, 1.0)) * 2.0 - p * 0.5 + vec3(0.0, 0.0, 0.0)",
+    "damping": 0.2,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 1.2705973088741302
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 2.7130966186523438
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 3409,
+     "covered_b": 3413,
+     "coverage_diff": 6,
+     "colour_max": 38,
+     "colour_mean": 0.368,
+     "colour_over_2": 19
+    }
+   },
+   {
+    "motion": "vec3(noise(p * 2.0 + vec3(t, 0.0, 0.0)), noise(p * 2.0 + vec3(0.0, t, 0.0)), -0.5) * (1.0 + s2)",
+    "damping": 1,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0.0000011622905731201172,
+     "moved_max": 1.2685228288173676
+    },
+    "after_4s": {
+     "max_abs": 0.000007539987564086914,
+     "moved_max": 2.2616879791021347
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 10840,
+     "covered_b": 10839,
+     "coverage_diff": 5,
+     "colour_max": 132,
+     "colour_mean": 0.197,
+     "colour_over_2": 136
+    }
+   }
   ]
  },
  "marks": [
   {
-   "t": 1796858107825,
+   "t": 1796858496849,
    "phase": "render-pixels"
   }
  ]

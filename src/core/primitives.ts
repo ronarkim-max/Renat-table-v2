@@ -294,7 +294,11 @@ const DEFS: Def[] = [
       // where each vertex goes: a field expression of p (position), n (normal), t (time, s) and s1..s4 (src/core/../rust/renat-ir); "p" = unchanged
       { id: 'shape', type: 'string', default: 'p', update: 'live', modulatable: false },
       // the colour of each vertex (rgb 0..1), same inputs as shape; "" = the hue
-      { id: 'colour', type: 'string', default: '', update: 'live', modulatable: false }],
+      { id: 'colour', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.3: the vertices move as points under a force field a = f(p, v, t, s1..s4) from rest at the mesh;
+      // "" = still. Stepped motion_hz times a second; velocity decays by e^(−damping per second)
+      { id: 'motion', type: 'string', default: '', update: 'live', modulatable: false },
+      num('damping', 0.5, [0, 100]), { id: 'motion_hz', type: 'integer', default: 60, range: [1, 1000], update: 'live', modulatable: false }],
   },
 ]
 

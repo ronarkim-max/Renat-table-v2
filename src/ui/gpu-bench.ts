@@ -264,7 +264,34 @@ async function run() {
           }
         }
       } catch (e) { shaped.push({ skipped: String(e) }) }
-      r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases, shaped }
+      // motions: the vertices stepped by the GPU kernel against the Rust CPU reference of the same steps
+      // (state after 2 s at 60 Hz, then 2 s more continued), then the drawing of the moved mesh
+      const motions: any[] = []
+      try {
+        pr.setMesh(tp, ti)
+        const hz = 60, dt = Math.fround(1 / hz)
+        for (const [src, damping] of [['-p * 2.0 - v * 0.3 + vec3(0.0, 0.0, s1)', 0.5], ['cross(v, vec3(0.0, 0.0, 1.0)) * 2.0 - p * 0.5 + n3', 0.2],
+          ['vec3(noise(p * 2.0 + vec3(t, 0.0, 0.0)), noise(p * 2.0 + vec3(0.0, t, 0.0)), -0.5) * (1.0 + s2)', 1.0]] as const) {
+          const code = src.replace('n3', 'vec3(0.0, 0.0, 0.0)'), damp = Math.fround(Math.exp(-damping / hz))
+          const k = await rust({ cmd: 'motion', src: code })
+          const sig = new Float32Array(240 * 4)
+          for (let i = 0; i < 240; i++) { sig[i * 4] = Math.fround(Math.sin(i / 20)); sig[i * 4 + 1] = Math.fround(0.5 + 0.5 * Math.cos(i / 33)) }
+          pr.resetMotion()
+          await pr.stepMotion(k.wgsl, 0, sig.subarray(0, 480), dt, damp)
+          const g1 = await pr.motionState()
+          await pr.stepMotion(k.wgsl, 120, sig.subarray(480), dt, damp)
+          const g2 = await pr.motionState()
+          const c1 = Float32Array.from((await rust({ cmd: 'motion_run', src: code, positions: Array.from(tp), dt, damp, from: 0, sig: Array.from(sig.subarray(0, 480)) })).state)
+          const c2 = Float32Array.from((await rust({ cmd: 'motion_run', src: code, state: Array.from(c1), dt, damp, from: 120, sig: Array.from(sig.subarray(480)) })).state)
+          const diff = (a: Float32Array, b: Float32Array) => { let m = 0, moved = 0; for (let i = 0; i < a.length; i += 8) for (let c = 0; c < 3; c++) { m = Math.max(m, Math.abs(a[i + c]! - b[i + c]!)); moved = Math.max(moved, Math.abs(b[i + c]! - tp[(i / 8) * 3 + c]!)) } return { max_abs: m, moved_max: moved } }
+          const pos2 = new Float32Array(tp.length); for (let i = 0; i < tp.length / 3; i++) for (let c = 0; c < 3; c++) pos2[i * 3 + c] = c2[i * 8 + c]!
+          const tint = [0.5, 0.82, 0.78]
+          const g = await pr.pixels(320, 200, 0.6, 0.5, tint, 1, 0, { wgsl: '', t: 4, s: [0, 0, 0, 0], motion: true })
+          const c = rasterize(tp, ti, 320, 200, { yaw: 0.6, pitch: 0.5, tint, scale: 1, swell: 0, moved: pos2 })
+          motions.push({ motion: code, damping, steps: '120 + 120', after_2s: diff(g1, c1), after_4s: diff(g2, c2), pixels: comparePixels(g, c) })
+        }
+      } catch (e) { motions.push({ skipped: String(e) }) }
+      r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases, shaped, motions }
     } catch (e) { r.render_pixels = { error: String(e) } }
   }
   if (only) { await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return }

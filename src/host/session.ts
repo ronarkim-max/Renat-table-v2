@@ -383,7 +383,7 @@ export class Session extends EventEmitter {
   lastAudioEngine: { engine: 'rust' | 'ts'; reason?: string } = { engine: 'ts' }
 
   /**
-   * Shapes in a command that do not compile: `shape` and `colour` values of mesh_view nodes (setParam, addNode).
+   * Expressions in a command that do not compile: `shape`, `colour` and `motion` of mesh_view nodes (setParam, addNode).
    * The host refuses an AI's or tool's command with one (V2-IMPL-08); a person's goes in (they may be
    * mid-way through writing it, and the view says where it is wrong). Without the Rust engine nothing
    * can be checked here and the command goes in (the view reports the error).
@@ -395,16 +395,31 @@ export class Session extends EventEmitter {
     for (const o of ops) {
       let node: string | null = null
       const fields: [string, unknown][] = []
-      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour')) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
-      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour']) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
+      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion')) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
+      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion']) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
       if (node === null) continue
       for (const [param, src] of fields) {
-        if (typeof src !== 'string' || (param === 'colour' && src.trim() === '')) continue
-        const c = await this.compileField(src, 'v3')
+        if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
+        const c = param === 'motion' ? await this.compileMotion(src) : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }
     return out
+  }
+
+  /** A motion (mesh_view `motion`, a force field of p, v, t, s1..s4) compiled by the Rust engine to its compute kernel. */
+  async compileMotion(src: string): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
+    const rust = this.rustEngine()
+    if (!rust) return { ok: false, error: 'the Rust engine is not built here: motions need it (cd rust && cargo build --release)' }
+    try { const r = await rust.request({ cmd: 'motion', src }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
+    catch (e) { const m = /at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[1]), error: m[2]! } : { ok: false, error: (e as Error).message } }
+  }
+  /** The CPU reference of a motion: the state (8 numbers per point) after sig.length/4 steps from `from`. */
+  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array): Promise<Float32Array> {
+    const rust = this.rustEngine()
+    if (!rust) throw new Error('no Rust engine')
+    const r = await rust.request({ cmd: 'motion_run', src, ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state) }), dt, damp, from, sig: Array.from(sig) })
+    return Float32Array.from(r.state)
   }
 
   /** A field expression (mesh_view `shape`, rust/renat-ir) compiled to WGSL by the Rust engine. */

@@ -139,9 +139,11 @@ test('mesh_view 0.1.1 adds shape and s1..s4 (0.1.2 colour): an old pin (0.1.0, b
   const v10 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.0')!
   assert.ok(v10 && !v10.realtime, '0.1.0 archived as a batch Instance')
   const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.mesh_view')!.manifest
-  assert.equal(cur.module.version, '0.1.2')
+  assert.equal(cur.module.version, '0.1.3')
   assert.ok(cur.parameters.some(p => p.id === 'shape' && p.default === 'p'), 'shape, default p (unchanged)')
   assert.ok(cur.parameters.some(p => p.id === 'colour' && p.default === ''), '0.1.2: colour, default "" (the hue)')
+  assert.ok(['motion', 'damping', 'motion_hz'].every(k => cur.parameters.some(p => p.id === k)), '0.1.3: motion')
+  assert.ok(ARCHIVE.some(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.2'), '0.1.2 archived')
   const v11 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.1')!
   assert.ok(v11 && v11.manifest.parameters.some(p => p.id === 'shape') && !v11.manifest.parameters.some(p => p.id === 'colour'), '0.1.1 archived as it was')
   assert.deepEqual(cur.ports.filter(p => /^s\d(_now)?$/.test(p.id)).map(p => p.id), ['s1', 's2', 's3', 's4', 's1_now', 's2_now', 's3_now', 's4_now'])

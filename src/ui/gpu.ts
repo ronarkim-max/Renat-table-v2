@@ -36,17 +36,20 @@ const MAP = (globalThis as any).GPUMapMode ?? {}
  * vertex's rgb, clamped to 0..1 and interpolated; without one every vertex has the tint. Both may carry the
  * noise helper (`fn rn_hash`…): it goes in once.
  */
-const meshWgsl = (field: string | null, colour: string | null = null) => {
+const meshWgsl = (field: string | null, colour: string | null = null, motion = false) => {
   let col = colour
   if (col && field?.includes('fn rn_hash')) col = col.slice(col.indexOf('fn colour('))
   return /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
+${motion ? '@group(0) @binding(1) var<storage, read> st: array<vec4f>;' : ''}
 struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32, @location(2) c: vec3f }
 ${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
 ${col || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u.tint.rgb; }'}
 // view.x = scale about the mesh center, view.y = swell along the vertex normal (absolute units)
-@vertex fn vs(@location(0) p0: vec3f, @location(1) n: vec3f) -> V {
+@vertex fn vs(@location(0) pa: vec3f, @location(1) n: vec3f, @builtin(vertex_index) vi: u32) -> V {
+  // with a motion the vertex is where the simulation (the compute kernel) has moved it
+  let p0 = ${motion ? 'st[2u * vi].xyz' : 'pa'};
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
   let p = field(p0, nn, u.ft.x, u.fs);
   let q = u.center.xyz + (p - u.center.xyz) * u.view.x + nn * u.view.y;
@@ -59,8 +62,11 @@ ${col || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u.ti
 }`
 }
 
-/** A shape and/or colour for the shader: their WGSL (from the Rust engine; "" = none), the time and s1..s4. */
-export interface FieldDraw { wgsl: string; t: number; s: number[]; colour?: string }
+/**
+ * A shape and/or colour for the shader: their WGSL (from the Rust engine; "" = none), the time and s1..s4.
+ * `motion`: draw the vertices where the last stepMotion left them (shape and colour see those positions).
+ */
+export interface FieldDraw { wgsl: string; t: number; s: number[]; colour?: string; motion?: boolean }
 
 /** Orbit-camera mesh renderer on a canvas. */
 export class MeshRenderer {
@@ -91,12 +97,12 @@ export class MeshRenderer {
   private format = ''
   /** pipelines by output format and field (a new shape compiles a new one; a few are kept) */
   private pipes = new Map<string, { pipe: any; bind: any }>()
-  private pipeline(format: string, field: string | null, colour: string | null = null): { pipe: any; bind: any } {
-    const key = `${format}\n${field ?? ''}\n${colour ?? ''}`
+  private pipeline(format: string, field: string | null, colour: string | null = null, motion = false): { pipe: any; bind: any } {
+    const key = `${format}\n${field ?? ''}\n${colour ?? ''}\n${motion}`
     const have = this.pipes.get(key)
-    if (have) return have
+    if (have) return motion ? { pipe: have.pipe, bind: this.motionBind(have.pipe) } : have
     const device = this.device
-    const mod = device.createShaderModule({ code: meshWgsl(field, colour) })
+    const mod = device.createShaderModule({ code: meshWgsl(field, colour, motion) })
     const pipe = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: mod, entryPoint: 'vs', buffers: [
@@ -106,10 +112,60 @@ export class MeshRenderer {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
     })
-    const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
+    const bind = motion ? this.motionBind(pipe) : device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
     if (this.pipes.size > 8) this.pipes.delete(this.pipes.keys().next().value!)
     this.pipes.set(key, { pipe, bind })
     return { pipe, bind }
+  }
+  /** the state buffer is replaced with the mesh: bind it afresh */
+  private motionBind(pipe: any) {
+    return this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }, { binding: 1, resource: { buffer: this.st } }] })
+  }
+
+  // ---- motion: the vertices as points under a force field (kernel from the Rust engine, rust/renat-ir motion.rs)
+  private st: any = null
+  private startState = new Float32Array(0)
+  private sigBuf: any = null
+  private mu: any = null
+  private kernels = new Map<string, any>()
+  /** points at rest at the mesh's vertices (step 0) */
+  resetMotion(): void { if (this.st) this.device.queue.writeBuffer(this.st, 0, this.startState) }
+  /**
+   * Advance every point sig.length / 4 steps from step `start` (sig: s1..s4 per step). dt, damp: the f32
+   * values the CPU reference gets. Long stretches go in pieces of 1024 steps (one submit each).
+   */
+  async stepMotion(kernel: string, start: number, sig: Float32Array, dt: number, damp: number): Promise<void> {
+    if (!this.st) return
+    const dev = this.device
+    let pipe = this.kernels.get(kernel)
+    if (!pipe) {
+      pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: kernel }), entryPoint: 'motion' } })
+      if (this.kernels.size > 4) this.kernels.delete(this.kernels.keys().next().value!)
+      this.kernels.set(kernel, pipe)
+    }
+    this.mu ??= dev.createBuffer({ size: 32, usage: GPU.UNIFORM | GPU.COPY_DST })
+    const n = this.startState.length / 8, CH = 1024
+    if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: CH * 16, usage: GPU.STORAGE | GPU.COPY_DST })
+    const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.mu } }, { binding: 1, resource: { buffer: this.st } }, { binding: 2, resource: { buffer: this.sigBuf } }] })
+    const steps = sig.length / 4
+    for (let k = 0; k < steps; k += CH) {
+      const m = Math.min(CH, steps - k)
+      const head = new ArrayBuffer(32), f = new Float32Array(head), u = new Uint32Array(head)
+      f[0] = dt; f[1] = damp; u[2] = n; u[3] = start + k; u[4] = m
+      dev.queue.writeBuffer(this.mu, 0, head)
+      dev.queue.writeBuffer(this.sigBuf, 0, sig.subarray(k * 4, (k + m) * 4))
+      const enc = dev.createCommandEncoder(), pass = enc.beginComputePass()
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
+      dev.queue.submit([enc.finish()])
+    }
+    await dev.queue.onSubmittedWorkDone()
+  }
+  /** the motion state read back (8 floats per point): for checking against the CPU reference */
+  async motionState(): Promise<Float32Array> {
+    const dev = this.device, rd = dev.createBuffer({ size: this.startState.byteLength, usage: GPU.MAP_READ | GPU.COPY_DST })
+    const enc = dev.createCommandEncoder(); enc.copyBufferToBuffer(this.st, 0, rd, 0, this.startState.byteLength); dev.queue.submit([enc.finish()])
+    await rd.mapAsync(MAP.READ); const out = new Float32Array(rd.getMappedRange().slice(0)); rd.unmap(); rd.destroy()
+    return out
   }
   /** WebGPU's compile errors of a field, if any (null when it compiled) */
   async fieldError(field: string, colour: string | null = null): Promise<string | null> {
@@ -150,6 +206,9 @@ export class MeshRenderer {
     }
     this.vbuf?.destroy(); this.nbuf?.destroy(); this.ibuf?.destroy()
     this.vbuf = mk(pos, GPU.VERTEX); this.nbuf = mk(nrm, GPU.VERTEX); this.ibuf = mk(idx, GPU.INDEX)
+    const st = new Float32Array((pos.length / 3) * 8)
+    for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }
+    this.st?.destroy(); this.startState = st; this.st = mk(st, GPU.STORAGE | GPU.COPY_SRC)
     this.count = idx.length
   }
 
@@ -164,7 +223,7 @@ export class MeshRenderer {
       this.depth = this.device.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     }
     this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
-    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null)
+    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion)
     const enc = this.device.createCommandEncoder()
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
@@ -183,7 +242,7 @@ export class MeshRenderer {
    */
   async pixels(w: number, h: number, yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0, field?: FieldDraw): Promise<Uint8Array> {
     const dev = this.device
-    const pp = this.pipeline('rgba8unorm', field?.wgsl || null, field?.colour || null)
+    const pp = this.pipeline('rgba8unorm', field?.wgsl || null, field?.colour || null, !!field?.motion)
     const tex = dev.createTexture({ size: [w, h], format: 'rgba8unorm', usage: TEX.RENDER_ATTACHMENT | TEX.COPY_SRC })
     const dep = dev.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     const row = Math.ceil((w * 4) / 256) * 256

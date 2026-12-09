@@ -100,10 +100,19 @@ try:
             red = lane.evaluate("""async el => { const r = el.__gpu; const f = await (await fetch('/api/field?name=colour&src=' + encodeURIComponent('vec3(1.0, 0.15 + 0.1 * s1, 0.1)'))).json();
               const px = await r.pixels(200, 100, 0.6, 0.5, undefined, 1, 0, { wgsl: '', colour: f.wgsl, t: 0, s: [0, 0, 0, 0] }); let n = 0, red = 0; for (let i = 0; i < px.length; i += 4) if (px[i + 3]) { n++; if (px[i] > 2 * px[i + 1] && px[i] > 2 * px[i + 2]) red++ } return { n, red, fn: f.wgsl.includes('fn colour(') } }""")
             check("a colour expression is compiled (Rust) and drawn by the GPU: every covered pixel is red", "색 식" in (t3 or "") and red["fn"] and red["n"] > 500 and red["red"] == red["n"], {"lane": t3, **red})
+        if found:
+            # a motion (mesh_view 0.1.3): the vertices fall toward the centre under a spring force; stepped up to the playhead
+            commit([{"op": "setParam", "node": "show", "param": "shape", "value": "p"}, {"op": "setParam", "node": "show", "param": "motion", "value": "-p * 2.0 - v * 0.3"}], "motion-1")
+            pg.wait_for_function("[...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('움직임 식') && !e.textContent.includes('움직임 식 준비'))", timeout=15000)
+            t4 = lane.locator(".v").text_content()
         if cv is not None:
             pg.click("#sound"); pg.wait_for_timeout(2500)
             t2 = lane.locator(".v").text_content()
             check("with the sound on the lane stays GPU-drawn and takes the live input", "GPU" in (t2 or "") and "실시간 입력" in (t2 or ""), t2)
+            if found:
+                n_steps = int((re.search(r"(\d+)걸음", t2 or "") or [0, "0"])[1])
+                moved = lane.evaluate("""async el => { const r = el.__gpu; const s = await r.motionState(); let m = 0; for (let i = 0; i < s.length; i += 8) m = Math.max(m, Math.abs(s[i + 4]) + Math.abs(s[i + 5]) + Math.abs(s[i + 6])); return m }""")
+                check("a motion (force field, Rust kernel) steps the mesh's vertices on the GPU as the playhead moves", "움직임 식" in (t4 or "") and n_steps > 30 and moved > 0, {"before": t4, "playing": t2, "steps": n_steps, "max_speed": moved})
         check("no page errors", not errs, errs)
         b.close()
 finally:

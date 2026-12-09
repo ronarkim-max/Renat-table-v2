@@ -12,6 +12,9 @@
 //!       ("name":"colour" names the function; "fn" alone + "noise" once per shader when several fields share one)
 //!   {"id":5,"cmd":"field_eval","src":…,"vertices":[x,y,z,…],"normals":[…],"t":0.5,"s":[a,b,c,d]}
 //!       → {"id":5,"ok":true,"vertices":[…]}   (the CPU reference of the GPU deformation)
+//!   {"id":6,"cmd":"motion","src":"-p * 4 - v"}  → {"wgsl": the compute kernel (renat-ir motion.rs), …}
+//!   {"id":7,"cmd":"motion_run","src":…,"positions":[…] | "state":[…8 per point…],"dt":…,"damp":…,"from":0,"sig":[4 per step…]}
+//!       → {"state":[…]}   (the CPU reference of the GPU kernel)
 //! Errors: {"id":…,"ok":false,"error":"…"}.
 
 use renat_dsp::{Graph, RtPlan};
@@ -55,6 +58,19 @@ fn handle(req: &Value) -> Result<Value, String> {
             let ms = t0.elapsed().as_secs_f64() * 1e3;
             let peak = left.iter().chain(right.iter()).fold(0f32, |a, x| a.max(x.abs()));
             Ok(json!({ "frames": frames, "ms": ms, "peak": peak, "left": b64(&f32s(&left)), "right": b64(&f32s(&right)) }))
+        }
+        "motion" | "motion_run" => {
+            // a force field (mesh_view `motion`): the GPU kernel, or the CPU reference of `steps` steps
+            let e = match renat_ir::compile_motion(req["src"].as_str().unwrap_or("")) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
+            if cmd == "motion" { return Ok(json!({ "wgsl": renat_ir::motion::wgsl(&e), "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time })) }
+            let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
+            let mut state = if req["state"].is_array() { f("state") } else { renat_ir::motion::start(&f("positions")) };
+            if state.len() % renat_ir::motion::STRIDE != 0 { return Err("state: 8 numbers per point".into()) }
+            let sig: Vec<[f32; 4]> = f("sig").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+            if sig.len() > 1_000_000 { return Err("too many steps".into()) }
+            let (dt, damp) = (req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32, req["damp"].as_f64().unwrap_or(1.0) as f32);
+            renat_ir::motion::run(&e, &mut state, dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
+            Ok(json!({ "state": state }))
         }
         "field" | "field_eval" => {
             let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };

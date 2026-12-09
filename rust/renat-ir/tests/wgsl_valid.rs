@@ -60,3 +60,15 @@ fn two_fields_share_the_noise_helper() {
     let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap();
 }
+
+/// The motion kernel (rust/renat-ir motion.rs) is valid WGSL for a spread of force fields.
+#[test]
+fn motion_kernel_validates() {
+    for src in ["-p * 4 - v * 0.5", "vec3(0, 0, -9.8) + n3(p)", "cross(v, vec3(0, 0, 1)) * s1 - p * (1 + s2)", "normalize(p + vec3(1e-3, 0, 0)) * sin(t * 3)"] {
+        let src = src.replace("n3(p)", "vec3(noise(p), noise(p * 2), 0)");
+        let e = renat_ir::compile_motion(&src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        let shader = renat_ir::motion::wgsl(&e);
+        let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{src}: {e:?}\n{shader}"));
+    }
+}

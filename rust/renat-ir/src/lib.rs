@@ -51,7 +51,7 @@ pub struct Expr { root: Node, pub ty: Ty, pub nodes: usize, pub uses_time: bool,
 
 // ---------------------------------------------------------------- parsing
 
-struct P<'a> { s: &'a [u8], i: usize, nodes: usize }
+struct P<'a> { s: &'a [u8], i: usize, nodes: usize, motion: bool }
 impl<'a> P<'a> {
     fn err<T>(&self, m: impl Into<String>) -> Result<T, CompileError> { Err(CompileError { at: self.i, message: m.into() }) }
     fn ws(&mut self) { while self.i < self.s.len() && (self.s[self.i] as char).is_whitespace() { self.i += 1 } }
@@ -110,9 +110,9 @@ impl<'a> P<'a> {
                 return Ok(Node::Call(f, args));
             }
             return Ok(Node::Var(match name {
-                "p" => Var::P, "n" => Var::N, "t" => Var::T, "pi" => Var::Pi,
+                "p" => Var::P, "n" if !self.motion => Var::N, "v" if self.motion => Var::N, "t" => Var::T, "pi" => Var::Pi,
                 "s1" => Var::S(0), "s2" => Var::S(1), "s3" => Var::S(2), "s4" => Var::S(3),
-                _ => { self.i = st; return self.err(format!("unknown name {name} (p, n, t, s1..s4, pi)")) }
+                _ => { self.i = st; return self.err(format!("unknown name {name} ({})", if self.motion { "p, v, t, s1..s4, pi" } else { "p, n, t, s1..s4, pi" })) }
             }));
         }
         self.err(format!("unexpected '{}'", c as char))
@@ -145,9 +145,12 @@ fn check(n: &Node, at: usize) -> Result<Ty, CompileError> {
 }
 
 /// Parse and type-check. `want`: the type the place needs (a position: V3; a number: F).
-pub fn compile(src: &str, want: Ty) -> Result<Expr, CompileError> {
+pub fn compile(src: &str, want: Ty) -> Result<Expr, CompileError> { compile_in(src, want, false) }
+/// A motion (force field): the second input is the velocity, written `v` (there is no `n`). Gives a vec3.
+pub fn compile_motion(src: &str) -> Result<Expr, CompileError> { compile_in(src, Ty::V3, true) }
+fn compile_in(src: &str, want: Ty, motion: bool) -> Result<Expr, CompileError> {
     if src.len() > MAX_LEN { return Err(CompileError { at: MAX_LEN, message: format!("longer than {MAX_LEN} characters") }) }
-    let mut p = P { s: src.as_bytes(), i: 0, nodes: 0 };
+    let mut p = P { s: src.as_bytes(), i: 0, nodes: 0, motion };
     let root = p.expr(0)?;
     p.ws();
     if p.i != p.s.len() { return p.err("unexpected text after the expression") }
@@ -245,6 +248,8 @@ pub fn wgsl(e: &Expr) -> String {
     s
 }
 /// Whether the expression calls `noise` (its WGSL then needs [`NOISE_WGSL`], once per shader).
+/// The noise helper if the expression needs it, else "".
+pub fn noise_wgsl_if(e: &Expr) -> &'static str { if uses_noise(e) { NOISE_WGSL } else { "" } }
 pub fn uses_noise(e: &Expr) -> bool {
     let mut u = false;
     walk(&e.root, &mut |n| if let Node::Call(Func::Noise, _) = n { u = true });
@@ -297,6 +302,8 @@ fn rn_noise(q: vec3f) -> f32 {
              mix(mix(rn_hash(x, y, z + 1), rn_hash(x + 1, y, z + 1), u.x), mix(rn_hash(x, y + 1, z + 1), rn_hash(x + 1, y + 1, z + 1), u.x), u.y), u.z);
 }
 "#;
+
+pub mod motion;
 
 #[cfg(test)]
 mod tests {

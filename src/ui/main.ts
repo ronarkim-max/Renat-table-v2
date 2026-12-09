@@ -689,14 +689,50 @@ function colourOf(node: string): string | null {
   const c = view?.surfaces[node]?.controls.find(x => x.id === 'colour'), v = typeof c?.value === 'string' ? c.value.trim() : ''
   return v || null
 }
+/** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
+function motionOf(node: string): { src: string; hz: number; damping: number } | null {
+  const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
+  const v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)) } : null
+}
+/** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
+function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
+  const outs = render?.nodes[node]?.outputs, dur = view?.content.clock.duration_s || 1
+  ;(['s1', 's2', 's3', 's4'] as const).forEach((k, j) => {
+    const base = Number(view?.surfaces[node]?.controls.find(x => x.id === k)?.value ?? 0)
+    const sg = outs?.[`${k}_now`] as SignalOut | undefined
+    out[at + j] = sg?.kind === 'signal' && sg.lo.length ? (() => { const i = Math.min(sg.lo.length - 1, Math.max(0, Math.round((t / dur) * (sg.lo.length - 1)))); return (sg.lo[i]! + sg.hi[i]!) / 2 })() : base
+  })
+}
+/**
+ * Step a lane's motion up to the playhead: from rest at step 0, forward only (a jump back starts again),
+ * the signal values per step from the batch result, so the points at time t do not depend on how the
+ * playhead got there. Runs on the GPU (kernel from the Rust engine); paints again when done.
+ */
+function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel: string, m: { hz: number; damping: number }, meshRef: unknown) {
+  const key = `${kernel}\n${m.hz}\n${m.damping}`
+  const ms = ((el as any).__motion ??= { key: '', mesh: null, step: 0, busy: false }) as { key: string; mesh: unknown; step: number; busy: boolean }
+  if (ms.busy) return
+  if (ms.key !== key || ms.mesh !== meshRef) { st.resetMotion(); ms.key = key; ms.mesh = meshRef; ms.step = 0 }
+  const target = Math.floor(viewTime() * m.hz + 1e-9)
+  if (target < ms.step) { st.resetMotion(); ms.step = 0 }
+  if (target === ms.step) return
+  const n = target - ms.step, sig = new Float32Array(n * 4)
+  for (let k = 0; k < n; k++) batchSignalsAt(node, (ms.step + k) / m.hz, sig, k * 4)
+  ms.busy = true
+  const from = ms.step
+  st.stepMotion(kernel, from, sig, Math.fround(1 / m.hz), Math.fround(Math.exp(-m.damping / m.hz)))
+    .then(() => { if (ms.key === key && ms.mesh === meshRef) ms.step = from + n }, () => {})
+    .finally(() => { ms.busy = false; paintLane(el) })
+}
 /** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
-function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' = 'field'): { wgsl: string } | { error: string } | null {
+function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' = 'field'): { wgsl: string } | { error: string } | null {
   const key = `${name}\n${src}`, have = fields.get(key)
   if (have === 'pending') return null
   if (have) return have
   fields.set(key, 'pending')
-  api(`/api/field?src=${encodeURIComponent(src)}${name === 'colour' ? '&name=colour' : ''}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at}번째 글자: ${r.error}` : r.error }); ready() },
+  api(`/api/field?src=${encodeURIComponent(src)}${name !== 'field' ? `&name=${name}` : ''}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at}번째 글자: ${r.error}` : r.error }); ready() },
     () => { fields.set(key, { error: '호스트에 닿지 않음' }); ready() })
   return null
 }
@@ -784,11 +820,13 @@ function paintLane(el: HTMLElement) {
         const c = viewControls(w.node)
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
-        const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : ''
-        const field: FieldDraw | undefined = sw || cw ? { wgsl: sw, colour: cw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
+        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion') : null
+        const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : ''
+        if (mo && mw) stepLaneMotion(el, st, w.node, mw, mo, m)
+        const field: FieldDraw | undefined = sw || cw || mw ? { wgsl: sw, colour: cw, motion: !!mw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
         const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''
-        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}`
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}`
       } else {
         st.draw(v.yaw, v.pitch)
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`
