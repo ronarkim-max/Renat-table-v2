@@ -22,7 +22,7 @@
 2. **RENAT AI 쪽 계약 정렬 (P0-A 나머지, RENAT AI 담당)**. RENAT AI `claude/handoff-2026-12-09`의 첫 작업(두 갈래 통합)에서 계약 사본을 이 브랜치의 `contracts/lce-01`로 올리고, `genesis/table_link.py`가 409 `conflict-pending`을 "사람 결정 대기"로 다루게 한다. 완료 기준: 두 저장소가 같은 계약 해시로 같은 digest. Table 쪽에서 RENAT AI 저장소를 직접 고치지 않는다.
 3. **오디오 끊김 측정 보완 (P0-C 나머지)**. Windows에서 `playbackStats`가 0인 이유 확인(플래그·출력 장치·버전), 대안으로 worklet 안 `currentFrame` 연속성 검사와 보이는 창에서의 rAF 측정. GPU 사용률은 큰 캔버스·긴 실행으로 재측정. RENAT AI 모델 동시 부하는 모델 준비 시에만.
 4. **Override & Pin 확장 (P0-B 나머지)**. 완료: 반복 제안 억제, 대상이 사라진 후보 표시, 제안 영속화. 남은 것: Structural Pin(연결 고정)·Relative Override 등은 실제 작품에서 필요가 확인될 때만 추가한다.
-5. **V1 감사 (P1과 병렬)**. [docs/V1_INVENTORY.md](docs/V1_INVENTORY.md)·[V1_MIGRATION](docs/V1_MIGRATION.md) 기준으로 모듈레이션·매크로·정밀 편집·Capture/Closure·Branch/Shadow·DSP 자산 재사용성 판단.
+5. **V1 재사용 (P1과 병렬)**. 판단 완료: [docs/V1_REUSE_2026-12-09.md](docs/V1_REUSE_2026-12-09.md). 선택적 되돌리기(D7)를 옮겼다(시험 + 실제 Chrome). 다음 후보: Shadow의 경계 예약 적용(P1 후반), D6 의존성 제안, 분기·비교, 매크로/도구(P2), Capture/Closure(P2).
 
 ## 실행 환경
 - 클라우드 컨테이너: Node 22.23, Python 3.13 + numpy/jsonschema/pytest, Chrome 158 + python playwright, GPU·오디오 장치 없음.

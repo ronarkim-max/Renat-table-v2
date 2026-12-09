@@ -25,6 +25,7 @@
 | 장애 격리: 모듈 강제 종료·무한 대기 → 해당 노드만 실패, 마지막 정상 출력 유지, 다음 실행에서 새 worker | `work.test.ts` | 시험 |
 | 실행 중 능력 추가: 제안(소스+manifest+fixture) → 공유 도구 검증 → 격리 fixture 실행 → 사람 승인 → 한 번의 Undo 단계로 적용, 모듈 버전 교체(파라미터·보호·연결 유지) | `test/session.test.ts`, RENAT AI `claude/lce-01-draft2` `research/genesis/lce/e2e-2026-12-05/` | 시험 + 실행 |
 | 사람/에이전트 주체 분리(실행 링크 쿠키 vs 세션 토큰; 에이전트는 `ai:`/`tool:`만, 제안 적용·사람 사칭 불가), Host 검사 | `session.test.ts` | 시험 |
+| **선택적 되돌리기**(V1 D7에서 가져옴): 과거 한 단계(사람·AI)만 되돌리고 이후 변경은 유지, 새 사람 revision(Undo 가능, `reverts` 기록). 같은 것을 바꾼 이후 단계가 있으면 목록과 함께 멈추고, 사람이 함께 되돌리기를 고를 수 있다. 파라미터·입력 단위 change key | `test/revert.test.ts`(3), `scripts/verify-revert-ui.py`(실제 Chrome) | 시험 + 실행 |
 | **능력 제안 영속화**(`proposals.jsonl`): 호스트 재시작 뒤 검증된 제안은 증거와 함께 남아 적용 가능, 저장 파일이 바뀐 제안·검증 중 끊긴 제안은 거절로 표시 | `session.test.ts` | 시험 |
 | 독립 검토 결함 18개 수정(치명 2: 저널 유실, 승인 전 제안 코드의 파일시스템 접근) | `review-regressions.test.ts` | 시험 |
 | 공유 계약 교차 런타임: fixture 4/4 Table 런타임 통과, 비교 가능한 7개 사례 digest 참조 호스트와 일치 | `npm run conformance`, `evidence/lce01-conformance-linux.json` | 실행 |
@@ -68,7 +69,7 @@
 - 재생 중 편집: 계획 재적재는 이제 상태를 이어받는다. 단, 노드 종류가 바뀐 노드와 지연 길이가 바뀐 지연선은 새로 시작한다. 파이썬 노드(사전 렌더)의 변경은 배치 재렌더 뒤에 반영된다.
 - `frame`·`event` 시간영역은 선언만. GPU 시각은 `mesh_view`의 4가지 제어(회전·크기·부풀림·색)만 있다. 메시 형상 자체(배치 결과)는 실시간으로 바뀌지 않는다.
 - 격리 없는 플랫폼에서 시간 초과 시 손자 프로세스 잔존 가능. 디렉터리 fsync 미실시. 동시 AI 추론 부하 미측정.
-- V1 이관: 단위 표만 ADAPT. 정밀 편집·모듈레이션·매크로·Capture/Closure·Branch/Shadow Runtime·DSP 자산 감사 미착수.
+- V1 이관: 단위 표와 선택적 되돌리기(D7)를 ADAPT했다. 나머지 영역의 판단과 다음 후보는 [V1_REUSE_2026-12-09](V1_REUSE_2026-12-09.md). 가져오지 않은 것: Shadow 경계 예약, D6 의존성 제안, 분기·비교, 매크로/도구, Capture/Closure, 일반 파라미터 변조.
 
 ## 5. 실패한 접근과 원인
 | 시도 | 결과 | 원인 / 조치 |
