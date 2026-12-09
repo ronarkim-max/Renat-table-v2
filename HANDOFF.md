@@ -30,6 +30,7 @@
 
 ## 다른 RENAT 프로젝트와의 의존
 - **RENAT AI** (`ronarkim-max/RENAT-AI`): 브랜치 `claude/lce-01-draft2`(2fdf2f8) — 계약 사본(UPSTREAM 고정), `genesis/table_link.py`(에이전트 주체만), Table과의 종단 실행 기록. `genesis/lce-01`(7ecfbeb, 2026-12-09 21:07 다른 Genesis 에이전트가 실측 원본 보존 커밋 추가 — 진행 중일 수 있음) — L2 합성 루프·LCE-001 holdout 부분 실측(Windows 격리 부재로 PC GPU 경로 미사용 기록 → Table의 WSL2 격리를 재사용할 수 있음, 중복 구현 금지). 모델·학습·합성 지능은 RENAT AI 책임.
+- RENAT AI 쪽 인수인계: `claude/handoff-2026-12-09`(01b0a2d, 다른 Genesis 세션)의 `HANDOFF.md` — 두 갈래(genesis/lce-01 vs claude/lce-01-draft2) 통합을 첫 작업으로 둔다. 이 문서의 1번 작업과 같은 일이므로 한쪽에서만 진행·조율한다. (그 문서가 적은 `claude/lce-01-draft2` 8782362 이후 2fdf2f8까지는 기록 추가만 있음.)
 - **V1** (`ronarkim-max/creative-workstation`): 수정 금지. 단위 표만 ADAPT.
 - 공개 이슈: Table #1(지능 계획, 대기), #2(렌더 엔진 백로그). 열린 PR: #3(UCE 개정), #5(LCE draft.1).
 
