@@ -121,7 +121,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         return
       }
       if (req.method === 'GET' && p === '/api/realtime-plan') {
-        const r = await session.render()
+        // only what the audio thread cannot run is rendered first: the sound follows an edit without waiting for a full render
+        const r = await session.renderForRealtime()
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
         return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }

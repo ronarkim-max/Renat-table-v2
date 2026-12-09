@@ -145,16 +145,20 @@ const rtPct = ((performance.now() - t2) / 6000) * 100
 const h2 = s.store.current.head
 const t3 = performance.now()
 s.commit({ commandId: 'pat', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'E(7,12)', ops: [{ op: 'setParam', node: 'euc', param: 'pulses', value: 7 }] })
-const r2 = await s.render()
-const plan2 = buildRtPlan(s.store.current.content, s.store.registry, r2, true)
+// what the host's /api/realtime-plan does: render only what the audio thread cannot run (the python node and its upstream)
+const rp = await s.renderForRealtime()
+const plan2 = buildRtPlan(s.store.current.content, s.store.registry, rp, true)
 const g2 = new RtGraph(plan2, 128); const carried = g2.adopt(g)
 const editMs = performance.now() - t3
+const t4 = performance.now()
+const r2 = await s.render() // the full render (for the views), which the sound no longer waits for
+const fullMs = performance.now() - t4
 const hits2 = new Set(rises(r2.nodes['euc']!.outputs['gate'] as Float64Array))
 console.log(JSON.stringify({
   proposal: { status: p.status, validate_and_isolated_fixture_ms: Math.round(proposeMs), evidence: { shared_tool: p.evidence.shared_tool, conformance: p.evidence.conformance?.passed, isolation: p.evidence.isolation } },
   applied_revision: s.store.current.head.revision, nodes: Object.keys(s.store.current.content.nodes).length,
   batch_render_ms: Math.round(renderMs), failed, pattern_E5_12_first_24_ticks: pattern,
   realtime: { plan_nodes: plan.nodes.length, python_nodes_fed_as_pre_rendered_input: ext, load_pct_48k: +rtPct.toFixed(1) },
-  edit_pattern_during_playback: { new_pattern: ticks.slice(0, 24).map(t => (hits2.has(t) ? 'x' : '.')).join(''), commit_render_plan_ms: Math.round(editMs), carried },
+  edit_pattern_during_playback: { new_pattern: ticks.slice(0, 24).map(t => (hits2.has(t) ? 'x' : '.')).join(''), commit_to_new_plan_ms: Math.round(editMs), batch_nodes_rendered_for_it: Object.keys(rp.nodes).length, full_render_after_ms: Math.round(fullMs), carried },
 }, null, 1))
 s.close()

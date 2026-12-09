@@ -48,6 +48,8 @@ export interface RenderResult {
 export interface RenderOptions {
   /** take a lifecycle snapshot of `node` at `at_s` (the node then continues to the end, unchanged) */
   capture?: { node: string; at_s: number }
+  /** render only these nodes (closed under upstream: every input of a node in the set is in it); others are left out of the result */
+  only?: Set<string>
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -196,6 +198,7 @@ export class Engine {
       return { domain: d, rate, n: Math.round(rate * c.clock.duration_s) }
     }
     for (const unit of units) {
+      if (opts.only && !unit.some(id => opts.only!.has(id))) continue
       const loop = unit.length > 1 || Object.values(c.edges).some(e => e.from.node === unit[0] && e.to.node === unit[0])
       if (loop) { await this.runLoop(c, unit, nodes, manOf, span); continue }
       const id = unit[0]!

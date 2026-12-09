@@ -13,6 +13,7 @@ import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
+import { realtimeBatchNodes } from '../core/rtplan.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
@@ -320,6 +321,13 @@ export class Session extends EventEmitter {
   }
 
   /** Render the current head (deduplicated; cached per head hash). */
+  /** Only what the realtime plan needs from batch (see realtimeBatchNodes); not kept as the work's render. */
+  renderForRealtime(): Promise<RenderResult> {
+    const { content } = this.store.current
+    if (this.lastRender?.hash === this.store.current.head.hash) return Promise.resolve(this.lastRender.result)
+    return this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry) })
+  }
+
   async render(): Promise<RenderResult> {
     const { head, content } = this.store.current
     if (this.lastRender?.hash === head.hash) return this.lastRender.result

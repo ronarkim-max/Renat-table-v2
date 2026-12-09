@@ -97,3 +97,39 @@ test('control → audio conversion follows the clock rate in realtime (not only 
     assert.ok(d < 1e-3, `${rate_hz} Hz: realtime vs batch ${d}`)
   }
 })
+
+// The realtime plan needs batch output only for what the audio thread cannot run (python, geometry) and
+// their upstream. Rendering just that gives the same plan as a full render, and skips the audio chain.
+test('realtime plan from a partial render (non-realtime nodes + upstream) equals the plan from a full render', async t => {
+  const s = WorkStore.create(tmp(t), 'partial')
+  t.after(() => s.close())
+  const spring = s.registry.admit(join(FIXTURES, 'damped_spring')).manifest.module.hash
+  const H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
+  const node = (id: string, m: string, params: Record<string, unknown> = {}, domain?: 'audio'): Op =>
+    ({ op: 'addNode', node: { id, module: m, label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+  const edge = (id: string, a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+  assert.ok(s.commit(cmd(s, [
+    ...[H('oscillator'), H('to_audio'), H('filter'), H('math'), H('audio_out'), spring].map(h => ({ op: 'pinModule', pin: s.registry.pinOf(h) }) as Op),
+    { op: 'setClock', rate_hz: 100, duration_s: 20, audio_hz: 48000 },
+    node('push', H('oscillator'), { freq: 0.5, shape: 'square', amp: 4 }), node('spr', spring), edge('p', 'push', 'out', 'spr', 'force'),
+    node('bend', H('to_audio')), edge('b', 'spr', 'position', 'bend', 'in'),
+    node('saw', H('oscillator'), { freq: 55, shape: 'saw', bandlimit: true }, 'audio'), node('lp', H('filter'), { freq: 400, q: 4 }, 'audio'), edge('l', 'saw', 'out', 'lp', 'in'), edge('cm', 'bend', 'out', 'lp', 'cutoff_mod'),
+    node('g', H('math'), { op: 'mul', b: 0.3 }, 'audio'), edge('gg', 'lp', 'out', 'g', 'a'), node('spk', H('audio_out')), edge('o', 'g', 'out', 'spk', 'left'),
+  ])).ok)
+  const { realtimeBatchNodes } = await import('../src/core/rtplan.ts')
+  const need = realtimeBatchNodes(s.current.content, s.registry)
+  assert.deepEqual([...need].sort(), ['push', 'spr'], 'the python node and what feeds it; not the audio chain')
+  const e1 = new Engine(s.registry), e2 = new Engine(s.registry)
+  t.after(() => { e1.dispose(); e2.dispose() })
+  const full = await e1.render(s.current.content)
+  const part = await e2.render(s.current.content, { only: need })
+  assert.deepEqual(Object.keys(part.nodes).sort(), ['push', 'spr'])
+  const a = buildRtPlan(s.current.content, s.registry, full, true), b = buildRtPlan(s.current.content, s.registry, part, true)
+  assert.equal(a.externals.length, 1)
+  assert.deepEqual(b.externals.map(x => [x.node, x.port, Array.from(x.data)]), a.externals.map(x => [x.node, x.port, Array.from(x.data)]))
+  assert.deepEqual({ ...b, externals: [] }, { ...a, externals: [] })
+  // an edit downstream of the python node needs no batch work for the plan: everything is cached
+  assert.ok(s.commit(cmd(s, [{ op: 'setParam', node: 'lp', param: 'q', value: 2 }])).ok)
+  const again = await e2.render(s.current.content, { only: realtimeBatchNodes(s.current.content, s.registry) })
+  assert.deepEqual(Object.values(again.nodes).map(n => n.status), ['cached', 'cached'])
+})
