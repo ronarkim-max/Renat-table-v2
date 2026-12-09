@@ -1,6 +1,6 @@
 """Speaker protection in the real workspace (real Chrome, real AudioWorklet, no AI).
 
-    python scripts/verify-guard-ui.py [--chrome PATH] [--out evidence.json]
+    python scripts/verify-guard-ui.py [--chrome PATH] [--out evidence.json] [--delay N]   (loop delay, default 128; 1 runs the loop as a 1-sample cluster)
 
 saw → sum → gain(×1.2) → back to sum with a 128-sample delay → speaker: a runaway loop. Turn the sound on →
 the audio thread silences the output and the page says why and turns the sound off; the work is unchanged
@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-chrome, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--out")
+chrome, out, loop_delay = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), int(arg("--delay", "128"))
 work = Path(tempfile.mkdtemp(prefix="renat-guard-ui-")) / "w"
 subprocess.run(["node", "--input-type=module", "-e", f"""import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'
 const s = WorkStore.create(process.argv[1], 'guard', 'Guard'); const H = m => s.registry.native('renat.prim.' + m).manifest.module.hash
@@ -20,7 +20,7 @@ const n = (id, m, params, x, audio) => ({{ op: 'addNode', node: {{ id, module: H
 const e = (id, a, b, bp, delay) => ({{ op: 'connect', edge: {{ id, from: {{ node: a, port: 'out' }}, to: {{ node: b, port: bp }}, ...(delay ? {{ delay }} : {{}}) }} }})
 s.commit({{ commandId: 'b', expectedRevision: 0, expectedHash: s.current.head.hash, origin: 'human', label: 'build', ops: [...['oscillator', 'math', 'audio_out'].map(m => ({{ op: 'pinModule', pin: s.registry.pinOf(H(m)) }})),
   n('saw', 'oscillator', {{ freq: 110, shape: 'saw' }}, 40, true), n('sum', 'math', {{ op: 'add' }}, 260, true), n('gain', 'math', {{ op: 'mul', b: 1.2 }}, 480, true), n('spk', 'audio_out', {{ gain: 0 }}, 700),
-  e('e1', 'saw', 'sum', 'a'), e('e2', 'sum', 'gain', 'a'), e('e3', 'gain', 'sum', 'b', 128), e('e4', 'sum', 'spk', 'left')] }}); s.close()""", str(work)], check=True)
+  e('e1', 'saw', 'sum', 'a'), e('e2', 'sum', 'gain', 'a'), e('e3', 'gain', 'sum', 'b', {loop_delay}), e('e4', 'sum', 'spk', 'left')] }}); s.close()""", str(work)], check=True)
 srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
 launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
 def api(path="/api/work"):

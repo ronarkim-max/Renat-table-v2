@@ -119,7 +119,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; internal?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -130,6 +130,15 @@ export class RtGraph {
   private n: NodeRt[] = []
   private index = new Map<string, number>()
   private sub: number
+  /**
+   * Processing order: a node index (≥ 0), or −(c+1) for loop cluster c. A cluster is a feedback loop
+   * (strongly connected nodes) closed by a delay shorter than the block: only its own nodes run in
+   * sub-blocks of that delay; the rest of the graph keeps whole blocks (a 1-sample loop used to shrink
+   * every node's block to 1 sample). Loops that cannot be clustered (control-rate nodes, mixed-rate
+   * inputs) fall back to shrinking the whole graph, as before.
+   */
+  private order: number[] = []
+  private clusters: { nodes: number[]; d: number; outSets: Float64Array[][][]; inViews: Float64Array[][][] }[] = []
   private t = 0 // audio samples rendered
   private ctlTmp: Float64Array
   readonly maxBlock: number
@@ -146,8 +155,7 @@ export class RtGraph {
   constructor(plan: RtPlan, maxBlock = 128) {
     this.plan = plan
     this.maxBlock = maxBlock
-    const minDelay = Math.min(maxBlock, ...plan.edges.filter(e => e.delay > 0).map(e => e.delay))
-    this.sub = Math.max(1, minDelay)
+    this.sub = maxBlock // decided after the feeds are known (planSchedule)
     const ratio = plan.control_hz / plan.audio_hz
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
     this.ctlTmp = new Float64Array(ctlMax)
@@ -191,6 +199,96 @@ export class RtGraph {
         const ring = e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : null
         return { src: si, srcPort: sp, delay: e.delay, ring, scratch, ext: null, extDomain: '' }
       })
+    }
+    this.planSchedule()
+  }
+
+  /** How the graph is scheduled: the whole graph's block limit and each loop cluster's sub-block. */
+  schedule(): { sub: number; clusters: { nodes: string[]; d: number }[] } {
+    return { sub: this.sub, clusters: this.clusters.map(c => ({ nodes: c.nodes.map(i => this.n[i]!.plan.id), d: c.d })) }
+  }
+
+  /** Find feedback loops closed by short delays, decide which run as clusters, and the processing order. */
+  private planSchedule(): void {
+    const N = this.n.length, maxBlock = this.maxBlock
+    // strongly connected components over every internal connection (delayed or not), iterative Tarjan
+    const succ: number[][] = Array.from({ length: N }, () => [])
+    this.n.forEach((node, i) => node.feeds.forEach(f => { if (f.src >= 0) succ[f.src]!.push(i) }))
+    const comp = new Array<number>(N).fill(-1), low = new Array<number>(N).fill(0), num = new Array<number>(N).fill(-1)
+    const stack: number[] = [], on = new Array<boolean>(N).fill(false)
+    let counter = 0, nc = 0
+    for (let r = 0; r < N; r++) {
+      if (num[r]! >= 0) continue
+      const work: [number, number][] = [[r, 0]]
+      num[r] = low[r] = counter++; stack.push(r); on[r] = true
+      while (work.length) {
+        const top = work[work.length - 1]!, v = top[0]
+        if (top[1] < succ[v]!.length) {
+          const w = succ[v]![top[1]++]!
+          if (num[w]! < 0) { num[w] = low[w] = counter++; stack.push(w); on[w] = true; work.push([w, 0]) }
+          else if (on[w]) low[v] = Math.min(low[v]!, num[w]!)
+        } else {
+          work.pop()
+          if (work.length) { const u = work[work.length - 1]![0]; low[u] = Math.min(low[u]!, low[v]!) }
+          if (low[v] === num[v]) { let w: number; do { w = stack.pop()!; on[w] = false; comp[w] = nc } while (w !== v); nc++ }
+        }
+      }
+    }
+    // short delayed connections: inside a loop → that loop's sub-block; otherwise → the whole graph's
+    let globalShort = maxBlock
+    const loopD = new Map<number, number>()
+    this.n.forEach((node, i) => node.feeds.forEach(f => {
+      if (f.src < 0 || f.delay <= 0 || f.delay >= maxBlock) return
+      if (comp[f.src] === comp[i]) loopD.set(comp[i]!, Math.min(loopD.get(comp[i]!) ?? maxBlock, f.delay))
+      else globalShort = Math.min(globalShort, f.delay)
+    }))
+    const members = new Map<number, number[]>()
+    for (let i = 0; i < N; i++) if (loopD.has(comp[i]!)) { const m = members.get(comp[i]!) ?? []; m.push(i); members.set(comp[i]!, m) }
+    const eligible = (nodes: number[]) => nodes.every(i => {
+      const node = this.n[i]!
+      if (node.plan.domain !== 'audio' || node.consumesOtherDomain) return false
+      return node.feeds.every(f => f.ext ? f.extDomain === 'audio' : f.src < 0 || this.n[f.src]!.plan.domain === 'audio')
+    })
+    const cand: { c: number; nodes: number[]; d: number }[] = []
+    for (const [c, d] of loopD) { const nodes = members.get(c)!; if (eligible(nodes)) cand.push({ c, nodes, d }); else globalShort = Math.min(globalShort, d) }
+    this.sub = Math.max(1, globalShort)
+    // a loop whose delay is not shorter than the whole graph's block needs nothing special
+    const chosen = cand.filter(x => x.d < this.sub)
+    const unitOf = new Array<number>(N).fill(0) // −(k+1) for cluster k, else 0
+    chosen.forEach((x, k) => {
+      const set = new Set(x.nodes)
+      for (const i of x.nodes) {
+        unitOf[i] = -(k + 1)
+        for (const f of this.n[i]!.feeds) if (f.src >= 0 && f.ring && set.has(f.src)) f.internal = true
+      }
+      const K = Math.ceil(maxBlock / x.d)
+      const view = (b: Float64Array) => Array.from({ length: K }, (_, j) => b.subarray(j * x.d))
+      const outViews = x.nodes.map(i => this.n[i]!.outs.map(view)) // [member][port][sub-block]
+      const outSets = outViews.map(ports => Array.from({ length: K }, (_, j) => ports.map(v => v[j]!))) // [member][sub-block][port]
+      const inViews = x.nodes.map(i => this.n[i]!.feeds.map(f => {
+        if (f.internal) return [] // read from the ring per sub-block
+        if (f.src >= 0 && set.has(f.src)) return outViews[x.nodes.indexOf(f.src)]![f.srcPort]! // same sub-block of a loop member
+        if (f.src >= 0 && !f.ring) return view(this.n[f.src]!.outs[f.srcPort]!)
+        if (f.src < 0 && !f.ext) return []
+        return view(f.scratch) // ring or external data: read for the whole block first
+      }))
+      this.clusters.push({ nodes: x.nodes, d: x.d, outSets, inViews })
+    })
+    // order: units (single nodes or clusters) by zero-delay dependencies, ties by the plan's order
+    const unitKey = (i: number) => unitOf[i]! < 0 ? unitOf[i]! : i
+    const units = new Map<number, number[]>()
+    for (let i = 0; i < N; i++) { const k = unitKey(i); const m = units.get(k) ?? []; m.push(i); units.set(k, m) }
+    const deps = new Map<number, Set<number>>()
+    for (const [k, nodes] of units) {
+      const d = new Set<number>()
+      for (const i of nodes) for (const f of this.n[i]!.feeds) if (f.src >= 0 && !f.ring) { const u = unitKey(f.src); if (u !== k) d.add(u) }
+      deps.set(k, d)
+    }
+    const done = new Set<number>(), keys = [...units.keys()].sort((a, b) => Math.min(...units.get(a)!) - Math.min(...units.get(b)!))
+    while (this.order.length < units.size) {
+      const k = keys.find(u => !done.has(u) && [...deps.get(u)!].every(x => done.has(x)))
+      if (k === undefined) throw new Error('realtime plan: zero-delay cycle')
+      done.add(k); this.order.push(k)
     }
   }
 
@@ -379,8 +477,34 @@ export class RtGraph {
     // control sample k belongs to the block holding time k/cr: indices ceil(t·cr/ar) .. ceil((t+m)·cr/ar)-1
     const cStart = Math.ceil((this.t * cr) / ar - 1e-9), cEnd = Math.ceil(((this.t + m) * cr) / ar - 1e-9)
     const counts = { audio: m, control: cEnd - cStart }
-    for (const node of this.n) {
+    this.cStart = cStart
+    for (let u = 0; u < this.order.length; u++) {
+      const o = this.order[u]!
+      if (o < 0) { this.stepCluster(this.clusters[-o - 1]!, m); continue }
+      const node = this.n[o]!
       const n = counts[node.plan.domain]
+      this.readInputs(node, m, counts.control)
+      // a rate converter must see its input even in a block with no output sample of its own
+      // (audio → control: a block can end before the next control sample), or that audio is lost
+      if (n > 0 || node.consumesOtherDomain) node.k.process(node.ins, node.inN, node.outs, n)
+      this.checkWatch(node, n)
+    }
+    // feed delayed rings after every node produced its block (loop-internal rings were fed per sub-block)
+    for (const node of this.n) {
+      for (const f of node.feeds) {
+        if (!f.ring || f.internal) continue
+        const src = this.n[f.src]!, sn = counts[src.plan.domain], o = src.outs[f.srcPort]!, L = f.ring.buf.length
+        for (let i = 0; i < sn; i++) { f.ring.buf[f.ring.w] = o[i]!; f.ring.w = (f.ring.w + 1) % L }
+      }
+    }
+    this.publishTaps(m, cEnd, counts)
+  }
+
+  private cStart = 0
+  /** Point a node's inputs at this block's data (whole block). */
+  private readInputs(node: NodeRt, m: number, nCtl: number): void {
+    const counts = { audio: m, control: nCtl }, cStart = this.cStart
+    {
       for (let k = 0; k < node.feeds.length; k++) {
         const f = node.feeds[k]!
         if (f.ext) {
@@ -399,23 +523,54 @@ export class RtGraph {
         for (let i = 0; i < sn; i++) { let r = f.ring.w - f.delay + i; r = ((r % L) + L) % L; f.scratch[i] = f.ring.buf[r]! }
         node.ins[k] = f.scratch; node.inN[k] = sn
       }
-      // a rate converter must see its input even in a block with no output sample of its own
-      // (audio → control: a block can end before the next control sample), or that audio is lost
-      if (n > 0 || node.consumesOtherDomain) node.k.process(node.ins, node.inN, node.outs, n)
-      if (this.watchNode >= 0 && node === this.n[this.watchNode]) {
-        const o = node.outs[this.watchOut]!
-        for (let i = 0; i < n; i++) { const v = o[i]!; if (v > 0.5 && this.watchPrev <= 0.5) this.edgeSeen = true; this.watchPrev = Number.isNaN(this.watchPrev) && v > 0.5 ? 1 : v }
+    }
+  }
+
+  private checkWatch(node: NodeRt, n: number): void {
+    if (this.watchNode >= 0 && node === this.n[this.watchNode]) {
+      const o = node.outs[this.watchOut]!
+      for (let i = 0; i < n; i++) { const v = o[i]!; if (v > 0.5 && this.watchPrev <= 0.5) this.edgeSeen = true; this.watchPrev = Number.isNaN(this.watchPrev) && v > 0.5 ? 1 : v }
+    }
+  }
+
+  /** A feedback loop with a short delay: its nodes run together in sub-blocks of that delay (all audio rate). */
+  private stepCluster(c: RtGraph['clusters'][number], m: number): void {
+    for (const i of c.nodes) {
+      const node = this.n[i]!
+      // inputs from outside the loop (and external data): the whole block, read once
+      for (let k = 0; k < node.feeds.length; k++) {
+        const f = node.feeds[k]!
+        if (f.internal || (f.src >= 0 && this.n[f.src]!.plan.domain === 'audio' && !f.ring && c.nodes.includes(f.src))) continue
+        if (f.ext) { for (let j = 0; j < m; j++) { const q = this.t + j - f.delay; f.scratch[j] = q >= 0 && q < f.ext.length ? f.ext[q]! : 0 } continue }
+        if (f.ring) { const L = f.ring.buf.length; for (let j = 0; j < m; j++) { let r = f.ring.w - f.delay + j; r = ((r % L) + L) % L; f.scratch[j] = f.ring.buf[r]! } }
       }
     }
-    // feed delayed rings after every node produced its block
-    for (const node of this.n) {
-      for (const f of node.feeds) {
-        if (!f.ring) continue
-        const src = this.n[f.src]!, sn = counts[src.plan.domain], o = src.outs[f.srcPort]!, L = f.ring.buf.length
-        for (let i = 0; i < sn; i++) { f.ring.buf[f.ring.w] = o[i]!; f.ring.w = (f.ring.w + 1) % L }
+    const d = c.d
+    for (let off = 0, s = 0; off < m; off += d, s++) {
+      const len = Math.min(d, m - off)
+      for (let a = 0; a < c.nodes.length; a++) {
+        const node = this.n[c.nodes[a]!]!, iv = c.inViews[a]!
+        for (let k = 0; k < node.feeds.length; k++) {
+          const f = node.feeds[k]!
+          if (f.internal) {
+            const L = f.ring!.buf.length
+            for (let j = 0; j < len; j++) { let r = f.ring!.w - f.delay + j; r = ((r % L) + L) % L; f.scratch[j] = f.ring!.buf[r]! }
+            node.ins[k] = f.scratch; node.inN[k] = len
+          } else { const v = iv[k]!; node.ins[k] = v.length ? v[s]! : null; node.inN[k] = v.length ? len : 0 }
+        }
+        node.k.process(node.ins, node.inN, c.outSets[a]![s]!, len)
+      }
+      // this sub-block's output enters the loop's own delay lines
+      for (const i of c.nodes) for (const f of this.n[i]!.feeds) {
+        if (!f.internal) continue
+        const o = this.n[f.src]!.outs[f.srcPort]!, L = f.ring!.buf.length
+        for (let j = 0; j < len; j++) { f.ring!.buf[f.ring!.w] = o[off + j]!; f.ring!.w = (f.ring!.w + 1) % L }
       }
     }
-    void this.ctlTmp
+    for (const i of c.nodes) this.checkWatch(this.n[i]!, m)
+  }
+
+  private publishTaps(m: number, cEnd: number, counts: { audio: number; control: number }): void {
     const tb = this.tapBuf
     if (tb) {
       for (let i = 0; i < this.tapSrc.length; i++) {

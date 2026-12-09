@@ -85,7 +85,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     const sw = this.live.process(out, frames, currentTime, sampleRate)
     if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate })
     if (this.guard.process(out, frames)) this.port.postMessage({ type: 'guard', reason: this.guard.reason, peak: this.guard.peak })
-    if (this.guard.clipped && !this.clipSent) { this.clipSent = 1; this.port.postMessage({ type: 'clipped', peak: this.guard.peak }) }
+    if (this.guard.clipped && !this.clipSent && !this.guard.tripped) { this.clipSent = 1; this.port.postMessage({ type: 'clipped', peak: this.guard.peak }) }
     const g = this.live.g!
     if (++this.tick % 37 === 0) this.port.postMessage(this.shared || !this.taps ? { type: 'time', t: g.time_s } : { type: 'time', t: g.time_s, taps: Array.from(this.taps) })
     return true
