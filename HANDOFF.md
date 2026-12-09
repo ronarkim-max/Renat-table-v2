@@ -17,7 +17,7 @@
 | 승인됨·미실행 | 사용자 PC GPU 실측(`scripts/windows/gpu-bench.ps1`, 임시 Chrome 프로필만, 2026-12-09 승인) |
 
 ## 다음 작업 (순서 = ROADMAP P0 → P1)
-1. **계약 재합류 (P0-A)**. PR #5(ee76fc7)·RENAT AI `genesis/lce-01`(8d2a483)의 "실패 메시지 관측값" 변경을 `01-draft.2`에 반영하고, RENAT AI 쪽을 draft.2로 올릴지 함께 결정한다(RENAT AI LCE-001 실측 기록 c3c91c2 보존). 완료 기준: 두 저장소가 같은 `contracts/lce-01` 해시(UPSTREAM.json)로 같은 fixture를 돌려 같은 digest. 영구 고정은 하지 않는다.
+1. **계약 재합류 (P0-A)**. PR #5(ee76fc7)·RENAT AI `genesis/lce-01`(8d2a483)의 "실패 메시지 관측값" 변경을 `01-draft.2`에 반영하고, RENAT AI 쪽을 draft.2로 올릴지 함께 결정한다(RENAT AI LCE-001 실측 기록 c3c91c2·원본 7ecfbeb 보존). 완료 기준: 두 저장소가 같은 `contracts/lce-01` 해시(UPSTREAM.json)로 같은 fixture를 돌려 같은 digest. 영구 고정은 하지 않는다.
 2. **사용자 PC 실측 (P0-C, E4/R2)**. `gpu-bench.ps1` 검토 후 실행(WebGPU 어댑터·메시 프레임 시간·compute 정확도). 이어서 실제 오디오 장치 AudioWorklet(언더런/드롭아웃: `AudioContext.playoutStats` 가용 시, 지연, CPU), 오디오+GPU 동시 부하. VRAM은 WebGPU가 노출하지 않으므로 Windows 성능 카운터로. 완료 기준: `evidence/`에 JSON, 미측정 항목 명시. RENAT AI 모델 동시 부하는 모델 준비 시에만(미실측으로 기록).
 3. **Override·복구 (P0-B, R1)**. 기존 보호·store 위에 최소 확장: 충돌하는 AI 명령을 거부 대신 "대기 후보"로 저널에 보존 → 사람이 전체/부분 채택·거절, 대상 삭제·stale 시 기존 revision 유지, 재열기 후에도 유지. 완료 기준: 보호된 수정 무단 소실 0, 재열기/Undo 일치 회귀 시험.
 4. **작품 A 최소 수직 경로 (P1)**. 기존 예시 작품을 출발점으로 오디오→시각 실시간 연결(재생 시간에 맞춘 GPU 시각), 재생 중 안전한 수정(계획 재적재 시 상태 이전), 저장/재열기, AI 없이 편집. 특정 작품 하드코딩 금지.
@@ -29,7 +29,7 @@
 - 사용자 PC의 다른 에이전트 로컬 작업(건드리지 말 것): `Documents\Codex\2026-12-05\...-2\work\Renat-table-v2` `codex/v2-native-lce-slice` 51ecfa5(미푸시, 이 브랜치에 c222bfa로 내용 반영), `...\work\RENAT-AI` `codex/genesis-lce-native-slice` c140b1b(미푸시; Table의 대체된 `lce-preview` 대상이라 옮기지 않음).
 
 ## 다른 RENAT 프로젝트와의 의존
-- **RENAT AI** (`ronarkim-max/RENAT-AI`): 브랜치 `claude/lce-01-draft2`(8782362) — 계약 사본(UPSTREAM 고정), `genesis/table_link.py`(에이전트 주체만), Table과의 종단 실행 기록. `genesis/lce-01`(c3c91c2) — L2 합성 루프·LCE-001 holdout 부분 실측(Windows 격리 부재로 PC GPU 경로 미사용 기록 → Table의 WSL2 격리를 재사용할 수 있음, 중복 구현 금지). 모델·학습·합성 지능은 RENAT AI 책임.
+- **RENAT AI** (`ronarkim-max/RENAT-AI`): 브랜치 `claude/lce-01-draft2`(8782362) — 계약 사본(UPSTREAM 고정), `genesis/table_link.py`(에이전트 주체만), Table과의 종단 실행 기록. `genesis/lce-01`(7ecfbeb, 2026-12-09 21:07 다른 Genesis 에이전트가 실측 원본 보존 커밋 추가 — 진행 중일 수 있음) — L2 합성 루프·LCE-001 holdout 부분 실측(Windows 격리 부재로 PC GPU 경로 미사용 기록 → Table의 WSL2 격리를 재사용할 수 있음, 중복 구현 금지). 모델·학습·합성 지능은 RENAT AI 책임.
 - **V1** (`ronarkim-max/creative-workstation`): 수정 금지. 단위 표만 ADAPT.
 - 공개 이슈: Table #1(지능 계획, 대기), #2(렌더 엔진 백로그). 열린 PR: #3(UCE 개정), #5(LCE draft.1).
 
