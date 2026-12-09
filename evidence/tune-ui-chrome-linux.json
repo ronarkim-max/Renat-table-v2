@@ -12,6 +12,11 @@
    "detail": "440.71 Hz · A4 +3 cent (0.10 s, 선명도 1.00). A4(440.00 Hz)에 맞추려면 지연 약 106.2표본 (연결 지연은 정수라 106: 더 맞추려면 고리 안 delay 노드로)"
   },
   {
+   "step": "a node's inspector measures its pitch too",
+   "passed": true,
+   "detail": "440.71 Hz · A4 +3 cent (0.10 s, 선명도 1.00)"
+  },
+  {
    "step": "no page errors",
    "passed": true,
    "detail": []

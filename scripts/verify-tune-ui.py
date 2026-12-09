@@ -54,6 +54,12 @@ try:
         t2 = measure()
         cents = float(re.search(r"A4 ([+−])(\d+) cent", t2).group(2)) if re.search(r"A4 ([+−])(\d+) cent", t2) else 999
         check(f"with the suggested delay ({want}) it rings at A4 within 10 cent", "A4" in t2 and cents <= 10, t2)
+        # the same measurement from a node's own inspector
+        pg.locator('#graph g.gnode').filter(has=pg.locator("text", has_text=re.compile("^sum$"))).first.locator("rect").first.click(position={"x": 60, "y": 15}); pg.wait_for_timeout(300)
+        pg.locator("#inspector button.pitch-node").click()
+        pg.wait_for_function("() => { const r = document.querySelector('#inspector .pitch-result'); return r && r.dataset.hz }", timeout=20000)
+        t3 = pg.locator("#inspector .pitch-result").text_content() or ""
+        check("a node's inspector measures its pitch too", "A4" in t3 and "Hz" in t3, t3)
         check("no page errors", not errs, errs)
         b.close()
 finally:
