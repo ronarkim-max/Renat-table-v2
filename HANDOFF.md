@@ -21,7 +21,8 @@
 2026-12-09~10 `claude/v2-p0-03`에서 P0 Table 쪽, P1 기본 루프, V1 이관 목록 전부, P2 창작 시험 1~5를 마쳤다(근거는 [IMPLEMENTATION_STATUS](docs/IMPLEMENTATION_STATUS.md), 시험은 [P2_TRIAL](docs/P2_TRIAL_2026-12-09.md), 결정은 [DECISIONS](docs/DECISIONS.md) V2-IMPL-03~05).
 1. **독립 검토 (가장 먼저, 사용자 승인 대기)**. 우선 범위:
    - store: 충돌 대기, 되돌리기, 버전, 관계, 구간, 기록 파일 줄바꿈 복구, 손상 작품 `--recover`.
-   - 실시간: `rtgraph`(adopt, 에지 감시, 반복 끝 자르기), `rtswap`(LiveGraph: 즉시·경계·에지·위치·보류), worklet.
+   - 실시간: `rtgraph`(adopt, 에지 감시, 반복 끝 자르기, **고리 묶음 스케줄 `planSchedule`·`stepCluster`·`readRing`**), `rtswap`(LiveGraph: 즉시·경계·에지·위치·보류, **건너뛰기 `seek`, 구간 반복 `setLoop`, 모니터**), worklet(**스피커 보호 `outguard`, 앞으로 돌리기 예산**).
+   - 배치 엔진의 동기 고리 경로(`runLoop` 직접 경로), 커널 버전 올림(oscillator 0.1.2, slew 0.1.1).
    - 작품 간 라이브러리: `fragments.ts`(운반 모듈 admit), 도구 공유.
    - 부분 렌더(`realtimeBatchNodes`).
    - 독립 검토 없이 검토 완료라고 쓰지 않는다. 완료 기준: 발견 결함의 회귀 시험과 수정.
