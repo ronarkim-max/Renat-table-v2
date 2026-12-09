@@ -392,6 +392,7 @@ export class Steps implements RtKernel {
   process(ins: (Float64Array | null)[], inN: number[], outs: Float64Array[], n: number) {
     const clk = ins[0], rst = ins[1], out = outs[0]!, gate = outs[1]!
     const nc = clk ? inN[0] ?? 0 : 0, nr = rst ? inN[1] ?? 0 : 0
+    if (this.idx >= this.len) this.idx %= this.len // a shorter list adopted mid-playback keeps going, wrapped
     for (let i = 0; i < n; i++) {
       const c = i < nc ? clk![i]! : 0, r = i < nr ? rst![i]! : 0
       if (r > 0.5 && this.prevR <= 0.5) this.idx = -1

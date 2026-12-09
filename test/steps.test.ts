@@ -26,6 +26,14 @@ test('kernel: rising edges advance, rests hold the value with the gate off, rese
   k.init({ values: '- 5' }); const v2 = new Float64Array(1), g2 = new Float64Array(1)
   k.process([Float64Array.of(1), null], [1, 0], [v2, g2], 1); assert.equal(v2[0], 5); assert.equal(g2[0], 0)
   k.init({ values: '' }); k.process([Float64Array.of(1), null], [1, 0], [v2, g2], 1); assert.equal(v2[0], 0)
+  // a shorter line adopted on step 4 of 5 (state copied as adopt does) wraps instead of reading past the end
+  const a = new Steps(); a.init({ values: '1 2 3 4 5' })
+  a.process([Float64Array.from([1, 0, 1, 0, 1, 0, 1, 0, 1, 0])], [10], [new Float64Array(10), new Float64Array(10)], 10)
+  assert.equal(a.idx, 4)
+  const b = new Steps(); b.init({ values: '7 8' }); b.restore(a.snapshot())
+  const v3 = new Float64Array(2), g3 = new Float64Array(2)
+  b.process([Float64Array.from([0, 1])], [2], [v3, g3], 2)
+  assert.deepEqual([...v3], [7, 8], 'idx 4 wraps to 0 in a 2-step list, then advances')
 })
 
 function setup(t: any) {
