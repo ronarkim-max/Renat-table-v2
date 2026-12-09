@@ -68,6 +68,12 @@ try:
         bar.click(); pg.wait_for_timeout(800)
         mon = [m for m in pg.evaluate("window.__in") if m.get("type") == "monitor"]
         check("toolbar button → back to the speakers", on and not bar.is_visible() and mon[-1].get("node") is None, mon[-2:])
+        # Space toggles the sound (focus on the page, not a button)
+        pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.evaluate("document.activeElement && document.activeElement.blur()")
+        before = pg.locator("#sound").text_content()
+        pg.keyboard.press("Space"); pg.wait_for_timeout(1200)
+        after = pg.locator("#sound").text_content()
+        check("Space turns the sound off (on a page without focus on a button)", before == "소리 끄기" and after == "소리 켜기", {"before": before, "after": after})
         check("no page errors", not errs, errs)
         b.close()
 finally:

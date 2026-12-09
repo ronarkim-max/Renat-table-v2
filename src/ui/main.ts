@@ -1719,6 +1719,8 @@ window.addEventListener('keydown', e => {
   const typing = (e.target as HTMLElement).matches('input, select, textarea')
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click() }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); $('redo').click() }
+  // Space: sound on / off (not while typing, and not on a focused button, which Space presses itself)
+  if (e.key === ' ' && !typing && !(e.target as HTMLElement).matches('button, a, [role=button]') && !e.repeat) { e.preventDefault(); $('sound').click() }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {
     if (selectedEdge) commit('연결 삭제', [{ op: 'disconnect', id: selectedEdge }]).then(() => (selectedEdge = null))
     else if (selected) commit(`${view?.content.nodes[selected]?.label} 삭제`, [{ op: 'removeNode', id: selected }]).then(ok => ok && select(null))

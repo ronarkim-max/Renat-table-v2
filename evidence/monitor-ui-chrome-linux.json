@@ -62,6 +62,14 @@
    ]
   },
   {
+   "step": "Space turns the sound off (on a page without focus on a button)",
+   "passed": true,
+   "detail": {
+    "before": "소리 끄기",
+    "after": "소리 켜기"
+   }
+  },
+  {
    "step": "no page errors",
    "passed": true,
    "detail": []
