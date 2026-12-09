@@ -677,7 +677,7 @@ function setWindow(a: number, b: number) {
   const span = Math.max(1e-5, Math.min(1, b - a))
   a = Math.max(0, Math.min(1 - span, a)); win = { a, b: a + span }
   const z = $('zoom-info'); z.hidden = !zoomed()
-  if (view) z.textContent = `확대 ×${(1 / span).toFixed(span > 0.1 ? 1 : 0)} · ${(win.a * view.content.clock.duration_s).toFixed(3)}–${(win.b * view.content.clock.duration_s).toFixed(3)} s · 더블클릭으로 전체`
+  if (view) z.textContent = `확대 ×${(1 / span).toFixed(span > 0.1 ? 1 : 0)} · ${(win.a * view.content.clock.duration_s).toFixed(3)}–${(win.b * view.content.clock.duration_s).toFixed(3)} s · 더블클릭 또는 0 키로 전체`
   for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
 }
 
@@ -1762,6 +1762,11 @@ window.addEventListener('keydown', e => {
   const typing = (e.target as HTMLElement).matches('input, select, textarea')
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click() }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); $('redo').click() }
+  // + / − zoom the signal lanes around the playhead, 0 shows the whole piece (keyboard for Ctrl + wheel)
+  if (!typing && !e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
+    if (e.key === '0') setWindow(0, 1)
+    else { const f = e.key === '-' ? 1 / 0.7 : 0.7, span = (win.b - win.a) * f; setWindow(t01 - (t01 - win.a) * f, t01 - (t01 - win.a) * f + span) }
+  }
   // Space: sound on / off (not while typing, and not on a focused button, which Space presses itself)
   if (e.key === ' ' && !typing && !(e.target as HTMLElement).matches('button, a, [role=button]') && !e.repeat) { e.preventDefault(); $('sound').click() }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {

@@ -50,6 +50,13 @@ try:
         check("a click in the zoomed lane puts the playhead at the time under it", abs(t - (a + 0.25 * (z - a))) < 0.01, {"clock": t, "expected": a + 0.25 * (z - a)})
         pg.mouse.dblclick(bb["x"] + bb["width"] * 0.5, bb["y"] + bb["height"] / 2); pg.wait_for_timeout(400)
         check("double-click shows the whole piece again", not info.is_visible())
+        # keyboard: + zooms around the playhead, 0 shows all
+        pg.locator("body").evaluate("b => document.activeElement && document.activeElement.blur()")
+        for _ in range(4): pg.keyboard.press("+")
+        pg.wait_for_timeout(300)
+        k_on = info.is_visible() and "확대" in (info.text_content() or "")
+        pg.keyboard.press("0"); pg.wait_for_timeout(300)
+        check("keyboard: + zooms, 0 shows the whole piece", k_on and not info.is_visible())
         check("no page errors", not errs, errs)
         b.close()
 finally:

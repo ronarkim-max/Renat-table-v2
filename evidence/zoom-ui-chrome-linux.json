@@ -10,7 +10,7 @@
    "step": "the host was asked for that window in detail",
    "passed": true,
    "detail": [
-    "http://127.0.0.1:39241/api/lane?node=spk&port=out_right&from=0.4930793563995&to=0.5069206436004999&points=868"
+    "http://127.0.0.1:44183/api/lane?node=spk&port=out_right&from=0.4930793563995&to=0.5069206436004999&points=868"
    ]
   },
   {
@@ -23,6 +23,10 @@
   },
   {
    "step": "double-click shows the whole piece again",
+   "passed": true
+  },
+  {
+   "step": "keyboard: + zooms, 0 shows the whole piece",
    "passed": true
   },
   {
