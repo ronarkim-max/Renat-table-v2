@@ -1,0 +1,55 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the agent's change waits (protected value)",
+   "passed": true,
+   "detail": {
+    "ok": false,
+    "code": "conflict-pending",
+    "message": "not applied (protected: parameter freq is protected); kept as conflict-pending candidate pc-e94339144c90 for a human to adopt or reject",
+    "pending": "pc-e94339144c90",
+    "reason": {
+     "code": "protected",
+     "message": "parameter freq is protected"
+    },
+    "head": {
+     "workId": "pl",
+     "branch": "main",
+     "revision": 1,
+     "hash": "b2a1da15be8c3bb7eb221269ed347bc31c2ad62c6a9ecca99ba94509a9810d8a"
+    }
+   }
+  },
+  {
+   "step": "hearing the candidate: the audio jumps to a plan with 330 Hz; the toolbar says so",
+   "passed": true,
+   "detail": {
+    "seeks": [
+     330
+    ],
+    "bar": "후보 \"음 올리기\" 듣는 중 · 지금 작품으로"
+   }
+  },
+  {
+   "step": "the work and the candidate are unchanged",
+   "passed": true,
+   "detail": {
+    "pending": 1
+   }
+  },
+  {
+   "step": "back to the work (220 Hz)",
+   "passed": true,
+   "detail": [
+    330,
+    220
+   ]
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

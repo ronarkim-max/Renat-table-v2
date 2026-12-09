@@ -529,6 +529,23 @@ export class Session extends EventEmitter {
     return { ok: true, base: { ...base, rms_db: Number.isFinite(base.rms_db) ? base.rms_db : (null as unknown as number) }, values }
   }
 
+  /**
+   * What a waiting (conflict-pending) candidate would sound like: the current work with the chosen ops
+   * applied to a copy, protection lifted in the copy only (hearing is not adopting; the work is unchanged).
+   */
+  async pendingForRealtime(id: string, opIdx?: number[]) {
+    const c = this.store.pending().find(x => x.id === id)
+    if (!c) return null
+    const ops = opIdx ? c.ops.filter((_, i) => opIdx.includes(i)) : c.ops
+    const { content } = this.store.current
+    let next
+    try {
+      const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
+      next = applyOps(content, [...unprotect, ...ops], this.store.registry, 'human').next
+    } catch (e) { return { error: (e as Error).message } as const }
+    return { content: next, render: await this.engine.render(next, { only: realtimeBatchNodes(next, this.store.registry), urgent: true }) }
+  }
+
   /** A sweep candidate's content (its base revision with the candidate's commands), rendered for the realtime plan: to listen to it. */
   async sweepCandidateForRealtime(id: string, k: number) {
     const sw = this.sweeps().find(x => x.id === id), c = sw?.candidates[k]

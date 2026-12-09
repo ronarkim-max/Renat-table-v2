@@ -205,6 +205,16 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/captures') return json(200, session.captures())
       if (req.method === 'GET' && p === '/api/sweeps') return json(200, session.sweeps())
+      const pp = req.method === 'GET' ? p.match(/^\/api\/pending\/([\w-]+)\/realtime-plan$/) : null
+      if (pp) {
+        // listen to a waiting candidate (chosen ops, ?ops=0,2); the work is not changed
+        const sel = url.searchParams.get('ops')
+        const r = await session.pendingForRealtime(pp[1]!, sel ? sel.split(',').map(Number).filter(Number.isInteger) : undefined)
+        if (!r) return json(404, { error: 'unknown candidate' })
+        if ('error' in r) return json(409, { code: 'invalid-op', message: r.error })
+        const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
+        return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
+      }
       const sc = req.method === 'GET' ? p.match(/^\/api\/sweeps\/([\w-]+)\/(\d+)\/realtime-plan$/) : null
       if (sc) {
         // listen to a sweep candidate (the work is not changed)

@@ -1920,7 +1920,14 @@ function drawPending(root: HTMLElement = $('pending')) {
     const acts = d.querySelector('.acts')!
     const a = document.createElement('button'); a.className = 'primary'; a.textContent = '고른 항목 채택'; a.dataset.adopt = c.id
     const r = document.createElement('button'); r.textContent = '거절'; r.dataset.rejectPending = c.id
-    acts.append(a, r)
+    // hear it before deciding (the ticked items, applied to a copy; the work is unchanged)
+    const h = document.createElement('button'); h.textContent = '고른 항목 듣기'; h.className = 'pending-listen'; h.title = '소리를 켠 채, 고른 항목을 적용했을 때의 소리를 지금 위치부터 듣습니다(작품은 바뀌지 않음)'
+    h.onclick = () => {
+      const ops = [...d.querySelectorAll<HTMLInputElement>('input[data-op]')].filter(x => x.checked).map(x => Number(x.dataset.op))
+      if (!ops.length) return toast('들을 항목을 하나 이상 고르세요', true)
+      void listenAlternative(`pending:${c.id}`, `후보 "${c.label || c.id}"`, `/api/pending/${encodeURIComponent(c.id)}/realtime-plan?ops=${ops.join(',')}`)
+    }
+    acts.append(a, h, r)
     root.append(d)
   }
   wirePending(root)
