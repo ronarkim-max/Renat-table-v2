@@ -68,6 +68,40 @@ function toast(msg: string, bad = false, stay = false) {
   if (!stay) (toast as any).timer = setTimeout(() => (t.className = ''), bad ? 5200 : 2600)
 }
 
+/** A refusal in the person's language: a Korean sentence for the codes a person meets, the host's detail after it. */
+const REFUSAL: Record<string, string> = {
+  cycle: '지연 없는 순환이 생기는 연결입니다. 되먹임에는 연결 지연이 필요합니다',
+  'param-invalid': '허용 범위나 형식을 벗어난 값입니다',
+  protected: '보호된 값입니다. 먼저 보호를 풀어야 바뀝니다',
+  pinned: '고정된 노드입니다',
+  forbidden: '이 주체에게 허용되지 않은 변경입니다',
+  constraint: '고정한 관계를 깨는 변경입니다',
+  'input-occupied': '그 입력에는 이미 연결이 있습니다',
+  'module-in-use': '이 모듈을 쓰는 노드가 있습니다',
+  'unknown-node': '그 노드가 이제 없습니다(다른 곳에서 바뀌었을 수 있습니다)',
+  'unknown-edge': '그 연결이 이제 없습니다',
+  'unknown-port': '그런 포트가 없습니다',
+  'duplicate-node': '같은 ID의 노드가 이미 있습니다',
+  'duplicate-edge': '같은 ID의 연결이 이미 있습니다',
+  'module-not-pinned': '이 작품에 등록되지 않은 모듈입니다',
+  stale: '그 사이 작품이 바뀌었습니다. 다시 불러왔습니다',
+  'invalid-command': '명령을 읽을 수 없습니다',
+  'invalid-op': '잘못된 변경입니다',
+  'not-revertible': '이 단계는 따로 되돌릴 수 없습니다',
+  'nothing-to-revert': '되돌릴 것이 없습니다',
+  'cannot-insert': '이 작품에 넣을 수 없습니다',
+  'role-mismatch': '역할에 맞지 않는 노드입니다',
+  'not-registered': '등록되지 않은 도구입니다',
+  'needs-person': '사람이 결정해야 하는 일입니다',
+  'conflict-pending': '바로 적용하지 않고 사람의 결정을 기다리는 후보로 두었습니다',
+  'host-unreachable': '',
+}
+function refusal(r: any, fallback: string): string {
+  const k = r?.code ? REFUSAL[r.code] : undefined
+  if (k === '') return r.message // already in Korean (written by the page itself)
+  return k ? `${k}.${r.message ? ` (${r.message})` : ''}` : r?.message ?? fallback
+}
+
 let seq = 0
 const cid = () => `ui-${Date.now().toString(36)}-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 
@@ -78,7 +112,7 @@ async function commit(label: string, ops: Op[], coalesceKey?: string): Promise<b
     const r = await api('/api/commit', { commandId: cid(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label, ops, ...(coalesceKey ? { coalesceKey } : {}) })
     if (r.ok) { view.head = r.head; scheduleRefresh(); return true }
     if (r.code === 'stale' && attempt === 0) { await refresh(); continue }
-    toast(r.message ?? 'command rejected', true)
+    toast(refusal(r, 'command rejected'), true)
     await refresh()
     return false
   }
@@ -184,7 +218,7 @@ async function revertStep(first: number, last: number, label: string) {
     r = await api('/api/revert', { ...body, includeLater: true })
   }
   if (r.ok) toast(`"${label}"을(를) 되돌렸습니다. 되돌리기로 취소할 수 있습니다.`)
-  else toast(r.message ?? '되돌리지 못했습니다', true)
+  else toast(refusal(r, '되돌리지 못했습니다'), true)
   refresh()
 }
 document.addEventListener('click', e => {
@@ -201,7 +235,7 @@ $('layout').onclick = async () => {
   const nodes = picked.size > 1 ? [...picked] : undefined
   const r = await api('/api/layout', { ...(nodes ? { nodes } : {}), expected: { revision: view.head.revision, hash: view.head.hash } })
   if (r.ok) toast(`${nodes ? `고른 노드 ${nodes.length}개를` : '노드를'} 신호 흐름대로 배치했습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
-  else toast(r.code === 'nothing-to-do' ? '이미 정리되어 있습니다.' : r.message ?? '배치하지 못했습니다', r.code !== 'nothing-to-do')
+  else toast(r.code === 'nothing-to-do' ? '이미 정리되어 있습니다.' : refusal(r, '배치하지 못했습니다'), r.code !== 'nothing-to-do')
   refresh()
 }
 
@@ -227,7 +261,7 @@ $('capture').onclick = async () => {
   const label = prompt(`붙잡을 이름 (${from.toFixed(1)}–${to.toFixed(1)} s)`, '')
   if (label === null) return
   const r = await api('/api/captures', { from_s: from, to_s: to, label })
-  if (!r.ok) return toast(r.message ?? '붙잡지 못했습니다', true)
+  if (!r.ok) return toast(refusal(r, '붙잡지 못했습니다'), true)
   toast(`"${r.capture.label}"을(를) 붙잡았습니다 (r${r.capture.revision}, ${from.toFixed(1)}–${to.toFixed(1)} s).`)
   loadCaptures()
 }
@@ -246,7 +280,7 @@ $('save-fragment').onclick = async () => {
   const title = prompt(`조각 이름 (노드 ${nodes.length}개)`, '')
   if (title === null) return
   const r = await api('/api/fragments', { nodes, title })
-  if (!r.ok) return toast(r.message ?? '조각을 만들지 못했습니다', true)
+  if (!r.ok) return toast(refusal(r, '조각을 만들지 못했습니다'), true)
   const f = r.fragment
   const cut = [f.cut.inputs.length ? `잘린 입력 ${f.cut.inputs.length}` : '', f.cut.outputs.length ? `잘린 출력 ${f.cut.outputs.length}` : '', f.cut.constraints.length ? `빠진 관계 ${f.cut.constraints.length}` : ''].filter(Boolean).join(', ')
   toast(`"${f.title}" 조각을 저장했습니다: ${VERDICT[f.verdict]}${cut ? ` · ${cut}` : ''}. 작품은 바뀌지 않았습니다.`)
@@ -286,7 +320,7 @@ function drawFragments() {
       const bind = Object.fromEntries(Object.entries(binds).filter(([, sel]) => sel.value).map(([k, sel]) => { const i = sel.value.lastIndexOf('.'); return [k, { node: sel.value.slice(0, i), port: sel.value.slice(i + 1) }] }))
       const r = await api(`/api/fragments/${f.id}/insert`, { at, bind, expected: { revision: view.head.revision, hash: view.head.hash } })
       if (r.ok) toast(`"${f.title}"을(를) 넣었습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
-      else toast(r.message ?? '넣지 못했습니다', true)
+      else toast(refusal(r, '넣지 못했습니다'), true)
       refresh()
     }
     li.append(' ', b)
@@ -306,7 +340,7 @@ async function recordTool(from: number, to: number) {
   const name = prompt('도구 이름', '')
   if (name === null) return
   const r = await api('/api/tools', { from, to, name })
-  if (!r.ok) return toast(r.message ?? '도구를 만들지 못했습니다', true)
+  if (!r.ok) return toast(refusal(r, '도구를 만들지 못했습니다'), true)
   toast(r.tool.status === 'tested' ? `"${r.tool.name}" 도구를 만들었습니다 (시험 통과). 등록하면 쓸 수 있습니다.` : `도구 시험 실패: ${r.tool.test?.message}`, r.tool.status !== 'tested')
   loadTools()
 }
@@ -321,7 +355,7 @@ function drawTools() {
     li.querySelector('.st')!.textContent = `${status[t.status] ?? t.status}${t.origin !== 'human' ? ` · ${t.origin}` : ''}`
     if (t.status === 'tested') {
       const b = document.createElement('button'); b.textContent = '등록'; b.dataset.register = t.id
-      b.onclick = async () => { const r = await api(`/api/tools/${t.id}/register`, {}); if (!r.ok) toast(r.message, true); loadTools() }
+      b.onclick = async () => { const r = await api(`/api/tools/${t.id}/register`, {}); if (!r.ok) toast(refusal(r, '등록하지 못했습니다'), true); loadTools() }
       li.append(' ', b)
     }
     if (t.imported) li.querySelector('.st')!.textContent += ` · ${t.imported.title}에서 가져옴`
@@ -349,7 +383,7 @@ function drawTools() {
         const bind = Object.fromEntries(Object.entries(sels).map(([k, s]) => [k, s.value]))
         const r = await api(`/api/tools/${t.id}/run`, { bind, expected: { revision: view!.head.revision, hash: view!.head.hash } })
         if (r.ok) toast(`"${t.name}"을(를) 실행했습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
-        else toast(r.message ?? '실행하지 못했습니다', true)
+        else toast(refusal(r, '실행하지 못했습니다'), true)
         refresh()
       }
       roles.append(run)
@@ -946,7 +980,7 @@ async function drawInspector() {
     cap.onclick = async () => {
       const at = t01 * view!.content.clock.duration_s
       const r = await api('/api/capture', { node: selected, at_s: at, origin: 'human', expected: { revision: view!.head.revision, hash: view!.head.hash } })
-      if (!r.ok) toast(r.message ?? '상태를 고정하지 못했습니다', true)
+      if (!r.ok) toast(refusal(r, '상태를 고정하지 못했습니다'), true)
       else toast(`${at.toFixed(2)} s 상태를 고정했습니다`)
       refresh()
     }
@@ -1164,7 +1198,7 @@ function drawProposals() {
 function wireProposalButtons(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach(b => (b.onclick = async () => {
     const r = await api(`/api/proposals/${b.dataset.apply}/apply`, { by: 'human', expected: { revision: view!.head.revision, hash: view!.head.hash } })
-    if (r.ok) { toast('새 기능을 작품에 적용했습니다. 되돌리기로 취소할 수 있습니다.'); selected = r.node } else toast(r.message ?? '적용하지 못했습니다', true)
+    if (r.ok) { toast('새 기능을 작품에 적용했습니다. 되돌리기로 취소할 수 있습니다.'); selected = r.node } else toast(refusal(r, '적용하지 못했습니다'), true)
     await loadProposals(); refresh()
   }))
   root.querySelectorAll<HTMLButtonElement>('[data-reject]').forEach(b => (b.onclick = async () => { await api(`/api/proposals/${b.dataset.reject}/reject`, {}); loadProposals() }))
@@ -1247,7 +1281,7 @@ function drawVersions() {
     ;(li.querySelector('[data-offer]') as HTMLButtonElement).onclick = async () => {
       const r = await api(`/api/versions/${v.id}/offer`, {})
       if (r.code === 'conflict-pending') toast(r.duplicate ? '이미 후보로 올라와 있습니다' : '버전으로 되돌리는 변경을 후보로 올렸습니다. 오른쪽 "충돌 대기"에서 고른 항목만 채택하세요.')
-      else toast(r.message ?? '되가져오지 못했습니다', true)
+      else toast(refusal(r, '되가져오지 못했습니다'), true)
       refresh()
     }
     ul.append(li)
@@ -1326,7 +1360,7 @@ function wirePending(root: HTMLElement) {
   }))
   root.querySelectorAll<HTMLButtonElement>('[data-reject-pending]').forEach(b => (b.onclick = async () => {
     const r = await api(`/api/pending/${b.dataset.rejectPending}/reject`, {})
-    if (!r.ok) toast(r.message ?? '거절하지 못했습니다', true)
+    if (!r.ok) toast(refusal(r, '거절하지 못했습니다'), true)
     refresh()
   }))
 }
@@ -1359,8 +1393,8 @@ $('add').onclick = async () => {
   ops.push({ op: 'addNode', node: { id, module: hash, label: m.title, params: {}, seed: 0, protected: [], state: null, at: { x: 40 + (n % 5) * 200, y: 30 + Math.floor(n / 5) * 90 } } })
   if (await commit(`${m.title} 추가`, ops)) select(id)
 }
-$('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(r.message, true); refresh() }
-$('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(r.message, true); refresh() }
+$('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '되돌리지 못했습니다'), true); refresh() }
+$('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '다시 실행하지 못했습니다'), true); refresh() }
 $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
 let playing = 0
@@ -1382,7 +1416,7 @@ $('intent').addEventListener('submit', async e => {
   const text = input.value.trim()
   if (!text) return
   const r = await api('/api/intent', { text })
-  if (r.ok === false || r.status >= 400) toast(r.message ?? 'RENAT AI에 전달하지 못했습니다', true)
+  if (r.ok === false || r.status >= 400) toast(refusal(r, 'RENAT AI에 전달하지 못했습니다'), true)
   else { toast('RENAT AI가 연구를 시작했습니다. 제안이 오면 오른쪽에 표시됩니다.'); input.value = '' }
 })
 window.addEventListener('keydown', e => {
