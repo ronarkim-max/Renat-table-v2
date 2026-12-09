@@ -536,8 +536,16 @@ function armLoop() {
   if (!r) { toast('반복 구간이 비었습니다(끝이 시작보다 커야 합니다)', true); setLoopOn(false); return }
   audio.node.port.postMessage({ type: 'loop', plan: soundingPlan(), a_s: r[0], b_s: r[1] })
 }
+/** The WAV link takes the repeated section when repeat is on, else the whole piece. */
+function updateExportLink() {
+  const a = $('export') as HTMLAnchorElement, r = loopOn ? loopRange() : null
+  a.href = r ? `/api/export.wav?from=${r[0]}&to=${r[1]}` : '/api/export.wav'
+  a.title = r ? `반복 구간 ${r[0]}–${r[1]} s의 소리를 WAV(32비트 float)로 받습니다` : '지금 작품의 소리 전체를 WAV(32비트 float)로 받습니다'
+  a.textContent = r ? '구간 WAV' : 'WAV'
+}
 function setLoopOn(on: boolean) {
   loopOn = on
+  updateExportLink()
   const b = $('loop-toggle'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '구간 반복 중' : '구간 반복'
   for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
 }
@@ -549,7 +557,7 @@ $('loop-toggle').onclick = () => {
   if (!audio) { if (loopOn) toast('소리를 켜면 이 구간을 반복합니다'); return }
   if (loopOn) armLoop(); else audio.node.port.postMessage({ type: 'loop', off: true })
 }
-for (const id of ['loop-a', 'loop-b']) $(id).addEventListener('change', () => { if (loopOn) { armLoop(); setLoopOn(true) } })
+for (const id of ['loop-a', 'loop-b']) $(id).addEventListener('change', () => { if (loopOn) { armLoop(); setLoopOn(true) } else updateExportLink() })
 
 /** With the sound on: jump the audio to this position (exactly what playback from the start plays there). */
 let seekingAudio = false

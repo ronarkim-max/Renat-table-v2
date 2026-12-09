@@ -62,6 +62,8 @@ try:
         seen = []
         for _ in range(16): pg.wait_for_timeout(200); seen.append(clock())
         check("repeat 2–3 s: over 3.2 s the playhead stays in the section and wraps", all(1.95 <= x <= 3.05 for x in seen[2:]) and any(seen[i + 1] < seen[i] for i in range(2, len(seen) - 1)), seen)
+        ex = pg.locator("#export")
+        check("with repeat on, the WAV link takes the section", ex.text_content() == "구간 WAV" and (ex.get_attribute("href") or "").endswith("from=2&to=3"), {"text": ex.text_content(), "href": ex.get_attribute("href")})
         if shot: pg.screenshot(path=shot)
         pg.click("#loop-toggle"); pg.wait_for_timeout(1500)
         check("repeat off: playback runs on past 3 s", clock() > 3.05, clock())

@@ -6,7 +6,7 @@
    "passed": true,
    "detail": {
     "at_s": 14,
-    "wall_ms_to_takeover": 656
+    "wall_ms_to_takeover": 469
    }
   },
   {
@@ -18,36 +18,44 @@
    "step": "the playhead runs on from there",
    "passed": true,
    "detail": {
-    "before_seek_s": 0.17,
-    "1.5_s_after_takeover_s": 15.48
+    "before_seek_s": 1.42,
+    "1.5_s_after_takeover_s": 15.47
    }
   },
   {
    "step": "repeat 2–3 s: over 3.2 s the playhead stays in the section and wraps",
    "passed": true,
    "detail": [
-    2.13,
+    2.12,
     2.33,
-    2.55,
-    2.75,
-    2.96,
-    2.16,
+    2.53,
+    2.73,
+    2.93,
+    2.15,
+    2.35,
+    2.57,
+    2.77,
+    2.97,
+    2.18,
     2.38,
-    2.58,
-    2.78,
-    3.0,
-    2.2,
-    2.41,
-    2.61,
-    2.83,
-    2.03,
-    2.25
+    2.6,
+    2.8,
+    2.02,
+    2.22
    ]
+  },
+  {
+   "step": "with repeat on, the WAV link takes the section",
+   "passed": true,
+   "detail": {
+    "text": "구간 WAV",
+    "href": "/api/export.wav?from=2&to=3"
+   }
   },
   {
    "step": "repeat off: playback runs on past 3 s",
    "passed": true,
-   "detail": 3.9
+   "detail": 3.88
   },
   {
    "step": "no page errors",
@@ -58,7 +66,7 @@
    "step": "time from the slider release to the takeover (14 s of piece fast-forwarded)",
    "passed": true,
    "detail": {
-    "ms": 656
+    "ms": 469
    }
   }
  ]

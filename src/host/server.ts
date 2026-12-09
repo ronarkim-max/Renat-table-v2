@@ -171,7 +171,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (req.method === 'GET' && p === '/api/export.wav') {
         const q = url.searchParams, num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined)
         const bits = q.get('bits') === '16' ? 16 : 32
-        return wavOut(await session.exportWav({ from_s: num('from'), to_s: num('to'), bits }), session.store.current.content.title || 'work')
+        return wavOut(await session.exportWav({ from_s: num('from'), to_s: num('to'), bits }), (session.store.current.content.title || 'work') + (q.has('from') || q.has('to') ? ` ${num('from') ?? 0}-${num('to') ?? session.store.current.content.clock.duration_s}s` : ''))
       }
       if (req.method === 'GET' && p === '/api/captures') return json(200, session.captures())
       const cw = req.method === 'GET' ? p.match(/^\/api\/captures\/([\w-]+)\.wav$/) : null
