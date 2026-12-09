@@ -27,6 +27,7 @@
 | 사람/에이전트 주체 분리(실행 링크 쿠키 vs 세션 토큰; 에이전트는 `ai:`/`tool:`만, 제안 적용·사람 사칭 불가), Host 검사 | `session.test.ts` | 시험 |
 | **선택적 되돌리기**(V1 D7에서 가져옴): 과거 한 단계(사람·AI)만 되돌리고 이후 변경은 유지, 새 사람 revision(Undo 가능, `reverts` 기록). 같은 것을 바꾼 이후 단계가 있으면 목록과 함께 멈추고, 사람이 함께 되돌리기를 고를 수 있다. 파라미터·입력 단위 change key | `test/revert.test.ts`(3), `scripts/verify-revert-ui.py`(실제 Chrome) | 시험 + 실행 |
 | **네이티브 커널 버전 보관**: 옛 버전의 manifest와 원래 커널 소스를 그대로 보관해, 옛 pin을 가진 작품이 같은 코드로 열리고 실행된다(배치·실시간). 팔레트에는 현재 버전만 나오고, replaceModule로 올리며 Undo 가능. 스크립트로 만든 보관본의 해시가 pin과 일치함을 실제 커널(filter, sweep_tube)로 확인 | `test/archive.test.ts`, `test/contract.test.ts` | 시험 |
+| **버전**(V1 BRANCH-01·PD-09에서 가져옴): 지금 상태에 이름을 붙여 저장(`versions.jsonl`, 내용 주소라 비용이 작다) → 작업 계속 → 두 상태를 다시 렌더링해 노드·출력별 차이(점수·순위 없음) → 버전으로 되돌리는 변경을 typed 명령(`diffOps`)으로 만들어 후보로 올림 → 사람이 전체/부분 채택. 재열기 유지 | `test/versions.test.ts`, `test/diff.test.ts`, `scripts/verify-versions-ui.py`(실제 Chrome 5/5) | 시험 + 실행 |
 | **능력 제안 영속화**(`proposals.jsonl`): 호스트 재시작 뒤 검증된 제안은 증거와 함께 남아 적용 가능, 저장 파일이 바뀐 제안·검증 중 끊긴 제안은 거절로 표시 | `session.test.ts` | 시험 |
 | 독립 검토 결함 18개 수정(치명 2: 저널 유실, 승인 전 제안 코드의 파일시스템 접근) | `review-regressions.test.ts` | 시험 |
 | 공유 계약 교차 런타임: fixture 4/4 Table 런타임 통과, 비교 가능한 7개 사례 digest 참조 호스트와 일치 | `npm run conformance`, `evidence/lce01-conformance-linux.json` | 실행 |

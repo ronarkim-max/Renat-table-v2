@@ -50,12 +50,14 @@
   </section>
   <aside class="side" aria-label="제안과 기록">
     <section id="pending-wrap" hidden>
-      <h2>충돌 대기</h2>
-      <p class="quiet">AI 변경이 보호된 값이나 최신 편집과 겹쳐 적용하지 않았습니다. 고른 항목만 채택하거나 거절하세요.</p>
+      <h2>충돌 대기 · 후보</h2>
+      <p class="quiet">아직 적용하지 않은 변경입니다(AI 변경이 보호된 값·최신 편집과 겹쳤거나, 버전을 되가져오려는 경우). 고른 항목만 채택하거나 거절하세요.</p>
       <div id="pending"></div>
     </section>
     <h2>새 기능 제안</h2>
     <div id="proposals"><p class="quiet">아직 제안이 없습니다.</p></div>
+    <h2>버전</h2>
+    <div id="versions"><button id="save-version" title="지금 상태에 이름을 붙여 둡니다. 작업은 그대로 이어집니다.">지금 상태를 버전으로 저장</button><ul class="versions"></ul></div>
     <h2>기록</h2>
     <ol id="history" class="history"></ol>
   </aside>

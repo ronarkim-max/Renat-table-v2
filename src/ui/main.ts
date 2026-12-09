@@ -849,6 +849,49 @@ function wireProposalButtons(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-reject]').forEach(b => (b.onclick = async () => { await api(`/api/proposals/${b.dataset.reject}/reject`, {}); loadProposals() }))
 }
 
+// ---------------------------------------------------------------- versions (save, compare, bring back)
+let versions: { id: string; label: string; revision: number; origin: string }[] = []
+async function loadVersions() {
+  const r = await api('/api/versions')
+  versions = Array.isArray(r) ? r : Object.values(r).filter((x: any) => x && x.id) as typeof versions
+  drawVersions()
+}
+function drawVersions() {
+  const ul = document.querySelector('#versions ul')!
+  ul.innerHTML = ''
+  for (const v of [...versions].reverse()) {
+    const li = document.createElement('li')
+    li.innerHTML = '<span class="name"></span> <button data-cmp>비교</button> <button data-offer>되가져오기</button><div class="cmp quiet"></div>'
+    li.querySelector('.name')!.textContent = `${v.label} · r${v.revision}`
+    ;(li.querySelector('[data-cmp]') as HTMLButtonElement).onclick = async () => {
+      const box = li.querySelector('.cmp')!
+      box.textContent = '두 상태를 다시 렌더링해 비교하는 중…'
+      const r = await api(`/api/versions/${v.id}/compare`)
+      if (!r.ok) { box.textContent = r.message ?? '비교하지 못했습니다'; return }
+      const diff = Object.entries(r.nodes as Record<string, any>).filter(([, n]) => n.status !== 'same')
+      const name = (id: string) => view?.content.nodes[id]?.label ?? id
+      box.textContent = diff.length === 0 ? '지금과 같습니다 (모든 출력이 같음)' : diff.map(([id, n]) => {
+        if (n.status !== 'different') return `${name(id)}: ${n.status === 'only-now' ? '지금만 있음' : '버전에만 있음'}`
+        const d = Object.entries(n.outputs as Record<string, any>).filter(([, o]) => (o.max_abs_diff ?? 0) > 0 || o.note === 'different').map(([p, o]) => o.max_abs_diff !== undefined ? `${p} 최대 차 ${fmt(o.max_abs_diff)}` : `${p} 다름`)
+        return `${name(id)}: ${d.join(', ')}`
+      }).join(' · ') + ' (다시 렌더링한 결과 비교, 점수 없음)'
+    }
+    ;(li.querySelector('[data-offer]') as HTMLButtonElement).onclick = async () => {
+      const r = await api(`/api/versions/${v.id}/offer`, {})
+      if (r.code === 'conflict-pending') toast(r.duplicate ? '이미 후보로 올라와 있습니다' : '버전으로 되돌리는 변경을 후보로 올렸습니다. 오른쪽 "충돌 대기"에서 고른 항목만 채택하세요.')
+      else toast(r.message ?? '되가져오지 못했습니다', true)
+      refresh()
+    }
+    ul.append(li)
+  }
+}
+$('save-version').onclick = async () => {
+  const label = prompt('버전 이름', `r${view?.head.revision ?? ''}`)
+  if (label === null) return
+  await api('/api/versions', { label })
+  loadVersions()
+}
+
 // ---------------------------------------------------------------- conflict-pending (Override & Pin)
 /** One readable line per op; the current value is shown next to the proposed one. */
 function describeOp(op: any): string {
@@ -865,7 +908,7 @@ function describeOp(op: any): string {
   }
 }
 
-const REASON: Record<string, string> = { protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경' }
+const REASON: Record<string, string> = { protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경' }
 
 function drawPending(root: HTMLElement = $('pending')) {
   const list: any[] = view?.pending ?? []
@@ -985,3 +1028,4 @@ es.addEventListener('pending', () => scheduleRefresh())
 
 refresh()
 loadProposals()
+loadVersions()

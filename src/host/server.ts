@@ -124,6 +124,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
         return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
+      if (req.method === 'GET' && p === '/api/versions') return json(200, session.store.versions())
+      const vc = req.method === 'GET' ? p.match(/^\/api\/versions\/([\w-]+)\/compare$/) : null
+      if (vc) { const r = await session.compareVersion(vc[1]!); return json(r.ok ? 200 : 404, r) }
       if (req.method === 'GET' && p === '/api/pending') return json(200, session.store.pending(url.searchParams.get('all') === '1'))
       if (req.method === 'GET' && p === '/api/proposals') return json(200, [...session.proposals.values()].map(x => ({ ...x, manifest: undefined })))
       if (req.method === 'GET' && p.startsWith('/api/module/')) {
@@ -157,6 +160,13 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (m[2] === 'reject') return json(200, { ok: session.reject(m[1]!) })
         const r = session.apply(m[1]!, 'human', expected(b.expected), b.overrides ?? {})
         return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/versions') return json(200, session.store.saveVersion(String(b.label ?? ''), originOf(b.origin)))
+      const vo = p.match(/^\/api\/versions\/([\w-]+)\/offer$/)
+      if (vo) {
+        const r = session.store.offerVersion(vo[1]!, originOf(b.origin))
+        if (!r.ok && r.code === 'conflict-pending') session.emit('pending', { id: (r as any).pending })
+        return json(!r.ok && r.code === 'conflict-pending' ? 200 : 409, r)
       }
       if (p === '/api/revert') {
         if (principal !== 'human') return json(403, { error: 'a selective revert is a human decision (an agent may undo its own last step)' })

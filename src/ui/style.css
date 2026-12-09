@@ -123,3 +123,8 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 
 .history button.revert { font-size: 11px; padding: 1px 6px; margin-left: 4px; opacity: .55; }
 .history li:hover button.revert, .history button.revert:focus-visible { opacity: 1; }
+
+#versions ul.versions { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
+#versions li { margin: 4px 0; }
+#versions li button { font-size: 11px; padding: 1px 6px; }
+#versions .cmp { font-size: 12px; margin-top: 2px; }

@@ -23,6 +23,7 @@ import { resolve } from 'node:path'
 import { canonical } from './jcs.ts'
 import { join } from 'node:path'
 import { applyOps, contentHash, emptyWork, OpError, validate } from './document.ts'
+import { diffOps } from './diff.ts'
 import { Registry } from './registry.ts'
 import type { Command, CommitResult, Issue, Op, Origin, WorkContent, WorkHead } from './types.ts'
 
@@ -112,6 +113,9 @@ type PendingLine =
   | { kind: 'pending'; cand: Omit<PendingCandidate, 'status' | 'resolved'> }
   | { kind: 'resolve'; id: string; decision: 'adopted' | 'rejected'; at: string; ops?: number[]; revision?: number }
 
+/** A named point of the work kept for later comparison or for bringing (parts of) it back. */
+export interface SavedVersion { id: string; label: string; hash: string; revision: number; at: string; origin: string }
+
 export type QuarantineResult = CommitResult | { ok: false; code: 'conflict-pending'; message: string; pending: string; reason: PendingCandidate['reason']; head: WorkHead; duplicate?: boolean }
 
 /** Same proposer + same ops = the same conflict, whatever the commandId or label (repeats are suppressed). */
@@ -188,6 +192,7 @@ export class WorkStore {
   private pendingById = new Map<string, PendingCandidate>()
   private pendingByCommand = new Map<string, PendingCandidate>()
   private pendingByPayload = new Map<string, PendingCandidate>()
+  private versionList: SavedVersion[] = []
   private cache = new Map<string, WorkContent>()
   private head!: WorkHead
   private lockPath: string
@@ -223,6 +228,8 @@ export class WorkStore {
       readJsonl<JournalEntry>(join(dir, 'journal.jsonl'), e => s.replay(e))
       const pp = join(dir, 'pending.jsonl')
       if (existsSync(pp)) readJsonl<PendingLine>(pp, e => s.replayPending(e))
+      const vp = join(dir, 'versions.jsonl')
+      if (existsSync(vp)) readJsonl<SavedVersion>(vp, v => { s.load(v.hash); s.versionList.push(v) })
       // every revision the history can return to must exist and verify, not only the head
       for (const e of s.journal) s.load(e.to)
       const last = s.journal.at(-1)
@@ -550,6 +557,50 @@ export class WorkStore {
     this.head = { ...this.head, revision: s2, hash: to }
     this.writeHead()
     return { ok: true, head: { ...this.head }, changed: [...keys] }
+  }
+
+  // ------------------------------------------------------------- versions (V1 BRANCH-01, adapted)
+
+  /**
+   * Keep the current state under a name (cheap: snapshots are content-addressed). The work goes on;
+   * later the version can be compared (re-rendered) or brought back in whole or in part.
+   */
+  saveVersion(label: string, origin: Origin): SavedVersion {
+    const { head } = this.current
+    const v: SavedVersion = { id: `v${this.versionList.length + 1}-${head.hash.slice(0, 8)}`, label: String(label).slice(0, 120) || `r${head.revision}`, hash: head.hash, revision: head.revision, at: new Date().toISOString(), origin }
+    appendLine(join(this.dir, 'versions.jsonl'), v)
+    this.versionList.push(v)
+    return v
+  }
+
+  versions(): SavedVersion[] { return this.versionList.map(v => ({ ...v })) }
+
+  /**
+   * Bring a saved version back as a candidate: the typed commands that turn the current work into it
+   * (diffOps), shown and adopted (wholly or partly) by a human like any other candidate. Nothing changes
+   * until then. Same proposal twice → the same candidate.
+   */
+  offerVersion(id: string, by: Origin): QuarantineResult {
+    const head = this.current.head
+    const v = this.versionList.find(x => x.id === id)
+    if (!v) return { ok: false, code: 'unknown-version', message: `no version ${id}`, head }
+    const ops = diffOps(this.current.content, this.load(v.hash))
+    if (!ops.length) return { ok: false, code: 'nothing-to-revert', message: 'the work already matches that version', head }
+    if (ops.length > 500) return { ok: false, code: 'invalid-command', message: `bringing it back takes ${ops.length} commands (max 500)`, head }
+    const origin = `tool:version(${v.id})`
+    const same = this.pendingByPayload.get(payloadHash(origin, ops))
+    if (same && same.status === 'pending') return { ok: false, code: 'conflict-pending', message: `already offered as candidate ${same.id}`, pending: same.id, reason: same.reason, head, duplicate: true }
+    const commandId = `version-${v.id}-r${head.revision}`
+    const cid = `pc-${createHash('sha256').update(commandId).digest('hex').slice(0, 12)}`
+    const cand = {
+      id: cid, origin, label: `back to "${v.label}" (r${v.revision})`, commandId,
+      commandHash: createHash('sha256').update(canonical({ ops, origin, label: v.label })).digest('hex'),
+      ops, base: { revision: head.revision, hash: head.hash },
+      reason: { code: 'version', message: `${ops.length} change(s) from now back to the version saved at r${v.revision} by ${v.origin}${by !== v.origin ? ` (offered by ${by})` : ''}` },
+      created: new Date().toISOString(),
+    }
+    this.appendPending({ kind: 'pending', cand })
+    return { ok: false, code: 'conflict-pending', message: `offered as candidate ${cid}: adopt all or part of it`, pending: cid, reason: cand.reason, head }
   }
 
   private move(kind: 'undo' | 'redo', origin: string): CommitResult {

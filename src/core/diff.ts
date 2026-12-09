@@ -1,0 +1,48 @@
+/**
+ * The typed commands that turn one work content into another: used to bring a saved version (or any
+ * earlier revision) back as a candidate the human adopts in whole or in part, like any other proposal.
+ * Ordered so that applying them in sequence (as a human) succeeds: pins first, then removals,
+ * additions, per-node changes (protection lifted around protected value changes), connections, the
+ * rest, and unpins last.
+ */
+import { canonical } from './jcs.ts'
+import type { Op, WorkContent } from './types.ts'
+
+const same = (a: unknown, b: unknown) => canonical(a as any) === canonical(b as any)
+
+export function diffOps(from: WorkContent, to: WorkContent): Op[] {
+  const ops: Op[] = []
+  for (const [h, pin] of Object.entries(to.modules)) if (!from.modules[h]) ops.push({ op: 'pinModule', pin: structuredClone(pin) })
+  // edges that go or change: disconnect first (an input can hold one edge)
+  for (const [id, e] of Object.entries(from.edges)) if (!to.edges[id] || !same(e, to.edges[id])) ops.push({ op: 'disconnect', id })
+  for (const id of Object.keys(from.nodes)) if (!to.nodes[id]) ops.push({ op: 'removeNode', id })
+  for (const [id, n] of Object.entries(to.nodes)) {
+    const f = from.nodes[id]
+    if (!f) { ops.push({ op: 'addNode', node: structuredClone(n) }); continue }
+    // track what the node looks like after each op, so the next one starts from the right place
+    let prot = [...f.protected], state = f.state
+    const dropped = Object.keys(f.params).some(k => !(k in n.params))
+    if (f.module !== n.module || dropped) {
+      // another module (version or kind), or values that go back to defaults: set all values at once
+      // (a human may replace past protection; the module change clears captured state)
+      ops.push({ op: 'replaceModule', node: id, to: n.module, params: structuredClone(n.params) })
+      state = null
+    } else {
+      const changed = Object.keys(n.params).filter(k => !same(f.params[k], n.params[k]))
+      if (changed.some(k => prot.includes(k))) { prot = prot.filter(k => !changed.includes(k)); ops.push({ op: 'setProtected', node: id, params: [...prot] }) }
+      for (const k of changed) ops.push({ op: 'setParam', node: id, param: k, value: structuredClone(n.params[k]!) })
+    }
+    if (f.label !== n.label || !same(f.at, n.at)) ops.push({ op: 'setNodeMeta', node: id, ...(f.label !== n.label ? { label: n.label } : {}), ...(!same(f.at, n.at) ? { at: { ...n.at } } : {}) })
+    if (f.seed !== n.seed) ops.push({ op: 'setSeed', node: id, seed: n.seed })
+    if (n.domain && (f.domain ?? null) !== n.domain) { ops.push({ op: 'setDomain', node: id, domain: n.domain }); state = null }
+    if (!same(state, n.state)) ops.push(n.state ? { op: 'captureState', node: id, state: structuredClone(n.state) } : { op: 'clearState', node: id })
+    if (!same([...prot].sort(), [...n.protected].sort())) ops.push({ op: 'setProtected', node: id, params: [...n.protected] })
+  }
+  for (const [id, e] of Object.entries(to.edges)) if (!from.edges[id] || !same(from.edges[id], e)) ops.push({ op: 'connect', edge: structuredClone(e) })
+  if (!same(from.clock, to.clock)) ops.push({ op: 'setClock', ...structuredClone(to.clock) })
+  if (from.title !== to.title) ops.push({ op: 'setTitle', title: to.title })
+  for (const [id, s] of Object.entries(to.surfaces)) if (!from.surfaces[id] || !same(from.surfaces[id], s)) ops.push({ op: 'putSurface', surface: structuredClone(s) })
+  for (const id of Object.keys(from.surfaces)) if (!to.surfaces[id]) ops.push({ op: 'removeSurface', id })
+  for (const h of Object.keys(from.modules)) if (!to.modules[h]) ops.push({ op: 'unpinModule', hash: h })
+  return ops
+}

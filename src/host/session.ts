@@ -144,6 +144,40 @@ export class Session extends EventEmitter {
     return r
   }
 
+  /**
+   * Compare a saved version with the current work by rendering both again (same engine, clock in each
+   * content, same seeds): per node and output, whether it differs and by how much. Not a comparison of
+   * live playback state, and no score or ranking (V1 PD-09).
+   */
+  async compareVersion(id: string) {
+    const v = this.store.versions().find(x => x.id === id)
+    if (!v) return { ok: false as const, code: 'unknown-version', message: `no version ${id}` }
+    const now = await this.render()
+    const then = await this.engine.render(this.store.load(v.hash))
+    const nodes: Record<string, { status: 'same' | 'different' | 'only-now' | 'only-version'; outputs: Record<string, { max_abs_diff?: number; note?: string }> }> = {}
+    for (const id of new Set([...Object.keys(now.nodes), ...Object.keys(then.nodes)])) {
+      const a = now.nodes[id], b = then.nodes[id]
+      if (!a || !b) { nodes[id] = { status: a ? 'only-now' : 'only-version', outputs: {} }; continue }
+      const outputs: Record<string, { max_abs_diff?: number; note?: string }> = {}
+      let differs = false
+      for (const port of new Set([...Object.keys(a.outputs), ...Object.keys(b.outputs)])) {
+        const x = a.outputs[port], y = b.outputs[port]
+        if (x instanceof Float64Array && y instanceof Float64Array) {
+          let d = x.length === y.length ? 0 : Infinity
+          if (x.length === y.length) for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(x[i]! - y[i]!))
+          outputs[port] = d === Infinity ? { note: `length ${y.length} → ${x.length}` } : { max_abs_diff: d }
+          if (d > 0) differs = true
+        } else {
+          const same = JSON.stringify(x) === JSON.stringify(y)
+          outputs[port] = { note: same ? 'same' : 'different' }
+          if (!same) differs = true
+        }
+      }
+      nodes[id] = { status: differs ? 'different' : 'same', outputs }
+    }
+    return { ok: true as const, version: v, nodes }
+  }
+
   rejectPending(id: string, by: string) {
     const r = this.store.rejectPending(id, by)
     if (r.ok) this.emit('pending', { id, resolved: 'rejected' })
