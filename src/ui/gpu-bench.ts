@@ -308,6 +308,21 @@ async function run() {
       return { plans_sent: k, answers: kinds }
     })
   } catch (e) { r.audio_swap = { error: String(e) } }
+  // a long piece (the same 64-voice load stretched to 120 s): the worker runs through it in the background
+  // (half a core) while the sound plays; does that cost underruns, and how quick is a jump to 100 s then?
+  await mark('audio-warm')
+  try {
+    r.audio_warm = await realtime(64, 12, async (stop, node, p0) => {
+      const p = { ...p0, duration_s: 120 }
+      const w = new Worker('seek-worker.js')
+      w.postMessage({ warm: p })
+      while (!stop()) await sleep(100)
+      const t = performance.now()
+      const res: any = await new Promise(rs => { w.onmessage = e => rs(e.data); w.postMessage({ id: 1, plan: p, at_s: 100 }) })
+      w.terminate()
+      return { piece_s: 120, warm_s: 12, jump_to_s: 100, jump_ms: +(performance.now() - t).toFixed(1), worker_ms: res.ms, from_s: res.from_s, checkpoints: res.checkpoints, error: res.error ?? null }
+    })
+  } catch (e) { r.audio_warm = { error: String(e) } }
   if (dev) {
     await mark('live-view')
     try { r.live_view = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10) } catch (e) { r.live_view = { error: String(e) } }

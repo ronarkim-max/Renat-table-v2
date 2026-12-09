@@ -582,7 +582,7 @@ let seekWorker: Worker | null = null, seekWorkerBroken = false
 const prepWant: Record<string, number> = {}
 let prepId = 0
 const prepDone = new Map<number, { purpose: string; done: (state: unknown | null) => void }>()
-function prepareAt(plan: RtPlan, at_s: number, done: (state: unknown | null) => void, purpose: string) {
+function getSeekWorker(): Worker | null {
   if (!seekWorker && !seekWorkerBroken) {
     try {
       seekWorker = new Worker('seek-worker.js')
@@ -597,6 +597,20 @@ function prepareAt(plan: RtPlan, at_s: number, done: (state: unknown | null) => 
       seekWorker.onerror = () => { seekWorkerBroken = true; seekWorker = null; for (const [, w] of prepDone) w.done(null); prepDone.clear() }
     } catch { seekWorkerBroken = true }
   }
+  return seekWorker
+}
+/**
+ * A long piece: let the worker run through the sounding plan in the background (half a core at most),
+ * keeping checkpoints, so a later jump anywhere is quick. Waits for edits to settle (1 s).
+ */
+let warmTimer: ReturnType<typeof setTimeout> | null = null
+function warmSeek(plan: RtPlan | null) {
+  if (warmTimer) clearTimeout(warmTimer)
+  if (!plan || plan.duration_s < 20) return
+  warmTimer = setTimeout(() => { warmTimer = null; if (audio && soundingPlan() === plan) getSeekWorker()?.postMessage({ warm: plan }) }, 1000)
+}
+function prepareAt(plan: RtPlan, at_s: number, done: (state: unknown | null) => void, purpose: string) {
+  getSeekWorker()
   if (!seekWorker) return done(null)
   const id = ++prepId
   prepWant[purpose] = id
@@ -913,6 +927,7 @@ async function loadPlan() {
   if (every_s > 0 || edge || hold || atPos) live.nextTaps = plan.taps ?? []
   else { live.taps = plan.taps ?? []; live.nextTaps = null }
   planHead = view.head.hash
+  warmSeek(soundingPlan())
   if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
 }
 
@@ -934,6 +949,7 @@ async function startAudio() {
       if ((e.data.monitor ?? null) !== monitorNode) { setMonitor(e.data.monitor ?? null); toast('듣던 노드가 없어져 스피커 출력으로 돌아갔습니다') }
       if (live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
       armLoop() // a new plan ended the repeat: start it again with that plan
+      warmSeek(soundingPlan())
     }
     else if (e.data.type === 'held') { ($('fire') as HTMLButtonElement).hidden = false; toast('구조 변경은 기록되었고, 소리는 "보류된 변경 반영"을 누를 때까지 그대로입니다.') }
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
@@ -979,6 +995,7 @@ async function startAudio() {
   node.port.postMessage({ type: 'plan', plan })
   lastPlan = plan; playingPlan = plan; waitingMsg = null
   armLoop()
+  warmSeek(plan)
   planHead = view?.head.hash ?? ''
   $('sound').textContent = '소리 끄기'
   $('sound').setAttribute('aria-pressed', 'true')

@@ -1,24 +1,32 @@
 /**
- * Jump target computed off the audio thread: a fresh graph of the plan runs at full speed to the
- * position and its whole running state goes back (RtGraph.exportState). The audio thread imports it
- * and takes over at the next callback, so a jump no longer competes with playback for the callback's
- * time. Same graph code as the audio thread, so the result is the same as running there (exact).
- * Messages: { id, plan, at_s } → { id, state, ms } or { id, error }.
+ * The page's seek worker: jump targets (and repeat starts) computed off the audio thread with
+ * checkpoints (src/core/seekcache.ts). The audio thread imports the answered state and takes over at
+ * the next callback. Messages: { id, plan, at_s } → { id, state, ms, from_s, checkpoints } or
+ * { id, error };  { warm: plan } → nothing (start filling checkpoints for that plan).
  */
-import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
+import { SeekCache } from '../core/seekcache.ts'
+import type { RtPlan } from '../core/rtgraph.ts'
 
 declare const self: { onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown, transfer?: Transferable[]): void }
 
+const cache = new SeekCache()
+let timer: ReturnType<typeof setTimeout> | null = null
+/** keep filling checkpoints 10 ms at a time with 10 ms rests (half a core at most), so new messages are not kept waiting */
+function runAhead() {
+  if (timer) clearTimeout(timer)
+  timer = setTimeout(() => { timer = null; if (cache.ahead(10)) runAhead() }, 10)
+}
+
 self.onmessage = (e: MessageEvent) => {
-  const { id, plan, at_s } = e.data as { id: number; plan: RtPlan; at_s: number }
+  const m = e.data as { id?: number; plan?: RtPlan; at_s?: number; warm?: RtPlan }
+  if (m.warm) { try { cache.use(m.warm); runAhead() } catch { /* a jump request reports it */ } return }
+  const { id, plan, at_s } = m as { id: number; plan: RtPlan; at_s: number }
   try {
-    const g = new RtGraph(plan, 128)
-    // the same clamp as LiveGraph.seek: a repeating piece's last sample at most
-    const L = g.loopLen, raw = Math.max(0, Math.round(at_s * plan.audio_hz)), target = plan.loop && L > 0 ? Math.min(raw, L - 1) : raw
-    const o = [new Float32Array(128), new Float32Array(128)], t0 = performance.now()
-    while (g.position < target) g.process(o, Math.min(128, target - g.position))
-    const state = g.exportState()
-    self.postMessage({ id, state, ms: performance.now() - t0 }, [...state.rings.map(r => r.buf.buffer)])
+    const t0 = performance.now()
+    const r = cache.seek(plan, at_s)
+    // exportState copies the rings: they can be handed over without another copy
+    self.postMessage({ id, state: r.state, ms: performance.now() - t0, from_s: r.from / plan.audio_hz, checkpoints: cache.checkpoints }, r.state.rings.map(x => x.buf.buffer))
+    runAhead()
   } catch (err) {
     self.postMessage({ id, error: String((err as Error)?.message ?? err) })
   }

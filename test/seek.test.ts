@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RtGraph } from '../src/core/rtgraph.ts'
 import { LiveGraph } from '../src/core/rtswap.ts'
+import { SeekCache } from '../src/core/seekcache.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import type { Op } from '../src/core/types.ts'
@@ -207,4 +208,33 @@ test('jump computed elsewhere (exported state): takes over at the next callback,
   const s = new RtGraph(p, 128).exportState()
   s.kernels[0]!.id = 'nope'
   assert.equal(new RtGraph(other, 128).importState(s), false, 'a state from another plan is refused')
+})
+
+test('seek cache: answers through checkpoints are exact; back and forth reuses them; a new plan starts over; a budget stops keeping', t => {
+  for (const loop of [false, true]) {
+    const p = plan(t, loop) // 3 s at 8 kHz
+    const ref = blocks(new RtGraph(p, 128), 200)
+    const cache = new SeekCache(0.5) // a checkpoint every 4000 samples
+    const cont = (st: any, n = 512) => { const g = new RtGraph(p, 128); assert.ok(g.importState(structuredClone(st))); const o = [new Float32Array(n), new Float32Array(n)]; g.process(o, n); return Array.from(o[0]!) }
+    const check = (at_s: number, why: string) => {
+      const r = cache.seek(p, at_s), got = cont(r.state)
+      for (let i = 0; i < got.length; i++) assert.equal(got[i], Math.fround(ref[r.target + i]!), `${why}: sample ${i} after ${r.target} (loop ${loop})`)
+      return r
+    }
+    check(1.3, 'first jump (runs from the start)')
+    assert.equal(cache.checkpoints, 2, 'checkpoints at 0.5 s and 1 s on the way')
+    while (cache.ahead(50)) { /* fill the rest of the piece */ }
+    assert.equal(cache.checkpoints, 5, '0.5 … 2.5 s')
+    const back = check(0.7, 'back')
+    assert.equal(back.from, 4000, 'from the 0.5 s checkpoint, not the start')
+    const fwd = check(2.9, 'near the end')
+    assert.equal(fwd.from, 20000, 'from the 2.5 s checkpoint')
+    check(0, 'the very start')
+    if (loop) assert.equal(check(5, 'past the end of a repeating piece').target, 24000 - 1)
+  }
+  const a = plan(t), b = structuredClone(a), cache = new SeekCache(0.5)
+  b.nodes[0]!.params = { ...b.nodes[0]!.params, freq: 4 } // an edit
+  cache.seek(a, 2); assert.equal(cache.checkpoints, 4)
+  cache.seek(b, 0.2); assert.equal(cache.checkpoints, 0, 'another plan: the old checkpoints are dropped')
+  const small = new SeekCache(0.5, 1); small.seek(a, 2); assert.equal(small.checkpoints, 0, 'over budget: none kept, answers still come')
 })
