@@ -168,6 +168,15 @@ document.addEventListener('click', e => {
   if (b) revertStep(Number(b.dataset.first), Number(b.dataset.last), b.parentElement?.firstChild?.textContent ?? '')
 })
 
+$('layout').onclick = async () => {
+  if (!view) return
+  const nodes = picked.size > 1 ? [...picked] : undefined
+  const r = await api('/api/layout', { ...(nodes ? { nodes } : {}), expected: { revision: view.head.revision, hash: view.head.hash } })
+  if (r.ok) toast(`${nodes ? `고른 노드 ${nodes.length}개를` : '노드를'} 신호 흐름대로 배치했습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
+  else toast(r.code === 'nothing-to-do' ? '이미 정리되어 있습니다.' : r.message ?? '배치하지 못했습니다', r.code !== 'nothing-to-do')
+  refresh()
+}
+
 // ---------------------------------------------------------------- captured moments and WAV export
 let captures: any[] = []
 async function loadCaptures() {

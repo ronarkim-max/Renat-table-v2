@@ -1,0 +1,31 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "before: every node at (0, 0)",
+   "passed": true,
+   "detail": 23
+  },
+  {
+   "step": "one new revision",
+   "passed": true
+  },
+  {
+   "step": "on the page no two node boxes overlap",
+   "passed": true,
+   "detail": {
+    "boxes": 23,
+    "overlaps": []
+   }
+  },
+  {
+   "step": "every zero-delay wire runs left to right",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "Ctrl+Z puts the nodes back",
+   "passed": true
+  }
+ ]
+}

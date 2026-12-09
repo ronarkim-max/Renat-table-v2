@@ -1,3 +1,4 @@
+import { autoLayout } from '../core/layout.ts'
 import { encodeWav } from '../core/wav.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -325,6 +326,17 @@ export class Session extends EventEmitter {
   }
 
   /** Render the current head (deduplicated; cached per head hash). */
+  /** Arrange nodes (all, or the given ones) left to right by signal flow: one command, one undo step. */
+  autoLayout(ids: string[] | undefined, by: string, expected: { revision: number; hash: string }): QuarantineResult | { ok: false; code: string; message: string; head: any } {
+    const { content, head } = this.store.current
+    if (ids?.some(id => !content.nodes[id])) return { ok: false, code: 'unknown-node', message: 'no such node', head }
+    const ports = (id: string) => { const m = this.store.registry.get(content.nodes[id]!.module)?.manifest; return { ins: m?.ports.filter(p => p.direction === 'in').length ?? 0, outs: m?.ports.filter(p => p.direction === 'out').length ?? 0 } }
+    const pos = autoLayout(content, ports, ids?.length ? ids : undefined)
+    const ops = Object.entries(pos).filter(([id, p]) => content.nodes[id]!.at.x !== p.x || content.nodes[id]!.at.y !== p.y).map(([id, at]) => ({ op: 'setNodeMeta' as const, node: id, at }))
+    if (!ops.length) return { ok: false, code: 'nothing-to-do', message: 'already in place', head }
+    return this.commit({ commandId: `layout-${expected.revision}-${by}`.replace(/[^A-Za-z0-9_.:-]/g, '_'), expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: '자동 배치', ops })
+  }
+
   // ------------------------------------------------- sound out: WAV export and captured moments (<work>/captures.jsonl)
   /** The work's speaker output (all audio_out nodes summed, as the realtime path plays them) for a revision. */
   async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {

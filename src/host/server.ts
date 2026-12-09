@@ -189,6 +189,10 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!Number.isSafeInteger(b.from) || !Number.isSafeInteger(b.to)) return json(400, { error: 'from and to (history revisions) required' })
         const r = session.recordTool(b.from, b.to, String(b.name ?? ''), originOf(b.origin)); return json(r.ok ? 200 : 409, r)
       }
+      if (p === '/api/layout') {
+        const ids = Array.isArray(b.nodes) && b.nodes.every((x: unknown) => typeof x === 'string') ? b.nodes : undefined
+        const r = session.autoLayout(ids, originOf(b.origin), expected(b.expected)); return json(r.ok ? 200 : 409, r)
+      }
       if (p === '/api/captures') {
         const r = session.capture(Number(b.from_s), Number(b.to_s), String(b.label ?? ''), originOf(b.origin)); return json(r.ok ? 200 : 409, r)
       }
