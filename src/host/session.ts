@@ -533,7 +533,8 @@ export class Session extends EventEmitter {
   async sweepCandidateForRealtime(id: string, k: number) {
     const sw = this.sweeps().find(x => x.id === id), c = sw?.candidates[k]
     if (!sw || !c) return null
-    const { next } = applyOps(this.store.load(sw.base_hash), c.ops, this.store.registry, 'human')
+    let next
+    try { next = applyOps(this.store.load(sw.base_hash), c.ops, this.store.registry, 'human').next } catch { return null } // its base revision is gone (recovered work) or no longer applies
     return { content: next, render: await this.engine.render(next, { only: realtimeBatchNodes(next, this.store.registry), urgent: true }) }
   }
   sweeps(): Sweep[] {
