@@ -163,3 +163,6 @@ a.button:hover { border-color: var(--dim); }
 .edges { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 10px; }
 .edges h3 { margin: 0 0 2px; font-size: 12px; }
 .edges .edge-pick { font-size: 11px; }
+.loopctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.loopctl input { width: 4.5em; }
+#loop-toggle[aria-pressed="true"] { background: var(--human); color: #111; }

@@ -6,7 +6,7 @@
    "passed": true,
    "detail": {
     "at_s": 14,
-    "wall_ms_to_takeover": 511
+    "wall_ms_to_takeover": 510
    }
   },
   {
@@ -18,9 +18,36 @@
    "step": "the playhead runs on from there",
    "passed": true,
    "detail": {
-    "before_seek_s": 0.08,
-    "1.5_s_after_takeover_s": 15.47
+    "before_seek_s": 0.21,
+    "1.5_s_after_takeover_s": 15.48
    }
+  },
+  {
+   "step": "repeat 2–3 s: over 3.2 s the playhead stays in the section and wraps",
+   "passed": true,
+   "detail": [
+    2.13,
+    2.33,
+    2.55,
+    2.74,
+    2.94,
+    2.16,
+    2.36,
+    2.56,
+    2.78,
+    2.98,
+    2.18,
+    2.4,
+    2.59,
+    2.81,
+    2.01,
+    2.21
+   ]
+  },
+  {
+   "step": "repeat off: playback runs on past 3 s",
+   "passed": true,
+   "detail": 3.76
   },
   {
    "step": "no page errors",
@@ -31,7 +58,7 @@
    "step": "time from the slider release to the takeover (14 s of piece fast-forwarded)",
    "passed": true,
    "detail": {
-    "ms": 511
+    "ms": 510
    }
   }
  ]

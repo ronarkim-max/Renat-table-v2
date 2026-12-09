@@ -510,6 +510,33 @@ function wireLane(el: HTMLElement) {
   })
 }
 
+/** Repeat a section [a, b) of the timeline while listening (device side; the work is unchanged). */
+let loopOn = false
+function loopRange(): [number, number] | null {
+  const a = Number(($('loop-a') as HTMLInputElement).value), b = Number(($('loop-b') as HTMLInputElement).value)
+  const d = view?.content.clock.duration_s ?? 0
+  return Number.isFinite(a) && Number.isFinite(b) && b > a && a >= 0 && a < d ? [a, Math.min(b, d)] : null
+}
+function armLoop() {
+  if (!audio || !lastPlan || !loopOn) return
+  const r = loopRange()
+  if (!r) { toast('반복 구간이 비었습니다(끝이 시작보다 커야 합니다)', true); setLoopOn(false); return }
+  audio.node.port.postMessage({ type: 'loop', plan: lastPlan, a_s: r[0], b_s: r[1] })
+}
+function setLoopOn(on: boolean) {
+  loopOn = on
+  const b = $('loop-toggle'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '구간 반복 중' : '구간 반복'
+}
+$('loop-toggle').onclick = () => {
+  if (!view) return
+  const ia = $('loop-a') as HTMLInputElement, ib = $('loop-b') as HTMLInputElement
+  if (!loopOn && ia.value === '' && ib.value === '') { const t = t01 * view.content.clock.duration_s; ia.value = t.toFixed(1); ib.value = Math.min(view.content.clock.duration_s, t + 2).toFixed(1) }
+  setLoopOn(!loopOn)
+  if (!audio) { if (loopOn) toast('소리를 켜면 이 구간을 반복합니다'); return }
+  if (loopOn) armLoop(); else audio.node.port.postMessage({ type: 'loop', off: true })
+}
+for (const id of ['loop-a', 'loop-b']) $(id).addEventListener('change', () => { if (loopOn) armLoop() })
+
 /** With the sound on: jump the audio to this position (exactly what playback from the start plays there). */
 let seekingAudio = false
 function seekAudio(u: number) {
@@ -758,12 +785,18 @@ async function startAudio() {
     } else if (e.data.type === 'adopted') {
       if ((e.data.monitor ?? null) !== monitorNode) { setMonitor(e.data.monitor ?? null); toast('듣던 노드가 없어져 스피커 출력으로 돌아갔습니다') }
       if (live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
+      armLoop() // a new plan ended the repeat: start it again with that plan
     }
     else if (e.data.type === 'held') { ($('fire') as HTMLButtonElement).hidden = false; toast('구조 변경은 기록되었고, 소리는 "보류된 변경 반영"을 누를 때까지 그대로입니다.') }
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'error') toast(e.data.message, true)
-    else if (e.data.type === 'sought') { seekingAudio = false; toast(`${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`) }
+    else if (e.data.type === 'sought') { seekingAudio = false; toast(`${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`); armLoop() }
+    else if (e.data.type === 'loop') {
+      if (e.data.ok && !e.data.off) toast(`${Number(e.data.a_s).toFixed(2)}–${Number(e.data.b_s).toFixed(2)} s를 반복합니다`)
+      else if (!e.data.ok && !e.data.waiting) { toast('구간 반복을 시작하지 못했습니다', true); setLoopOn(false) }
+      // waiting: a change is about to take over; armed again when it does ('adopted')
+    }
     else if (e.data.type === 'monitor') {
       if (!e.data.ok) toast('이 노드는 들을 수 없습니다(오디오 속도로 실시간 실행되는 출력만 들을 수 있습니다)', true)
       setMonitor(e.data.node)
@@ -789,6 +822,7 @@ async function startAudio() {
   if (!live.frame) live.frame = requestAnimationFrame(liveFrame)
   node.port.postMessage({ type: 'plan', plan })
   lastPlan = plan
+  armLoop()
   planHead = view?.head.hash ?? ''
   $('sound').textContent = '소리 끄기'
   $('sound').setAttribute('aria-pressed', 'true')

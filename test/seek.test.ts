@@ -70,3 +70,23 @@ test('seek on a looping piece wraps targets past the end to its last sample; a p
   assert.ok((live.process(o, 128) as any)?.sought)
   assert.deepEqual(blocks(live, 4), blocks((() => { const g = new RtGraph(p, 128); const s = [new Float32Array(128), new Float32Array(128)]; while (g.position < 5000) g.process(s, Math.min(128, 5000 - g.position)); return g })(), 4))
 })
+
+test('repeat a section: every pass is exactly playback-from-the-start over [a, b), at any callback size; a new plan ends it', t => {
+  const p = plan(t)
+  const ref = blocks(new RtGraph(p, 128), 40) // 0..5120
+  const a = 1000, b = 3037
+  for (const size of [128, 100, 37]) {
+    const live = new LiveGraph(); live.set(new RtGraph(p, 128)); blocks(live, 3, size)
+    live.ffBlocks = 1000
+    assert.equal(live.setLoop(new RtGraph(p, 128), a, b), true)
+    const got = blocks(live, Math.ceil((3 * (b - a)) / size), size) // three passes (and a bit)
+    const want: number[] = []
+    while (want.length < got.length) want.push(...ref.slice(a, b))
+    assert.deepEqual(got, want.slice(0, got.length), `callback ${size}`)
+    live.set(new RtGraph(p, 128))
+    assert.equal(live.loop, null, 'a new plan ends the repeat')
+  }
+  const live = new LiveGraph()
+  assert.equal(live.setLoop(new RtGraph(p, 128), 0, 100), false, 'nothing playing')
+  live.set(new RtGraph(p, 128)); assert.equal(live.setLoop(new RtGraph(p, 128), 500, 500), false, 'empty section')
+})

@@ -6,6 +6,7 @@ A 20 s piece (clocked step sequence, envelope, saw, a 1-sample loop and an echo 
 playhead slider to 70 % → the audio thread runs the piece silently up to 14 s (the old sound keeps playing)
 and takes over → the page says so and the playhead runs on from 14 s. That the sound from there equals
 uninterrupted playback: test/seek.test.ts (LiveGraph, the same code the worklet runs).
+Then "구간 반복" 2–3 s: the playhead stays in the section and wraps; off: it runs on.
 """
 import json, re, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
@@ -55,6 +56,14 @@ try:
         pg.wait_for_timeout(1500)
         t_after = clock()
         check("the playhead runs on from there", 14 < t_after < 17, {"before_seek_s": t_before, "1.5_s_after_takeover_s": t_after})
+        # repeat 2.0–3.0 s: the playhead stays inside the section
+        pg.fill("#loop-a", "2"); pg.fill("#loop-b", "3"); pg.click("#loop-toggle")
+        pg.wait_for_function("window.__in.some(m => m.type === 'loop' && m.ok)", timeout=10000)
+        seen = []
+        for _ in range(16): pg.wait_for_timeout(200); seen.append(clock())
+        check("repeat 2–3 s: over 3.2 s the playhead stays in the section and wraps", all(1.95 <= x <= 3.05 for x in seen[2:]) and any(seen[i + 1] < seen[i] for i in range(2, len(seen) - 1)), seen)
+        pg.click("#loop-toggle"); pg.wait_for_timeout(1500)
+        check("repeat off: playback runs on past 3 s", clock() > 3.05, clock())
         check("no page errors", not errs, errs)
         steps.append({"step": "time from the slider release to the takeover (14 s of piece fast-forwarded)", "passed": True, "detail": {"ms": took_ms}})
         b.close()

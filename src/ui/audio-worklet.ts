@@ -20,6 +20,8 @@
  *   {type:'guard', reason, peak} once when a runaway output silenced the speakers (OutputGuard);
  *   {type:'monitor', ok, node, asked} after {type:'monitor', node|null, port?} (listen to one node's audio output; null = speakers).
  *   {type:'sought', at_s} when a {type:'seek', plan, at_s} jump took over (exactly the sound at that position).
+ *   {type:'loop', ok, a_s?, b_s?, off?, waiting?} after {type:'loop', plan, a_s, b_s} or {type:'loop', off: true}
+ *   (repeat a section; any new plan or seek ends it, the page re-arms it).
  *   {type:'clipped', peak} the first time the output went over full scale (clipped to ±1).
  */
 import { RtGraph, TAP_HEADER, tapBufferSize, type RtPlan } from '../core/rtgraph.ts'
@@ -86,6 +88,11 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         next.setTapBuffer(this.taps, false)
         this.live.seek(next, Number(m.at_s) * sampleRate)
         this.ffMs = 0; this.ffCalls = 0
+      } else if (m.type === 'loop') {
+        // repeat [a_s, b_s): a fresh graph of this plan runs silently to a_s once, its state starts every pass
+        if (m.off) { this.live.clearLoop(); this.port.postMessage({ type: 'loop', ok: true, off: true }); return }
+        const ok = this.live.setLoop(new RtGraph(m.plan as RtPlan, 128), Number(m.a_s) * sampleRate, Number(m.b_s) * sampleRate)
+        this.port.postMessage({ type: 'loop', ok, a_s: m.a_s, b_s: m.b_s, waiting: !ok && (this.live.pending !== null || this.live.seeking !== null) })
       } else if (m.type === 'monitor') {
         const ok = this.live.monitor(m.node ?? null, m.port)
         this.port.postMessage({ type: 'monitor', ok, node: this.live.monitored, asked: m.node ?? null })

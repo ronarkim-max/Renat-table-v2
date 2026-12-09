@@ -29,6 +29,7 @@ export class LiveGraph {
   seeking: { next: RtGraph; target: number; scratch: Float32Array[] } | null = null
   ffBlocks = 16
   seek(next: RtGraph, target: number): void {
+    this.loop = null
     if (this.pending?.edge) this.g?.unwatch()
     this.pending = null
     this.keepMonitor(next)
@@ -48,6 +49,37 @@ export class LiveGraph {
     return true
   }
 
+  /**
+   * Repeat a section [a, b) (samples): a frozen copy of the graph's state at `a` is made once (a fresh
+   * graph run silently to `a`, like seeking); every time playback reaches `b`, that state is copied back
+   * into the playing graph and the timeline returns to `a`. So each pass starts as playback from the start
+   * would at `a` (live values as they are now). Any new plan or seek ends the repeat (the caller re-arms it).
+   */
+  loop: { a: number; b: number; start: RtGraph; prep: AdoptPlan; ready: boolean } | null = null
+  /** False if it cannot be set now (no graph playing, a change waiting, or an empty section). */
+  setLoop(start: RtGraph, a: number, b: number): boolean {
+    a = Math.max(0, Math.round(a)); b = Math.round(b)
+    if (!this.g || this.pending || this.seeking || !(b > a)) return false
+    if (this.g.plan.loop && b > this.g.loopLen) b = this.g.loopLen
+    start.tapsPaused = true
+    this.loop = { a, b, start, prep: this.g.prepareAdopt(start), ready: false }
+    return true
+  }
+  clearLoop(): void { this.loop = null }
+  /** Advance the loop's start graph to `a`; true once it is there. */
+  private loopReady(): boolean {
+    const L = this.loop!
+    if (L.ready) return true
+    for (let k = 0; k < this.ffBlocks && L.start.position < L.a; k++) L.start.process(this.loopScratch, Math.min(L.start.maxBlock, L.a - L.start.position))
+    if (L.start.position < L.a) return false
+    L.ready = true
+    // enter the section now if playback is outside it
+    const pos = this.g!.position
+    if (pos < L.a || pos >= L.b) this.g!.finishAdopt(L.prep)
+    return true
+  }
+  private loopScratch = [new Float32Array(128), new Float32Array(128)]
+
   /** what the person is listening to (RtGraph.monitor), kept across plan swaps; null = the work's speakers */
   private mon: { node: string; port?: string } | null = null
   /** Listen to one node's audio output (or null: the speakers). False if the playing graph cannot. */
@@ -64,6 +96,7 @@ export class LiveGraph {
 
   set(next: RtGraph, o: { fresh?: boolean; hold?: boolean } & SwapWhen = {}): SwapResult {
     // a plan arriving while seeking: the new plan runs to the same position instead
+    this.loop = null
     if (this.seeking && !o.fresh) { this.seek(next, this.seeking.target); return { kind: 'scheduled', at: this.seeking.target } }
     this.seeking = null
     this.keepMonitor(next)
@@ -128,6 +161,17 @@ export class LiveGraph {
       g.process(out, frames, clock) // the current sound goes on until the new position is ready
       const target = this.seeking.target
       return this.fastForward(this.ffBlocks) ? { nodes: 0, rings: 0, at: target, sought: true } : null
+    }
+    if (this.loop && !this.pending && this.loopReady()) {
+      const L = this.loop
+      let done = 0
+      while (done < frames) {
+        const pos = g.position, m = pos < L.b ? Math.min(frames - done, L.b - pos) : frames - done
+        g.process(out, m, clock === undefined ? undefined : clock + done / sr, done)
+        done += m
+        if (pos < L.b && pos + m === L.b) g.finishAdopt(L.prep) // back to the start of the section
+      }
+      return null
     }
     const p = this.pending
     const at = (o: number) => (clock === undefined ? undefined : clock + o / sr)
