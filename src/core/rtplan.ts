@@ -39,5 +39,24 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       if (out instanceof Float64Array && (dom === 'audio' || dom === 'control')) plan.externals.push({ node: e.from.node, port: e.from.port, domain: dom, data: out })
     }
   }
+  // live view inputs: what a mesh_view node is connected to, read by the workspace every frame
+  plan.taps = []
+  for (const n of Object.values(c.nodes)) {
+    const e = reg.get(n.module)
+    if (!e || e.manifest.module.id !== 'renat.prim.mesh_view') continue
+    for (const ed of Object.values(c.edges)) {
+      if (ed.to.node !== n.id || ed.to.port === 'mesh') continue
+      const src = c.nodes[ed.from.node], m = src ? reg.get(src.module) : undefined
+      const dom = m ? nodeDomain(effectiveManifest(m.manifest, src!)) : 'control'
+      if (dom !== 'audio' && dom !== 'control') continue
+      if (native.has(ed.from.node)) plan.taps.push({ view: n.id, input: ed.to.port, node: ed.from.node, port: ed.from.port, domain: dom })
+      else {
+        const out = rendered?.nodes[ed.from.node]?.outputs[ed.from.port]
+        if (!(out instanceof Float64Array)) continue
+        if (!plan.externals.some(x => x.node === ed.from.node && x.port === ed.from.port)) plan.externals.push({ node: ed.from.node, port: ed.from.port, domain: dom, data: out })
+        plan.taps.push({ view: n.id, input: ed.to.port, node: ed.from.node, port: ed.from.port, domain: dom, ext: true })
+      }
+    }
+  }
   return plan
 }

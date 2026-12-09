@@ -96,7 +96,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const file = p === '/' ? 'index.html' : p.slice(1)
         const full = resolve(UI_DIR, file)
         if (!full.startsWith(UI_DIR + sep) || !existsSync(full)) { res.writeHead(404); return res.end('not found') }
-        res.writeHead(200, { 'content-type': TYPES[extname(full)] ?? 'application/octet-stream', 'cache-control': 'no-store' })
+        // cross-origin isolation: lets the page share a buffer with the audio thread (live view taps); the page loads nothing from other origins
+        res.writeHead(200, { 'content-type': TYPES[extname(full)] ?? 'application/octet-stream', 'cache-control': 'no-store', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
         return res.end(readFileSync(full))
       }
       const isAgent = req.headers['x-renat-token'] === token

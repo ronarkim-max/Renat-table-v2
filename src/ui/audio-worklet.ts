@@ -5,10 +5,12 @@
  *   A plan arriving while one runs continues from it (timeline position, kernel state and delay lines of
  *   unchanged nodes carried over: RtGraph.adopt) unless `fresh` is set — so structural edits during
  *   playback do not restart or click.
- * Messages out: {type:'time', t} roughly every 100 ms of audio (one small object per ~37 callbacks);
+ *   {type:'taps', buffer: SharedArrayBuffer}: publish live view inputs there after every block (RtGraph
+ *   taps); without one (page not cross-origin isolated) the latest values ride on the 'time' message.
+ * Messages out: {type:'time', t, taps?} roughly every 100 ms of audio (one small object per ~37 callbacks);
  *   {type:'adopted', nodes, rings} after a continued plan.
  */
-import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
+import { RtGraph, TAP_HEADER, type RtPlan } from '../core/rtgraph.ts'
 
 declare const registerProcessor: (name: string, ctor: unknown) => void
 declare const sampleRate: number
@@ -18,6 +20,8 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
   private g: RtGraph | null = null
   private on = true
   private tick = 0
+  private taps: Float64Array | null = null
+  private shared = false
   constructor() {
     super()
     this.port.onmessage = (e: MessageEvent) => {
@@ -28,6 +32,12 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         const next = new RtGraph(plan, 128)
         if (this.g && !m.fresh) this.port.postMessage({ type: 'adopted', ...next.adopt(this.g) })
         this.g = next
+        if (!this.shared) this.taps = new Float64Array(TAP_HEADER + (plan.taps?.length ?? 0))
+        else if (this.taps && this.taps.length < TAP_HEADER + (plan.taps?.length ?? 0)) this.port.postMessage({ type: 'error', message: 'tap buffer too small for this plan' })
+        next.setTapBuffer(this.taps)
+      } else if (m.type === 'taps') {
+        this.taps = new Float64Array(m.buffer as SharedArrayBuffer); this.shared = true
+        this.g?.setTapBuffer(this.taps)
       } else if (m.type === 'param') this.g?.setParam(m.node, m.id, m.value)
       else if (m.type === 'run') this.on = m.on
     }
@@ -36,7 +46,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     const out = outputs[0]
     if (!out || !this.g || !this.on) return true
     this.g.process(out, out[0]!.length)
-    if (++this.tick % 37 === 0) this.port.postMessage({ type: 'time', t: this.g.time_s })
+    if (++this.tick % 37 === 0) this.port.postMessage(this.shared || !this.taps ? { type: 'time', t: this.g.time_s } : { type: 'time', t: this.g.time_s, taps: Array.from(this.taps) })
     return true
   }
 }

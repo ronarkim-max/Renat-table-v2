@@ -29,11 +29,14 @@ const TEX = (globalThis as any).GPUTextureUsage ?? {}
 const MAP = (globalThis as any).GPUMapMode ?? {}
 
 const MESH_WGSL = /* wgsl */ `
-struct U { mvp: mat4x4f, light: vec4f, tint: vec4f }
+struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32 }
+// view.x = scale about the mesh center, view.y = swell along the vertex normal (absolute units)
 @vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f) -> V {
-  var o: V; o.pos = u.mvp * vec4f(p, 1.0); o.n = n; o.z = o.pos.z / o.pos.w; return o;
+  let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
+  let q = u.center.xyz + (p - u.center.xyz) * u.view.x + nn * u.view.y;
+  var o: V; o.pos = u.mvp * vec4f(q, 1.0); o.n = n; o.z = o.pos.z / o.pos.w; return o;
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let d = abs(dot(normalize(v.n), normalize(u.light.xyz)));
@@ -84,7 +87,7 @@ export class MeshRenderer {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
     })
-    this.ubuf = device.createBuffer({ size: 96, usage: GPU.UNIFORM | GPU.COPY_DST })
+    this.ubuf = device.createBuffer({ size: 128, usage: GPU.UNIFORM | GPU.COPY_DST })
     this.bind = device.createBindGroup({ layout: this.pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
   }
 
@@ -118,7 +121,8 @@ export class MeshRenderer {
     this.count = idx.length
   }
 
-  draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78]): void {
+  /** scale about the mesh center; swell along normals as a fraction of the mesh radius */
+  draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0): void {
     if (!this.vbuf) return
     const dpr = devicePixelRatio || 1
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), h = Math.max(1, Math.round(this.canvas.clientHeight * dpr))
@@ -127,7 +131,7 @@ export class MeshRenderer {
       this.depth?.destroy()
       this.depth = this.device.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     }
-    this.device.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1]))
+    this.device.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1, scale, swell * this.radius, 0, 0, ...this.center, 1]))
     const enc = this.device.createCommandEncoder()
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
@@ -193,3 +197,10 @@ export async function gpuMap(device: any, input: Float32Array, wgslBody: string)
 }
 
 export { SH }
+
+/** Hue 0..1 (wraps) → soft RGB tint for mesh views. */
+export function hueTint(h: number): number[] {
+  const x = ((h % 1) + 1) % 1, s = 0.45, l = 0.66
+  const f = (n: number) => { const k = (n + x * 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)) }
+  return [f(0), f(8), f(4)]
+}

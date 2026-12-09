@@ -119,6 +119,26 @@ class SweepTube implements Instance {
   }
 }
 
+/**
+ * How a mesh is shown over time: each view control is its parameter plus whatever signal is connected
+ * (turn in turns, scale as a factor, swell along normals as a fraction of the mesh size, hue 0..1).
+ * The batch run passes the mesh through and emits the resolved controls on the timeline, so playback
+ * without sound shows the same thing; during realtime playback the workspace reads the same inputs
+ * from the audio thread (rtplan taps) and draws on the GPU every frame.
+ */
+class MeshView implements Instance {
+  p: any = {}
+  init(params: any) { this.p = params; return { ready: true } }
+  step(inputs: any, n: number) {
+    const ctl = (id: string) => {
+      const base = Number(this.p[id]), x: ArrayLike<number> | undefined = inputs[id], o = new Float64Array(n)
+      for (let i = 0; i < n; i++) o[i] = base + (x && i < x.length ? x[i]! : 0)
+      return o
+    }
+    return { shown: inputs.mesh ?? { vertices: [], faces: [] }, turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue') }
+  }
+}
+
 // ------------------------------------------------------------------ manifests
 interface Def {
   name: string
@@ -232,6 +252,16 @@ const DEFS: Def[] = [
       num('radius', 1, [0, 1000], 'm'), num('turns', 3, [0, 1000]), num('height', 2, [-1000, 1000], 'm'),
       num('tube', 0.15, [0, 100], 'm'), num('depth', 0.8, [-10, 10]),
     ],
+  },
+  {
+    name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view'], stateful: false,
+    ports: [
+      { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
+      sig('turn', 'in', 'turn', { optional: true }), sig('scale', 'in', '1', { optional: true }), sig('swell', 'in', '1', { optional: true }), sig('hue', 'in', '1', { optional: true }),
+      { id: 'shown', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' },
+      sig('turn_now', 'out', 'turn'), sig('scale_now', 'out'), sig('swell_now', 'out'), sig('hue_now', 'out'),
+    ],
+    parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null])],
   },
 ]
 

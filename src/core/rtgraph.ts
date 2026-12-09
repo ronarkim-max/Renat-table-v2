@@ -36,7 +36,20 @@ export interface RtPlan {
   externals: { node: string; port: string; domain: 'audio' | 'control'; data: ArrayLike<number> }[]
   /** which audio signals reach the device (summed per channel) */
   outputs: { node: string; port: string; channel: number; gain: number }[]
+  /**
+   * Signals the workspace reads live (e.g. the inputs of a mesh_view): the source is a realtime node's
+   * output, or a pre-rendered external. Published after every block into the tap buffer.
+   */
+  taps?: RtTap[]
 }
+
+export interface RtTap { view: string; input: string; node: string; port: string; domain: 'audio' | 'control'; ext?: boolean }
+
+/**
+ * Tap buffer layout (Float64, shareable): [0] sequence (incremented after each block), [1] timeline
+ * position in seconds of the end of that block, [2 + i] latest value of tap i.
+ */
+export const TAP_HEADER = 2
 
 interface Ring { buf: Float64Array; w: number }
 interface NodeRt {
@@ -48,6 +61,8 @@ interface NodeRt {
   /** for each input: [source, outIndex, delay, ring, scratch] */
   feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string }[]
   produced: number
+  /** reads a faster domain than it runs at (to_control): process every block */
+  consumesOtherDomain: boolean
 }
 
 export class RtGraph {
@@ -58,6 +73,8 @@ export class RtGraph {
   private t = 0 // audio samples rendered
   private ctlTmp: Float64Array
   readonly maxBlock: number
+  private tapBuf: Float64Array | null = null
+  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control' }[] = []
 
   constructor(plan: RtPlan, maxBlock = 128) {
     this.plan = plan
@@ -76,7 +93,7 @@ export class RtGraph {
       const mb = p.domain === 'audio' ? maxBlock : ctlMax
       k.init({ ...p.params }, p.seed, rate, mb, p.kernel === 'ToControl' ? plan.audio_hz : undefined)
       if (p.state) k.restore?.(p.state)
-      this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0 })
+      this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel === 'ToControl' })
     }
     for (const node of this.n) {
       node.feeds = node.plan.ins.map(port => {
@@ -105,6 +122,7 @@ export class RtGraph {
   adopt(prev: RtGraph): { nodes: number; rings: number } {
     let nodes = 0, rings = 0
     this.t = prev.t
+    if (prev.tapBuf && !this.tapBuf) this.setTapBuffer(prev.tapBuf)
     if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
     for (const node of this.n) {
       const j = prev.index.get(node.plan.id)
@@ -130,6 +148,19 @@ export class RtGraph {
       })
     }
     return { nodes, rings }
+  }
+
+  /** Where to publish taps (a Float64Array over a SharedArrayBuffer in the worklet; any array in tests). */
+  setTapBuffer(buf: Float64Array | null): void {
+    this.tapBuf = buf && buf.length >= TAP_HEADER + (this.plan.taps?.length ?? 0) ? buf : null
+    this.tapSrc = (this.plan.taps ?? []).map(tp => {
+      if (tp.ext) {
+        const e = this.plan.externals.find(x => x.node === tp.node && x.port === tp.port)
+        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain }
+      }
+      const i = this.index.get(tp.node)
+      return { node: i ?? -1, out: i === undefined ? -1 : this.n[i]!.plan.outs.indexOf(tp.port), ext: null, domain: tp.domain }
+    })
   }
 
   setParam(node: string, id: string, v: unknown): void {
@@ -185,7 +216,9 @@ export class RtGraph {
         for (let i = 0; i < sn; i++) { let r = f.ring.w - f.delay + i; r = ((r % L) + L) % L; f.scratch[i] = f.ring.buf[r]! }
         node.ins[k] = f.scratch; node.inN[k] = sn
       }
-      if (n > 0) node.k.process(node.ins, node.inN, node.outs, n)
+      // a rate converter must see its input even in a block with no output sample of its own
+      // (audio → control: a block can end before the next control sample), or that audio is lost
+      if (n > 0 || node.consumesOtherDomain) node.k.process(node.ins, node.inN, node.outs, n)
     }
     // feed delayed rings after every node produced its block
     for (const node of this.n) {
@@ -196,5 +229,20 @@ export class RtGraph {
       }
     }
     void this.ctlTmp
+    const tb = this.tapBuf
+    if (tb) {
+      for (let i = 0; i < this.tapSrc.length; i++) {
+        const tp = this.tapSrc[i]!
+        if (tp.ext) {
+          const j = tp.domain === 'audio' ? this.t + m - 1 : cEnd - 1
+          if (j >= 0 && j < tp.ext.length) tb[TAP_HEADER + i] = tp.ext[j]!
+        } else if (tp.node >= 0 && tp.out >= 0) {
+          const c = counts[this.n[tp.node]!.plan.domain]
+          if (c > 0) tb[TAP_HEADER + i] = this.n[tp.node]!.outs[tp.out]![c - 1]!
+        }
+      }
+      tb[1] = (this.t + m) / ar
+      tb[0] = tb[0]! + 1
+    }
   }
 }

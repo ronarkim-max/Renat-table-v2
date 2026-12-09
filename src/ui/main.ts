@@ -4,7 +4,8 @@
  *   intent (top line) · direct manipulation (stage scrubbing, value scrubbing, mesh view) · structure (graph, code)
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
-import { MeshRenderer } from './gpu.ts'
+import { hueTint, MeshRenderer } from './gpu.ts'
+import { TAP_HEADER } from '../core/rtgraph.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -201,6 +202,7 @@ function setTime(u: number) {
   ;($('time') as HTMLInputElement).value = String(Math.round(t01 * 1000))
   if (view) $('clock').textContent = `${(t01 * view.content.clock.duration_s).toFixed(2)} / ${view.content.clock.duration_s} s`
   for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
+  paintMeshViews()
 }
 
 function fit(cv: HTMLCanvasElement) {
@@ -214,6 +216,35 @@ function fit(cv: HTMLCanvasElement) {
 }
 
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+
+// ---------------------------------------------------------------- live mesh views (mesh_view nodes)
+const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue'] as const
+type ViewCtl = Record<(typeof VIEW_KEYS)[number], number>
+const isMeshView = (node: string) => view?.surfaces[node]?.module.id === 'renat.prim.mesh_view'
+
+/**
+ * Current view controls of a mesh_view node. With sound on: its parameters + the live values of its
+ * connected inputs read from the audio thread (taps). Otherwise: the batch result at the playhead.
+ */
+function viewControls(node: string): ViewCtl {
+  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47 }
+  const surf = view?.surfaces[node]
+  for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
+  if (audio && live.values && live.taps.some(tp => tp.view === node)) {
+    live.taps.forEach((tp, i) => { if (tp.view === node && (VIEW_KEYS as readonly string[]).includes(tp.input)) ctl[tp.input as keyof ViewCtl] += live.values![TAP_HEADER + i]! })
+    return ctl
+  }
+  const outs = render?.nodes[node]?.outputs
+  for (const k of VIEW_KEYS) {
+    const s = outs?.[`${k}_now`] as SignalOut | undefined
+    if (s?.kind === 'signal' && s.lo.length) { const i = Math.min(s.lo.length - 1, Math.round(t01 * (s.lo.length - 1))); ctl[k] = (s.lo[i]! + s.hi[i]!) / 2 }
+  }
+  return ctl
+}
+
+function paintMeshViews() {
+  for (const el of document.querySelectorAll<HTMLElement>('.lane.mesh')) if (isMeshView((el as any).__data?.node)) paintLane(el)
+}
 
 function paintLane(el: HTMLElement) {
   const w = (el as any).__data
@@ -233,8 +264,14 @@ function paintLane(el: HTMLElement) {
       const m = out as MeshOut
       if ((el as any).__meshRef !== m) { st.setMesh(m.vertices, m.faces); (el as any).__meshRef = m }
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
-      st.draw(v.yaw, v.pitch)
-      el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`
+      if (isMeshView(w.node)) {
+        const c = viewControls(w.node)
+        st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell)
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}`
+      } else {
+        st.draw(v.yaw, v.pitch)
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`
+      }
       return
     }
   }
@@ -258,7 +295,9 @@ function paintLane(el: HTMLElement) {
     el.querySelector('.v')!.textContent = `${fmt((s.lo[i]! + s.hi[i]!) / 2)}   [${fmt(s.min)} … ${fmt(s.max)}]`
   } else if (out.kind === 'mesh') {
     const m = out as MeshOut
-    const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+    const v0 = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+    const vc = isMeshView(w.node) ? viewControls(w.node) : null
+    const v = { yaw: v0.yaw + (vc ? vc.turn * 2 * Math.PI : 0), pitch: v0.pitch }
     const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch)
     let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
     for (const p of m.vertices) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, p[k]!); hi[k] = Math.max(hi[k]!, p[k]!) }
@@ -268,17 +307,20 @@ function paintLane(el: HTMLElement) {
       const x1 = cy * x - sy * yy, y1 = sy * x + cy * yy
       return [x1, cp * z - sp * y1, sp * z + cp * y1] // screen x, screen up, depth
     })
-    const S = Math.min(W, H) * 0.42
+    const S = Math.min(W, H) * 0.42 * (vc ? Math.max(0, vc.scale) : 1)
+    const rgb = (vc ? hueTint(vc.hue) : [0.5, 0.82, 0.78]).map(x => Math.round(x * 255)).join(',')
     const faces = m.faces.map(f => ({ f, d: f.reduce((a, i) => a + proj[i]![2]!, 0) / f.length })).sort((a, b) => b.d - a.d)
     for (const { f, d } of faces) {
       const t = Math.max(0, Math.min(1, (1 - d) / 2))
-      g.fillStyle = `rgba(127,209,199,${0.12 + 0.5 * t})`
+      g.fillStyle = `rgba(${rgb},${0.12 + 0.5 * t})`
       g.strokeStyle = `rgba(230,234,241,${0.05 + 0.2 * t})`
       g.beginPath()
       for (const i of f) g.lineTo(W / 2 + proj[i]![0]! * S, H / 2 - proj[i]![1]! * S)
       g.closePath(); g.fill(); g.stroke()
     }
-    el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · 끌어서 회전`
+    el.querySelector('.v')!.textContent = vc
+      ? `${m.vertices.length} 정점 · 2D · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${vc.turn.toFixed(2)} · 크기 ${vc.scale.toFixed(2)} · 부풀림 ${vc.swell.toFixed(2)} (2D는 부풀림 미표시)`
+      : `${m.vertices.length} 정점 · ${m.faces.length} 면 · 끌어서 회전`
   }
 }
 
@@ -304,6 +346,22 @@ function sliderToValue(c: ControlSpec, u: number) {
 // ---------------------------------------------------------------- realtime audio (AudioWorklet)
 let audio: { ctx: AudioContext; node: AudioWorkletNode } | null = null
 let planHead = ''
+/**
+ * Live taps from the audio thread: a SharedArrayBuffer when the page is cross-origin isolated (read
+ * every display frame), else the copy that comes with each ~100 ms 'time' message.
+ */
+const TAP_CAPACITY = 256
+const live: { taps: { view: string; input: string }[]; values: Float64Array | null; shared: boolean; frame: number } = { taps: [], values: null, shared: false, frame: 0 }
+
+function liveFrame() {
+  live.frame = 0
+  if (!audio || !view) return
+  if (live.shared && live.values && live.values[0]! > 0) {
+    const d = view.content.clock.duration_s
+    setTime((live.values[1]! % d) / d)
+  } else paintMeshViews()
+  live.frame = requestAnimationFrame(liveFrame)
+}
 
 async function loadPlan() {
   if (!audio || !view) return
@@ -311,8 +369,9 @@ async function loadPlan() {
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
   audio.node.port.postMessage({ type: 'plan', plan })
+  live.taps = plan.taps ?? []
   planHead = view.head.hash
-  if (!plan.outputs.length) toast('Audio out 노드를 연결하면 소리가 납니다')
+  if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
 }
 
 async function startAudio() {
@@ -323,21 +382,35 @@ async function startAudio() {
   const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
   node.connect(ctx.destination)
   node.port.onmessage = e => {
-    if (e.data.type === 'time' && view) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
-    else if (e.data.type === 'error') toast(e.data.message, true)
+    if (e.data.type === 'time' && view) {
+      if (e.data.taps) live.values = Float64Array.from(e.data.taps)
+      if (!live.shared) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
+    } else if (e.data.type === 'error') toast(e.data.message, true)
   }
   audio = { ctx, node }
+  live.shared = typeof SharedArrayBuffer !== 'undefined' && (globalThis as any).crossOriginIsolated === true
+  live.values = null
+  if (live.shared) {
+    const sab = new SharedArrayBuffer(8 * (TAP_HEADER + TAP_CAPACITY))
+    live.values = new Float64Array(sab)
+    node.port.postMessage({ type: 'taps', buffer: sab })
+  }
+  live.taps = plan.taps ?? []
+  if (!live.frame) live.frame = requestAnimationFrame(liveFrame)
   node.port.postMessage({ type: 'plan', plan })
   planHead = view?.head.hash ?? ''
   $('sound').textContent = '소리 끄기'
   $('sound').setAttribute('aria-pressed', 'true')
-  if (!plan.outputs.length) toast('Audio out 노드를 연결하면 소리가 납니다')
+  if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
 }
 
 async function stopAudio() {
   if (!audio) return
   await audio.ctx.close()
   audio = null
+  if (live.frame) cancelAnimationFrame(live.frame)
+  live.frame = 0
+  paintMeshViews()
   $('sound').textContent = '소리 켜기'
   $('sound').setAttribute('aria-pressed', 'false')
 }
