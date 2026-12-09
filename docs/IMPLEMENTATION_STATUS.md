@@ -37,6 +37,7 @@
 | 자체 DSP 커널(오실레이터 PolyBLEP·노이즈·biquad RBJ·딜레이·ADSR·셰이퍼·slew·변환·audio_out) | `timeline.test.ts`, `realtime.test.ts` | 시험 |
 | 실시간 = 배치: 128프레임 콜백 RtGraph vs 배치(17노드, 다중 속도, 피드백, python 노드 사전 렌더) 최대 차 3e-8, Node 부하 1.2 %(16 kHz) | `test/realtime.test.ts` | 시험 |
 | 실제 브라우저 AudioWorklet(OfflineAudioContext, 헤드리스 Chrome 158) vs Node RtGraph 최대 차 7.5e-9, 오프라인 렌더 부하 1.35 %(12노드 48 kHz) | `scripts/verify_worklet.py`, `evidence/worklet-chrome-linux.json` | 실행(장치 출력 아님) |
+| **경계 예약 적용**(V1 Shadow에서 가져옴): 재생 중 구조 편집을 다음 경계(1초, 반복 시작 등)에 표본 단위로 반영. 기록은 즉시 저장. 준비는 메시지 처리에서, 경계에서는 숫자 복사만(콜백 내 할당 없음). 실제 Chrome에서 1.9 s 편집 → 정확히 2.0 s에 반영, 그 전 차이 0, 그 뒤 ×0.5와 차이 0.0 | `test/realtime-continue.test.ts`, `evidence/worklet-edit-boundary-chrome-linux.json` | 시험 + 실행 |
 | 실제 브라우저에서 재생 중 구조 편집: 제품 worklet이 2초 시점에 API로 삽입한 ×0.5 게인을 이어받음. 편집 전 차이 0, 편집 후 끊김 없는 소리 × 0.5와 차이 0.0, 재시작 대조군 0.3 | `scripts/verify-worklet-edit.py`, `evidence/worklet-edit-chrome-linux.json` | 실행 |
 | **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사. **같은 충돌의 반복 제안 억제**(같은 제안자·같은 op면 기존 후보, 거절 뒤에는 새 후보). **대상이 사라진 op 표시**(orphaned, 자동 재바인딩·폐기 없음) | `test/pending.test.ts`(5) | 시험 |
 | 작업 공간의 충돌 대기 패널: op별 체크(현재값 → 제안값, 보호 표시), 고른 항목 채택·거절. 실제 Chrome에서 보호 op 해제 후 채택 → freq 유지·amp 적용·사람 revision·출처 | `scripts/verify-pending-ui.py`, `evidence/pending-ui-2026-12-09.png` | 실행 |

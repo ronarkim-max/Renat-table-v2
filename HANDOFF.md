@@ -18,11 +18,11 @@
 
 ## 다음 작업 (순서 = ROADMAP P0 → P1)
 완료(2026-12-09, `claude/v2-p0-03`): P0-A의 Table 쪽(관측값 메시지 draft.2 반영), P0-C 첫 실측, P0-B 최소 범위(충돌 대기 후보). 근거는 [IMPLEMENTATION_STATUS](docs/IMPLEMENTATION_STATUS.md), 결정은 [DECISIONS](docs/DECISIONS.md) V2-IMPL-03.
-1. **작품 A 최소 수직 경로 (P1) — 진행 중**. 완료: 재생 중 구조 편집 상태 이전(시험), `mesh_view` + 실시간 탭으로 오디오→GPU 시각(시험·실행), 들리는 순간에 맞춘 A/V 동기(PC 실기 0 ms, 출력 타임스탬프 기준). 재생 중 편집은 실제 Chrome worklet에서도 확인했다(`scripts/verify-worklet-edit.py`, 편집 후 차이 0.0). 30 Hz는 모니터 설정(3840×2160 @ 30 Hz) 때문이다. 남은 것: (b) 실제 작업 공간을 PC GPU에서 열어 편집·저장·재열기까지 사람 조작 경로로 확인(지금은 벤치 페이지만 GPU 실측, UI 자동 조작 도구를 PC에 들이지 않음), (c) 메시 형상 자체의 실시간 변화(지금은 회전·크기·부풀림·색만).
+1. **작품 A 최소 수직 경로 (P1) — 진행 중**. 완료: 재생 중 구조 편집 상태 이전(시험), `mesh_view` + 실시간 탭으로 오디오→GPU 시각(시험·실행), 들리는 순간에 맞춘 A/V 동기(PC 실기 0 ms, 출력 타임스탬프 기준). 재생 중 편집은 실제 Chrome worklet에서도 확인했다(`scripts/verify-worklet-edit.py`, 편집 후 차이 0.0). 경계(1초·반복 시작)에 맞춘 예약 반영도 표본 단위로 확인했다. 30 Hz는 모니터 설정(3840×2160 @ 30 Hz) 때문이다. 남은 것: (b) 실제 작업 공간을 PC GPU에서 열어 편집·저장·재열기까지 사람 조작 경로로 확인(지금은 벤치 페이지만 GPU 실측, UI 자동 조작 도구를 PC에 들이지 않음), (c) 메시 형상 자체의 실시간 변화(지금은 회전·크기·부풀림·색만).
 2. **RENAT AI 쪽 계약 정렬 (P0-A 나머지, RENAT AI 담당)**. RENAT AI `claude/handoff-2026-12-09`의 첫 작업(두 갈래 통합)에서 계약 사본을 이 브랜치의 `contracts/lce-01`로 올리고, `genesis/table_link.py`가 409 `conflict-pending`을 "사람 결정 대기"로 다루게 한다. 완료 기준: 두 저장소가 같은 계약 해시로 같은 digest. Table 쪽에서 RENAT AI 저장소를 직접 고치지 않는다.
 3. **오디오 끊김 측정 보완 (P0-C 나머지)**. Windows에서 `playbackStats`가 0인 이유 확인(플래그·출력 장치·버전), 대안으로 worklet 안 `currentFrame` 연속성 검사와 보이는 창에서의 rAF 측정. GPU 사용률은 큰 캔버스·긴 실행으로 재측정. RENAT AI 모델 동시 부하는 모델 준비 시에만.
 4. **Override & Pin 확장 (P0-B 나머지)**. 완료: 반복 제안 억제, 대상이 사라진 후보 표시, 제안 영속화. 남은 것: Structural Pin(연결 고정)·Relative Override 등은 실제 작품에서 필요가 확인될 때만 추가한다.
-5. **V1 재사용 (P1과 병렬)**. 판단 완료: [docs/V1_REUSE_2026-12-09.md](docs/V1_REUSE_2026-12-09.md). 선택적 되돌리기(D7)를 옮겼다(시험 + 실제 Chrome). 다음 후보: Shadow의 경계 예약 적용(P1 후반), D6 의존성 제안, 분기·비교, 매크로/도구(P2), Capture/Closure(P2).
+5. **V1 재사용 (P1과 병렬)**. 판단 완료: [docs/V1_REUSE_2026-12-09.md](docs/V1_REUSE_2026-12-09.md). 선택적 되돌리기(D7)를 옮겼다(시험 + 실제 Chrome). 다음 후보: Shadow 늦음 정책, D6 의존성 제안, 분기·비교, 매크로/도구(P2), Capture/Closure(P2).
 
 ## 실행 환경
 - 클라우드 컨테이너: Node 22.23, Python 3.13 + numpy/jsonschema/pytest, Chrome 158 + python playwright, GPU·오디오 장치 없음.
