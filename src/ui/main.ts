@@ -1460,13 +1460,18 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
   const row2 = document.createElement('div'); row2.className = 'ctl'
   const sel2 = document.createElement('select'); sel2.className = 'sweep-param2'
   { const o = document.createElement('option'); o.value = ''; o.textContent = '함께 바꿀 값: 없음'; sel2.append(o) }
-  for (const c of nums) { const o = document.createElement('option'); o.value = c.id; o.textContent = `함께: ${c.label}`; sel2.append(o) }
+  // the same node's values first, then other nodes' (node.value)
+  const others: { node: string; c: ControlSpec }[] = []
+  for (const [id, sf] of Object.entries(view.surfaces)) for (const c of sf.controls ?? []) if ((c.type === 'number' || c.type === 'integer') && c.control !== 'text') others.push({ node: id, c })
+  others.sort((a, b) => Number(b.node === node) - Number(a.node === node))
+  for (const { node: id, c } of others) { const o = document.createElement('option'); o.value = `${id}\u0000${c.id}`; o.textContent = id === node ? `함께: ${c.label}` : `함께: ${view.content.nodes[id]?.label ?? id}.${c.label}`; sel2.append(o) }
+  const pick2 = () => { const [id, pid] = sel2.value.split('\u0000'); const x = others.find(o => o.node === id && o.c.id === pid); return x ?? null }
   const lo2 = document.createElement('input'), hi2 = document.createElement('input'), cnt2 = document.createElement('input')
   for (const i of [lo2, hi2, cnt2]) { i.type = 'number'; i.className = 'sweep-n'; i.disabled = true }
   lo2.className += ' sweep-lo2'; hi2.className += ' sweep-hi2'; cnt2.className += ' sweep-count2'; cnt2.value = '3'; cnt2.min = '2'; cnt2.max = '6'
   row2.append(sel2, lo2, document.createTextNode('–'), hi2, document.createTextNode('×'), cnt2)
   const span = (c: ControlSpec): [number, number] => { const v = Number(c.value), a = v > 0 ? v / 2 : v - 1, b = v > 0 ? v * 2 : v + 1; return [+Math.max(c.min ?? -Infinity, a).toPrecision(4), +Math.min(c.max ?? Infinity, b).toPrecision(4)] }
-  sel2.onchange = () => { const c = nums.find(x => x.id === sel2.value); for (const i of [lo2, hi2, cnt2]) i.disabled = !c; if (c) { const [a, b] = span(c); lo2.value = String(a); hi2.value = String(b) } }
+  sel2.onchange = () => { const c = pick2()?.c; for (const i of [lo2, hi2, cnt2]) i.disabled = !c; if (c) { const [a, b] = span(c); lo2.value = String(a); hi2.value = String(b) } }
   const fill = () => {
     const c = nums.find(x => x.id === sel.value)!
     const v = Number(c.value), lo0 = c.min ?? -Infinity, hi0 = c.max ?? Infinity
@@ -1508,17 +1513,17 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
     const spaced = (a: number, b: number, n: number, integer: boolean) => { const lg = a > 0 && b > 0 && Math.max(a, b) / Math.min(a, b) > 4; return [...new Set(Array.from({ length: n }, (_, i) => { const t = i / (n - 1); const v = lg ? a * (b / a) ** t : a + (b - a) * t; return integer ? Math.round(v) : +v.toPrecision(5) }))] }
     void logs
     const values = spaced(a, b, n, c.type === 'integer')
-    const c2 = nums.find(x => x.id === sel2.value)
+    const p2 = pick2(), c2 = p2?.c
     const values2 = c2 ? spaced(Number(lo2.value), Number(hi2.value), Math.max(2, Math.min(6, Math.round(Number(cnt2.value)))), c2.type === 'integer') : null
-    if (c2 && c2.id === c.id) { note.textContent = '같은 값을 두 번 고를 수 없습니다'; return }
+    if (c2 && c2.id === c.id && p2!.node === node) { note.textContent = '같은 값을 두 번 고를 수 없습니다'; return }
     const [onode, oport] = outSel.value.split('\u0000')
     const d = view!.content.clock.duration_s
     note.textContent = `후보 ${values.length * (values2?.length ?? 1)}개를 렌더하는 중…`; grid.innerHTML = ''
-    const r = await api('/api/sweep', { node, param: c.id, values, ...(c2 && values2 ? { param2: c2.id, values2 } : {}), output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}), origin: 'human' })
+    const r = await api('/api/sweep', { node, param: c.id, values, ...(c2 && values2 ? { node2: p2!.node, param2: c2.id, values2 } : {}), output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}), origin: 'human' })
     if (!r.ok) { note.textContent = refusal(r, '탐색하지 못했습니다'); return }
     const sw = r.sweep
     note.textContent = `${sw.param2 ? '' : `${c.label} 후보 ${sw.candidates.length}개 · `}잰 출력 ${view!.content.nodes[sw.output.node]?.label ?? sw.output.node}.${sw.candidates.find((x: any) => x.port)?.port ?? ''} · ${sw.from_s.toFixed(2)}–${sw.to_s.toFixed(2)} s${sw.to_s - sw.from_s < d - 1e-9 ? '(반복 구간)' : ''} · 작품은 그대로입니다`
-    if (sw.param2) { drawSweepGrid(grid, note, sw, c, c2!); return }
+    if (sw.param2) { drawSweepGrid(grid, note, sw, c, { ...c2!, label: p2!.node === node ? c2!.label : `${view!.content.nodes[p2!.node]?.label ?? p2!.node}.${c2!.label}` }); return }
     for (const cand of sw.candidates) {
       const card = document.createElement('div'); card.className = 'sweep-card' + (cand.value === sw.current ? ' current' : '')
       const t = document.createElement('div'); t.className = 'sweep-v'; t.textContent = `${fmt(cand.value)}${c.unit ? ' ' + c.unit : ''}${cand.value === sw.current ? ' (지금)' : ''}`

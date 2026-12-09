@@ -79,4 +79,8 @@ test('a grid of two values: every pair rendered; the interaction is measurable (
   const interaction = f[3]! - f[2]! - f[1]! + f[0]!
   assert.ok(Math.abs(interaction) > 0.5, `resonance matters differently at the two cutoffs: ${interaction} dB (${f})`)
   assert.equal((await s.sweep({ node: 'lp', param: 'freq', values: [1, 2, 3, 4, 5, 6, 7], param2: 'q', values2: [1, 2, 3, 4, 5, 6] }, 'human') as any).code, 'invalid-command', 'at most 36 pairs')
+  // values of two different nodes: the saw's pitch × the filter's cutoff
+  const x = await s.sweep({ node: 'osc', param: 'freq', values: [110, 880], node2: 'lp', param2: 'freq', values2: [300, 3000], output: { node: 'lp', port: 'out' } }, 'human')
+  assert.ok(x.ok && x.sweep.node2 === 'lp' && x.sweep.current2 === 800)
+  if (x.ok) assert.deepEqual(x.sweep.candidates[1]!.ops, [{ op: 'setParam', node: 'osc', param: 'freq', value: 110 }, { op: 'setParam', node: 'lp', param: 'freq', value: 3000 }])
 })

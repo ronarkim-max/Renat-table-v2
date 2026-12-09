@@ -73,6 +73,11 @@
    }
   },
   {
+   "step": "a grid across two nodes (saw.Freq × lp.Freq)",
+   "passed": true,
+   "detail": "잰 출력 lp.out · 0.00–1.00 s · 작품은 그대로입니다 · Freq × lp.Freq 4쌍 · 상호작용 최대 17.77 dB(두 효과의 합에서 벗어난 정도)"
+  },
+  {
    "step": "listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so",
    "passed": true,
    "detail": {

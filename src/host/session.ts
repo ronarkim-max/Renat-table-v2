@@ -65,7 +65,7 @@ export interface Capture { id: string; label: string; revision: number; hash: st
 export interface Sweep {
   id: string; base_revision: number; base_hash: string; node: string; param: string; current: number; values: number[]
   /** a grid: the second value and its candidates (every pair is a candidate) */
-  param2?: string; values2?: number[]; current2?: number
+  node2?: string; param2?: string; values2?: number[]; current2?: number
   output: { node: string; port: string }; from_s: number; to_s: number; by: string; at: string
   candidates: { value: number; value2?: number; ops: Op[]; features?: Omit<SignalFeatures, 'rms_db'> & { rms_db: number | null }; preview?: { lo: number[]; hi: number[]; from_s: number; to_s: number }; port?: string; error?: string }[]
 }
@@ -409,7 +409,7 @@ export class Session extends EventEmitter {
    * measure one output for each: the same engine as the work, deterministic, so a sweep can be run again
    * from its record and give the same results. A candidate is adopted by a normal human command.
    */
-  async sweep(spec: { node: string; param: string; values: number[]; param2?: string; values2?: number[]; output?: { node: string; port: string }; from_s?: number; to_s?: number }, by: string): Promise<{ ok: true; sweep: Sweep } | { ok: false; code: string; message: string }> {
+  async sweep(spec: { node: string; param: string; values: number[]; node2?: string; param2?: string; values2?: number[]; output?: { node: string; port: string }; from_s?: number; to_s?: number }, by: string): Promise<{ ok: true; sweep: Sweep } | { ok: false; code: string; message: string }> {
     const { head, content } = this.store.current
     const n = content.nodes[spec.node]
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
@@ -421,10 +421,13 @@ export class Session extends EventEmitter {
     if (values.length < 2 || values.length > 12) return { ok: false, code: 'invalid-command', message: 'a sweep takes 2 to 12 values' }
     // a second value of the same node: every pair (a grid, at most 36 renders) — how the two interact
     let values2: number[] | null = null
+    const node2 = spec.node2 ?? spec.node
     if (spec.param2) {
-      const ps2 = e ? paramSpec(effectiveManifest(e.manifest, n), spec.param2) : undefined
-      if (!ps2 || ps2.type !== 'number' && ps2.type !== 'integer' || spec.param2 === spec.param) return { ok: false, code: 'unknown-param', message: `${spec.node} has no other numeric value ${spec.param2}` }
-      if (n.protected.includes(spec.param2)) return { ok: false, code: 'protected', message: `${spec.param2} is protected: unprotect it to explore it` }
+      const n2 = content.nodes[node2], e2 = n2 && this.store.registry.get(n2.module)
+      if (!n2) return { ok: false, code: 'unknown-node', message: `no node ${node2}` }
+      const ps2 = e2 ? paramSpec(effectiveManifest(e2.manifest, n2), spec.param2) : undefined
+      if (!ps2 || ps2.type !== 'number' && ps2.type !== 'integer' || (spec.param2 === spec.param && node2 === spec.node)) return { ok: false, code: 'unknown-param', message: `${node2} has no other numeric value ${spec.param2}` }
+      if (n2.protected.includes(spec.param2)) return { ok: false, code: 'protected', message: `${spec.param2} is protected: unprotect it to explore it` }
       values2 = (spec.values2 ?? []).map(Number).filter(Number.isFinite)
       if (values2.length < 2 || values.length * values2.length > 36) return { ok: false, code: 'invalid-command', message: 'a grid takes 2+ values each and at most 36 pairs' }
     }
@@ -435,7 +438,7 @@ export class Session extends EventEmitter {
     const candidates: Sweep['candidates'] = []
     const pairs = values2 ? values.flatMap(v => values2!.map(w => [v, w] as const)) : values.map(v => [v, null] as const)
     for (const [value, value2] of pairs) {
-      const ops: Op[] = [{ op: 'setParam', node: spec.node, param: spec.param, value }, ...(value2 !== null ? [{ op: 'setParam', node: spec.node, param: spec.param2!, value: value2 } as Op] : [])]
+      const ops: Op[] = [{ op: 'setParam', node: spec.node, param: spec.param, value }, ...(value2 !== null ? [{ op: 'setParam', node: node2, param: spec.param2!, value: value2 } as Op] : [])]
       const tag = value2 !== null ? { value2 } : {}
       try {
         const { next } = applyOps(content, ops, this.store.registry, 'human')
@@ -452,7 +455,7 @@ export class Session extends EventEmitter {
         candidates.push({ value, ...tag, ops, features: { ...f, rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null }, preview: { ...preview(v, pa, pv, 160), from_s: pa / rate, to_s: (pa + pv) / rate }, port })
       } catch (err) { candidates.push({ value, ...tag, ops, error: (err as Error).message }) }
     }
-    const sw: Sweep = { id: `s${head.revision}-${Date.now().toString(36)}`, base_revision: head.revision, base_hash: head.hash, node: spec.node, param: spec.param, current: n.params[spec.param] as number, values, ...(values2 ? { param2: spec.param2!, values2, current2: n.params[spec.param2!] as number } : {}), output: out, from_s: from, to_s: to, by, at: new Date().toISOString(), candidates }
+    const sw: Sweep = { id: `s${head.revision}-${Date.now().toString(36)}`, base_revision: head.revision, base_hash: head.hash, node: spec.node, param: spec.param, current: n.params[spec.param] as number, values, ...(values2 ? { node2, param2: spec.param2!, values2, current2: content.nodes[node2]!.params[spec.param2!] as number } : {}), output: out, from_s: from, to_s: to, by, at: new Date().toISOString(), candidates }
     appendLine(this.sweepLog, sw)
     return { ok: true, sweep: sw }
   }
