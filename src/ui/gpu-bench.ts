@@ -10,7 +10,14 @@ import { gpuDevice, gpuMap, MeshRenderer } from './gpu.ts'
 
 const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]!
 const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))]!
-const mark = (phase: string) => fetch('/mark', { method: 'POST', body: phase })
+const R: any = {}
+/** Phase start mark + the result so far (the host keeps the latest, so a hang still leaves evidence). */
+const mark = (phase: string) => fetch('/mark', { method: 'POST', body: JSON.stringify({ phase, partial: R }) })
+/** Animation frame, or 250 ms if the browser withholds frames (hidden/occluded window). */
+const frame = () => new Promise<number>(res => { const t = setTimeout(() => res(-1), 250); requestAnimationFrame(x => { clearTimeout(t); res(x) }) })
+function timed<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what}: no answer in ${ms} ms`)), ms))])
+}
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const plan = async (voices: number) => (await fetch(`/plan?voices=${voices}`)).json()
 
@@ -34,7 +41,7 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
   let err: string | null = null
   node.port.onmessage = e => { if (e.data.type === 'time') msgs.push(performance.now()); else if (e.data.type === 'error') err = e.data.message }
   node.port.postMessage({ type: 'plan', plan: p })
-  await ctx.resume()
+  await timed(ctx.resume(), 5000, 'AudioContext.resume')
   await sleep(500) // settle
   const s0 = stats(ctx)
   const t0 = performance.now(), c0 = ctx.currentTime
@@ -59,7 +66,8 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
 }
 
 async function run() {
-  const r: any = { ua: navigator.userAgent, started: Date.now() }
+  const r = R
+  r.ua = navigator.userAgent; r.started = Date.now()
   const dev = await gpuDevice()
   r.adapter = dev ? dev.__info : null
   let mr: MeshRenderer | null = null
@@ -125,7 +133,7 @@ async function run() {
     node.port.postMessage({ type: 'plan', plan: p })
     await sleep(50)
     const t0 = performance.now()
-    const buf = await ctx.startRendering()
+    const buf = await timed(ctx.startRendering(), 60000, `offline render ${voices} voices`)
     const ms = performance.now() - t0
     let peak = 0
     for (const x of buf.getChannelData(0)) peak = Math.max(peak, Math.abs(x))
@@ -134,24 +142,24 @@ async function run() {
 
   // Realtime on the real output device, alone, then with GPU rendering every animation frame.
   await mark('audio-realtime')
-  r.audio_realtime = await realtime(64, 10)
+  try { r.audio_realtime = await realtime(64, 10) } catch (e) { r.audio_realtime = { error: String(e) } }
   if (mr) {
     await mark('audio+gpu')
     const m = mr
     r.audio_with_gpu = await realtime(64, 10, async stop => {
       const ft: number[] = []
-      let last = performance.now(), f = 0
+      let last = performance.now(), f = 0, withheld = 0
       while (!stop()) {
-        await new Promise(res => requestAnimationFrame(res))
+        if ((await frame()) < 0) withheld++
         const now = performance.now(); ft.push(now - last); last = now
         m.draw(f++ * 0.03, 0.5)
       }
       await m.done()
-      return { frames: ft.length, frame_interval_ms_median: +med(ft).toFixed(2), frame_interval_ms_p95: +pct(ft, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
-    })
+      return { frames: ft.length, frames_withheld: withheld, frame_interval_ms_median: +med(ft).toFixed(2), frame_interval_ms_p95: +pct(ft, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
+    }).catch(e => ({ error: String(e) }))
   }
   await mark('end')
   await fetch('/result', { method: 'POST', body: JSON.stringify(r) })
   document.body.append(JSON.stringify(r))
 }
-run().catch(e => fetch('/result', { method: 'POST', body: JSON.stringify({ error: String(e?.stack ?? e) }) }))
+run().catch(e => { R.error = String(e?.stack ?? e); return fetch('/result', { method: 'POST', body: JSON.stringify(R) }) })

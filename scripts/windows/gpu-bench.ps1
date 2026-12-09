@@ -21,7 +21,7 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
   $out = Join-Path $dir 'gpu-bench-window.json'
   $samples = Join-Path $dir 'gpu-bench-samples.csv'
   $stop = Join-Path $dir 'gpu-bench.stop'
-  foreach ($f in @($out, $samples, $stop)) { if (Test-Path $f) { Remove-Item $f } }
+  foreach ($f in @($out, "$out.partial", $samples, $stop)) { if (Test-Path $f) { Remove-Item $f } }
   $job = Start-Job -ArgumentList $smi, $samples, $stop -ScriptBlock {
     param($smi, $samples, $stop)
     'unix_ms,vram_used_mib,gpu_util_pct,cpu_total_pct' | Out-File -Encoding ascii $samples
@@ -50,7 +50,7 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
   Get-Process -Id $c.Id -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Get-CimInstance Win32_Process -Filter "Name like '%chrome%' or Name like '%msedge%'" | Where-Object { $_.CommandLine -like "*renat-gpu-bench-profile*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-  'result:'; if (Test-Path $out) { Get-Content $out } else { 'no result' }
+  'result:'; if (Test-Path $out) { Get-Content $out } elseif (Test-Path "$out.partial") { 'partial (page did not finish):'; Get-Content "$out.partial" } else { 'no result' }
   Start-Sleep -Seconds 1
   Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
   'profile removed:'; -not (Test-Path $prof)

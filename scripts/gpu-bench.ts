@@ -56,7 +56,10 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     if (req.method === 'POST' && (url.pathname === '/result' || url.pathname === '/mark')) {
       let b = ''
       req.on('data', c => (b += c)).on('end', () => {
-        if (url.pathname === '/mark') { marks.push({ t: Date.now(), phase: b }); console.log(`mark ${Date.now()} ${b}`); return res.end('ok') }
+        if (url.pathname === '/mark') {
+          const m = JSON.parse(b); marks.push({ t: Date.now(), phase: m.phase })
+          writeFileSync(out + '.partial', JSON.stringify({ ...m.partial, marks, partial: true }, null, 1)); return res.end('ok')
+        }
         const r = JSON.parse(b); r.marks = marks
         writeFileSync(out, JSON.stringify(r, null, 1)); res.end('ok'); console.log(b); srv.close(); process.exit(0)
       })
