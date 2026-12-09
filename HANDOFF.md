@@ -43,7 +43,7 @@
 
 ## 실행 환경
 - 창작 시험 전부가 도는지: `npm run trials`(2026-12-10: 11/11).
-- 실제 브라우저 작업 공간 점검 전부: `npm run verify:ui`(Chrome·playwright 필요, 약 5분, 화면 점검 22개 + 제품 worklet = Node 표본 비교 1개). 2026-12-10 마지막 실행: 23/23 통과.
+- 실제 브라우저 작업 공간 점검 전부: `npm run verify:ui`(Chrome·playwright 필요, 약 5분, 화면 점검 23개 + 제품 worklet = Node 표본 비교 1개; `verify-gpu-view-ui.py`는 소프트웨어 WebGPU로 작업 공간의 GPU 경로를 연다).
 - 클라우드 컨테이너: Node 22.23, Python 3.13 + numpy/jsonschema/pytest, Chrome 158 + python playwright, GPU·오디오 장치 없음.
 - PC 실측 실행: 스크립트를 `Documents\Codex\2026-12-05\referenced-chatgpt-conversation-this-is-an-2\outputs\claude-transfer\win\`에 두고 `wscript …\run-hidden.vbs gpu-bench.ps1`(인자는 파일 이름만). 결과 `gpu-bench-window.json`(+`.partial`), `gpu-bench-samples.csv`, `gpu-bench.log`. Chrome 159, NVIDIA 드라이버 610.88, nvidia-smi 있음.
 - 사용자 PC: Windows 11, Node 24.22, git, WSL2 Ubuntu 26.04(사용자 `userronarkim`, Python 3.14). Table 전용 venv `~/.renat-table/py`(WSL, `scripts/setup-wsl-python.sh`로 생성; 지우면 원복). 시험용 클론 `%USERPROFILE%\Documents\Codex\renat-table-v2-wsltest`(버리는 클론, CRLF 차이만 있음). 원격 실행 방법: agent-desktop MCP로 `wscript scripts\windows\run-hidden.vbs <script.ps1>` → 결과 파일을 연결된 폴더에서 읽음([scripts/windows](scripts/windows/README.md)).
