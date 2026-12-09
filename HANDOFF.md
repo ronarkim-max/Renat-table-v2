@@ -6,13 +6,14 @@
 - 작업 브랜치: **`claude/v2-p0-03`** = `claude/v2-handoff-2026-12-09`(d38264b) + 계약 재합류·PC 실측·충돌 대기 후보. 여기서 이어서 작업하거나 새 브랜치를 딴다. 이전 브랜치 `claude/v2-core-vertical-01`(f730760)·`claude/v2-runtime-02`(6b8719e)·`claude/v2-handoff-2026-12-09`는 기록으로 보존.
 - main은 설계 정본이며 구현이 병합되지 않았다. 구현의 main 병합은 사용자 승인 사항.
 - 상태 판정: [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)(증거 등급 실기/실행/시험/코드만/미구현). 결정: [docs/DECISIONS.md](docs/DECISIONS.md) V2-IMPL-01~05(구현 결정)와 2026-12-06 최종 검토(설계 결정). 우선순위: [docs/ROADMAP.md](docs/ROADMAP.md) P0~P5.
-- 검증: `npm install && npm run check` (2026-12-09 `claude/v2-p0-03`: Node 시험 95/95 + Python 계약 시험 통과(1 생략: 공식 숫자 파일 미지정), 공동 호환 시험 통과, Linux).
+- 검증: `npm install && npm run check` (2026-12-09 `claude/v2-p0-03`: Node 시험 96/96 + Python 계약 시험 통과(1 생략: 공식 숫자 파일 미지정), 공동 호환 시험 통과, Linux).
 
 ## 한눈에 보는 상태
 | 구분 | 내용 |
 |---|---|
 | 검증 완료 (시험·실행) | 작품 문서·typed 명령·저장/Undo/재열기, 상태 고정/복원, 장애 격리, 실행 중 모듈 추가(제안→격리 검증→사람 승인→적용, 제안 영속화), 사람/에이전트 주체 분리, 공유 계약 `01-draft.2` 교차 런타임(Linux), RFC 8785 벡터, 공통 시간축·지연 간선 피드백·자체 DSP, 실시간 = 배치(Node·실제 Chrome AudioWorklet). **Override & Pin**: 파라미터 보호, 노드 고정(Structural), 비율/차이(Relative), 고정 매핑(Functional `map-linear/1`), 시간 구간(Regional), 관계 고정(Constraint), 충돌 대기 후보(전체/부분 채택·의존성 제안·반복 억제·대상 소실 표시). **편집 계층**: 선택적 되돌리기, 버전 저장·비교·부분 되가져오기, 편집 시연 → 재사용 도구, 재생 중 구조 편집(상태 이어받기, 경계 예약 반영). **작품 A 경로**: `mesh_view` + 실시간 탭(오디오 → GPU), 들리는 순간에 맞춘 A/V 동기. 네이티브 커널 버전 보관(oscillator@0.1.0 보관 → 0.1.1). 사람 편집 루프는 실제 Chrome에서 16/16. **2026-12-09~10 추가**: 창작 시험 1~5가 고른 primitive `steps`·`mix`·`chance`. 실시간 = 배치 전수 점검(primitive 15종, 322경우, 다시 읽기 이어짐 포함). 실시간 `to_audio` 100 Hz 가정 결함 수정. 재생 중 반영 시점: 즉시·경계·게이트 에지(템포 따름)·위치·보류 후 반영(`LiveGraph`, Node 시험 + 실제 Chrome). 작품 간 라이브러리: 조각(Closure, 네이티브가 아닌 모듈은 사람 승인 + 재검증으로 운반)과 공유 도구. WAV 내보내기와 붙잡은 순간(Capture). 자동 배치. 실시간 계획용 부분 렌더(LCE 모듈 편집 0.29 s → 34~46 ms) |
 | 실기 (2026-12-09, 사용자 PC) | Windows+WSL2 격리 16/16, 제품 경로 smoke, WebGPU compute·1M 삼각형 렌더, 제품 worklet 실제 장치 재생, 언더런(억제 해제 후 10초 구간 8개 중 1회 10 ms), 오디오+GPU 동시 부하, DSP 처리량, VRAM, 라이브 뷰 A/V 동기 0 ms(출력 타임스탬프 기준) — run1~run6, [evidence/pc-2026-12-09](evidence/pc-2026-12-09/README.md) |
+| 치명 결함 수정 (2026-12-10) | 기록 파일 마지막 줄의 줄바꿈만 빠진 뒤 다음 기록이 이어 붙으면, 다시 열 때 커밋 두 개가 사라졌다. 읽기·쓰기 양쪽에서 고쳤고, 바이트 위치별 절단 시험을 추가했다(`test/torn-logs.test.ts`) |
 | 측정 못 함 | 들리는 재생 품질, 마이크·포토다이오드 기준 실제 A/V 차이, GPU 사용률 해석, 렌더 픽셀 정확성, 작업 공간 UI 조작의 PC 실측(PC에 브라우저 자동화 도구를 들이지 않음), 로컬 추론 동시 부하(R2: 일반 로컬 모델 대리 측정은 사용자 승인 대기, RENAT AI 모델은 미준비), 오늘 코드의 독립 검토 |
 | 미구현 | 함수 종류 확장(곡선·식), 공간·주파수 구간, 변환 노드·파이썬 모듈의 시간 구간, 셋 이상 관계식, 파라미터 자동 migration, frame/event 도메인(사건은 신호로 결정, V2-IMPL-05), 메시 형상 자체의 실시간 변화(시각 폭, 작품 B와 함께), 여러 갈래 동시 편집 |
 

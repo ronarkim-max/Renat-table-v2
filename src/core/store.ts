@@ -18,7 +18,7 @@
  * not revisions, so quarantining one does not advance the head or make other editors stale.
  */
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { canonical } from './jcs.ts'
 import { join } from 'node:path'
@@ -164,16 +164,26 @@ export function readJsonl<T>(path: string, each: (e: T) => void): void {
     each(e)
     goodBytes += Buffer.byteLength(line) + 1
   }
-  if (goodBytes < Buffer.byteLength(raw)) {
+  const size = Buffer.byteLength(raw)
+  if (goodBytes < size) {
     const fd = openSync(path, 'r+')
     try { ftruncateSync(fd, goodBytes); fsyncSync(fd) } finally { closeSync(fd) }
+  } else if (goodBytes > size) {
+    // the last record is complete but its newline was never written (a crash between the two): end the
+    // line now, or the next append would join it and both records would be dropped as a torn tail
+    const fd = openSync(path, 'a')
+    try { writeSync(fd, '\n'); fsyncSync(fd) } finally { closeSync(fd) }
   }
 }
 
 export function appendLine(path: string, obj: unknown): void {
-  const fd = openSync(path, 'a')
+  const fd = openSync(path, 'a+')
   try {
-    writeSync(fd, JSON.stringify(obj) + '\n')
+    // never join a record to a previous line that lost its newline (belt and braces with readJsonl's repair)
+    const size = fstatSync(fd).size
+    let lead = ''
+    if (size > 0) { const b = Buffer.alloc(1); readSync(fd, b, 0, 1, size - 1); if (b[0] !== 0x0a) lead = '\n' }
+    writeSync(fd, lead + JSON.stringify(obj) + '\n')
     fsyncSync(fd)
   } finally {
     closeSync(fd)
