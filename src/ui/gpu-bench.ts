@@ -274,6 +274,25 @@ async function run() {
       return { a_s: a, b_s: b, loop_answers: got }
     })
   } catch (e) { r.audio_loop = { error: String(e) } }
+  // Edits while playing (the worklet's plan swap with state carried over): 64 voices, a new plan every
+  // 0.5 s, cycling now / at the next 0.25 s boundary / held then fired ("보류된 변경 반영").
+  await mark('audio-swap')
+  try {
+    r.audio_swap = await realtime(64, 10, async (stop, node, p) => {
+      const kinds: Record<string, number> = {}
+      node.port.addEventListener('message', e => { const t = e.data.type; if (t !== 'time') kinds[t] = (kinds[t] ?? 0) + 1 })
+      let k = 0
+      while (!stop()) {
+        const mode = k++ % 3
+        if (mode === 0) node.port.postMessage({ type: 'plan', plan: p })
+        else if (mode === 1) node.port.postMessage({ type: 'plan', plan: p, every_s: 0.25 })
+        else { node.port.postMessage({ type: 'plan', plan: p, hold: true }); await sleep(200); node.port.postMessage({ type: 'fire' }) }
+        await sleep(mode === 2 ? 300 : 500)
+      }
+      await sleep(300)
+      return { plans_sent: k, answers: kinds }
+    })
+  } catch (e) { r.audio_swap = { error: String(e) } }
   if (dev) {
     await mark('live-view')
     try { r.live_view = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10) } catch (e) { r.live_view = { error: String(e) } }
