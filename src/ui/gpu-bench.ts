@@ -1,18 +1,75 @@
-/** GPU measurement page (scripts/gpu-bench.ts serves it and collects the result). */
+/**
+ * PC measurement page (scripts/gpu-bench.ts serves it and collects the result).
+ * Phases: GPU compute, GPU render alone, audio DSP offline load, realtime audio on the real output device
+ * alone, then realtime audio + GPU render together. The realtime audio runs Table's production worklet
+ * (worklet.js, RtGraph + shared kernels) into the default output device through a zero-gain node, so the
+ * device path is real but nothing is heard. Each phase start is posted to /mark so the host can line up
+ * GPU memory/utilisation samples taken outside the browser.
+ */
 import { gpuDevice, gpuMap, MeshRenderer } from './gpu.ts'
 
 const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]!
+const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))]!
+const mark = (phase: string) => fetch('/mark', { method: 'POST', body: phase })
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+const plan = async (voices: number) => (await fetch(`/plan?voices=${voices}`)).json()
+
+/** Every numeric field of the browser's playback statistics, if it offers any (name differs across versions). */
+function stats(ctx: AudioContext): Record<string, number> | null {
+  const s: any = (ctx as any).playbackStats ?? (ctx as any).playoutStats
+  if (!s) return null
+  const o: Record<string, number> = {}
+  for (const k in s) if (typeof s[k] === 'number') o[k] = s[k]
+  return o
+}
+
+async function realtime(voices: number, secs: number, during?: (stop: () => boolean) => Promise<any>) {
+  const p = await plan(voices)
+  const ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: p.audio_hz })
+  await ctx.audioWorklet.addModule('worklet.js')
+  const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
+  const mute = new GainNode(ctx, { gain: 0 })
+  node.connect(mute).connect(ctx.destination)
+  const msgs: number[] = []
+  let err: string | null = null
+  node.port.onmessage = e => { if (e.data.type === 'time') msgs.push(performance.now()); else if (e.data.type === 'error') err = e.data.message }
+  node.port.postMessage({ type: 'plan', plan: p })
+  await ctx.resume()
+  await sleep(500) // settle
+  const s0 = stats(ctx)
+  const t0 = performance.now(), c0 = ctx.currentTime
+  msgs.length = 0
+  let stopped = false
+  const work = during ? during(() => stopped) : null
+  await sleep(secs * 1000)
+  stopped = true
+  const extra = work ? await work : undefined
+  const wall = (performance.now() - t0) / 1000, audio = ctx.currentTime - c0
+  const s1 = stats(ctx)
+  const gaps = msgs.slice(1).map((t, i) => t - msgs[i]!)
+  const r = {
+    voices, nodes: p.nodes.length, state: ctx.state, sample_rate: ctx.sampleRate, base_latency_ms: +(ctx.baseLatency * 1000).toFixed(2),
+    output_latency_ms: +(((ctx as any).outputLatency ?? NaN) * 1000).toFixed(2), wall_s: +wall.toFixed(3), audio_clock_s: +audio.toFixed(3),
+    clock_ratio: +(audio / wall).toFixed(5), worklet_reports: msgs.length, expected_reports: Math.floor((audio * ctx.sampleRate) / 128 / 37),
+    report_gap_ms_median: gaps.length ? +med(gaps).toFixed(1) : null, report_gap_ms_max: gaps.length ? +Math.max(...gaps).toFixed(1) : null,
+    playback_stats_before: s0, playback_stats_after: s1, worklet_error: err, during: extra,
+  }
+  await ctx.close()
+  return r
+}
+
 async function run() {
-  const r: any = { ua: navigator.userAgent }
+  const r: any = { ua: navigator.userAgent, started: Date.now() }
   const dev = await gpuDevice()
   r.adapter = dev ? dev.__info : null
+  let mr: MeshRenderer | null = null
   if (dev) {
-    // 1) compute: 1M items × vec4
+    await mark('gpu-compute')
     const N = 1 << 20
     const input = new Float32Array(N * 4)
     for (let i = 0; i < input.length; i++) input[i] = Math.sin(i * 12.9898) * 0.5
     const body = 'vec4f(sin(x.x * 3.1 + fi * 0.001) * cos(x.y * 2.7), x.y * x.z, sqrt(abs(x.w)), x.x + x.y)'
-    await gpuMap(dev, input.subarray(0, 4096), body) // warm-up / compile
+    await gpuMap(dev, input.subarray(0, 4096), body)
     const g: number[] = []
     let gout: Float32Array = new Float32Array(0)
     for (let k = 0; k < 5; k++) { const t = performance.now(); gout = await gpuMap(dev, input, body); g.push(performance.now() - t) }
@@ -29,7 +86,8 @@ async function run() {
     let err = 0
     for (let i = 0; i < cout.length; i++) err = Math.max(err, Math.abs(cout[i]! - gout[i]!))
     r.compute = { items: N, gpu_ms_median_incl_transfer: +med(g).toFixed(2), cpu_js_ms_median: +med(c).toFixed(2), max_abs_diff: err }
-    // 2) render: ~1M-triangle tube, 120 frames
+
+    await mark('gpu-render')
     const seg = 2000, sides = 256
     const pos = new Float32Array(seg * sides * 3), idx = new Uint32Array((seg - 1) * sides * 6)
     for (let i = 0; i < seg; i++) for (let j = 0; j < sides; j++) {
@@ -43,7 +101,7 @@ async function run() {
       idx.set([a0, a0 + sides, a1, a1, a0 + sides, a1 + sides], q); q += 6
     }
     const cv = document.getElementById('cv') as HTMLCanvasElement
-    const mr = (await MeshRenderer.create(cv))!
+    mr = (await MeshRenderer.create(cv))!
     let t = performance.now()
     mr.setMesh(pos, idx)
     await mr.done()
@@ -51,8 +109,48 @@ async function run() {
     const frames: number[] = []
     for (let f = 0; f < 120; f++) { t = performance.now(); mr.draw(f * 0.03, 0.5); await mr.done(); frames.push(performance.now() - t) }
     r.render.frame_ms_median = +med(frames).toFixed(2)
-    r.render.frame_ms_p95 = +frames.slice().sort((x, y) => x - y)[Math.floor(frames.length * 0.95)]!.toFixed(2)
+    r.render.frame_ms_p95 = +pct(frames, 0.95).toFixed(2)
   }
+
+  // Audio DSP throughput with the production worklet (offline: as fast as the CPU allows).
+  await mark('audio-offline')
+  r.audio_offline = []
+  for (const voices of [16, 64, 256]) {
+    const p = await plan(voices)
+    p.loop = false
+    const secs = 4, ctx = new OfflineAudioContext(2, p.audio_hz * secs, p.audio_hz)
+    await ctx.audioWorklet.addModule('worklet.js')
+    const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
+    node.connect(ctx.destination)
+    node.port.postMessage({ type: 'plan', plan: p })
+    await sleep(50)
+    const t0 = performance.now()
+    const buf = await ctx.startRendering()
+    const ms = performance.now() - t0
+    let peak = 0
+    for (const x of buf.getChannelData(0)) peak = Math.max(peak, Math.abs(x))
+    r.audio_offline.push({ voices, nodes: p.nodes.length, audio_s: secs, render_ms: +ms.toFixed(1), load_pct_of_realtime: +((ms / (secs * 1000)) * 100).toFixed(2), peak: +peak.toFixed(4) })
+  }
+
+  // Realtime on the real output device, alone, then with GPU rendering every animation frame.
+  await mark('audio-realtime')
+  r.audio_realtime = await realtime(64, 10)
+  if (mr) {
+    await mark('audio+gpu')
+    const m = mr
+    r.audio_with_gpu = await realtime(64, 10, async stop => {
+      const ft: number[] = []
+      let last = performance.now(), f = 0
+      while (!stop()) {
+        await new Promise(res => requestAnimationFrame(res))
+        const now = performance.now(); ft.push(now - last); last = now
+        m.draw(f++ * 0.03, 0.5)
+      }
+      await m.done()
+      return { frames: ft.length, frame_interval_ms_median: +med(ft).toFixed(2), frame_interval_ms_p95: +pct(ft, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
+    })
+  }
+  await mark('end')
   await fetch('/result', { method: 'POST', body: JSON.stringify(r) })
   document.body.append(JSON.stringify(r))
 }

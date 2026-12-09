@@ -1,24 +1,76 @@
 /**
- * GPU measurement on this machine's browser: `node scripts/gpu-bench.ts [--out file] [--port 4891]`
- * Serves dist/ui/gpu-bench.html on 127.0.0.1, waits for the page to POST its result, writes it, exits.
- * Open the printed URL in Chrome/Edge (WebGPU). Nothing is sent anywhere else.
+ * PC measurement on this machine's browser: `node scripts/gpu-bench.ts [--out file] [--port 4891]`
+ * Serves dist/ui/gpu-bench.html (+ worklet.js) on 127.0.0.1, waits for the page to POST its result, writes it, exits.
+ * GET /plan?voices=N returns a realtime plan built by Table's own path (WorkStore → buildRtPlan) for a generic
+ * load graph: N × (saw → biquad with LFO cutoff → soft clip) summed into audio_out. Native primitives only,
+ * so no Python worker is involved. It is a load fixture, not a product feature. Nothing is sent anywhere else.
  */
 import { createServer } from 'node:http'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { WorkStore } from '../src/core/store.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import type { Op, ParamValue } from '../src/core/types.ts'
+
 const args = process.argv.slice(2)
 const out = args.includes('--out') ? args[args.indexOf('--out') + 1]! : 'gpu-bench.json'
 const port = args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : 4891
 const dir = new URL('../dist/ui/', import.meta.url)
-const srv = createServer((req, res) => {
-  if (req.method === 'POST' && req.url === '/result') {
-    let b = ''
-    req.on('data', c => (b += c)).on('end', () => { writeFileSync(out, JSON.stringify(JSON.parse(b), null, 1)); res.end('ok'); console.log(b); srv.close(); process.exit(0) })
-    return
-  }
-  const f = req.url === '/' ? 'gpu-bench.html' : (req.url ?? '').slice(1)
-  if (!['gpu-bench.html', 'gpu-bench.js'].includes(f)) { res.writeHead(404); return res.end() }
-  res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html' })
-  res.end(readFileSync(new URL(f, dir)))
-})
-srv.listen(port, '127.0.0.1', () => console.log(`open http://127.0.0.1:${port}/`))
-setTimeout(() => { console.error('timeout'); process.exit(2) }, 180_000)
+
+export function loadPlan(voices: number) {
+  const tmp = mkdtempSync(join(tmpdir(), 'renat-bench-'))
+  try {
+    const s = WorkStore.create(join(tmp, 'w'), 'bench', 'bench load')
+    const P = (id: string) => s.registry.native(`renat.prim.${id}`)
+    const osc = P('oscillator'), filt = P('filter'), shp = P('shaper'), math = P('math'), toA = P('to_audio'), outp = P('audio_out')
+    const ops: Op[] = [osc, filt, shp, math, toA, outp].map(e => ({ op: 'pinModule', pin: s.registry.pinOf(e.manifest.module.hash) }) as Op)
+    ops.push({ op: 'setClock', rate_hz: 100, duration_s: 8, audio_hz: 48000 })
+    const node = (id: string, e: typeof osc, params: Record<string, ParamValue>, domain?: 'audio'): Op => ({ op: 'addNode', node: { id, module: e.manifest.module.hash, label: id, params, seed: 7, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+    let k = 0
+    const edge = (a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id: `e${k++}`, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+    let prev = ''
+    for (let v = 0; v < voices; v++) {
+      ops.push(node(`saw${v}`, osc, { freq: 55 * (1 + v * 0.13), shape: 'saw', bandlimit: true, amp: 0.5 / voices }, 'audio'),
+        node(`lfo${v}`, osc, { freq: 0.2 + v * 0.01, amp: 2 }), node(`lfa${v}`, toA, {}),
+        node(`f${v}`, filt, { freq: 800, q: 4 }, 'audio'), node(`c${v}`, shp, { drive: 1.5 }, 'audio'),
+        edge(`saw${v}`, 'out', `f${v}`, 'in'), edge(`lfo${v}`, 'out', `lfa${v}`, 'in'), edge(`lfa${v}`, 'out', `f${v}`, 'cutoff_mod'), edge(`f${v}`, 'out', `c${v}`, 'in'))
+      if (prev) { ops.push(node(`m${v}`, math, { op: 'add' }, 'audio'), edge(prev, 'out', `m${v}`, 'a'), edge(`c${v}`, 'out', `m${v}`, 'b')); prev = `m${v}` } else prev = `c${v}`
+    }
+    ops.push(node('spk', outp, { gain: 1 }), edge(prev, 'out', 'spk', 'left'), edge(prev, 'out', 'spk', 'right'))
+    for (let i = 0; i < ops.length; i += 400) { // a command carries at most 500 ops
+      const h = s.current.head
+      const r = s.commit({ commandId: `bench-${voices}-${i}`, expectedRevision: h.revision, expectedHash: h.hash, origin: 'tool:bench', label: 'bench load', ops: ops.slice(i, i + 400) })
+      if (!r.ok) throw new Error(r.message)
+    }
+    const plan = buildRtPlan(s.current.content, s.registry, null, true)
+    s.close()
+    return { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }
+  } finally { rmSync(tmp, { recursive: true, force: true }) }
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('gpu-bench.ts')) {
+  const marks: { t: number; phase: string }[] = []
+  const srv = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    if (req.method === 'POST' && (url.pathname === '/result' || url.pathname === '/mark')) {
+      let b = ''
+      req.on('data', c => (b += c)).on('end', () => {
+        if (url.pathname === '/mark') { marks.push({ t: Date.now(), phase: b }); console.log(`mark ${Date.now()} ${b}`); return res.end('ok') }
+        const r = JSON.parse(b); r.marks = marks
+        writeFileSync(out, JSON.stringify(r, null, 1)); res.end('ok'); console.log(b); srv.close(); process.exit(0)
+      })
+      return
+    }
+    if (url.pathname === '/plan') {
+      const v = Math.max(1, Math.min(512, Number(url.searchParams.get('voices') ?? 16)))
+      try { const body = JSON.stringify(loadPlan(v)); res.writeHead(200, { 'content-type': 'application/json' }); return res.end(body) } catch (e) { console.error(e); res.writeHead(500); return res.end(String(e)) }
+    }
+    const f = url.pathname === '/' ? 'gpu-bench.html' : url.pathname.slice(1)
+    if (!['gpu-bench.html', 'gpu-bench.js', 'worklet.js'].includes(f)) { res.writeHead(404); return res.end() }
+    res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html' })
+    res.end(readFileSync(new URL(f, dir)))
+  })
+  srv.listen(port, '127.0.0.1', () => console.log(`open http://127.0.0.1:${port}/`))
+  setTimeout(() => { console.error('timeout'); process.exit(2) }, 240_000)
+}
