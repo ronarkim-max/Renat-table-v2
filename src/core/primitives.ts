@@ -75,6 +75,8 @@ export class KernelInstance implements Instance {
     k.process(ins, inN, outs, n)
     return Object.fromEntries(this.outs.map((id, i) => [id, outs[i]!]))
   }
+  /** The kernel itself, for a caller that steps it many times with its own buffers (a feedback loop in the batch engine). */
+  direct(rate_hz: number, maxBlock: number): RtKernel { return this.kernel(rate_hz, maxBlock) }
   snapshot() { return this.k?.snapshot?.() ?? null }
   /** live parameter change between steps (time-range overrides); before the first step it sets the init value */
   setParam(id: string, v: unknown) { if (this.k) this.k.set(id, v); else this.params = { ...this.params, [id]: v } }

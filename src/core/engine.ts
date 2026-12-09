@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { CLOCK_HINT } from './primitives.ts'
 import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { canonical } from './jcs.ts'
-import type { Instance } from './primitives.ts'
+import { KernelInstance, type Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
 import type { Registry } from './registry.ts'
 import type { Manifest, NodeDoc, WorkContent } from './types.ts'
@@ -323,6 +323,55 @@ export class Engine {
     if (prev && prev.key === key && (prev.status === 'ok' || prev.status === 'cached')) {
       for (const id of unit) nodes[id] = { ...this.cache.get(id)!, status: 'cached', ms: 0, stale }
       return
+    }
+    // all members native kernels without time ranges: step them synchronously with views into the result
+    // buffers (no await, no per-block copies) — a 1-sample loop otherwise awaited every member every sample
+    if (unit.every(id => { const x = c.nodes[id]!; return this.registry.get(x.module)!.kind === 'native' && !x.regions }) ) {
+      const insts = unit.map(id => { const x = c.nodes[id]!; const inst = this.registry.get(x.module)!.create!(); inst.init(nodeParams(manOf(id)!, x), x.seed); if (x.state) inst.restore?.(structuredClone(x.state.value)); return inst })
+      if (insts.every(i => i instanceof KernelInstance)) {
+        try {
+          const K = insts as KernelInstance[]
+          const ks = K.map(k => k.direct(rate, B))
+          const outs = K.map(k => k.outs.map(() => new Float64Array(n)))
+          const pos = new Map(unit.map((id, i) => [id, i]))
+          // per member and input: where it reads from
+          const feeds = unit.map((id, i) => K[i]!.ins.map(port => {
+            const e = inner.find(x => x.to.node === id && x.to.port === port)
+            if (e) return { kind: 'inner' as const, src: outs[pos.get(e.from.node)!]![K[pos.get(e.from.node)!]!.outs.indexOf(e.from.port)]!, d: e.delay ?? 0 }
+            const v = extIn[id]?.[port]
+            return v instanceof Float64Array && v.length === n ? { kind: 'ext' as const, src: v, d: 0 } : { kind: 'none' as const, src: null, d: 0 }
+          }))
+          const scratch = feeds.map(f => f.map(() => new Float64Array(B)))
+          const insArr = feeds.map(f => f.map(() => null as Float64Array | null)), inN = feeds.map(f => f.map(() => 0))
+          const outV = outs.map(o => o.map(() => null as unknown as Float64Array))
+          for (let t0 = 0; t0 < n; t0 += B) {
+            const t1 = Math.min(n, t0 + B), m = t1 - t0
+            for (let i = 0; i < unit.length; i++) {
+              const f = feeds[i]!, ins = insArr[i]!, nn = inN[i]!
+              for (let k = 0; k < f.length; k++) {
+                const x = f[k]!
+                if (x.kind === 'none') { ins[k] = null; nn[k] = 0; continue }
+                if (x.d === 0) { ins[k] = x.src!.subarray(t0, t1); nn[k] = m; continue }
+                const a = t0 - x.d
+                if (a >= 0) ins[k] = x.src!.subarray(a, a + m)
+                else { const sc = scratch[i]![k]!; for (let j = 0; j < m; j++) sc[j] = a + j >= 0 ? x.src![a + j]! : 0; ins[k] = sc.subarray(0, m) }
+                nn[k] = m
+              }
+              const o = outs[i]!, ov = outV[i]!
+              for (let k = 0; k < o.length; k++) ov[k] = o[k]!.subarray(t0, t1)
+              ks[i]!.process(ins, nn, ov, m)
+            }
+          }
+          const ms = performance.now() - t
+          unit.forEach((id, i) => {
+            const res = Object.fromEntries(K[i]!.outs.map((p, k) => [p, outs[i]![k]!]))
+            const r: NodeResult = { status: 'ok', outputs: checkOutputs(manOf(id)!, res, n), stale, ms, runtime: `loop(block ${B})`, isolation: 'in-process', key }
+            nodes[id] = r
+            this.cache.set(id, r)
+          })
+        } catch (e) { fail((e as Error).message) }
+        return
+      }
     }
     try {
       // start every member
