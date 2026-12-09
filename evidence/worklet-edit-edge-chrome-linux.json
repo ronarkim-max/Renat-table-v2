@@ -1,0 +1,32 @@
+{
+ "browser": "real Chrome AudioWorklet (OfflineAudioContext)",
+ "rate": 48000,
+ "edit_posted_at_s": 1.9,
+ "every_s": null,
+ "edge": "bar.out",
+ "swap_sample_node_livegraph": 103488,
+ "swap_sample_worklet": 103488,
+ "applied_at_s_expected": 2.156,
+ "scheduled": {
+  "type": "armed",
+  "node": "bar",
+  "port": "out"
+ },
+ "nodes_before_edit": 27,
+ "nodes_after_edit": 28,
+ "adopted": {
+  "type": "adopted",
+  "nodes": 17,
+  "rings": 0,
+  "at_s": 2.156
+ },
+ "peak": 0.45814600586891174,
+ "max_diff_before_edit": 0.0,
+ "max_diff_after_edit_vs_expected": 0.0,
+ "expected": "before: uninterrupted; after: \u00d7 0.5",
+ "control_fresh_restart_diff": 0.26963169127702713,
+ "sample_step_at_edit": 0.10395479202270508,
+ "same_step_uninterrupted_x0.5": 0.05265423655509949,
+ "sample_step_at_edit_fresh": 0.00016396492719650269,
+ "passed": true
+}

@@ -285,6 +285,37 @@ export class RtGraph {
   /** Timeline position in samples (for scheduling a plan swap at a boundary). */
   get position(): number { return this.t }
 
+  // ---- edge watch: a plan swap at "the next rising edge of this gate" (e.g. a bar clock)
+  private watchNode = -1
+  private watchOut = -1
+  private watchPrev = NaN
+  /** set by process(): the watched output rose through 0.5 since watch() */
+  edgeSeen = false
+  watch(node: string, port: string): boolean {
+    const i = this.index.get(node)
+    const o = i === undefined ? -1 : this.n[i]!.plan.outs.indexOf(port)
+    if (i === undefined || o < 0) return false
+    this.watchNode = i; this.watchOut = o; this.watchPrev = NaN; this.edgeSeen = false
+    return true
+  }
+  unwatch(): void { this.watchNode = -1; this.edgeSeen = false }
+  /**
+   * Where the first control sample not yet computed is due: a block starting here holds it first. From
+   * now to here no control sample falls (0 when already there). An edge swap lands here, whatever the
+   * callback size, so the swap point depends only on the work.
+   */
+  nextControlStart(): number {
+    const ar = this.plan.audio_hz, cr = this.plan.control_hz
+    const c = Math.ceil((this.t * cr) / ar - 1e-9)
+    return Math.max(this.t, Math.floor((c * ar) / cr + 1e-9))
+  }
+  /** Audio frames from now through the audio of the next control sample, so a block holds one control sample (≥ 1). */
+  controlChunk(): number {
+    const ar = this.plan.audio_hz, cr = this.plan.control_hz
+    const c = Math.ceil((this.t * cr) / ar - 1e-9)
+    return Math.max(1, Math.floor(((c + 1) * ar) / cr + 1e-9) - this.t)
+  }
+
   setParam(node: string, id: string, v: unknown): void {
     const i = this.index.get(node)
     if (i !== undefined) this.n[i]!.k.set(id, v)
@@ -364,6 +395,10 @@ export class RtGraph {
       // a rate converter must see its input even in a block with no output sample of its own
       // (audio → control: a block can end before the next control sample), or that audio is lost
       if (n > 0 || node.consumesOtherDomain) node.k.process(node.ins, node.inN, node.outs, n)
+      if (this.watchNode >= 0 && node === this.n[this.watchNode]) {
+        const o = node.outs[this.watchOut]!
+        for (let i = 0; i < n; i++) { const v = o[i]!; if (v > 0.5 && this.watchPrev <= 0.5) this.edgeSeen = true; this.watchPrev = Number.isNaN(this.watchPrev) && v > 0.5 ? 1 : v }
+      }
     }
     // feed delayed rings after every node produced its block
     for (const node of this.n) {

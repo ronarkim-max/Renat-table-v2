@@ -3,6 +3,7 @@
  "rate": 48000,
  "edit_posted_at_s": 2,
  "every_s": null,
+ "edge": null,
  "applied_at_s_expected": 2.0,
  "scheduled": null,
  "nodes_before_edit": 15,

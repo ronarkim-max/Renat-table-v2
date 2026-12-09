@@ -79,12 +79,26 @@ function scheduleRefresh() {
 }
 
 let refreshing = false, again = false
+/** "반영" choices: the fixed ones, plus "next edge of" every gate-like output in this work (square clocks, gates). */
+function drawApplyAt() {
+  if (!view) return
+  const sel = $('apply-at') as HTMLSelectElement, keep = sel.value
+  for (const o of [...sel.options]) if (o.value.startsWith('edge:')) o.remove()
+  for (const n of Object.values(view.content.nodes)) {
+    const s = view.surfaces[n.id], mod = s?.module.id ?? ''
+    const ports = mod === 'renat.prim.oscillator' && n.params['shape'] === 'square' ? ['out'] : (s?.outputs ?? []).filter(p => p.id === 'gate').map(p => p.id)
+    for (const p of ports) { const o = document.createElement('option'); o.value = `edge:${n.id}.${p}`; o.textContent = `다음 에지: ${n.label || n.id}${p === 'out' ? '' : '.' + p}`; sel.append(o) }
+  }
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : '0'
+}
+
 async function refresh() {
   if (refreshing) { again = true; return }
   refreshing = true
   try {
     view = await api('/api/work')
     drawAll()
+    drawApplyAt()
     const r = await api('/api/render')
     if (r.hash === view!.head.hash || !render) render = r
     if (r.hash === view!.head.hash) { render = r; drawStage(); drawGraph(); drawInspector() }
@@ -538,10 +552,12 @@ async function loadPlan() {
   if (audio.ctx.sampleRate !== plan.audio_hz) { await stopAudio(); return startAudio() }
   // a structural edit during playback: continue now, or at the next boundary the person chose
   const sel = ($('apply-at') as HTMLSelectElement).value
-  const every_s = sel === 'loop' ? view.content.clock.duration_s : Number(sel)
-  audio.node.port.postMessage({ type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}) })
+  // "edge:node.port" — at the next rising edge of a gate of this work (a bar clock follows the tempo)
+  const edge = sel.startsWith('edge:') ? { node: sel.slice(5, sel.lastIndexOf('.')), port: sel.slice(sel.lastIndexOf('.') + 1) } : null
+  const every_s = edge ? 0 : sel === 'loop' ? view.content.clock.duration_s : Number(sel)
+  audio.node.port.postMessage({ type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}), ...(edge ? { edge } : {}) })
   // the tap layout changes when the audio thread actually switches (now, or at the boundary)
-  if (every_s > 0) live.nextTaps = plan.taps ?? []
+  if (every_s > 0 || edge) live.nextTaps = plan.taps ?? []
   else { live.taps = plan.taps ?? []; live.nextTaps = null }
   planHead = view.head.hash
   if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
@@ -559,6 +575,7 @@ async function startAudio() {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
       if (!live.shared && !e.data.taps) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
     } else if (e.data.type === 'adopted' && live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null }
+    else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'error') toast(e.data.message, true)
   }
