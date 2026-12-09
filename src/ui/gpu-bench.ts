@@ -7,7 +7,7 @@
  * GPU memory/utilisation samples taken outside the browser.
  */
 import { gpuDevice, gpuMap, hueTint, MeshRenderer } from './gpu.ts'
-import { TAP_HEADER } from '../core/rtgraph.ts'
+import { tapBufferSize, tapsAt } from '../core/rtgraph.ts'
 
 const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]!
 const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))]!
@@ -95,13 +95,14 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number)
   await timed(ctx.audioWorklet.addModule('worklet.js'), 10000, 'addModule')
   const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
   node.connect(new GainNode(ctx, { gain: 0 })).connect(ctx.destination)
-  const sab = new SharedArrayBuffer(8 * (TAP_HEADER + 64)), tb = new Float64Array(sab)
+  const sab = new SharedArrayBuffer(8 * tapBufferSize(64)), tb = new Float64Array(sab), cur = new Float64Array(64)
   node.port.postMessage({ type: 'taps', buffer: sab })
   delete p.mesh
   node.port.postMessage({ type: 'plan', plan: p })
   await timed(ctx.resume(), 5000, 'AudioContext.resume')
   await sleep(500)
-  const frames: number[] = [], draw: number[] = [], lead: number[] = []
+  const frames: number[] = [], draw: number[] = [], lead: number[] = [], drawnLead: number[] = []
+  let outsideHistory = 0
   let fresh = 0, lastSeq = tb[0]!, last = performance.now(), withheld = 0, swellMax = 0
   const end = performance.now() + secs * 1000
   while (performance.now() < end) {
@@ -111,9 +112,16 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number)
     const seq = tb[0]!
     if (seq !== lastSeq) fresh++
     lastSeq = seq
+    // audible moment = output timestamp advanced to now; draw the tap values recorded for that moment
     const ts = ctx.getOutputTimestamp?.()
-    if (ts?.contextTime !== undefined && ts.contextTime > 0) lead.push((tb[1]! - ts.contextTime) * 1000)
-    const turn = 0 + tb[TAP_HEADER + iTurn]!, swell = tb[TAP_HEADER + iSwell]!
+    const audible = ts?.contextTime ? ts.contextTime + (performance.now() - ts.performanceTime!) / 1000 : NaN
+    const newestClock = tb[(tb[3]!) + (((tb[0]! - 1) % tb[2]!) * (2 + taps.length))]!
+    if (Number.isFinite(audible)) lead.push((newestClock - audible) * 1000)
+    const oldestIdx = tb[0]! >= tb[2]! ? (tb[0]! % tb[2]!) : 0, oldestClock = tb[tb[3]! + oldestIdx * (2 + taps.length)]!
+    if (Number.isFinite(audible) && (audible < oldestClock || audible > newestClock)) outsideHistory++
+    tapsAt(tb, taps.length, Number.isFinite(audible) ? audible : Infinity, cur)
+    drawnLead.push(Number.isFinite(audible) ? (Math.min(Math.max(audible, oldestClock), newestClock) - audible) * 1000 : NaN)
+    const turn = cur[iTurn]!, swell = cur[iSwell]!
     swellMax = Math.max(swellMax, swell)
     const d0 = performance.now()
     mr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1, swell)
@@ -126,7 +134,9 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number)
     voices, triangles, upload_ms: +upload_ms.toFixed(1), taps: taps.length, frames: f.length, frames_withheld: withheld,
     frame_interval_ms_median: +med(f).toFixed(2), frame_interval_ms_p95: +pct(f, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...f).toFixed(2),
     frames_with_new_audio_data_pct: +((fresh / f.length) * 100).toFixed(1), draw_ms_median: +med(draw).toFixed(2), draw_ms_p95: +pct(draw, 0.95).toFixed(2),
-    visual_lead_over_output_ms_median: lead.length ? +med(lead).toFixed(1) : null, visual_lead_over_output_ms_p95: lead.length ? +pct(lead, 0.95).toFixed(1) : null,
+    newest_block_lead_over_output_ms_median: lead.length ? +med(lead).toFixed(1) : null, newest_block_lead_over_output_ms_p95: lead.length ? +pct(lead, 0.95).toFixed(1) : null,
+    drawn_lead_over_output_ms_median: +med(drawnLead.filter(Number.isFinite)).toFixed(2), drawn_lead_over_output_ms_max: +Math.max(...drawnLead.filter(Number.isFinite).map(Math.abs)).toFixed(2),
+    frames_outside_history: outsideHistory, sync: 'draw the tap values recorded for the audible moment (tap history, getOutputTimestamp)',
     output_latency_ms: +(((ctx as any).outputLatency ?? NaN) * 1000).toFixed(1), swell_max: +swellMax.toFixed(3),
   }
 }

@@ -46,10 +46,47 @@ export interface RtPlan {
 export interface RtTap { view: string; input: string; node: string; port: string; domain: 'audio' | 'control'; ext?: boolean }
 
 /**
- * Tap buffer layout (Float64, shareable): [0] sequence (incremented after each block), [1] timeline
- * position in seconds of the end of that block, [2 + i] latest value of tap i.
+ * Tap buffer layout (Float64, shareable):
+ *   [0] sequence (callbacks written)   [1] timeline position (s) at the end of the latest callback
+ *   [2] history length H                [3] history base offset B
+ *   [TAP_HEADER + i] latest value of tap i
+ *   [B + r·(2+n)] history record r = seq mod H: device clock time (AudioContext time, s) at the end of
+ *     that callback, its timeline position, then the n tap values
+ * The history lets a reader show the values for the moment the listener actually hears: the output lags
+ * the audio thread by the device latency (~47 ms measured on the owner's PC), so drawing the newest
+ * block puts the picture ahead of the sound.
  */
-export const TAP_HEADER = 2
+export const TAP_HEADER = 4
+export const TAP_HISTORY = 128
+/** Doubles needed for n taps with full history. */
+export const tapBufferSize = (n: number) => TAP_HEADER + n + TAP_HISTORY * (2 + n)
+
+/**
+ * Tap values at device-clock time `at` (seconds, AudioContext time), linearly interpolated between the
+ * two history records around it, or the nearest record at either end. Writes the values to `out` and
+ * returns the timeline position at that moment (NaN if nothing was written yet). No interpolation
+ * across a loop wrap or a jump of the timeline.
+ */
+export function tapsAt(buf: Float64Array, n: number, at: number, out: Float64Array): number {
+  const seq = buf[0]!, H = buf[2]!, B = buf[3]!, stride = 2 + n
+  if (!(seq > 0) || !(H > 0)) return NaN
+  const count = Math.min(seq, H)
+  let after = -1, before = -1
+  for (let k = 0; k < count; k++) { // newest first
+    const r = (seq - 1 - k) % H, t = buf[B + r * stride]!
+    if (t >= at) after = r
+    else { before = r; break }
+  }
+  const pick = (r: number) => { for (let i = 0; i < n; i++) out[i] = buf[B + r * stride + 2 + i]!; return buf[B + r * stride + 1]! }
+  if (after < 0) return pick(before)
+  if (before < 0) return pick(after)
+  const ca = buf[B + after * stride]!, cb = buf[B + before * stride]!
+  const la = buf[B + after * stride + 1]!, lb = buf[B + before * stride + 1]!
+  if (!(ca > cb) || la < lb || la - lb > 2 * (ca - cb) + 1e-6) return pick(after)
+  const f = (at - cb) / (ca - cb)
+  for (let i = 0; i < n; i++) { const x = buf[B + before * stride + 2 + i]!, y = buf[B + after * stride + 2 + i]!; out[i] = x + (y - x) * f }
+  return lb + (la - lb) * f
+}
 
 interface Ring { buf: Float64Array; w: number }
 interface NodeRt {
@@ -152,7 +189,13 @@ export class RtGraph {
 
   /** Where to publish taps (a Float64Array over a SharedArrayBuffer in the worklet; any array in tests). */
   setTapBuffer(buf: Float64Array | null): void {
-    this.tapBuf = buf && buf.length >= TAP_HEADER + (this.plan.taps?.length ?? 0) ? buf : null
+    const n = this.plan.taps?.length ?? 0
+    this.tapBuf = buf && buf.length >= TAP_HEADER + n ? buf : null
+    if (this.tapBuf) {
+      const B = TAP_HEADER + n, H = Math.min(TAP_HISTORY, Math.floor((this.tapBuf.length - B) / (2 + n)))
+      // a new layout invalidates old history (another tap count): restart it
+      if (this.tapBuf[3] !== B || this.tapBuf[2] !== Math.max(0, H)) { this.tapBuf[2] = Math.max(0, H); this.tapBuf[3] = B }
+    }
     this.tapSrc = (this.plan.taps ?? []).map(tp => {
       if (tp.ext) {
         const e = this.plan.externals.find(x => x.node === tp.node && x.port === tp.port)
@@ -170,8 +213,13 @@ export class RtGraph {
 
   get time_s(): number { return this.t / this.plan.audio_hz }
 
-  /** Render `frames` audio samples into the given channel buffers (Float32Array from the worklet). */
-  process(out: Float32Array[], frames: number): void {
+  /**
+   * Render `frames` audio samples into the given channel buffers (Float32Array from the worklet).
+   * `clock`: device time (AudioContext currentTime) at the start of this callback, for the tap history;
+   * without it the timeline position stands in.
+   */
+  process(out: Float32Array[], frames: number, clock?: number): void {
+    const t0 = this.t
     for (const ch of out) ch.fill(0, 0, frames)
     let done = 0
     while (done < frames) {
@@ -187,6 +235,19 @@ export class RtGraph {
       done += m
       this.t += m
       if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    }
+    // one history record per callback (not per sub-block: a short feedback delay would shrink it)
+    const tb = this.tapBuf
+    if (tb) {
+      const ar = this.plan.audio_hz, tEnd = this.t / ar, H = tb[2]!, n = this.tapSrc.length
+      if (H > 0) {
+        const at = tb[3]! + ((tb[0]! % H) * (2 + n))
+        tb[at] = clock !== undefined ? clock + frames / ar : (t0 + frames) / ar
+        tb[at + 1] = tEnd
+        for (let i = 0; i < n; i++) tb[at + 2 + i] = tb[TAP_HEADER + i]!
+      }
+      tb[1] = tEnd
+      tb[0] = tb[0]! + 1
     }
   }
 
@@ -241,8 +302,6 @@ export class RtGraph {
           if (c > 0) tb[TAP_HEADER + i] = this.n[tp.node]!.outs[tp.out]![c - 1]!
         }
       }
-      tb[1] = (this.t + m) / ar
-      tb[0] = tb[0]! + 1
     }
   }
 }

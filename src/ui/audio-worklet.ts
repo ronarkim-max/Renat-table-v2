@@ -10,10 +10,11 @@
  * Messages out: {type:'time', t, taps?} roughly every 100 ms of audio (one small object per ~37 callbacks);
  *   {type:'adopted', nodes, rings} after a continued plan.
  */
-import { RtGraph, TAP_HEADER, type RtPlan } from '../core/rtgraph.ts'
+import { RtGraph, TAP_HEADER, tapBufferSize, type RtPlan } from '../core/rtgraph.ts'
 
 declare const registerProcessor: (name: string, ctor: unknown) => void
 declare const sampleRate: number
+declare const currentTime: number
 declare class AudioWorkletProcessor { readonly port: MessagePort }
 
 class RenatGraphProcessor extends AudioWorkletProcessor {
@@ -32,7 +33,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         const next = new RtGraph(plan, 128)
         if (this.g && !m.fresh) this.port.postMessage({ type: 'adopted', ...next.adopt(this.g) })
         this.g = next
-        if (!this.shared) this.taps = new Float64Array(TAP_HEADER + (plan.taps?.length ?? 0))
+        if (!this.shared) this.taps = new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
         else if (this.taps && this.taps.length < TAP_HEADER + (plan.taps?.length ?? 0)) this.port.postMessage({ type: 'error', message: 'tap buffer too small for this plan' })
         next.setTapBuffer(this.taps)
       } else if (m.type === 'taps') {
@@ -45,7 +46,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
   process(_in: Float32Array[][], outputs: Float32Array[][]): boolean {
     const out = outputs[0]
     if (!out || !this.g || !this.on) return true
-    this.g.process(out, out[0]!.length)
+    this.g.process(out, out[0]!.length, currentTime)
     if (++this.tick % 37 === 0) this.port.postMessage(this.shared || !this.taps ? { type: 'time', t: this.g.time_s } : { type: 'time', t: this.g.time_s, taps: Array.from(this.taps) })
     return true
   }

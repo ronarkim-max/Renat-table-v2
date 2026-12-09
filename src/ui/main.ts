@@ -5,7 +5,7 @@
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer } from './gpu.ts'
-import { TAP_HEADER } from '../core/rtgraph.ts'
+import { tapBufferSize, tapsAt } from '../core/rtgraph.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -231,7 +231,7 @@ function viewControls(node: string): ViewCtl {
   const surf = view?.surfaces[node]
   for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
   if (audio && live.values && live.taps.some(tp => tp.view === node)) {
-    live.taps.forEach((tp, i) => { if (tp.view === node && (VIEW_KEYS as readonly string[]).includes(tp.input)) ctl[tp.input as keyof ViewCtl] += live.values![TAP_HEADER + i]! })
+    live.taps.forEach((tp, i) => { if (tp.view === node && (VIEW_KEYS as readonly string[]).includes(tp.input)) ctl[tp.input as keyof ViewCtl] += live.cur[i] ?? 0 })
     return ctl
   }
   const outs = render?.nodes[node]?.outputs
@@ -350,16 +350,26 @@ let planHead = ''
  * Live taps from the audio thread: a SharedArrayBuffer when the page is cross-origin isolated (read
  * every display frame), else the copy that comes with each ~100 ms 'time' message.
  */
-const TAP_CAPACITY = 256
-const live: { taps: { view: string; input: string }[]; values: Float64Array | null; shared: boolean; frame: number } = { taps: [], values: null, shared: false, frame: 0 }
+const TAP_CAPACITY = 64
+const live: { taps: { view: string; input: string }[]; values: Float64Array | null; cur: Float64Array; shared: boolean; frame: number } =
+  { taps: [], values: null, cur: new Float64Array(TAP_CAPACITY), shared: false, frame: 0 }
 
+/** Device-clock time of what the listener hears now (output timestamp, advanced to this moment). */
+function audibleTime(ctx: AudioContext): number {
+  const ts = ctx.getOutputTimestamp?.()
+  if (!ts || !(ts.contextTime! > 0)) return ctx.currentTime - ctx.baseLatency - ((ctx as any).outputLatency ?? 0)
+  return ts.contextTime! + (performance.now() - ts.performanceTime!) / 1000
+}
+
+/** Each display frame: the playhead and the live views show the moment being heard, not the newest block. */
 function liveFrame() {
   live.frame = 0
   if (!audio || !view) return
-  if (live.shared && live.values && live.values[0]! > 0) {
+  if (live.values) {
+    const pos = tapsAt(live.values, live.taps.length, audibleTime(audio.ctx), live.cur)
     const d = view.content.clock.duration_s
-    setTime((live.values[1]! % d) / d)
-  } else paintMeshViews()
+    if (Number.isFinite(pos)) setTime((pos % d) / d)
+  }
   live.frame = requestAnimationFrame(liveFrame)
 }
 
@@ -384,14 +394,14 @@ async function startAudio() {
   node.port.onmessage = e => {
     if (e.data.type === 'time' && view) {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
-      if (!live.shared) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
+      if (!live.shared && !e.data.taps) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
     } else if (e.data.type === 'error') toast(e.data.message, true)
   }
   audio = { ctx, node }
   live.shared = typeof SharedArrayBuffer !== 'undefined' && (globalThis as any).crossOriginIsolated === true
   live.values = null
   if (live.shared) {
-    const sab = new SharedArrayBuffer(8 * (TAP_HEADER + TAP_CAPACITY))
+    const sab = new SharedArrayBuffer(8 * tapBufferSize(TAP_CAPACITY))
     live.values = new Float64Array(sab)
     node.port.postMessage({ type: 'taps', buffer: sab })
   }

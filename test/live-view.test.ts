@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Engine } from '../src/core/engine.ts'
-import { RtGraph, TAP_HEADER } from '../src/core/rtgraph.ts'
+import { RtGraph, TAP_HEADER, TAP_HISTORY, tapBufferSize, tapsAt } from '../src/core/rtgraph.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import { startServer } from '../src/host/server.ts'
@@ -60,7 +60,7 @@ test('realtime taps: after every block the audio thread publishes the mesh_view 
   const plan = buildRtPlan(s.current.content, s.registry, r, false)
   assert.deepEqual(plan.taps!.map(x => `${x.view}.${x.input}<-${x.node}.${x.port}`).sort(), ['show.swell<-level.out', 'show.turn<-lfo.out'])
   const g = new RtGraph(plan, 128)
-  const buf = new Float64Array(TAP_HEADER + 4)
+  const buf = new Float64Array(tapBufferSize(2))
   g.setTapBuffer(buf)
   const blk = [new Float32Array(128), new Float32Array(128)]
   const lfo = r.nodes['lfo']!.outputs['out'] as Float64Array, level = r.nodes['level']!.outputs['out'] as Float64Array
@@ -78,6 +78,20 @@ test('realtime taps: after every block the audio thread publishes the mesh_view 
   }
   assert.ok(checked > 200)
   assert.ok(worst < 1e-9, `tap vs batch max diff ${worst}`)
+  // history: look up by device clock (here the timeline stands in for it: no clock given)
+  const out = new Float64Array(2)
+  const T = 230 * 128 / 16000 // end of callback 230 (inside the last TAP_HISTORY callbacks)
+  assert.ok(240 - 230 < TAP_HISTORY)
+  const pos = tapsAt(buf, 2, T, out)
+  assert.ok(Math.abs(pos - T) < 1e-12)
+  const kk = Math.ceil(230 * 128 * 100 / 16000 - 1e-9) - 1
+  assert.ok(Math.abs(out[iTurn]! - lfo[kk]!) < 1e-9, 'value recorded for that moment, not the newest')
+  // between two records: linear interpolation of the two
+  const a = new Float64Array(2), b = new Float64Array(2), mid = new Float64Array(2)
+  tapsAt(buf, 2, 229 * 128 / 16000, a); tapsAt(buf, 2, 230 * 128 / 16000, b); tapsAt(buf, 2, 229.5 * 128 / 16000, mid)
+  for (let i = 0; i < 2; i++) assert.ok(Math.abs(mid[i]! - (a[i]! + b[i]!) / 2) < 1e-12)
+  // beyond the newest / older than the history: nearest record
+  tapsAt(buf, 2, 1e9, out); assert.equal(out[iTurn], buf[TAP_HEADER + iTurn])
   // a continued graph (structural edit during playback) keeps publishing into the same buffer
   const g2 = new RtGraph(plan, 128)
   g2.adopt(g)
@@ -96,4 +110,31 @@ test('host serves the workspace cross-origin isolated (needed to share the tap b
   const page = await fetch(new URL('/', launch), { headers: { cookie } })
   assert.equal(page.headers.get('cross-origin-opener-policy'), 'same-origin')
   assert.equal(page.headers.get('cross-origin-embedder-policy'), 'require-corp')
+})
+
+test('tap history is keyed by the device clock: the reader gets the values of the moment being heard', () => {
+  // a tiny plan: one control oscillator tapped, audio at 16 kHz, control 100 Hz
+  const plan = {
+    audio_hz: 16000, control_hz: 100, duration_s: 10, loop: false, externals: [], outputs: [], edges: [],
+    nodes: [{ id: 'o', kernel: 'Oscillator', params: { freq: 1, amp: 1, offset: 0, phase: 0, shape: 'saw', bandlimit: false }, seed: 0, state: null, domain: 'control' as const, ins: ['freq_mod'], outs: ['out'] }],
+    taps: [{ view: 'v', input: 'turn', node: 'o', port: 'out', domain: 'control' as const }],
+  }
+  const g = new RtGraph(plan, 128)
+  const buf = new Float64Array(tapBufferSize(1))
+  g.setTapBuffer(buf)
+  const blk = [new Float32Array(128)]
+  const start = 37.5 // the AudioContext had been running for a while when playback began
+  const seen: { clock: number; v: number; pos: number }[] = []
+  for (let b = 0; b < 100; b++) {
+    g.process(blk, 128, start + b * 128 / 16000)
+    seen.push({ clock: start + (b + 1) * 128 / 16000, v: buf[TAP_HEADER]!, pos: buf[1]! })
+  }
+  const out = new Float64Array(1)
+  // the listener hears 47 ms behind the newest callback
+  const heard = seen.at(-1)!.clock - 0.047
+  const pos = tapsAt(buf, 1, heard, out)
+  const j = seen.findIndex(s => s.clock >= heard)
+  assert.ok(Math.abs(pos - (seen[j]!.pos - (seen[j]!.clock - heard))) < 1e-9, 'timeline position of the heard moment')
+  assert.ok(out[0]! >= Math.min(seen[j - 1]!.v, seen[j]!.v) - 1e-12 && out[0]! <= Math.max(seen[j - 1]!.v, seen[j]!.v) + 1e-12)
+  assert.notEqual(out[0], seen.at(-1)!.v, 'not simply the newest value')
 })
