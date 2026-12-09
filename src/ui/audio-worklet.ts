@@ -17,9 +17,12 @@
  * Messages out: {type:'time', t, taps?} roughly every 100 ms of audio (one small object per ~37 callbacks);
  *   {type:'adopted', nodes, rings, at_s?} after a continued plan; {type:'scheduled', at_s} when one waits;
  *   {type:'armed', node, port} when one waits for an edge; {type:'held'} while one is held.
+ *   {type:'guard', reason, peak} once when a runaway output silenced the speakers (OutputGuard);
+ *   {type:'clipped', peak} the first time the output went over full scale (clipped to ±1).
  */
 import { RtGraph, TAP_HEADER, tapBufferSize, type RtPlan } from '../core/rtgraph.ts'
 import { LiveGraph } from '../core/rtswap.ts'
+import { OutputGuard } from '../core/outguard.ts'
 
 declare const registerProcessor: (name: string, ctor: unknown) => void
 declare const sampleRate: number
@@ -28,6 +31,8 @@ declare class AudioWorkletProcessor { readonly port: MessagePort }
 
 class RenatGraphProcessor extends AudioWorkletProcessor {
   private live = new LiveGraph()
+  private guard = new OutputGuard() // speaker protection: clip ±1, NaN → 0, a runaway loop silences until the sound is turned on again
+  private clipSent = 0
   private on = true
   private tick = 0
   private taps: Float64Array | null = null
@@ -79,6 +84,8 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
     const frames = out[0]!.length
     const sw = this.live.process(out, frames, currentTime, sampleRate)
     if (sw) this.port.postMessage({ type: 'adopted', nodes: sw.nodes, rings: sw.rings, at_s: sw.at / sampleRate })
+    if (this.guard.process(out, frames)) this.port.postMessage({ type: 'guard', reason: this.guard.reason, peak: this.guard.peak })
+    if (this.guard.clipped && !this.clipSent) { this.clipSent = 1; this.port.postMessage({ type: 'clipped', peak: this.guard.peak }) }
     const g = this.live.g!
     if (++this.tick % 37 === 0) this.port.postMessage(this.shared || !this.taps ? { type: 'time', t: g.time_s } : { type: 'time', t: g.time_s, taps: Array.from(this.taps) })
     return true

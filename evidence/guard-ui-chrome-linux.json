@@ -1,0 +1,28 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "runaway loop: the page says the speakers were protected",
+   "passed": true,
+   "detail": "출력이 폭주해(최대 4.3, 정상 범위 ±1) 스피커 보호로 소리를 껐습니다. 되먹임 고리의 이득이 1 이상인지 확인하세요. 작품은 바뀌지 않았습니다. 고친 뒤 \"소리 켜기\"를 누르세요."
+  },
+  {
+   "step": "…and the sound is off (the person turns it on again)",
+   "passed": true
+  },
+  {
+   "step": "the work is unchanged",
+   "passed": true
+  },
+  {
+   "step": "gain 0.5: plays, nothing trips",
+   "passed": true,
+   "detail": "출력이 ±1을 넘어(최대 1.07) 스피커로 가는 소리는 잘립니다. WAV와 렌더는 그대로입니다."
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}
