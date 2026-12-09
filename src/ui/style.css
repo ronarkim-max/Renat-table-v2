@@ -171,3 +171,4 @@ a.button:hover { border-color: var(--dim); }
 .level.over .bar { background: var(--bad); }
 .level.over .db { color: var(--bad); }
 .level[hidden] { display: none; }
+.gnode.inloop rect { stroke: var(--human); stroke-width: 1.5; }

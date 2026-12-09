@@ -54,6 +54,8 @@ try:
         pg.mouse.click(bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] + 4); pg.wait_for_timeout(600)
         f = pg.locator("#inspector input[data-edge-delay]")
         check("selecting the connection shows its delay", f.count() == 1 and f.input_value() == "128")
+        inloop = pg.evaluate("() => [...document.querySelectorAll('#graph g.gnode.inloop')].map(g => g.querySelector('text').textContent).sort()")
+        check("the loop it closes is highlighted (sum, gain; not saw or speaker)", inloop == ["gain", "sum"], inloop)
         f.fill("480"); f.press("Enter"); pg.wait_for_timeout(1000)
         w = api(); c = w["content"]
         check("delay 480, still one connection, one revision", [e.get("delay") for e in fb(c)] == [480] and w["head"]["revision"] == rev + 1, fb(c))

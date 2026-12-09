@@ -13,7 +13,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxgef88o",
+     "id": "emxgiehpp",
      "from": {
       "node": "gain",
       "port": "out"
@@ -35,11 +35,19 @@
    "passed": true
   },
   {
+   "step": "the loop it closes is highlighted (sum, gain; not saw or speaker)",
+   "passed": true,
+   "detail": [
+    "gain",
+    "sum"
+   ]
+  },
+  {
    "step": "delay 480, still one connection, one revision",
    "passed": true,
    "detail": [
     {
-     "id": "emxgef88o",
+     "id": "emxgiehpp",
      "from": {
       "node": "gain",
       "port": "out"

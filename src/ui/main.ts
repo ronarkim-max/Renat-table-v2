@@ -1331,6 +1331,7 @@ const NW = 168, NH = 46
 function portY(i: number) { return 14 + i * 13 }
 
 function drawGraph() {
+  loopNodes = loopOf(selectedEdge)
   const svg = $('graph') as unknown as SVGSVGElement
   if (!view) return
   const ns = 'http://www.w3.org/2000/svg'
@@ -1384,7 +1385,7 @@ function drawGraph() {
     const s = surf[n.id]
     const g = document.createElementNS(ns, 'g')
     const st = render?.nodes[n.id]?.status
-    g.setAttribute('class', `gnode${selected === n.id ? ' sel' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
+    g.setAttribute('class', `gnode${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
     const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
     const r = document.createElementNS(ns, 'rect')
@@ -1446,6 +1447,19 @@ async function measurePitch(node: string, res: HTMLElement): Promise<any | null>
   return r
 }
 const pitchText = (r: any) => `${r.hz.toFixed(2)} Hz · ${r.note} ${r.cents >= 0 ? '+' : '−'}${Math.abs(r.cents).toFixed(0)} cent (${Number(r.at).toFixed(2)} s, 선명도 ${r.clarity.toFixed(2)})`
+
+/** The nodes of the feedback loop a connection closes (reachable from its end and reaching its start), for highlighting. */
+let loopNodes = new Set<string>()
+function loopOf(edgeId: string | null): Set<string> {
+  const e = edgeId ? view?.content.edges[edgeId] : undefined
+  if (!e || !view) return new Set()
+  const fwd = new Map<string, string[]>(), back = new Map<string, string[]>()
+  for (const x of Object.values(view.content.edges)) { (fwd.get(x.from.node) ?? fwd.set(x.from.node, []).get(x.from.node)!).push(x.to.node); (back.get(x.to.node) ?? back.set(x.to.node, []).get(x.to.node)!).push(x.from.node) }
+  const reach = (start: string, g: Map<string, string[]>) => { const seen = new Set([start]), st = [start]; while (st.length) for (const y of g.get(st.pop()!) ?? []) if (!seen.has(y)) { seen.add(y); st.push(y) } return seen }
+  const a = reach(e.to.node, fwd), b = reach(e.from.node, back)
+  const inLoop = new Set([...a].filter(x => b.has(x)))
+  return inLoop.has(e.from.node) && inLoop.has(e.to.node) ? inLoop : new Set()
+}
 
 /** Compare dotted versions numerically (0.1.10 > 0.1.2). */
 function cmpVer(a: string, b: string): number {
