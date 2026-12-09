@@ -31,9 +31,13 @@ function stats(ctx: AudioContext): Record<string, number> | null {
 }
 
 async function realtime(voices: number, secs: number, during?: (stop: () => boolean) => Promise<any>) {
+  const step = (x: string) => mark(`realtime:${voices}:${x}`)
   const p = await plan(voices)
+  await step('context')
   const ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: p.audio_hz })
-  await ctx.audioWorklet.addModule('worklet.js')
+  R.audio_device = { state_at_create: ctx.state, sink: (ctx as any).sinkId ?? null }
+  await step(`addModule state=${ctx.state}`)
+  await timed(ctx.audioWorklet.addModule('worklet.js'), 10000, 'addModule')
   const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
   const mute = new GainNode(ctx, { gain: 0 })
   node.connect(mute).connect(ctx.destination)
@@ -41,7 +45,9 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
   let err: string | null = null
   node.port.onmessage = e => { if (e.data.type === 'time') msgs.push(performance.now()); else if (e.data.type === 'error') err = e.data.message }
   node.port.postMessage({ type: 'plan', plan: p })
+  await step('resume')
   await timed(ctx.resume(), 5000, 'AudioContext.resume')
+  await step(`running state=${ctx.state}`)
   await sleep(500) // settle
   const s0 = stats(ctx)
   const t0 = performance.now(), c0 = ctx.currentTime
@@ -61,7 +67,8 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
     report_gap_ms_median: gaps.length ? +med(gaps).toFixed(1) : null, report_gap_ms_max: gaps.length ? +Math.max(...gaps).toFixed(1) : null,
     playback_stats_before: s0, playback_stats_after: s1, worklet_error: err, during: extra,
   }
-  await ctx.close()
+  await step('close')
+  await timed(ctx.close(), 5000, 'AudioContext.close').catch(e => { (r as any).close_error = String(e) })
   return r
 }
 
