@@ -13,10 +13,11 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\" && python3 -m pytest -q contracts/lce-01/tools",
     "conformance": "node src/host/conformance-cli.ts",
-    "check": "npm run typecheck && npm run build:ui && npm test && npm run conformance && npm run check:rust",
+    "check": "npm run typecheck && npm run build:ui && npm run build:rust && npm test && npm run conformance && npm run check:rust",
     "verify:ui": "python3 scripts/verify-all-ui.py",
     "trials": "node scripts/run-trials.ts",
-    "check:rust": "node scripts/rust-check.ts"
+    "check:rust": "node scripts/rust-check.ts",
+    "build:rust": "node scripts/rust-check.ts --build"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

@@ -36,9 +36,12 @@ test('export = the speaker output (all audio_out nodes summed); a capture keeps 
   const w = decodeWav(full.bytes)
   assert.equal(w.channels[0]!.length, 16000); assert.equal(full.seconds, 2)
   // audio_out copies left into right when right is unconnected: s1 gives a to both sides; s2 gives b × 0.5 to the right only
+  // the Rust engine renders what the speakers get: each audio_out added into the f32 device channel in
+  // turn; the TypeScript fallback sums the batch outputs in f64 (one f32 rounding at the end)
+  const rust = s.lastAudioEngine.engine === 'rust'
   for (let i = 0; i < 16000; i += 37) {
     assert.equal(w.channels[0]![i], Math.fround(A[i]!))
-    assert.equal(w.channels[1]![i], Math.fround(A[i]! + 0.5 * B[i]!))
+    assert.equal(w.channels[1]![i], rust ? Math.fround(Math.fround(A[i]!) + 0.5 * B[i]!) : Math.fround(A[i]! + 0.5 * B[i]!))
   }
   const part = await s.exportWav({ from_s: 0.5, to_s: 0.75 })
   assert.ok(part.ok); assert.equal(decodeWav(part.bytes).channels[0]!.length, 2000)

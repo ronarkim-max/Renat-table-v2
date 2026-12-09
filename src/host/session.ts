@@ -18,7 +18,8 @@ import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
-import { realtimeBatchNodes } from '../core/rtplan.ts'
+import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
+import { RustEngine } from './rust-engine.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
@@ -251,6 +252,7 @@ export class Session extends EventEmitter {
   }
 
   close(): void {
+    this.rust?.close(); this.rust = null
     this.engine.dispose()
     this.sweepEngine?.dispose()
     this.store.close()
@@ -366,9 +368,36 @@ export class Session extends EventEmitter {
 
   // ------------------------------------------------- sound out: WAV export and captured moments (<work>/captures.jsonl)
   /** The work's speaker output (all audio_out nodes summed, as the realtime path plays them) for a revision. */
+  /**
+   * The Rust engine process (rust/renat-dsp `renat-engine`), when built and not turned off
+   * (RENAT_RUST=0). Started on first use; if it fails the TypeScript path is used and the failure kept.
+   */
+  private rust: RustEngine | null = null
+  private rustFailed: string | null = null
+  private rustEngine(): RustEngine | null {
+    if (this.rust || this.rustFailed || process.env.RENAT_RUST === '0') return this.rust
+    try { this.rust = RustEngine.find() } catch (e) { this.rustFailed = (e as Error).message }
+    return this.rust
+  }
+  /** Which engine computed the last sound output (WAV, captures): 'rust' or 'ts', and why not Rust. */
+  lastAudioEngine: { engine: 'rust' | 'ts'; reason?: string } = { engine: 'ts' }
+
   async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
     const head = this.store.current.head
     const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content
+    // Rust first: the realtime plan (batch only for what the audio thread cannot run) rendered natively.
+    // Same speaker output as the TypeScript path (scripts/rust-golden.ts, test/rust-engine.test.ts).
+    const rust = this.rustEngine()
+    if (rust) {
+      try {
+        const partial = hash && hash !== head.hash ? await this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry) }) : await this.renderForRealtime()
+        const plan = buildRtPlan(content, this.store.registry, partial, true)
+        const n = Math.round(plan.audio_hz * content.clock.duration_s)
+        const r = await rust.render(plan, n, 128)
+        this.lastAudioEngine = { engine: 'rust' }
+        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash }
+      } catch (e) { this.lastAudioEngine = { engine: 'ts', reason: (e as Error).message } }
+    } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : 'no Rust engine built') }
     const r = hash && hash !== head.hash ? await this.engine.render(content) : await this.render()
     const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
     const left = new Float64Array(n), right = new Float64Array(n)
