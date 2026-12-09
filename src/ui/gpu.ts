@@ -30,37 +30,72 @@ const TEX = (globalThis as any).GPUTextureUsage ?? {}
 const MAP = (globalThis as any).GPUMapMode ?? {}
 
 /**
- * The mesh shader. `field` (optional) is a field expression compiled by the Rust engine (rust/renat-ir):
- * `fn field(p, n, t, s) -> vec3f` moves each vertex before the view's scale and swell. Without one the
- * vertex stays where it is. `colour` (optional, `fn colour(p, n, t, s) -> vec3f`, same inputs) gives each
- * vertex's rgb, clamped to 0..1 and interpolated; without one every vertex has the tint. Both may carry the
- * noise helper (`fn rn_hash`…): it goes in once.
+ * The mesh shader. A deformed mesh (a shape `field` and/or a motion) is computed before drawing
+ * (deformWgsl, normalsWgsl): the render shader then reads each vertex's position and its normal recomputed
+ * from the deformed surface, so the shading follows the new form. `colour` (optional,
+ * `fn colour(p, n, t, s) -> vec3f`, from the Rust engine) gives each vertex's rgb from its position before
+ * the shape (after the motion) and its original normal, clamped to 0..1 and interpolated; without one every
+ * vertex has the tint. Expressions may carry the noise helper (`fn rn_hash`…): it goes in once per shader.
  */
-const meshWgsl = (field: string | null, colour: string | null = null, motion = false) => {
-  let col = colour
-  if (col && field?.includes('fn rn_hash')) col = col.slice(col.indexOf('fn colour('))
-  return /* wgsl */ `
+const meshWgsl = (colour: string | null, deformed: boolean, motion: boolean) => /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
-${motion ? '@group(0) @binding(1) var<storage, read> st: array<vec4f>;' : ''}
+${deformed ? '@group(0) @binding(1) var<storage, read> pout: array<vec4f>;\n@group(0) @binding(2) var<storage, read> nout: array<vec4f>;' : ''}
+${motion ? '@group(0) @binding(3) var<storage, read> st: array<vec4f>;' : ''}
 struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32, @location(2) c: vec3f }
-${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
-${col || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u.tint.rgb; }'}
+${colour || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u.tint.rgb; }'}
 // view.x = scale about the mesh center, view.y = swell along the vertex normal (absolute units)
-@vertex fn vs(@location(0) pa: vec3f, @location(1) n: vec3f, @builtin(vertex_index) vi: u32) -> V {
-  // with a motion the vertex is where the simulation (the compute kernel) has moved it
+@vertex fn vs(@location(0) pa: vec3f, @location(1) n0: vec3f, @builtin(vertex_index) vi: u32) -> V {
   let p0 = ${motion ? 'st[2u * vi].xyz' : 'pa'};
+  let nn0 = select(vec3f(0.0), normalize(n0), length(n0) > 0.0);
+  let p = ${deformed ? 'pout[vi].xyz' : 'p0'};
+  let n = ${deformed ? 'nout[vi].xyz' : 'n0'};
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
-  let p = field(p0, nn, u.ft.x, u.fs);
   let q = u.center.xyz + (p - u.center.xyz) * u.view.x + nn * u.view.y;
   var o: V; o.pos = u.mvp * vec4f(q, 1.0); o.n = n; o.z = o.pos.z / o.pos.w;
-  o.c = clamp(colour(p0, nn, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)); return o;
+  o.c = clamp(colour(p0, nn0, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)); return o;
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let d = abs(dot(normalize(v.n), normalize(u.light.xyz)));
   return vec4f(v.c * (0.25 + 0.75 * d), 1.0);
 }`
-}
+
+/** Each vertex's deformed position: the shape field of (its motion position or rest, its original normal). */
+const deformWgsl = (field: string | null, motion: boolean) => /* wgsl */ `
+struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> rest: array<f32>;
+@group(0) @binding(2) var<storage, read> nrm0: array<f32>;
+@group(0) @binding(4) var<storage, read_write> pout: array<vec4f>;
+${motion ? '@group(0) @binding(3) var<storage, read> st: array<vec4f>;' : ''}
+${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
+@compute @workgroup_size(64) fn deform(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= arrayLength(&pout)) { return; }
+  let n = vec3f(nrm0[3u * i], nrm0[3u * i + 1u], nrm0[3u * i + 2u]);
+  let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
+  let p0 = ${motion ? 'st[2u * i].xyz' : 'vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u])'};
+  pout[i] = vec4f(field(p0, nn, u.ft.x, u.fs), 1.0);
+}`
+
+/** Vertex normals of the deformed surface: the sum of its faces' cross products (as meshNormals on the CPU). */
+const NORMALS_WGSL = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> pos: array<vec4f>;
+@group(0) @binding(1) var<storage, read> idx: array<u32>;
+@group(0) @binding(2) var<storage, read> off: array<u32>;
+@group(0) @binding(3) var<storage, read> adj: array<u32>;
+@group(0) @binding(4) var<storage, read_write> nout: array<vec4f>;
+@compute @workgroup_size(64) fn normals(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= arrayLength(&nout)) { return; }
+  var s = vec3f(0.0);
+  for (var j = off[i]; j < off[i + 1u]; j++) {
+    let f = adj[j];
+    let a = pos[idx[3u * f]].xyz; let b = pos[idx[3u * f + 1u]].xyz; let c = pos[idx[3u * f + 2u]].xyz;
+    s += cross(b - a, c - a);
+  }
+  nout[i] = vec4f(s, 0.0);
+}`
 
 /**
  * A shape and/or colour for the shader: their WGSL (from the Rust engine; "" = none), the time and s1..s4.
@@ -92,36 +127,54 @@ export class MeshRenderer {
     this.ctx.configure({ device, format, alphaMode: 'premultiplied' })
     this.format = format
     this.ubuf = device.createBuffer({ size: 160, usage: GPU.UNIFORM | GPU.COPY_DST })
-    ;({ pipe: this.pipe, bind: this.bind } = this.pipeline(format, null))
+    
   }
   private format = ''
   /** pipelines by output format and field (a new shape compiles a new one; a few are kept) */
-  private pipes = new Map<string, { pipe: any; bind: any }>()
-  private pipeline(format: string, field: string | null, colour: string | null = null, motion = false): { pipe: any; bind: any } {
+  private pipes = new Map<string, { pipe: any; deform: any; motion: boolean; deformed: boolean }>()
+  private pipeline(format: string, field: string | null, colour: string | null = null, motion = false): { pipe: any; bind: any; deform?: any; dbind?: any } {
+    const deformed = !!field || motion
+    // the colour's noise helper is left out when the deform shader has it (separate modules: keep both)
     const key = `${format}\n${field ?? ''}\n${colour ?? ''}\n${motion}`
-    const have = this.pipes.get(key)
-    if (have) return motion ? { pipe: have.pipe, bind: this.motionBind(have.pipe) } : have
-    const device = this.device
-    const mod = device.createShaderModule({ code: meshWgsl(field, colour, motion) })
-    const pipe = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module: mod, entryPoint: 'vs', buffers: [
-        { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
-        { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x3' }] }] },
-      fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-    })
-    const bind = motion ? this.motionBind(pipe) : device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
-    if (this.pipes.size > 8) this.pipes.delete(this.pipes.keys().next().value!)
-    this.pipes.set(key, { pipe, bind })
-    return { pipe, bind }
+    let have = this.pipes.get(key)
+    if (!have) {
+      const device = this.device
+      const mod = device.createShaderModule({ code: meshWgsl(colour, deformed, motion) })
+      const pipe = device.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: mod, entryPoint: 'vs', buffers: [
+          { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+          { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x3' }] }] },
+        fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      })
+      const deform = deformed ? device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: deformWgsl(field, motion) }), entryPoint: 'deform' } }) : null
+      have = { pipe, deform, motion, deformed }
+      if (this.pipes.size > 8) this.pipes.delete(this.pipes.keys().next().value!)
+      this.pipes.set(key, have)
+    }
+    // bind groups name this mesh's buffers (replaced with the mesh): made per use
+    const d = this.device, B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
+    const bind = d.createBindGroup({ layout: have.pipe.getBindGroupLayout(0), entries: [B(0, this.ubuf), ...(have.deformed ? [B(1, this.pout), B(2, this.nout)] : []), ...(have.motion ? [B(3, this.st)] : [])] })
+    const dbind = have.deform ? d.createBindGroup({ layout: have.deform.getBindGroupLayout(0), entries: [B(0, this.ubuf), ...(motion ? [] : [B(1, this.vbuf)]), B(2, this.nbuf), B(4, this.pout), ...(have.motion ? [B(3, this.st)] : [])] }) : null
+    return { pipe: have.pipe, bind, deform: have.deform, dbind }
   }
-  /** the state buffer is replaced with the mesh: bind it afresh */
-  private motionBind(pipe: any) {
-    return this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }, { binding: 1, resource: { buffer: this.st } }] })
+  /** encode the deformation (shape, motion) and the normals of the deformed surface before a render pass */
+  private encodeDeform(enc: any, pp: { deform?: any; dbind?: any }) {
+    if (!pp.deform) return
+    const n = this.startState.length / 8, d = this.device
+    let pass = enc.beginComputePass(); pass.setPipeline(pp.deform); pass.setBindGroup(0, pp.dbind); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
+    this.normalsPipe ??= d.createComputePipeline({ layout: 'auto', compute: { module: d.createShaderModule({ code: NORMALS_WGSL }), entryPoint: 'normals' } })
+    const B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
+    const nb = d.createBindGroup({ layout: this.normalsPipe.getBindGroupLayout(0), entries: [B(0, this.pout), B(1, this.ibuf), B(2, this.adjOff), B(3, this.adj), B(4, this.nout)] })
+    pass = enc.beginComputePass(); pass.setPipeline(this.normalsPipe); pass.setBindGroup(0, nb); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
   }
-
+  private normalsPipe: any = null
+  private pout: any = null
+  private nout: any = null
+  private adj: any = null
+  private adjOff: any = null
   // ---- motion: the vertices as points under a force field (kernel from the Rust engine, rust/renat-ir motion.rs)
   private st: any = null
   private startState = new Float32Array(0)
@@ -167,13 +220,6 @@ export class MeshRenderer {
     await rd.mapAsync(MAP.READ); const out = new Float32Array(rd.getMappedRange().slice(0)); rd.unmap(); rd.destroy()
     return out
   }
-  /** WebGPU's compile errors of a field, if any (null when it compiled) */
-  async fieldError(field: string, colour: string | null = null): Promise<string | null> {
-    const m = this.device.createShaderModule({ code: meshWgsl(field, colour) })
-    const info = await m.getCompilationInfo?.()
-    const errs = (info?.messages ?? []).filter((x: any) => x.type === 'error')
-    return errs.length ? errs.map((x: any) => x.message).join('; ') : null
-  }
   private uniforms(w: number, h: number, yaw: number, pitch: number, tint: number[], scale: number, swell: number, f?: FieldDraw) {
     const sv = f?.s ?? [0, 0, 0, 0]
     this.device.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1, scale, swell * this.radius, 0, 0, ...this.center, 1, sv[0] ?? 0, sv[1] ?? 0, sv[2] ?? 0, sv[3] ?? 0, f?.t ?? 0, 0, 0, 0]))
@@ -205,7 +251,16 @@ export class MeshRenderer {
       return b
     }
     this.vbuf?.destroy(); this.nbuf?.destroy(); this.ibuf?.destroy()
-    this.vbuf = mk(pos, GPU.VERTEX | GPU.STORAGE); this.nbuf = mk(nrm, GPU.VERTEX); this.ibuf = mk(idx, GPU.INDEX)
+    this.vbuf = mk(pos, GPU.VERTEX | GPU.STORAGE); this.nbuf = mk(nrm, GPU.VERTEX | GPU.STORAGE); this.ibuf = mk(idx, GPU.INDEX | GPU.STORAGE)
+    // for a deformed surface: the faces around each vertex (CSR), and the deformed positions and normals
+    const nv = pos.length / 3, off = new Uint32Array(nv + 1), adj = new Uint32Array(idx.length)
+    for (const v of idx) off[v + 1]!++
+    for (let i = 0; i < nv; i++) off[i + 1]! += off[i]!
+    const fill = off.slice(0, nv)
+    for (let f = 0; f < idx.length / 3; f++) for (let k = 0; k < 3; k++) adj[fill[idx[f * 3 + k]!]!++] = f
+    this.adjOff?.destroy(); this.adj?.destroy(); this.pout?.destroy(); this.nout?.destroy()
+    this.adjOff = mk(off, GPU.STORAGE); this.adj = mk(adj.length ? adj : new Uint32Array(1), GPU.STORAGE)
+    this.pout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE }); this.nout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE })
     const st = new Float32Array((pos.length / 3) * 8)
     for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }
     this.st?.destroy(); this.startState = st; this.st = mk(st, GPU.STORAGE | GPU.COPY_SRC)
@@ -225,6 +280,7 @@ export class MeshRenderer {
     this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
     const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion)
     const enc = this.device.createCommandEncoder()
+    this.encodeDeform(enc, pp)
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
       depthStencilAttachment: { view: this.depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
@@ -249,6 +305,7 @@ export class MeshRenderer {
     const rd = dev.createBuffer({ size: row * h, usage: GPU.MAP_READ | GPU.COPY_DST })
     this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
     const enc = dev.createCommandEncoder()
+    this.encodeDeform(enc, pp)
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: tex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
       depthStencilAttachment: { view: dep.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },

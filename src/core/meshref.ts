@@ -53,8 +53,8 @@ export function meshFrame(pos: Float32Array): { center: number[]; radius: number
 
 export interface DrawSpec {
   yaw: number; pitch: number; tint: number[]; scale: number; swell: number
-  /** positions after a shape field (`field(p, normalize(n), t, s)`, evaluated elsewhere — the Rust engine's
-   *  `field_eval`). The camera still frames the original mesh and shading keeps the original normals, as on the GPU. */
+  /** positions after a shape field or a motion (evaluated elsewhere — the Rust engine's `field_eval`, `motion_run`).
+   *  The camera still frames the original mesh; the shading and the swell use the normals of the moved surface, as on the GPU. */
   moved?: Float32Array
   /** per-vertex rgb from a colour field (evaluated elsewhere), clamped to 0..1 and interpolated in place of the tint */
   colours?: Float32Array
@@ -62,7 +62,8 @@ export interface DrawSpec {
 
 /** RGBA8 pixels (row 0 at the top) of the mesh drawn at w × h. */
 export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: number, d: DrawSpec): Uint8Array {
-  const nrm = meshNormals(pos, idx), { center, radius } = meshFrame(pos)
+  // a moved mesh is shaded with the normals of its moved surface (as the GPU recomputes them); the camera frames the original
+  const nrm = meshNormals(d.moved ?? pos, idx), { center, radius } = meshFrame(pos)
   const M = meshMvp(d.yaw, d.pitch, center, radius, w / h)
   const L = [0.4, 0.6, 1], ll = Math.hypot(L[0]!, L[1]!, L[2]!), l = L.map(x => x / ll)
   const nv = pos.length / 3, sx = new Float64Array(nv), sy = new Float64Array(nv), sz = new Float64Array(nv), iw = new Float64Array(nv)

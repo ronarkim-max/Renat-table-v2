@@ -1,6 +1,6 @@
 {
  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
- "started": 1796858792470,
+ "started": 1796859076923,
  "adapter": {
   "vendor": "google",
   "architecture": "swiftshader",
@@ -118,8 +118,8 @@
     "covered_a": 9367,
     "covered_b": 9368,
     "coverage_diff": 9,
-    "colour_max": 141,
-    "colour_mean": 0.204,
+    "colour_max": 140,
+    "colour_mean": 0.209,
     "colour_over_2": 4,
     "moved_vs_plain_coverage_diff": 3288
    },
@@ -138,9 +138,9 @@
     "covered_a": 11740,
     "covered_b": 11739,
     "coverage_diff": 3,
-    "colour_max": 82,
-    "colour_mean": 0.171,
-    "colour_over_2": 7,
+    "colour_max": 80,
+    "colour_mean": 0.169,
+    "colour_over_2": 8,
     "moved_vs_plain_coverage_diff": 4357
    },
    {
@@ -158,9 +158,9 @@
     "covered_a": 6047,
     "covered_b": 6049,
     "coverage_diff": 6,
-    "colour_max": 98,
-    "colour_mean": 0.278,
-    "colour_over_2": 8,
+    "colour_max": 143,
+    "colour_mean": 0.329,
+    "colour_over_2": 6,
     "moved_vs_plain_coverage_diff": 767
    },
    {
@@ -178,9 +178,9 @@
     "covered_a": 8088,
     "covered_b": 8091,
     "coverage_diff": 7,
-    "colour_max": 85,
-    "colour_mean": 0.274,
-    "colour_over_2": 9,
+    "colour_max": 109,
+    "colour_mean": 0.288,
+    "colour_over_2": 22,
     "moved_vs_plain_coverage_diff": 1031
    },
    {
@@ -198,9 +198,9 @@
     "covered_a": 6202,
     "covered_b": 6199,
     "coverage_diff": 5,
-    "colour_max": 76,
-    "colour_mean": 0.29,
-    "colour_over_2": 3,
+    "colour_max": 16,
+    "colour_mean": 0.286,
+    "colour_over_2": 1,
     "moved_vs_plain_coverage_diff": 503
    },
    {
@@ -218,8 +218,8 @@
     "covered_a": 7651,
     "covered_b": 7643,
     "coverage_diff": 12,
-    "colour_max": 105,
-    "colour_mean": 0.297,
+    "colour_max": 116,
+    "colour_mean": 0.308,
     "colour_over_2": 14,
     "moved_vs_plain_coverage_diff": 749
    },
@@ -238,9 +238,9 @@
     "covered_a": 4465,
     "covered_b": 4461,
     "coverage_diff": 8,
-    "colour_max": 104,
-    "colour_mean": 0.366,
-    "colour_over_2": 6,
+    "colour_max": 131,
+    "colour_mean": 0.349,
+    "colour_over_2": 19,
     "moved_vs_plain_coverage_diff": 1799
    },
    {
@@ -258,9 +258,9 @@
     "covered_a": 4869,
     "covered_b": 4869,
     "coverage_diff": 6,
-    "colour_max": 90,
-    "colour_mean": 0.367,
-    "colour_over_2": 13,
+    "colour_max": 116,
+    "colour_mean": 0.326,
+    "colour_over_2": 23,
     "moved_vs_plain_coverage_diff": 2895
    },
    {
@@ -321,10 +321,10 @@
     "covered_a": 6207,
     "covered_b": 6207,
     "coverage_diff": 2,
-    "colour_max": 125,
-    "colour_mean": 0.318,
+    "colour_max": 128,
+    "colour_mean": 0.334,
     "colour_over_2": 17,
-    "colour_vs_tint_mean": 97.898
+    "colour_vs_tint_mean": 98.367
    },
    {
     "shape": "p + n * 0.1 * noise(p * 3.0)",
@@ -342,10 +342,10 @@
     "covered_a": 7641,
     "covered_b": 7636,
     "coverage_diff": 7,
-    "colour_max": 87,
-    "colour_mean": 0.332,
-    "colour_over_2": 31,
-    "colour_vs_tint_mean": 114.822
+    "colour_max": 92,
+    "colour_mean": 0.352,
+    "colour_over_2": 32,
+    "colour_vs_tint_mean": 116.596
    }
   ],
   "motions": [
@@ -366,9 +366,9 @@
      "covered_a": 1643,
      "covered_b": 1644,
      "coverage_diff": 3,
-     "colour_max": 115,
-     "colour_mean": 0.459,
-     "colour_over_2": 4
+     "colour_max": 132,
+     "colour_mean": 0.486,
+     "colour_over_2": 3
     }
    },
    {
@@ -410,9 +410,9 @@
      "covered_a": 3409,
      "covered_b": 3413,
      "coverage_diff": 6,
-     "colour_max": 38,
-     "colour_mean": 0.368,
-     "colour_over_2": 19
+     "colour_max": 119,
+     "colour_mean": 0.464,
+     "colour_over_2": 10
     }
    },
    {
@@ -432,16 +432,16 @@
      "covered_a": 10840,
      "covered_b": 10839,
      "coverage_diff": 5,
-     "colour_max": 132,
-     "colour_mean": 0.197,
-     "colour_over_2": 136
+     "colour_max": 121,
+     "colour_mean": 0.413,
+     "colour_over_2": 264
     }
    }
   ]
  },
  "marks": [
   {
-   "t": 1796858792488,
+   "t": 1796859076939,
    "phase": "render-pixels"
   }
  ]
