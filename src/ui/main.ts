@@ -71,6 +71,7 @@ function toast(msg: string, bad = false, stay = false) {
 /** A refusal in the person's language: a Korean sentence for the codes a person meets, the host's detail after it. */
 const REFUSAL: Record<string, string> = {
   cycle: '지연 없는 순환이 생기는 연결입니다. 되먹임에는 연결 지연이 필요합니다',
+  'invalid-delay': '연결 지연은 1 이상의 정수 표본이고, 60초를 넘을 수 없습니다',
   'param-invalid': '허용 범위나 형식을 벗어난 값입니다',
   protected: '보호된 값입니다. 먼저 보호를 풀어야 바뀝니다',
   pinned: '고정된 노드입니다',
