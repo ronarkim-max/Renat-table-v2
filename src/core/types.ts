@@ -150,6 +150,21 @@ export interface WorkContent {
   nodes: Record<NodeId, NodeDoc>
   edges: Record<EdgeId, EdgeDoc>
   surfaces: Record<string, SurfaceDoc>
+  /** Constraint Pins (human-made): relations between parameter values that others' commands must keep */
+  constraints?: Record<string, ConstraintPin>
+}
+
+/**
+ * Constraint Pin (ARCHITECTURE Override & Pin): a relation, not a value. On the values the nodes run with
+ * (overrides applied): ratio b = a × value, offset b = a + value, order a ≤ b; `tolerance` absolute.
+ */
+export interface ConstraintPin {
+  id: string
+  a: { node: NodeId; param: string }
+  b: { node: NodeId; param: string }
+  rel: 'ratio' | 'offset' | 'order'
+  value?: number
+  tolerance?: number
 }
 
 export interface WorkHead {
@@ -170,6 +185,8 @@ export type Op =
   | { op: 'setPinned'; node: NodeId; pinned: boolean }
   | { op: 'setOverride'; node: NodeId; param: string; mode: 'add' | 'mul'; amount: number }
   | { op: 'clearOverride'; node: NodeId; param: string }
+  | { op: 'putConstraint'; constraint: ConstraintPin }
+  | { op: 'removeConstraint'; id: string }
   | { op: 'setNodeMeta'; node: NodeId; label?: string; at?: { x: number; y: number } }
   | { op: 'setSeed'; node: NodeId; seed: number }
   | { op: 'connect'; edge: EdgeDoc }

@@ -704,6 +704,7 @@ async function drawInspector() {
   const rs = render?.nodes[selected]
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   for (const c of s.controls) root.append(controlEl(selected, c))
+  root.append(constraintBlock(selected))
 
   if (s.state.stateful) {
     const b = document.createElement('div')
@@ -949,6 +950,53 @@ function wireProposalButtons(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-reject]').forEach(b => (b.onclick = async () => { await api(`/api/proposals/${b.dataset.reject}/reject`, {}); loadProposals() }))
 }
 
+// ---------------------------------------------------------------- Constraint Pin (relations between values)
+function constraintBlock(nodeId: string): HTMLElement {
+  const b = document.createElement('div')
+  b.className = 'block constraints'
+  b.innerHTML = '<h3>관계 고정</h3>'
+  if (!view) return b
+  const name = (id: string) => view!.content.nodes[id]?.label || id
+  const REL: Record<string, string> = { ratio: '×', offset: '+', order: '≤' }
+  const broken = new Set(view.issues.warnings.filter(w => w.code === 'constraint-broken').map(w => w.at))
+  for (const k of Object.values(view.content.constraints ?? {})) {
+    if (k.a.node !== nodeId && k.b.node !== nodeId) continue
+    const row = document.createElement('div')
+    row.className = 'state-row'
+    const txt = k.rel === 'order' ? `${name(k.a.node)}.${k.a.param} ≤ ${name(k.b.node)}.${k.b.param}` : `${name(k.b.node)}.${k.b.param} = ${name(k.a.node)}.${k.a.param} ${REL[k.rel]} ${k.value}`
+    row.innerHTML = '<span></span><button>해제</button>'
+    row.querySelector('span')!.textContent = txt + (broken.has(k.id) ? ' (지금 깨져 있음)' : '')
+    ;(row.querySelector('button') as HTMLButtonElement).onclick = () => commit(`관계 ${k.id} 해제`, [{ op: 'removeConstraint', id: k.id }])
+    b.append(row)
+  }
+  // pin a new relation: this node's value and another node's value, as they are now
+  const nums = (id: string) => (view!.surfaces[id]?.controls ?? []).filter(c => c.type === 'number' || c.type === 'integer')
+  const mine = nums(nodeId)
+  const others = Object.values(view.content.nodes).filter(n => n.id !== nodeId && nums(n.id).length)
+  if (!mine.length || !others.length) return b
+  const f = document.createElement('div')
+  f.className = 'new-constraint'
+  const sel = (opts: [string, string][]) => { const s = document.createElement('select'); for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.append(o) } return s }
+  const pa = sel(mine.map(c => [c.id, c.label]))
+  const rel = sel([['ratio', '× 비율 유지'], ['offset', '+ 차이 유지'], ['order', '≤ 순서 유지']])
+  const nb = sel(others.map(n => [n.id, n.label || n.id]))
+  const pb = document.createElement('select')
+  const fillPb = () => { pb.innerHTML = ''; for (const c of nums(nb.value)) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.label; pb.append(o) } }
+  nb.onchange = fillPb; fillPb()
+  const go = document.createElement('button'); go.textContent = '고정'
+  go.title = 'AI와 자동화가 이 관계를 깨는 변경을 하면 적용하지 않고 충돌 대기로 둡니다. 지금 값으로 비율·차이를 정합니다'
+  go.onclick = () => {
+    const va = Number(view!.surfaces[nodeId]?.controls.find(c => c.id === pa.value)?.value), vb = Number(view!.surfaces[nb.value]?.controls.find(c => c.id === pb.value)?.value)
+    const value = rel.value === 'ratio' ? (va ? vb / va : NaN) : rel.value === 'offset' ? vb - va : undefined
+    if (value !== undefined && !Number.isFinite(value)) return toast('지금 값으로는 비율을 정할 수 없습니다(0으로 나눔)', true)
+    const id = `k${Date.now().toString(36)}`
+    commit(`관계 고정 ${nodeId}.${pa.value} ${REL[rel.value]} ${nb.value}.${pb.value}`, [{ op: 'putConstraint', constraint: { id, a: { node: nodeId, param: pa.value }, b: { node: nb.value, param: pb.value }, rel: rel.value as any, ...(value !== undefined ? { value: Number(value.toPrecision(12)) } : {}) } }])
+  }
+  f.append(pa, rel, nb, pb, go)
+  b.append(f)
+  return b
+}
+
 // ---------------------------------------------------------------- versions (save, compare, bring back)
 let versions: { id: string; label: string; revision: number; origin: string }[] = []
 async function loadVersions() {
@@ -1001,6 +1049,8 @@ function describeOp(op: any): string {
     case 'setParam': return `${name} · ${op.param}: ${JSON.stringify(n?.params[op.param] ?? '기본값')} → ${JSON.stringify(op.value)}${n?.protected.includes(op.param) ? ' (보호됨)' : ''}`
     case 'setProtected': return `${name} 보호 대상 → [${(op.params ?? []).join(', ')}]`
     case 'setPinned': return `${name} 노드 ${op.pinned ? '고정' : '고정 해제'}`
+    case 'putConstraint': return `관계 고정 ${op.constraint.id}`
+    case 'removeConstraint': return `관계 해제 ${op.id}`
     case 'setOverride': return `${name} · ${op.param}: 기본값 ${op.mode === 'mul' ? '×' : '+'} ${op.amount}`
     case 'clearOverride': return `${name} · ${op.param}: 비율 해제`
     case 'removeNode': return `${name} 노드 삭제`
@@ -1011,7 +1061,7 @@ function describeOp(op: any): string {
   }
 }
 
-const REASON: Record<string, string> = { pinned: '고정된 노드', protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경' }
+const REASON: Record<string, string> = { constraint: '고정된 관계를 깸', pinned: '고정된 노드', protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경' }
 
 function drawPending(root: HTMLElement = $('pending')) {
   const list: any[] = view?.pending ?? []

@@ -138,3 +138,6 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 #inspector button.pin { margin: 6px 0 10px; font-size: 12px; }
 #inspector button.pin[aria-pressed=true] { border-color: var(--human, #9ad); }
 #graph g.gnode.pinned rect { stroke-dasharray: 4 2; }
+
+#inspector .constraints .new-constraint { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#inspector .constraints select { font-size: 12px; max-width: 9em; }

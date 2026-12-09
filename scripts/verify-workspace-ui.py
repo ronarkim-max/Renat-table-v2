@@ -94,6 +94,20 @@ try:
         try: res = json.load(urllib.request.urlopen(req))
         except urllib.error.HTTPError as e: res = json.load(e)
         pg.wait_for_selector("#pending .prop", timeout=10000)
+        # 9. pin a relation: math.b stays (current) × oscillator.freq; an agent changing math.b alone waits
+        pg.locator("#graph g.gnode").first.click(); settle()
+        blk = pg.locator("#inspector .constraints .new-constraint")
+        blk.locator("select").nth(0).select_option("freq"); blk.locator("select").nth(1).select_option("ratio")
+        blk.locator("select").nth(2).select_option(mth); blk.locator("select").nth(3).select_option("b")
+        blk.locator("button").click(); settle()
+        ks = list((api(launch)["content"].get("constraints") or {}).values())
+        check("pin the relation math.b = freq × k", len(ks) == 1 and ks[0]["rel"] == "ratio" and ks[0]["a"] == {"node": osc, "param": "freq"} and ks[0]["b"]["param"] == "b", ks)
+        h = api(launch)["head"]
+        req = urllib.request.Request(launch.split("/?")[0] + "/api/commit", method="POST", headers={"x-renat-token": token, "content-type": "application/json"},
+            data=json.dumps({"commandId": "ai-b", "expectedRevision": h["revision"], "expectedHash": h["hash"], "origin": "ai:test", "label": "AI b", "ops": [{"op": "setParam", "node": mth, "param": "b", "value": 42}]}).encode())
+        try: res2 = json.load(urllib.request.urlopen(req))
+        except urllib.error.HTTPError as e: res2 = json.load(e)
+        check("an agent's change that breaks it waits as a candidate", res2.get("code") == "conflict-pending" and res2["reason"]["code"] == "constraint", res2.get("reason"))
         w = api(launch); before = {"head": w["head"]["hash"], "content": w["content"]}
         check("an agent's change to the pinned node waits as a candidate", res.get("code") == "conflict-pending" and res["reason"]["code"] == "pinned" and api(launch)["content"]["nodes"][osc]["params"].get("amp", 1) != 0.1, res.get("reason"))
         if shot: pg.screenshot(path=shot)

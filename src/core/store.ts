@@ -78,6 +78,12 @@ function restoreKey(dst: WorkContent, src: WorkContent, key: string): void {
     case 'clock': dst.clock = structuredClone(src.clock); return
     case 'title': dst.title = src.title; return
     case 'input': return // which edge feeds an input: restored through the edge keys; the key only detects overlap
+    case 'constraint': {
+      const v = src.constraints?.[id!]
+      if (v) dst.constraints = { ...(dst.constraints ?? {}), [id!]: structuredClone(v) }
+      else if (dst.constraints?.[id!]) { delete dst.constraints[id!]; if (!Object.keys(dst.constraints).length) delete dst.constraints }
+      return
+    }
     default: throw new Error(`cannot restore ${key}`)
   }
 }
@@ -88,7 +94,7 @@ const sameItem = (a: WorkContent, b: WorkContent, key: string) => {
 }
 
 /** Failure codes that mean "conflicts with the work as it is", as opposed to a malformed command. */
-export const CONFLICT_CODES = new Set(['stale', 'protected', 'forbidden', 'pinned'])
+export const CONFLICT_CODES = new Set(['stale', 'protected', 'forbidden', 'pinned', 'constraint'])
 
 export interface PendingCandidate {
   id: string

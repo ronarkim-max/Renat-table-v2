@@ -15,7 +15,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxg7clbw",
+     "id": "emxg7gu00",
      "from": {
       "node": "oscillator",
       "port": "out"
@@ -34,7 +34,7 @@
   {
    "step": "phase slider moves the value",
    "passed": true,
-   "detail": 0.027
+   "detail": 0.035
   },
   {
    "step": "protect freq",
@@ -60,6 +60,33 @@
   {
    "step": "pin the node",
    "passed": true
+  },
+  {
+   "step": "pin the relation math.b = freq × k",
+   "passed": true,
+   "detail": [
+    {
+     "id": "kmxg7h186",
+     "a": {
+      "node": "oscillator",
+      "param": "freq"
+     },
+     "b": {
+      "node": "math",
+      "param": "b"
+     },
+     "rel": "ratio",
+     "value": 0.333333333333
+    }
+   ]
+  },
+  {
+   "step": "an agent's change that breaks it waits as a candidate",
+   "passed": true,
+   "detail": {
+    "code": "constraint",
+    "message": "breaks the pinned relation kmxg7h186 (oscillator.freq ratio 0.333333333333 math.b); only a human can change it"
+   }
   },
   {
    "step": "an agent's change to the pinned node waits as a candidate",

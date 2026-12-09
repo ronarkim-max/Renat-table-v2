@@ -4,10 +4,10 @@
  * typed ops; this is the only place that changes work content.
  */
 import { createHash } from 'node:crypto'
-import { checkParam, domainRate, effectiveManifest, paramSpec, POLYMORPHIC, portCompatibility, portSpec, resolveParams } from './contract.ts'
+import { checkParam, domainRate, effectiveManifest, nodeParams, paramSpec, POLYMORPHIC, portCompatibility, portSpec, resolveParams } from './contract.ts'
 import { canonical } from './jcs.ts'
 import type { Registry } from './registry.ts'
-import type { Issue, NodeDoc, Op, Origin, SurfaceControl, WorkContent } from './types.ts'
+import type { ConstraintPin, Issue, NodeDoc, Op, Origin, SurfaceControl, WorkContent } from './types.ts'
 
 export const WORK_SCHEMA = 'renat.work/0.1' as const
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
@@ -181,6 +181,28 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         changed.add(`node:${n.id}#${op.param}~override`)
         break
       }
+      case 'putConstraint': case 'removeConstraint': {
+        if (!isHuman(origin)) throw new OpError('forbidden', 'only a human pins or unpins a relation', at)
+        if (op.op === 'removeConstraint') {
+          if (!c.constraints?.[op.id]) throw new OpError('unknown-constraint', `no constraint ${op.id}`, at)
+          delete c.constraints[op.id]
+          if (!Object.keys(c.constraints).length) delete c.constraints
+          changed.add(`constraint:${op.id}`)
+          break
+        }
+        const k = op.constraint
+        if (!k || typeof k.id !== 'string' || !ID.test(k.id)) throw new OpError('invalid-id', 'invalid constraint id', at)
+        if (!['ratio', 'offset', 'order'].includes(k.rel)) throw new OpError('invalid-op', 'rel is ratio, offset or order', at)
+        if (k.rel !== 'order' && !Number.isFinite(k.value)) throw new OpError('invalid-op', `${k.rel} needs a finite value`, at)
+        if (k.tolerance !== undefined && !(k.tolerance >= 0)) throw new OpError('invalid-op', 'tolerance must be ≥ 0', at)
+        for (const side of [k.a, k.b]) {
+          const n = node(side?.node, at), p = paramSpec(man(n), side.param)
+          if (!p || (p.type !== 'number' && p.type !== 'integer')) throw new OpError('unknown-param', `${side.node}.${side.param} is not a number parameter`, at)
+        }
+        c.constraints = { ...(c.constraints ?? {}), [k.id]: structuredClone({ id: k.id, a: k.a, b: k.b, rel: k.rel, ...(k.value !== undefined ? { value: k.value } : {}), ...(k.tolerance !== undefined ? { tolerance: k.tolerance } : {}) }) }
+        changed.add(`constraint:${k.id}`)
+        break
+      }
       case 'setSeed': {
         const n = node(op.node, at)
         if (!Number.isSafeInteger(op.seed)) throw new OpError('invalid-seed', 'seed must be an integer', at)
@@ -301,6 +323,14 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         throw new OpError('unknown-op', `unknown op ${(op as { op: string }).op}`, at)
     }
   })
+  // Constraint Pin: a command by anyone but a human may not break a relation that held before it
+  if (!isHuman(origin) && content.constraints) {
+    for (const k of Object.values(content.constraints)) {
+      if (constraintHolds(content, k, reg) && !constraintHolds(c, k, reg)) {
+        throw new OpError('constraint', `breaks the pinned relation ${k.id} (${k.a.node}.${k.a.param} ${k.rel}${k.value !== undefined ? ' ' + k.value : ''} ${k.b.node}.${k.b.param}); only a human can change it`, k.id)
+      }
+    }
+  }
   return { next: c, changed }
 }
 
@@ -346,8 +376,23 @@ export function hasCycle(c: WorkContent): boolean {
 }
 
 /** Whole-document validation (used on open and after every commit). */
+/** Does the relation hold on the values the nodes run with? (a missing node or parameter: no) */
+export function constraintHolds(c: WorkContent, k: ConstraintPin, reg: Registry): boolean {
+  const val = (side: { node: string; param: string }) => {
+    const n = c.nodes[side.node], e = n && reg.get(n.module)
+    if (!n || !e) return NaN
+    try { const v = nodeParams(effectiveManifest(e.manifest, n), n)[side.param]; return typeof v === 'number' ? v : NaN } catch { return NaN }
+  }
+  const a = val(k.a), b = val(k.b), tol = k.tolerance ?? 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false
+  return k.rel === 'order' ? a <= b + tol : k.rel === 'ratio' ? Math.abs(b - a * k.value!) <= tol : Math.abs(b - (a + k.value!)) <= tol
+}
+
 export function validate(c: WorkContent, reg: Registry): { errors: Issue[]; warnings: Issue[] } {
   const errors: Issue[] = [], warnings: Issue[] = []
+  for (const k of Object.values(c.constraints ?? {})) {
+    if (!constraintHolds(c, k, reg)) warnings.push({ code: 'constraint-broken', message: `pinned relation ${k.id} does not hold now (${k.a.node}.${k.a.param} ${k.rel}${k.value !== undefined ? ' ' + k.value : ''} ${k.b.node}.${k.b.param})`, at: k.id })
+  }
   if (c.schema !== WORK_SCHEMA) errors.push({ code: 'schema', message: `unsupported work schema ${c.schema}` })
   for (const n of Object.values(c.nodes)) {
     const e = reg.get(n.module)

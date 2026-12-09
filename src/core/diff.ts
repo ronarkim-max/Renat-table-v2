@@ -49,6 +49,8 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
   if (from.title !== to.title) ops.push({ op: 'setTitle', title: to.title })
   for (const [id, s] of Object.entries(to.surfaces)) if (!from.surfaces[id] || !same(from.surfaces[id], s)) ops.push({ op: 'putSurface', surface: structuredClone(s) })
   for (const id of Object.keys(from.surfaces)) if (!to.surfaces[id]) ops.push({ op: 'removeSurface', id })
+  for (const [id, k] of Object.entries(to.constraints ?? {})) if (!same(from.constraints?.[id] ?? null, k)) ops.push({ op: 'putConstraint', constraint: structuredClone(k) })
+  for (const id of Object.keys(from.constraints ?? {})) if (!to.constraints?.[id]) ops.push({ op: 'removeConstraint', id })
   for (const h of Object.keys(from.modules)) if (!to.modules[h]) ops.push({ op: 'unpinModule', hash: h })
   return ops
 }
