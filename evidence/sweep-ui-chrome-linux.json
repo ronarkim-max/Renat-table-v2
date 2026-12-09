@@ -96,6 +96,15 @@
    ]
   },
   {
+   "step": "a mesh sweep: each candidate's vertices, size and area; wider with the radius",
+   "passed": true,
+   "detail": [
+    "정점 320 · 면 624 · 크기 1.28×1.29×2.29 · 넓이 8.65",
+    "정점 320 · 면 624 · 크기 2.76×2.78×2.30 · 넓이 21.20",
+    "정점 320 · 면 624 · 크기 4.24×4.27×2.30 · 넓이 33.84"
+   ]
+  },
+  {
    "step": "a past run replays from its record with the same numbers",
    "passed": true,
    "detail": {

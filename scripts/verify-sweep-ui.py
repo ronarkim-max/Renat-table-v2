@@ -17,7 +17,8 @@ chrome, out, shot = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), arg
 work = Path(tempfile.mkdtemp(prefix="renat-sweep-ui-")) / "w"
 subprocess.run(["node", "--input-type=module", "-e", f"""import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'
 const s = WorkStore.create(process.argv[1], 'swp', 'Sweep'); const H = m => s.registry.native('renat.prim.' + m).manifest.module.hash
-s.commit({{ commandId: 'b', expectedRevision: 0, expectedHash: s.current.head.hash, origin: 'human', label: 'build', ops: [...['oscillator', 'filter', 'audio_out'].map(m => ({{ op: 'pinModule', pin: s.registry.pinOf(H(m)) }})),
+s.commit({{ commandId: 'b', expectedRevision: 0, expectedHash: s.current.head.hash, origin: 'human', label: 'build', ops: [...['oscillator', 'filter', 'audio_out', 'sweep_tube'].map(m => ({{ op: 'pinModule', pin: s.registry.pinOf(H(m)) }})),
+  {{ op: 'addNode', node: {{ id: 'tube', module: H('sweep_tube'), label: 'tube', params: {{ segments: 40, sides: 8 }}, seed: 0, protected: [], state: null, at: {{ x: 40, y: 200 }} }} }},
   {{ op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 16000 }},
   {{ op: 'addNode', node: {{ id: 'saw', module: H('oscillator'), label: 'saw', params: {{ freq: 220, shape: 'saw', amp: 0.5 }}, seed: 0, protected: [], state: null, at: {{ x: 40, y: 60 }}, domain: 'audio' }} }},
   {{ op: 'addNode', node: {{ id: 'lp', module: H('filter'), label: 'lp', params: {{ freq: 400 }}, seed: 0, protected: [], state: null, at: {{ x: 260, y: 60 }}, domain: 'audio' }} }},
@@ -109,6 +110,15 @@ try:
         check("listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so", pg.evaluate("window.__out")[-1:] == [880] and vb.is_visible() and "880" in (vb.text_content() or ""), {"seeks": pg.evaluate("window.__out"), "bar": vb.text_content()})
         vb.click(); pg.wait_for_timeout(1200)
         check("back to the work (220 Hz)", pg.evaluate("window.__out")[-1:] == [220] and not vb.is_visible(), pg.evaluate("window.__out"))
+        # the visual side: a tube's radius, measured on its mesh
+        pick("tube"); pg.wait_for_timeout(300)
+        pg.select_option("#inspector .sweep-param", label="Radius"); pg.fill("#inspector .sweep-lo", "0.5"); pg.fill("#inspector .sweep-hi", "2"); pg.fill("#inspector .sweep-count", "3")
+        pg.select_option("#inspector .sweep-out", label="tube.mesh")
+        pg.locator("#inspector .sweep button").first.click()
+        pg.wait_for_function("() => document.querySelectorAll('#inspector .sweep-card').length === 3 && /정점/.test(document.querySelector('#inspector .sweep-card .sweep-f').textContent)", timeout=20000)
+        mf = pg.locator("#inspector .sweep-card .sweep-f").all_text_contents()
+        w = [float(re.search(r"크기 ([\d.]+)×", t).group(1)) for t in mf]
+        check("a mesh sweep: each candidate's vertices, size and area; wider with the radius", w[0] < w[1] < w[2], mf)
         # replay a past run from its record: same revision → the same numbers
         pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.wait_for_timeout(200)
         pick("saw"); pg.wait_for_selector("#inspector .sweep-past:not([hidden])", timeout=10000)

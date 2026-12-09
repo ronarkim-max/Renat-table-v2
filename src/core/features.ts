@@ -63,3 +63,30 @@ export function preview(v: Float64Array, a: number, n: number, points: number): 
   }
   return { lo, hi }
 }
+
+export interface MeshFeatures { vertices: number; faces: number; size: [number, number, number]; area: number }
+/** Measured features of a mesh: counts, bounding-box size and surface area (triangles; polygons fanned). */
+export function meshFeatures(m: { vertices: number[][]; faces: number[][] }): MeshFeatures {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (const p of m.vertices) for (let k = 0; k < 3; k++) { const x = p[k] ?? 0; if (x < lo[k]!) lo[k] = x; if (x > hi[k]!) hi[k] = x }
+  let area = 0
+  for (const f of m.faces) for (let i = 1; i + 1 < f.length; i++) {
+    const a = m.vertices[f[0]!]!, b = m.vertices[f[i]!]!, c = m.vertices[f[i + 1]!]!
+    const u = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!], v = [c[0]! - a[0]!, c[1]! - a[1]!, c[2]! - a[2]!]
+    area += 0.5 * Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!)
+  }
+  const size = (m.vertices.length ? [0, 1, 2].map(k => hi[k]! - lo[k]!) : [0, 0, 0]) as [number, number, number]
+  return { vertices: m.vertices.length, faces: m.faces.length, size, area }
+}
+/** A small picture of a mesh: up to `max` vertices seen from a fixed angle (x, y in the picture plane). */
+export function meshPreview(m: { vertices: number[][] }, max = 400): { points: [number, number][] } {
+  const step = Math.max(1, Math.ceil(m.vertices.length / max)), yaw = 0.6, pitch = 0.5
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch)
+  const points: [number, number][] = []
+  for (let i = 0; i < m.vertices.length; i += step) {
+    const [x = 0, y = 0, z = 0] = m.vertices[i]!
+    const X = cy * x + sy * z, Z = -sy * x + cy * z
+    points.push([X, cp * y - sp * Z])
+  }
+  return { points }
+}

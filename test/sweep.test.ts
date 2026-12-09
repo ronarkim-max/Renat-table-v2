@@ -84,3 +84,19 @@ test('a grid of two values: every pair rendered; the interaction is measurable (
   assert.ok(x.ok && x.sweep.node2 === 'lp' && x.sweep.current2 === 800)
   if (x.ok) assert.deepEqual(x.sweep.candidates[1]!.ops, [{ op: 'setParam', node: 'osc', param: 'freq', value: 110 }, { op: 'setParam', node: 'lp', param: 'freq', value: 3000 }])
 })
+
+test('the visual side: a sweep measured on a mesh (counts, size, area, a small picture)', async t => {
+  const s = Session.create(tmp(t), 'swm', 'Sweep mesh'); t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = s.store.current.head
+  assert.ok(s.commit({ commandId: 'b', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'b', ops: [
+    { op: 'pinModule', pin: s.store.registry.pinOf(H('sweep_tube')) },
+    { op: 'addNode', node: { id: 'tube', module: H('sweep_tube'), label: 'tube', params: { segments: 40, sides: 8 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }] }).ok)
+  const r = await s.sweep({ node: 'tube', param: 'radius', values: [0.5, 1, 2] }, 'human')
+  assert.ok(r.ok, JSON.stringify(r)); if (!r.ok) return
+  const m = r.sweep.candidates.map(c => c.mesh!)
+  assert.ok(m.every(x => x && x.vertices === m[0]!.vertices && x.vertices > 0), 'the same structure')
+  assert.ok(m[0]!.size[0] < m[1]!.size[0] && m[1]!.size[0] < m[2]!.size[0], `wider with the radius: ${m.map(x => x.size[0])}`)
+  assert.ok(m[2]!.area > m[0]!.area * 2, `more surface: ${m.map(x => x.area)}`)
+  assert.ok(r.sweep.candidates[0]!.meshPreview!.points.length > 10)
+})

@@ -1453,7 +1453,7 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
   lo.className += ' sweep-lo'; hi.className += ' sweep-hi'; cnt.className += ' sweep-count'; cnt.min = '2'; cnt.max = '12'; cnt.value = '5'; cnt.step = '1'
   lo.setAttribute('aria-label', '탐색 시작값'); hi.setAttribute('aria-label', '탐색 끝값'); cnt.setAttribute('aria-label', '후보 수')
   const outSel = document.createElement('select'); outSel.className = 'sweep-out'; outSel.title = '어느 출력을 재서 비교할지'
-  for (const [id, sf] of Object.entries(view.surfaces)) for (const p of sf.outputs) if (p.type === 'signal') {
+  for (const [id, sf] of Object.entries(view.surfaces)) for (const p of sf.outputs) if (p.type === 'signal' || p.type === 'geometry.mesh') {
     const o = document.createElement('option'); o.value = `${id}\u0000${p.id}`; o.textContent = `${view.content.nodes[id]?.label ?? id}.${p.id}`; if (id === node && !outSel.value.startsWith(node)) o.selected = true; outSel.append(o)
   }
   // optional second value: a grid of every pair (how the two interact)
@@ -1554,6 +1554,15 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
       const f = document.createElement('div'); f.className = 'quiet sweep-f'
       card.append(t, cv, f)
       if (cand.error) { f.textContent = `실패: ${cand.error}`; grid.append(card); continue }
+      if (cand.mesh) {
+        // a mesh: its vertices seen from a fixed angle, and what was measured
+        cv.height = 90
+        const g = cv.getContext('2d')!, pts = cand.meshPreview.points as [number, number][]
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), k = Math.min(150 / (x1 - x0 || 1), 80 / (y1 - y0 || 1))
+        g.fillStyle = css('--signal'); for (const [x, y] of pts) g.fillRect(5 + (x - x0) * k, 85 - (y - y0) * k, 1.5, 1.5)
+        const m = cand.mesh
+        f.textContent = `정점 ${m.vertices} · 면 ${m.faces} · 크기 ${m.size.map((v: number) => v.toFixed(2)).join('×')} · 넓이 ${m.area.toFixed(2)}`
+      } else {
       const g = cv.getContext('2d')!, P = cand.preview, mn = Math.min(...P.lo), mx = Math.max(...P.hi), sp = mx - mn || 1
       // the same picture as a lane: the min..max band, outlined
       const X = (i: number) => (i / Math.max(1, P.lo.length - 1)) * 159, Y = (v: number) => 34 - ((v - mn) / sp) * 32
@@ -1561,6 +1570,7 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
       g.beginPath(); for (let i = 0; i < P.hi.length; i++) g.lineTo(X(i), Y(P.hi[i])); for (let i = P.lo.length - 1; i >= 0; i--) g.lineTo(X(i), Y(P.lo[i])); g.closePath(); g.fill(); g.stroke()
       const ft = cand.features
       f.textContent = `${ft.rms_db === null ? '무음' : ft.rms_db.toFixed(1) + ' dB'} · 최대 ${fmt(ft.peak)}${ft.pitch_hz ? ` · ${ft.pitch_hz.toFixed(1)} Hz` : ` · 교차 ${ft.crossings_hz.toFixed(1)} Hz`}`
+      }
       const k = sw.candidates.indexOf(cand)
       const hear = document.createElement('button'); hear.textContent = '듣기'; hear.className = 'sweep-listen'; hear.title = '소리를 켠 채 이 후보를 지금 위치부터 듣습니다(작품은 바뀌지 않음)'
       hear.onclick = () => listenAlternative(`${sw.id}/${k}`, `후보 ${c.label} ${fmt(cand.value)}`, `/api/sweeps/${encodeURIComponent(sw.id)}/${k}/realtime-plan`)
@@ -1576,7 +1586,8 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
 
 /** A two-value sweep as a table: rows the first value, columns the second; each cell its measured level (and pitch), its interaction shown. */
 function drawSweepGrid(grid: HTMLElement, note: HTMLElement, sw: any, c: ControlSpec, c2: ControlSpec) {
-  const f = (x: any) => x?.features?.rms_db ?? null
+  const f = (x: any) => x?.features?.rms_db ?? x?.mesh?.area ?? null
+  const unit = sw.candidates.some((x: any) => x.mesh) ? '넓이' : 'dB'
   const at = (i: number, j: number) => sw.candidates[i * sw.values2.length + j]
   // interaction (dB): how far the pair is from "the two effects add up", against the first row and column
   let inter = 0
@@ -1584,7 +1595,7 @@ function drawSweepGrid(grid: HTMLElement, note: HTMLElement, sw: any, c: Control
     const v = [f(at(i, j)), f(at(i, 0)), f(at(0, j)), f(at(0, 0))]
     if (v.every(x => x !== null)) inter = Math.max(inter, Math.abs(v[0] - v[1] - v[2] + v[3]))
   }
-  note.textContent += ` · ${c.label} × ${c2.label} ${sw.candidates.length}쌍 · 상호작용 최대 ${inter.toFixed(2)} dB(두 효과의 합에서 벗어난 정도)`
+  note.textContent += ` · ${c.label} × ${c2.label} ${sw.candidates.length}쌍 · 상호작용 최대 ${inter.toFixed(2)} ${unit}(두 효과의 합에서 벗어난 정도)`
   const all = sw.candidates.map(f).filter((x: any) => x !== null) as number[], lo = Math.min(...all), hi = Math.max(...all)
   const t = document.createElement('table'); t.className = 'sweep-table'
   const hr = document.createElement('tr'); hr.append(Object.assign(document.createElement('th'), { textContent: `${c.label} \\ ${c2.label}` }))
@@ -1599,7 +1610,7 @@ function drawSweepGrid(grid: HTMLElement, note: HTMLElement, sw: any, c: Control
       else {
         const k = hi > lo ? (x - lo) / (hi - lo) : 0.5
         td.style.background = `color-mix(in srgb, var(--signal) ${Math.round(15 + 55 * k)}%, transparent)`
-        td.textContent = `${x.toFixed(1)} dB${cand.features.pitch_hz ? ` · ${cand.features.pitch_hz.toFixed(0)} Hz` : ''}`
+        td.textContent = cand.mesh ? `넓이 ${x.toFixed(2)} · 정점 ${cand.mesh.vertices}` : `${x.toFixed(1)} dB${cand.features.pitch_hz ? ` · ${cand.features.pitch_hz.toFixed(0)} Hz` : ''}`
         const ad = document.createElement('button'); ad.textContent = '이 쌍으로'; ad.className = 'sweep-adopt'
         ad.onclick = () => commit(`탐색: ${c.label} ${fmt(cand.value)}, ${c2.label} ${fmt(cand.value2)} (${sw.candidates.length}쌍 중)`, cand.ops)
         td.append(document.createElement('br'), ad)

@@ -1,5 +1,5 @@
 import { autoLayout } from '../core/layout.ts'
-import { preview, signalFeatures, type SignalFeatures } from '../core/features.ts'
+import { meshFeatures, meshPreview, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { domainRate } from '../core/contract.ts'
@@ -67,7 +67,7 @@ export interface Sweep {
   /** a grid: the second value and its candidates (every pair is a candidate) */
   node2?: string; param2?: string; values2?: number[]; current2?: number
   output: { node: string; port: string }; from_s: number; to_s: number; by: string; at: string
-  candidates: { value: number; value2?: number; ops: Op[]; features?: Omit<SignalFeatures, 'rms_db'> & { rms_db: number | null }; preview?: { lo: number[]; hi: number[]; from_s: number; to_s: number }; port?: string; error?: string }[]
+  candidates: { value: number; value2?: number; ops: Op[]; features?: Omit<SignalFeatures, 'rms_db'> & { rms_db: number | null }; preview?: { lo: number[]; hi: number[]; from_s: number; to_s: number }; mesh?: MeshFeatures; meshPreview?: { points: [number, number][] }; port?: string; error?: string }[]
 }
 
 export class Session extends EventEmitter {
@@ -444,8 +444,11 @@ export class Session extends EventEmitter {
         const { next } = applyOps(content, ops, this.store.registry, 'human')
         const r: RenderResult = await this.sweepEngine.render(next)
         const res: RenderResult["nodes"][string] | undefined = r.nodes[out.node]
-        const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+        const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
+        const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
         const v = res?.outputs[port]
+        // a mesh (the visual side): its counts, size and area, and a small picture
+        if (isMesh(v)) { candidates.push({ value, ...tag, ops, mesh: meshFeatures(v), meshPreview: meshPreview(v), port }); continue }
         if (!(v instanceof Float64Array)) { candidates.push({ value, ...tag, ops, error: res?.error ?? `${out.node} gives no signal` }); continue }
         const audio = v.length === Math.round(d * (content.clock.audio_hz ?? 48000)) && content.clock.audio_hz !== content.clock.rate_hz
         const rate = v.length / d, a = Math.round(from * rate), len = Math.max(1, Math.round((to - from) * rate))
