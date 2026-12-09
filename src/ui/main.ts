@@ -1219,11 +1219,14 @@ function drawGraph() {
 let wireFrom: { node: string; port: string } | null = null
 
 /** Samples of delay that make a feedback connection possible: one audio block, or one control sample. */
+/** The domain a port runs in: a node placed in another domain (node.domain, polymorphic modules) moves its control-rate signal ports there (contract.effectiveManifest). */
+function portDomain(node: string, p: { type: string; domain: string }): string {
+  const nd = (view?.content.nodes[node] as { domain?: string } | undefined)?.domain
+  return nd && p.type === 'signal' && p.domain === 'control' ? nd : p.domain
+}
 function defaultDelay(from: { node: string; port: string }): { n: number; rate: number } {
-  // a node placed in the audio domain (node.domain) runs its signal ports there, whatever its manifest default
   const port = view?.surfaces[from.node]?.outputs.find(p => p.id === from.port)
-  const nd = (view?.content.nodes[from.node] as { domain?: string } | undefined)?.domain
-  const d = nd && port && port.domain !== 'static' ? nd : port?.domain
+  const d = port ? portDomain(from.node, port) : undefined
   const rate = d === 'audio' ? (view?.content.clock.audio_hz ?? 48000) : (view?.content.clock.rate_hz ?? 100)
   return { n: d === 'audio' ? 128 : 1, rate }
 }
@@ -1249,7 +1252,7 @@ function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: stri
   const c = document.createElementNS(ns, 'circle')
   c.setAttribute('cx', String(x)); c.setAttribute('cy', String(y)); c.setAttribute('r', '5')
   c.setAttribute('class', `port ${dir}${p.domain === 'static' ? ' static' : ''}`)
-  const t = document.createElementNS(ns, 'title'); t.textContent = `${p.id}: ${p.type} [${p.unit}] ${p.domain}`; c.append(t)
+  const t = document.createElementNS(ns, 'title'); t.textContent = `${p.id}: ${p.type} [${p.unit}] ${portDomain(node, p)}`; c.append(t)
   if (dir === 'out') {
     c.addEventListener('pointerdown', ev => {
       ev.stopPropagation()

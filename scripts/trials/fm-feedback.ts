@@ -1,6 +1,6 @@
 /**
- * Trial 8 (a test case, not a product feature): feedback FM — an oscillator modulating its own frequency
- * through a 1-sample loop (out → ×k·f → its own freq_mod). A classic way to get from a sine to a bright,
+ * Trial 8 (a test case, not a product feature): feedback FM — an oscillator modulating itself through a
+ * 1-sample loop: (a) out → ×k·f → its own freq_mod, (b) out → ×k/2π → its own phase_mod (oscillator 0.1.2). A classic way to get from a sine to a bright,
  * saw-like tone with one knob. Asks: does the hand-built loop behave like feedback FM (brightness grows with
  * k), is realtime = batch, what does it cost, and does turning the knob during playback stay a live value
  * (no new plan, no restart)?
@@ -36,8 +36,10 @@ function tone(x: Float64Array, a: number, n: number) {
   return { pitch_hz: f0, h2_db: db(pow(2 * f0)), h3_db: db(pow(3 * f0)), dc_db: db(pow(0)) }
 }
 const rows = []
-for (const k of [0, 0.3, 0.7, 1.2]) {
-  commit([{ op: 'setParam', node: 'fb', param: 'b', value: k * F }], `k ${k}`)
+// (a) through freq_mod (Hz): gain k·f; (b) through phase_mod (cycles, oscillator ≥ 0.1.2): gain k/2π (β = k radians per unit output)
+for (const [via, k] of [['freq_mod', 0], ['freq_mod', 0.3], ['freq_mod', 0.7], ['freq_mod', 1.2], ['phase_mod', 0.3], ['phase_mod', 0.7], ['phase_mod', 1.2]] as const) {
+  if (via === 'phase_mod' && s.store.current.content.edges['e2']) commit([{ op: 'disconnect', id: 'e2' }, { op: 'connect', edge: { id: 'e2p', from: { node: 'fb', port: 'out' }, to: { node: 'osc', port: 'phase_mod' }, delay: 1 } }], 'via phase_mod')
+  commit([{ op: 'setParam', node: 'fb', param: 'b', value: via === 'freq_mod' ? k * F : k / (2 * Math.PI) }], `${via} k ${k}`)
   const r = await s.render()
   const x = r.nodes['osc']!.outputs['out'] as Float64Array
   const g = new RtGraph(buildRtPlan(s.store.current.content, s.store.registry, r, true), 128), blk = [new Float32Array(128), new Float32Array(128)]
@@ -45,11 +47,11 @@ for (const k of [0, 0.3, 0.7, 1.2]) {
   const t = performance.now()
   for (let i = 0; i + 128 <= x.length; i += 128) { g.process(blk, 128); for (let j = 0; j < 128; j++) worst = Math.max(worst, Math.abs(blk[0]![j]! - Math.fround(x[i + j]!))) }
   const load = ((performance.now() - t) / (x.length / SR * 1000)) * 100
-  rows.push({ k, ...tone(x, SR / 2, 9600), realtime_vs_batch_max_diff: worst, realtime_load_pct: +load.toFixed(2), schedule: g.schedule() })
+  rows.push({ via, k, ...tone(x, SR / 2, 9600), realtime_vs_batch_max_diff: worst, realtime_load_pct: +load.toFixed(2), schedule: g.schedule() })
 }
 // the knob is a live value: changing it keeps the plan signature (the page sends a param message, not a new plan)
 const sig = (c: any) => planSignature(buildRtPlan(c, s.store.registry, null, true))
 const before = sig(s.store.current.content)
-commit([{ op: 'setParam', node: 'fb', param: 'b', value: 0.5 * F }], 'k 0.5')
+commit([{ op: 'setParam', node: 'fb', param: 'b', value: 0.5 / (2 * Math.PI) }], 'k 0.5')
 console.log(JSON.stringify({ rows, knob_is_live: sig(s.store.current.content) === before }, null, 1))
 s.close()

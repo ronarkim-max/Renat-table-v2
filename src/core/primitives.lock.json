@@ -1,7 +1,7 @@
 {
  "oscillator": {
-  "version": "0.1.1",
-  "sha256": "15d790efaf70ed5703045447ec1c8b12e63fece61612c8474b175ec4bf28ae62"
+  "version": "0.1.2",
+  "sha256": "06c02ad6749310ac11b499d764d09b2fac44f8967d7f9a44beebc687dbb26501"
  },
  "noise": {
   "version": "0.1.0",

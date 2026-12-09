@@ -35,11 +35,14 @@ export class Oscillator implements RtKernel {
   init(p: any, _s: number, rate: number) { this.p = { ...p }; this.rate = rate; this.phase = p.phase }
   set(id: string, v: any) { this.p[id] = v }
   process(ins: (Float64Array | null)[], _inN: number[], outs: Float64Array[], n: number) {
-    const fm = ins[0], out = outs[0]!
+    const fm = ins[0], pm = ins[1], out = outs[0]!
     const { freq, amp, offset, shape } = this.p
     const blepOn = this.p.bandlimit === true
     for (let i = 0; i < n; i++) {
-      const x = this.phase - Math.floor(this.phase)
+      // phase_mod (cycles) shifts the waveform without changing the running phase: the pitch stays
+      // (0.1.2; a feedback loop through freq_mod lowers the pitch, one through phase_mod does not)
+      const ph = pm ? this.phase + pm[i]! : this.phase
+      const x = ph - Math.floor(ph)
       const dt = Math.max(0, freq + (fm ? fm[i]! : 0)) / this.rate
       let w: number
       if (shape === 'sine') w = Math.sin(TAU * x)

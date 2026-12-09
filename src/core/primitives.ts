@@ -164,7 +164,7 @@ const DEFS: Def[] = [
   {
     name: 'oscillator', title: 'Oscillator', kernel: 'Oscillator', capabilities: ['signal.generate', 'signal.periodic', POLY], stateful: true,
     state_schema: { phase: 'cycles' },
-    ports: [sig('freq_mod', 'in', 'Hz', { optional: true }), sig('out', 'out')],
+    ports: [sig('freq_mod', 'in', 'Hz', { optional: true }), sig('phase_mod', 'in', '1', { optional: true }), sig('out', 'out')],
     parameters: [
       num('freq', 0.5, [0, 20000], 'Hz'), num('amp', 1, [null, null]), num('offset', 0, [null, null]),
       num('phase', 0, [0, 1], '1', 'rebuild'), ENUM('shape', 'sine', ['sine', 'triangle', 'saw', 'square']),

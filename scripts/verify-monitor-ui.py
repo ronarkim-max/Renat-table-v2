@@ -41,7 +41,8 @@ try:
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(launch); pg.wait_for_selector("#sound", timeout=10000); pg.wait_for_timeout(600)
         head = api()["head"]
-        pick = lambda name: pg.locator("#graph g.gnode").filter(has_text=name).first.locator("rect").first.click(position={"x": 60, "y": 15})
+        # by the node's label text exactly (has_text alone also matches port tooltips: "contro|lp|hase_mod")
+        pick = lambda name: pg.locator("#graph g.gnode").filter(has=pg.locator("text", has_text=re.compile(f"^{name}$"))).first.locator("rect").first.click(position={"x": 60, "y": 15})
         pick("lfo"); pg.wait_for_timeout(300)
         check("a control-rate node offers no listen button", pg.locator("#inspector button.listen").count() == 0)
         pick("lp"); pg.wait_for_timeout(300)
@@ -57,7 +58,8 @@ try:
         # delete the listened node (a structural edit while playing) → back to the speakers
         pick("lp"); pg.wait_for_timeout(200)
         pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
-        pick("lp"); pg.keyboard.press("Delete"); pg.wait_for_timeout(2500)
+        pick("lp"); pg.wait_for_timeout(300)
+        pg.keyboard.press("Delete"); pg.wait_for_timeout(2500)
         gone = "lp" not in api()["content"]["nodes"]
         check("lp deleted → back to the speakers, the page says so", gone and not bar.is_visible() and "스피커" in (pg.locator("#toast").text_content() or ""), {"deleted": gone, "toast": pg.locator("#toast").text_content(), "bar": bar.is_visible()})
         # listen to saw, then press the toolbar button to go back

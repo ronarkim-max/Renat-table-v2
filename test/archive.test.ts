@@ -77,7 +77,7 @@ test('an old pin keeps its exact kernel in batch and realtime; palette shows onl
   assert.equal(sess.store.current.content.nodes['oldsum']!.module, old.module.hash, 'undo returns to the old pin')
 })
 
-test('oscillator 0.1.1: same output whatever the block split (naive saw at exact integer phases); 0.1.0 kept for old pins', async () => {
+test('oscillator ≥ 0.1.1: same output whatever the block split (naive saw at exact integer phases); 0.1.0 kept for old pins', async () => {
   const { KERNELS } = await import('../src/core/kernels.ts')
   const run = (Ctor: new () => any, block: number) => {
     const k = new Ctor(); k.init({ freq: 110, amp: 0.5, offset: 0, phase: 0, shape: 'saw', bandlimit: false }, 0, 16000, block)
@@ -94,6 +94,25 @@ test('oscillator 0.1.1: same output whatever the block split (naive saw at exact
   for (let i = 0; i < ow.length; i++) if (Math.abs(ow[i]! - ob[i]!) > 0.5) jumps++
   assert.ok(jumps > 0, '0.1.0 had the block-size dependence (kept as it was for works pinned to it)')
   const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.oscillator')!.manifest
-  assert.equal(cur.module.version, '0.1.1')
+  assert.equal(cur.module.version, '0.1.2')
   assert.notEqual(cur.module.hash, old.manifest.module.hash)
+})
+
+test('oscillator 0.1.2 adds phase_mod: without it, bit-identical to 0.1.1 (kept for old pins); with it, the waveform shifts and the pitch stays', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const v11 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.oscillator' && a.manifest.module.version === '0.1.1')!
+  assert.ok(v11, '0.1.1 is archived')
+  assert.deepEqual(v11.manifest.ports.map(p => p.id), ['freq_mod', 'out'], 'the archived manifest is the old one')
+  const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.oscillator')!.manifest
+  assert.deepEqual(cur.ports.map(p => p.id), ['freq_mod', 'phase_mod', 'out'])
+  const run = (Ctor: new () => any, pm: Float64Array | null, shape = 'sine', fm: Float64Array | null = null) => {
+    const k = new Ctor(); k.init({ freq: 220, amp: 1, offset: 0, phase: 0, shape, bandlimit: shape !== 'sine' }, 0, 48000, 128)
+    const out = new Float64Array(4800), buf = [new Float64Array(128)]
+    for (let i = 0; i < 4800; i += 128) { const m = Math.min(128, 4800 - i); k.process([fm ? fm.subarray(i) : null, pm ? pm.subarray(i) : null], [m, m], buf, m); out.set(buf[0]!.subarray(0, m), i) }
+    return out
+  }
+  const fm = Float64Array.from({ length: 4800 }, (_, i) => 30 * Math.sin(i / 300))
+  for (const shape of ['sine', 'saw', 'square', 'triangle']) assert.deepEqual(Array.from(run(KERNELS['Oscillator']!, null, shape, fm)), Array.from(run(v11.kernel, null, shape, fm)), `${shape}: no phase_mod → same as 0.1.1`)
+  const q = run(KERNELS['Oscillator']!, new Float64Array(4800).fill(0.25)), base = run(KERNELS['Oscillator']!, null)
+  for (let i = 0; i < 4800; i += 37) assert.ok(Math.abs(q[i]! - Math.cos(2 * Math.PI * 220 * i / 48000)) < 1e-9 && Math.abs(base[i]! - Math.sin(2 * Math.PI * 220 * i / 48000)) < 1e-9, 'a quarter-cycle shift turns sine into cosine')
 })
