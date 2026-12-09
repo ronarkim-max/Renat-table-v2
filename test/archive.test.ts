@@ -134,3 +134,34 @@ test('slew 0.1.1 adds fall_s: 0 (default) is bit-identical to 0.1.0 (kept for ol
   const runUp = (p: Record<string, number>) => { const k = new KERNELS['Slew']!(); k.init({ time_s: 0.05, ...p }, 0, 1000, 300); const b = [new Float64Array(300)]; k.process([up], [300], b, 300); return Array.from(b[0]!) }
   assert.deepEqual(runUp({ fall_s: 0.002 }), runUp({}))
 })
+
+test('mesh_view 0.1.1 adds shape and s1..s4: an old pin (0.1.0, batch-only Instance) keeps rendering; the new one passes the mesh and emits s*_now', async t => {
+  const v10 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.0')!
+  assert.ok(v10 && !v10.realtime, '0.1.0 archived as a batch Instance')
+  const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.mesh_view')!.manifest
+  assert.equal(cur.module.version, '0.1.1')
+  assert.ok(cur.parameters.some(p => p.id === 'shape' && p.default === 'p'), 'shape, default p (unchanged)')
+  assert.deepEqual(cur.ports.filter(p => /^s\d(_now)?$/.test(p.id)).map(p => p.id), ['s1', 's2', 's3', 's4', 's1_now', 's2_now', 's3_now', 's4_now'])
+  const s = WorkStore.create(tmp(t), 'mv'); t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const ops: Op[] = [...['oscillator', 'sweep_tube'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op), { op: 'pinModule', pin: s.registry.pinOf(v10.manifest.module.hash) } as Op, { op: 'pinModule', pin: s.registry.pinOf(H('mesh_view')) } as Op,
+    { op: 'setClock', rate_hz: 50, duration_s: 1 },
+    { op: 'addNode', node: { id: 'form', module: H('sweep_tube'), label: 'form', params: { segments: 20, sides: 6 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'lfo', module: H('oscillator'), label: 'lfo', params: { freq: 1, amp: 0.5 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'old', module: v10.manifest.module.hash, label: 'old', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'new', module: H('mesh_view'), label: 'new', params: { shape: 'p + n * 0.1 * s1' }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'e1', from: { node: 'form', port: 'mesh' }, to: { node: 'old', port: 'mesh' } } },
+    { op: 'connect', edge: { id: 'e2', from: { node: 'form', port: 'mesh' }, to: { node: 'new', port: 'mesh' } } },
+    { op: 'connect', edge: { id: 'e3', from: { node: 'lfo', port: 'out' }, to: { node: 'new', port: 's1' } } }]
+  const c = s.commit(cmd(s, ops)); assert.ok(c.ok, JSON.stringify(c))
+  const e = new Engine(s.registry); t.after(() => e.dispose())
+  const r = await e.render(s.current.content)
+  for (const [id, n] of Object.entries(r.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+  assert.deepEqual(r.nodes['old']!.outputs['shown'], r.nodes['form']!.outputs['mesh'], 'old pin: the mesh as before')
+  assert.ok(!('s1_now' in r.nodes['old']!.outputs), 'the old version has no s outputs')
+  const lfo = r.nodes['lfo']!.outputs['out'] as Float64Array, s1 = r.nodes['new']!.outputs['s1_now'] as Float64Array
+  assert.deepEqual([...s1], [...lfo], 's1_now = the s1 parameter (0) + the connected signal')
+  // the realtime plan taps s1 for the live view
+  const plan = buildRtPlan(s.current.content, s.registry, r, true)
+  assert.ok(plan.taps!.some(tp => tp.view === 'new' && tp.input === 's1'))
+})

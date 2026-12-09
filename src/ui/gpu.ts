@@ -29,13 +29,20 @@ const SH = (globalThis as any).GPUShaderStage ?? {}
 const TEX = (globalThis as any).GPUTextureUsage ?? {}
 const MAP = (globalThis as any).GPUMapMode ?? {}
 
-const MESH_WGSL = /* wgsl */ `
-struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f }
+/**
+ * The mesh shader. `field` (optional) is a field expression compiled by the Rust engine (rust/renat-ir):
+ * `fn field(p, n, t, s) -> vec3f` moves each vertex before the view's scale and swell. Without one the
+ * vertex stays where it is.
+ */
+const meshWgsl = (field: string | null) => /* wgsl */ `
+struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32 }
+${field ?? 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
 // view.x = scale about the mesh center, view.y = swell along the vertex normal (absolute units)
-@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f) -> V {
+@vertex fn vs(@location(0) p0: vec3f, @location(1) n: vec3f) -> V {
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
+  let p = field(p0, nn, u.ft.x, u.fs);
   let q = u.center.xyz + (p - u.center.xyz) * u.view.x + nn * u.view.y;
   var o: V; o.pos = u.mvp * vec4f(q, 1.0); o.n = n; o.z = o.pos.z / o.pos.w; return o;
 }
@@ -43,6 +50,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z:
   let d = abs(dot(normalize(v.n), normalize(u.light.xyz)));
   return vec4f(u.tint.rgb * (0.25 + 0.75 * d), 1.0);
 }`
+
+/** A shape for the vertex shader: the field's WGSL (from the Rust engine), the time and s1..s4. */
+export interface FieldDraw { wgsl: string; t: number; s: number[] }
 
 /** Orbit-camera mesh renderer on a canvas. */
 export class MeshRenderer {
@@ -66,14 +76,20 @@ export class MeshRenderer {
     this.ctx = canvas.getContext('webgpu')
     const format = nav.gpu.getPreferredCanvasFormat()
     this.ctx.configure({ device, format, alphaMode: 'premultiplied' })
-    this.pipe = this.pipeline(format)
-    this.ubuf = device.createBuffer({ size: 128, usage: GPU.UNIFORM | GPU.COPY_DST })
-    this.bind = device.createBindGroup({ layout: this.pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
+    this.format = format
+    this.ubuf = device.createBuffer({ size: 160, usage: GPU.UNIFORM | GPU.COPY_DST })
+    ;({ pipe: this.pipe, bind: this.bind } = this.pipeline(format, null))
   }
-  private pipeline(format: string): any {
+  private format = ''
+  /** pipelines by output format and field (a new shape compiles a new one; a few are kept) */
+  private pipes = new Map<string, { pipe: any; bind: any }>()
+  private pipeline(format: string, field: string | null): { pipe: any; bind: any } {
+    const key = `${format}\n${field ?? ''}`
+    const have = this.pipes.get(key)
+    if (have) return have
     const device = this.device
-    const mod = device.createShaderModule({ code: MESH_WGSL })
-    return device.createRenderPipeline({
+    const mod = device.createShaderModule({ code: meshWgsl(field) })
+    const pipe = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: mod, entryPoint: 'vs', buffers: [
         { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
@@ -82,6 +98,21 @@ export class MeshRenderer {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
     })
+    const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
+    if (this.pipes.size > 8) this.pipes.delete(this.pipes.keys().next().value!)
+    this.pipes.set(key, { pipe, bind })
+    return { pipe, bind }
+  }
+  /** WebGPU's compile errors of a field, if any (null when it compiled) */
+  async fieldError(field: string): Promise<string | null> {
+    const m = this.device.createShaderModule({ code: meshWgsl(field) })
+    const info = await m.getCompilationInfo?.()
+    const errs = (info?.messages ?? []).filter((x: any) => x.type === 'error')
+    return errs.length ? errs.map((x: any) => x.message).join('; ') : null
+  }
+  private uniforms(w: number, h: number, yaw: number, pitch: number, tint: number[], scale: number, swell: number, f?: FieldDraw) {
+    const sv = f?.s ?? [0, 0, 0, 0]
+    this.device.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1, scale, swell * this.radius, 0, 0, ...this.center, 1, sv[0] ?? 0, sv[1] ?? 0, sv[2] ?? 0, sv[3] ?? 0, f?.t ?? 0, 0, 0, 0]))
   }
 
   static async create(canvas: HTMLCanvasElement): Promise<MeshRenderer | null> {
@@ -115,7 +146,7 @@ export class MeshRenderer {
   }
 
   /** scale about the mesh center; swell along normals as a fraction of the mesh radius */
-  draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0): void {
+  draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0, field?: FieldDraw): void {
     if (!this.vbuf) return
     const dpr = devicePixelRatio || 1
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), h = Math.max(1, Math.round(this.canvas.clientHeight * dpr))
@@ -124,13 +155,14 @@ export class MeshRenderer {
       this.depth?.destroy()
       this.depth = this.device.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     }
-    this.device.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1, scale, swell * this.radius, 0, 0, ...this.center, 1]))
+    this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
+    const pp = this.pipeline(this.format, field?.wgsl ?? null)
     const enc = this.device.createCommandEncoder()
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
       depthStencilAttachment: { view: this.depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     })
-    pass.setPipeline(this.pipe); pass.setBindGroup(0, this.bind)
+    pass.setPipeline(pp.pipe); pass.setBindGroup(0, pp.bind)
     pass.setVertexBuffer(0, this.vbuf); pass.setVertexBuffer(1, this.nbuf); pass.setIndexBuffer(this.ibuf, 'uint32')
     pass.drawIndexed(this.count)
     pass.end()
@@ -141,21 +173,20 @@ export class MeshRenderer {
    * The same drawing into an offscreen w × h RGBA8 texture, read back (row 0 at the top): for checking
    * the GPU's pixels against the CPU reference (src/core/meshref.ts). Not used by the workspace's view.
    */
-  async pixels(w: number, h: number, yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0): Promise<Uint8Array> {
+  async pixels(w: number, h: number, yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0, field?: FieldDraw): Promise<Uint8Array> {
     const dev = this.device
-    this.rgbaPipe ??= this.pipeline('rgba8unorm')
-    const bind = dev.createBindGroup({ layout: this.rgbaPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.ubuf } }] })
+    const pp = this.pipeline('rgba8unorm', field?.wgsl ?? null)
     const tex = dev.createTexture({ size: [w, h], format: 'rgba8unorm', usage: TEX.RENDER_ATTACHMENT | TEX.COPY_SRC })
     const dep = dev.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     const row = Math.ceil((w * 4) / 256) * 256
     const rd = dev.createBuffer({ size: row * h, usage: GPU.MAP_READ | GPU.COPY_DST })
-    dev.queue.writeBuffer(this.ubuf, 0, new Float32Array([...mvp(yaw, pitch, this.center, this.radius, w / h), 0.4, 0.6, 1, 0, ...tint, 1, scale, swell * this.radius, 0, 0, ...this.center, 1]))
+    this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
     const enc = dev.createCommandEncoder()
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: tex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
       depthStencilAttachment: { view: dep.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     })
-    pass.setPipeline(this.rgbaPipe); pass.setBindGroup(0, bind)
+    pass.setPipeline(pp.pipe); pass.setBindGroup(0, pp.bind)
     pass.setVertexBuffer(0, this.vbuf); pass.setVertexBuffer(1, this.nbuf); pass.setIndexBuffer(this.ibuf, 'uint32')
     pass.drawIndexed(this.count)
     pass.end()
@@ -167,7 +198,6 @@ export class MeshRenderer {
     rd.unmap(); rd.destroy(); tex.destroy(); dep.destroy()
     return out
   }
-  private rgbaPipe: any = null
 
   /** Resolves when all submitted GPU work has finished (for measurement). */
   done(): Promise<void> { return this.device.queue.onSubmittedWorkDone() }

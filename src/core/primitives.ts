@@ -140,7 +140,8 @@ class MeshView implements Instance {
       for (let i = 0; i < n; i++) o[i] = base + (x && i < x.length ? x[i]! : 0)
       return o
     }
-    return { shown: inputs.mesh ?? { vertices: [], faces: [] }, turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue') }
+    // 0.1.1: `shape` (a field expression, drawn by the GPU) and its four live values s1..s4
+    return { shown: inputs.mesh ?? { vertices: [], faces: [] }, turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue'), s1_now: ctl('s1'), s2_now: ctl('s2'), s3_now: ctl('s3'), s4_now: ctl('s4') }
   }
 }
 
@@ -283,10 +284,15 @@ const DEFS: Def[] = [
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
       sig('turn', 'in', 'turn', { optional: true }), sig('scale', 'in', '1', { optional: true }), sig('swell', 'in', '1', { optional: true }), sig('hue', 'in', '1', { optional: true }),
+      ...[1, 2, 3, 4].map(k => sig(`s${k}`, 'in', '1', { optional: true })),
       { id: 'shown', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' },
       sig('turn_now', 'out', 'turn'), sig('scale_now', 'out'), sig('swell_now', 'out'), sig('hue_now', 'out'),
+      ...[1, 2, 3, 4].map(k => sig(`s${k}_now`, 'out')),
     ],
-    parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null])],
+    parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
+      ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),
+      // where each vertex goes: a field expression of p (position), n (normal), t (time, s) and s1..s4 (src/core/../rust/renat-ir); "p" = unchanged
+      { id: 'shape', type: 'string', default: 'p', update: 'live', modulatable: false }],
   },
 ]
 

@@ -382,6 +382,21 @@ export class Session extends EventEmitter {
   /** Which engine computed the last sound output (WAV, captures): 'rust' or 'ts', and why not Rust. */
   lastAudioEngine: { engine: 'rust' | 'ts'; reason?: string } = { engine: 'ts' }
 
+  /** A field expression (mesh_view `shape`, rust/renat-ir) compiled to WGSL by the Rust engine. */
+  async compileField(src: string, type: 'v3' | 'f' = 'v3'): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
+    const rust = this.rustEngine()
+    if (!rust) return { ok: false, error: 'the Rust engine is not built here: shapes need it (cd rust && cargo build --release)' }
+    try { const r = await rust.request({ cmd: 'field', src, type }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
+    catch (e) { const m = /at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[1]), error: m[2]! } : { ok: false, error: (e as Error).message } }
+  }
+  /** The CPU reference of a shape: the vertices it moves the mesh to at time t with s1..s4. */
+  async evalField(src: string, vertices: Float32Array, normals: Float32Array, t: number, s: number[]): Promise<Float32Array> {
+    const rust = this.rustEngine()
+    if (!rust) throw new Error('no Rust engine')
+    const r = await rust.request({ cmd: 'field_eval', src, vertices: Array.from(vertices), normals: Array.from(normals), t, s })
+    return Float32Array.from(r.vertices)
+  }
+
   async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
     const head = this.store.current.head
     const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content

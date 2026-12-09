@@ -1,0 +1,325 @@
+//! Field expressions — a small, pure, typed expression language for Table (part of the Creative IR).
+//!
+//! A person or RENAT AI writes an expression such as
+//!     p + n * (0.15 * sin(8 * p.z - 3 * t) * s1)
+//! that maps each vertex (position `p`, normal `n`) at time `t` with live signals `s1..s4` to a new
+//! position (or a number). It has no loops, no state, no I/O and a size limit, so it is safe to run on the
+//! GPU every frame without isolation, and it means the same everywhere:
+//!   * `eval` — the CPU reference (f32, like the GPU), used for batch output and for checking the GPU;
+//!   * `wgsl` — the same expression as a WGSL function the workspace's vertex shader calls.
+//! Values are f32 scalars or vec3. Arithmetic broadcasts a scalar over a vec3. Unknown names, wrong types
+//! and wrong arity are compile errors with the position.
+
+use serde::Serialize;
+
+pub const MAX_LEN: usize = 4000;
+pub const MAX_NODES: usize = 1024;
+pub const MAX_DEPTH: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Ty { F, V3 }
+
+#[derive(Clone, Debug)]
+enum Node {
+    Num(f32),
+    Var(Var),
+    Neg(Box<Node>),
+    Bin(char, Box<Node>, Box<Node>),
+    Call(Func, Vec<Node>),
+    Swz(Box<Node>, u8), // .x .y .z
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Var { P, N, T, S(u8), Pi }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Func { Sin, Cos, Tan, Exp, Log, Sqrt, Abs, Floor, Fract, Sign, Pow, Min, Max, Clamp, Mix, Step, Smooth, Length, Dot, Cross, Normalize, Vec3, Noise }
+
+const FUNCS: &[(&str, Func, usize)] = &[
+    ("sin", Func::Sin, 1), ("cos", Func::Cos, 1), ("tan", Func::Tan, 1), ("exp", Func::Exp, 1), ("log", Func::Log, 1), ("sqrt", Func::Sqrt, 1),
+    ("abs", Func::Abs, 1), ("floor", Func::Floor, 1), ("fract", Func::Fract, 1), ("sign", Func::Sign, 1), ("pow", Func::Pow, 2),
+    ("min", Func::Min, 2), ("max", Func::Max, 2), ("clamp", Func::Clamp, 3), ("mix", Func::Mix, 3), ("step", Func::Step, 2), ("smoothstep", Func::Smooth, 3),
+    ("length", Func::Length, 1), ("dot", Func::Dot, 2), ("cross", Func::Cross, 2), ("normalize", Func::Normalize, 1), ("vec3", Func::Vec3, 3), ("noise", Func::Noise, 1),
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CompileError { pub at: usize, pub message: String }
+
+/// A checked expression.
+#[derive(Clone, Debug)]
+pub struct Expr { root: Node, pub ty: Ty, pub nodes: usize, pub uses_time: bool, pub signals: Vec<u8> }
+
+// ---------------------------------------------------------------- parsing
+
+struct P<'a> { s: &'a [u8], i: usize, nodes: usize }
+impl<'a> P<'a> {
+    fn err<T>(&self, m: impl Into<String>) -> Result<T, CompileError> { Err(CompileError { at: self.i, message: m.into() }) }
+    fn ws(&mut self) { while self.i < self.s.len() && (self.s[self.i] as char).is_whitespace() { self.i += 1 } }
+    fn eat(&mut self, c: u8) -> bool { self.ws(); if self.i < self.s.len() && self.s[self.i] == c { self.i += 1; true } else { false } }
+    fn count(&mut self) -> Result<(), CompileError> { self.nodes += 1; if self.nodes > MAX_NODES { return self.err(format!("too large (over {MAX_NODES} parts)")) } Ok(()) }
+    fn expr(&mut self, d: usize) -> Result<Node, CompileError> {
+        if d > MAX_DEPTH { return self.err("nested too deeply") }
+        let mut a = self.term(d + 1)?;
+        loop { if self.eat(b'+') { self.count()?; a = Node::Bin('+', Box::new(a), Box::new(self.term(d + 1)?)) } else if self.eat(b'-') { self.count()?; a = Node::Bin('-', Box::new(a), Box::new(self.term(d + 1)?)) } else { return Ok(a) } }
+    }
+    fn term(&mut self, d: usize) -> Result<Node, CompileError> {
+        let mut a = self.unary(d + 1)?;
+        loop { if self.eat(b'*') { self.count()?; a = Node::Bin('*', Box::new(a), Box::new(self.unary(d + 1)?)) } else if self.eat(b'/') { self.count()?; a = Node::Bin('/', Box::new(a), Box::new(self.unary(d + 1)?)) } else { return Ok(a) } }
+    }
+    fn unary(&mut self, d: usize) -> Result<Node, CompileError> {
+        if d > MAX_DEPTH { return self.err("nested too deeply") }
+        if self.eat(b'-') { self.count()?; return Ok(Node::Neg(Box::new(self.unary(d + 1)?))) }
+        if self.eat(b'+') { return self.unary(d + 1) }
+        let mut a = self.primary(d + 1)?;
+        while self.eat(b'.') {
+            self.ws();
+            let k = match self.s.get(self.i) { Some(b'x') => 0, Some(b'y') => 1, Some(b'z') => 2, _ => return self.err("after '.': x, y or z") };
+            self.i += 1; self.count()?;
+            a = Node::Swz(Box::new(a), k);
+        }
+        Ok(a)
+    }
+    fn primary(&mut self, d: usize) -> Result<Node, CompileError> {
+        self.ws(); self.count()?;
+        let Some(&c) = self.s.get(self.i) else { return self.err("expression ends too early") };
+        if c == b'(' { self.i += 1; let e = self.expr(d + 1)?; if !self.eat(b')') { return self.err("missing ')'") } return Ok(e) }
+        if c.is_ascii_digit() || c == b'.' {
+            let st = self.i;
+            while self.i < self.s.len() && (self.s[self.i].is_ascii_digit() || self.s[self.i] == b'.') { self.i += 1 }
+            if self.i < self.s.len() && (self.s[self.i] == b'e' || self.s[self.i] == b'E') {
+                let save = self.i; self.i += 1;
+                if self.i < self.s.len() && (self.s[self.i] == b'-' || self.s[self.i] == b'+') { self.i += 1 }
+                if self.i < self.s.len() && self.s[self.i].is_ascii_digit() { while self.i < self.s.len() && self.s[self.i].is_ascii_digit() { self.i += 1 } } else { self.i = save }
+            }
+            let t = std::str::from_utf8(&self.s[st..self.i]).unwrap();
+            return match t.parse::<f32>() { Ok(v) if v.is_finite() => Ok(Node::Num(v)), _ => { self.i = st; self.err(format!("not a number: {t}")) } };
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let st = self.i;
+            while self.i < self.s.len() && (self.s[self.i].is_ascii_alphanumeric() || self.s[self.i] == b'_') { self.i += 1 }
+            let name = std::str::from_utf8(&self.s[st..self.i]).unwrap();
+            self.ws();
+            if self.s.get(self.i) == Some(&b'(') {
+                let Some(&(_, f, arity)) = FUNCS.iter().find(|x| x.0 == name) else { self.i = st; return self.err(format!("unknown function {name}")) };
+                self.i += 1;
+                let mut args = vec![];
+                if !self.eat(b')') {
+                    loop { args.push(self.expr(d + 1)?); if self.eat(b',') { continue } if self.eat(b')') { break } return self.err("expected ',' or ')'") }
+                }
+                if args.len() != arity { self.i = st; return self.err(format!("{name} takes {arity} argument{}", if arity == 1 { "" } else { "s" })) }
+                return Ok(Node::Call(f, args));
+            }
+            return Ok(Node::Var(match name {
+                "p" => Var::P, "n" => Var::N, "t" => Var::T, "pi" => Var::Pi,
+                "s1" => Var::S(0), "s2" => Var::S(1), "s3" => Var::S(2), "s4" => Var::S(3),
+                _ => { self.i = st; return self.err(format!("unknown name {name} (p, n, t, s1..s4, pi)")) }
+            }));
+        }
+        self.err(format!("unexpected '{}'", c as char))
+    }
+}
+
+fn check(n: &Node, at: usize) -> Result<Ty, CompileError> {
+    let e = |m: String| Err(CompileError { at, message: m });
+    Ok(match n {
+        Node::Num(_) => Ty::F,
+        Node::Var(v) => match v { Var::P | Var::N => Ty::V3, _ => Ty::F },
+        Node::Neg(a) => check(a, at)?,
+        Node::Swz(a, _) => { if check(a, at)? != Ty::V3 { return e(".x/.y/.z needs a vec3".into()) } Ty::F }
+        Node::Bin(_, a, b) => { let (x, y) = (check(a, at)?, check(b, at)?); if x == Ty::V3 || y == Ty::V3 { Ty::V3 } else { Ty::F } }
+        Node::Call(f, args) => {
+            let t: Vec<Ty> = args.iter().map(|a| check(a, at)).collect::<Result<_, _>>()?;
+            let any_v = t.contains(&Ty::V3);
+            match f {
+                Func::Length => { if t[0] != Ty::V3 { return e("length needs a vec3".into()) } Ty::F }
+                Func::Dot => { if t != [Ty::V3, Ty::V3] { return e("dot needs two vec3".into()) } Ty::F }
+                Func::Cross => { if t != [Ty::V3, Ty::V3] { return e("cross needs two vec3".into()) } Ty::V3 }
+                Func::Normalize => { if t[0] != Ty::V3 { return e("normalize needs a vec3".into()) } Ty::V3 }
+                Func::Vec3 => { if any_v { return e("vec3 takes three numbers".into()) } Ty::V3 }
+                Func::Noise => { if t[0] != Ty::V3 { return e("noise needs a vec3 (a point)".into()) } Ty::F }
+                Func::Pow => { if t[1] == Ty::V3 && t[0] == Ty::F { return e("pow(number, vec3) is not defined; use pow(vec3, number)".into()) } t[0] }
+                _ => if any_v { Ty::V3 } else { Ty::F },
+            }
+        }
+    })
+}
+
+/// Parse and type-check. `want`: the type the place needs (a position: V3; a number: F).
+pub fn compile(src: &str, want: Ty) -> Result<Expr, CompileError> {
+    if src.len() > MAX_LEN { return Err(CompileError { at: MAX_LEN, message: format!("longer than {MAX_LEN} characters") }) }
+    let mut p = P { s: src.as_bytes(), i: 0, nodes: 0 };
+    let root = p.expr(0)?;
+    p.ws();
+    if p.i != p.s.len() { return p.err("unexpected text after the expression") }
+    let ty = check(&root, 0)?;
+    if ty != want { return Err(CompileError { at: 0, message: format!("gives a {} where a {} is needed", tyname(ty), tyname(want)) }) }
+    let mut signals = vec![]; let mut uses_time = false;
+    walk(&root, &mut |n| { if let Node::Var(Var::S(k)) = n { if !signals.contains(k) { signals.push(*k) } } if let Node::Var(Var::T) = n { uses_time = true } });
+    signals.sort();
+    Ok(Expr { root, ty, nodes: p.nodes, uses_time, signals })
+}
+fn tyname(t: Ty) -> &'static str { match t { Ty::F => "number", Ty::V3 => "vec3 (x, y, z)" } }
+fn walk(n: &Node, f: &mut impl FnMut(&Node)) {
+    f(n);
+    match n { Node::Neg(a) | Node::Swz(a, _) => walk(a, f), Node::Bin(_, a, b) => { walk(a, f); walk(b, f) } Node::Call(_, a) => for x in a { walk(x, f) }, _ => {} }
+}
+
+// ---------------------------------------------------------------- CPU reference (f32, like the GPU)
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Val { F(f32), V([f32; 3]) }
+impl Val {
+    fn lanes(self) -> [f32; 3] { match self { Val::F(x) => [x; 3], Val::V(v) => v } }
+    pub fn as_v3(self) -> [f32; 3] { self.lanes() }
+    pub fn as_f(self) -> f32 { match self { Val::F(x) => x, Val::V(v) => v[0] } }
+}
+pub struct Inputs { pub p: [f32; 3], pub n: [f32; 3], pub t: f32, pub s: [f32; 4] }
+
+fn map1(v: Val, f: impl Fn(f32) -> f32) -> Val { match v { Val::F(x) => Val::F(f(x)), Val::V(a) => Val::V([f(a[0]), f(a[1]), f(a[2])]) } }
+fn map2(a: Val, b: Val, f: impl Fn(f32, f32) -> f32) -> Val {
+    match (a, b) { (Val::F(x), Val::F(y)) => Val::F(f(x, y)), _ => { let (x, y) = (a.lanes(), b.lanes()); Val::V([f(x[0], y[0]), f(x[1], y[1]), f(x[2], y[2])]) } }
+}
+fn map3(a: Val, b: Val, c: Val, f: impl Fn(f32, f32, f32) -> f32) -> Val {
+    match (a, b, c) { (Val::F(x), Val::F(y), Val::F(z)) => Val::F(f(x, y, z)), _ => { let (x, y, z) = (a.lanes(), b.lanes(), c.lanes()); Val::V([f(x[0], y[0], z[0]), f(x[1], y[1], z[1]), f(x[2], y[2], z[2])]) } }
+}
+/// WGSL semantics where they differ from Rust's: fract(x) = x − floor(x); sign(0) = 0; smoothstep clamps.
+fn wfract(x: f32) -> f32 { x - x.floor() }
+fn wsign(x: f32) -> f32 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 { let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// Value noise on the integer lattice with smooth interpolation, from an integer hash (same in WGSL).
+pub fn noise3(p: [f32; 3]) -> f32 {
+    let h = |x: i32, y: i32, z: i32| -> f32 {
+        let mut n = (x as u32).wrapping_mul(0x8da6b343) ^ (y as u32).wrapping_mul(0xd8163841) ^ (z as u32).wrapping_mul(0xcb1ab31f);
+        n = (n ^ (n >> 13)).wrapping_mul(0x5bd1e995); n ^= n >> 15;
+        (n & 0x00ff_ffff) as f32 / 16_777_215.0 * 2.0 - 1.0
+    };
+    let i = [p[0].floor(), p[1].floor(), p[2].floor()];
+    let f = [p[0] - i[0], p[1] - i[1], p[2] - i[2]];
+    let u = [f[0] * f[0] * (3.0 - 2.0 * f[0]), f[1] * f[1] * (3.0 - 2.0 * f[1]), f[2] * f[2] * (3.0 - 2.0 * f[2])];
+    let (x, y, z) = (i[0] as i32, i[1] as i32, i[2] as i32);
+    let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    l(l(l(h(x, y, z), h(x + 1, y, z), u[0]), l(h(x, y + 1, z), h(x + 1, y + 1, z), u[0]), u[1]),
+      l(l(h(x, y, z + 1), h(x + 1, y, z + 1), u[0]), l(h(x, y + 1, z + 1), h(x + 1, y + 1, z + 1), u[0]), u[1]), u[2])
+}
+
+impl Expr {
+    pub fn eval(&self, x: &Inputs) -> Val { ev(&self.root, x) }
+}
+fn ev(n: &Node, x: &Inputs) -> Val {
+    match n {
+        Node::Num(v) => Val::F(*v),
+        Node::Var(v) => match v { Var::P => Val::V(x.p), Var::N => Val::V(x.n), Var::T => Val::F(x.t), Var::S(k) => Val::F(x.s[*k as usize]), Var::Pi => Val::F(std::f32::consts::PI) },
+        Node::Neg(a) => map1(ev(a, x), |v| -v),
+        Node::Swz(a, k) => Val::F(ev(a, x).lanes()[*k as usize]),
+        Node::Bin(op, a, b) => { let (a, b) = (ev(a, x), ev(b, x)); map2(a, b, |p, q| match op { '+' => p + q, '-' => p - q, '*' => p * q, _ => p / q }) }
+        Node::Call(f, args) => {
+            let a: Vec<Val> = args.iter().map(|y| ev(y, x)).collect();
+            match f {
+                Func::Sin => map1(a[0], f32::sin), Func::Cos => map1(a[0], f32::cos), Func::Tan => map1(a[0], f32::tan),
+                Func::Exp => map1(a[0], f32::exp), Func::Log => map1(a[0], f32::ln), Func::Sqrt => map1(a[0], f32::sqrt),
+                Func::Abs => map1(a[0], f32::abs), Func::Floor => map1(a[0], f32::floor), Func::Fract => map1(a[0], wfract), Func::Sign => map1(a[0], wsign),
+                Func::Pow => map2(a[0], a[1], f32::powf), Func::Min => map2(a[0], a[1], f32::min), Func::Max => map2(a[0], a[1], f32::max),
+                Func::Clamp => map3(a[0], a[1], a[2], |v, lo, hi| v.max(lo).min(hi)),
+                Func::Mix => map3(a[0], a[1], a[2], |p, q, t| p + (q - p) * t),
+                Func::Step => map2(a[0], a[1], |e, v| if v < e { 0.0 } else { 1.0 }),
+                Func::Smooth => map3(a[0], a[1], a[2], smooth),
+                Func::Length => { let v = a[0].lanes(); Val::F((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()) }
+                Func::Dot => { let (p, q) = (a[0].lanes(), a[1].lanes()); Val::F(p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) }
+                Func::Cross => { let (p, q) = (a[0].lanes(), a[1].lanes()); Val::V([p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]) }
+                Func::Normalize => { let v = a[0].lanes(); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); Val::V([v[0] / l, v[1] / l, v[2] / l]) }
+                Func::Vec3 => Val::V([a[0].as_f(), a[1].as_f(), a[2].as_f()]),
+                Func::Noise => Val::F(noise3(a[0].lanes())),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- WGSL
+
+/// The expression as WGSL: `fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f` (or `-> f32`),
+/// plus the noise helper when used. The workspace's vertex shader calls `field`.
+pub fn wgsl(e: &Expr) -> String {
+    let mut uses_noise = false;
+    walk(&e.root, &mut |n| if let Node::Call(Func::Noise, _) = n { uses_noise = true });
+    let body = cg(&e.root);
+    let ret = match e.ty { Ty::F => "f32", Ty::V3 => "vec3f" };
+    let mut s = String::new();
+    if uses_noise { s.push_str(NOISE_WGSL) }
+    s.push_str(&format!("fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> {ret} {{ return {}; }}\n", wrap(&e.root, &body, e.ty)));
+    s
+}
+fn wrap(_n: &Node, body: &str, ty: Ty) -> String { match ty { Ty::V3 => format!("vec3f({body})"), Ty::F => format!("f32({body})") } }
+fn lit(v: f32) -> String { let s = format!("{v:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
+fn ty_of(n: &Node) -> Ty { check(n, 0).unwrap_or(Ty::F) }
+fn cg(n: &Node) -> String {
+    match n {
+        Node::Num(v) => lit(*v),
+        Node::Var(v) => match v { Var::P => "p".into(), Var::N => "n".into(), Var::T => "t".into(), Var::S(k) => format!("s.{}", ["x", "y", "z", "w"][*k as usize]), Var::Pi => "3.14159265358979".into() },
+        Node::Neg(a) => format!("(-{})", cg(a)),
+        Node::Swz(a, k) => format!("({}).{}", cg(a), ["x", "y", "z"][*k as usize]),
+        Node::Bin(op, a, b) => format!("({} {op} {})", cg(a), cg(b)),
+        Node::Call(f, args) => {
+            // WGSL builtins want matching types: broadcast scalars where a vec3 is involved
+            let any_v = args.iter().any(|a| ty_of(a) == Ty::V3);
+            let arg = |a: &Node| if any_v && ty_of(a) == Ty::F && !matches!(f, Func::Pow | Func::Vec3) { format!("vec3f({})", cg(a)) } else { cg(a) };
+            let a: Vec<String> = args.iter().map(arg).collect();
+            let name = match f {
+                Func::Sin => "sin", Func::Cos => "cos", Func::Tan => "tan", Func::Exp => "exp", Func::Log => "log", Func::Sqrt => "sqrt", Func::Abs => "abs",
+                Func::Floor => "floor", Func::Fract => "fract", Func::Sign => "sign", Func::Min => "min", Func::Max => "max", Func::Clamp => "clamp",
+                Func::Mix => "mix", Func::Step => "step", Func::Smooth => "smoothstep", Func::Length => "length", Func::Dot => "dot", Func::Cross => "cross",
+                Func::Normalize => "normalize", Func::Vec3 => "vec3f", Func::Noise => "rn_noise",
+                Func::Pow => { return if any_v && ty_of(&args[1]) == Ty::F { format!("pow({}, vec3f({}))", a[0], cg(&args[1])) } else { format!("pow({}, {})", a[0], a[1]) } }
+            };
+            format!("{name}({})", a.join(", "))
+        }
+    }
+}
+
+const NOISE_WGSL: &str = r#"fn rn_hash(x: i32, y: i32, z: i32) -> f32 {
+  var n: u32 = (u32(x) * 0x8da6b343u) ^ (u32(y) * 0xd8163841u) ^ (u32(z) * 0xcb1ab31fu);
+  n = (n ^ (n >> 13u)) * 0x5bd1e995u; n = n ^ (n >> 15u);
+  return f32(n & 0x00ffffffu) / 16777215.0 * 2.0 - 1.0;
+}
+fn rn_noise(q: vec3f) -> f32 {
+  let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
+  let x = i32(i.x); let y = i32(i.y); let z = i32(i.z);
+  return mix(mix(mix(rn_hash(x, y, z), rn_hash(x + 1, y, z), u.x), mix(rn_hash(x, y + 1, z), rn_hash(x + 1, y + 1, z), u.x), u.y),
+             mix(mix(rn_hash(x, y, z + 1), rn_hash(x + 1, y, z + 1), u.x), mix(rn_hash(x, y + 1, z + 1), rn_hash(x + 1, y + 1, z + 1), u.x), u.y), u.z);
+}
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn at(p: [f32; 3], t: f32) -> Inputs { Inputs { p, n: [0.0, 0.0, 1.0], t, s: [0.5, 0.0, 0.0, 0.0] } }
+    #[test] fn arithmetic_and_broadcast() {
+        let e = compile("p + n * (0.5 * s1)", Ty::V3).unwrap();
+        assert_eq!(e.eval(&at([1.0, 2.0, 3.0], 0.0)), Val::V([1.0, 2.0, 3.25]));
+        assert_eq!(e.signals, vec![0]); assert!(!e.uses_time);
+        let f = compile("-2 * p.x + 3", Ty::F).unwrap();
+        assert_eq!(f.eval(&at([1.0, 0.0, 0.0], 0.0)), Val::F(1.0));
+        assert_eq!(compile("1.5e2", Ty::F).unwrap().eval(&at([0.0; 3], 0.0)), Val::F(150.0));
+    }
+    #[test] fn errors_say_where() {
+        let e = compile("p + foo", Ty::V3).unwrap_err(); assert_eq!(e.at, 4); assert!(e.message.contains("unknown name foo"));
+        assert!(compile("sin(p", Ty::V3).unwrap_err().message.contains("')'"));
+        assert!(compile("length(1)", Ty::F).unwrap_err().message.contains("vec3"));
+        assert!(compile("p.x", Ty::V3).unwrap_err().message.contains("needed"));
+        assert!(compile("clamp(1, 2)", Ty::F).unwrap_err().message.contains("3 arguments"));
+        let long = "1+".repeat(2000) + "1"; assert!(compile(&long, Ty::F).is_err(), "size limit");
+        let deep = "(".repeat(100) + "1" + &")".repeat(100); assert!(compile(&deep, Ty::F).unwrap_err().message.contains("deeply"));
+    }
+    #[test] fn wgsl_has_the_same_shape() {
+        let e = compile("p + n * 0.2 * sin(8 * p.z - 3 * t) * s1 + noise(p * 2) * n", Ty::V3).unwrap();
+        let w = wgsl(&e);
+        assert!(w.contains("fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f"));
+        assert!(w.contains("rn_noise(") && w.contains("fn rn_hash"));
+        assert!(w.contains("s.x") && w.contains("sin("));
+    }
+    #[test] fn noise_is_smooth_and_bounded() {
+        let mut lo = f32::MAX; let mut hi = f32::MIN;
+        for i in 0..2000 { let q = [i as f32 * 0.037, i as f32 * 0.011, 0.3]; let v = noise3(q); lo = lo.min(v); hi = hi.max(v) }
+        assert!(lo >= -1.0 && hi <= 1.0 && hi - lo > 0.5);
+        assert!((noise3([1.0, 2.0, 3.0]) - noise3([1.0001, 2.0, 3.0])).abs() < 0.01, "continuous");
+    }
+}

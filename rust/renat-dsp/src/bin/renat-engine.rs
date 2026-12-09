@@ -7,6 +7,10 @@
 //!       → {"id":2,"ok":true,"frames":N,"ms":…,"left":"<base64 f32 LE>","right":"…","peak":…}
 //!   {"id":3,"cmd":"seek","plan":{…},"at_s":12.5}
 //!       → {"id":3,"ok":true,"state":{…exportState layout…},"ms":…}   (the browser's worklet imports it)
+//!   {"id":4,"cmd":"field","src":"p + n * 0.1 * s1","type":"v3"}
+//!       → {"id":4,"ok":true,"wgsl":"fn field(…)…","signals":[1],"uses_time":false}  or ok:false with "at"
+//!   {"id":5,"cmd":"field_eval","src":…,"vertices":[x,y,z,…],"normals":[…],"t":0.5,"s":[a,b,c,d]}
+//!       → {"id":5,"ok":true,"vertices":[…]}   (the CPU reference of the GPU deformation)
 //! Errors: {"id":…,"ok":false,"error":"…"}.
 
 use renat_dsp::{Graph, RtPlan};
@@ -50,6 +54,23 @@ fn handle(req: &Value) -> Result<Value, String> {
             let ms = t0.elapsed().as_secs_f64() * 1e3;
             let peak = left.iter().chain(right.iter()).fold(0f32, |a, x| a.max(x.abs()));
             Ok(json!({ "frames": frames, "ms": ms, "peak": peak, "left": b64(&f32s(&left)), "right": b64(&f32s(&right)) }))
+        }
+        "field" | "field_eval" => {
+            let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };
+            let e = match renat_ir::compile(req["src"].as_str().unwrap_or(""), ty) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
+            if cmd == "field" { return Ok(json!({ "wgsl": renat_ir::wgsl(&e), "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time, "nodes": e.nodes })) }
+            let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
+            let (vs, ns, sv) = (f("vertices"), f("normals"), f("s"));
+            let s = [0, 1, 2, 3].map(|k| sv.get(k).copied().unwrap_or(0.0));
+            let t = req["t"].as_f64().unwrap_or(0.0) as f32;
+            let mut out = Vec::with_capacity(vs.len());
+            for i in 0..vs.len() / 3 {
+                let p = [vs[3 * i], vs[3 * i + 1], vs[3 * i + 2]];
+                let n = if ns.len() >= 3 * i + 3 { [ns[3 * i], ns[3 * i + 1], ns[3 * i + 2]] } else { [0.0; 3] };
+                let v = e.eval(&renat_ir::Inputs { p, n, t, s });
+                match ty { renat_ir::Ty::V3 => out.extend_from_slice(&v.as_v3()), renat_ir::Ty::F => out.push(v.as_f()) }
+            }
+            Ok(json!({ "vertices": out }))
         }
         _ => Err(format!("unknown cmd {cmd:?}")),
     }

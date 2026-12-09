@@ -9,7 +9,7 @@ GPU-drawn with the live inputs. Whether the canvas itself shows it is checked on
 can be read back (not headless SwiftShader; on the PC by gpu-bench render-pixels canvas_path). Pixel accuracy against the CPU reference is checked on
 the PC by gpu-bench (render-pixels); this checks the workspace path itself uses the GPU and draws.
 """
-import json, re, subprocess, sys, tempfile, hashlib
+import json, re, subprocess, sys, tempfile, hashlib, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -67,6 +67,26 @@ try:
             check("the canvas shows the mesh", px0["drawn"] > 0.02 * px0["w"] * px0["h"], px0)
         elif cv is not None:
             steps.append({"step": "the canvas shows the mesh", "passed": True, "skipped": "this browser cannot read WebGPU canvases back (headless SwiftShader); checked on the PC by gpu-bench render-pixels canvas_path"})
+        if found:
+            # a shape: the mesh moves along its normals by s1 (the LFO) — compiled by the host's Rust engine
+            token = json.loads((work / ".table-session.json").read_text())["token"]
+            base = launch.split("/?")[0]
+            def commit(ops, cid):
+                h = json.load(urllib.request.urlopen(urllib.request.Request(base + "/api/work", headers={"x-renat-token": token})))["head"]
+                req = urllib.request.Request(base + "/api/commit", method="POST", headers={"x-renat-token": token, "content-type": "application/json"},
+                    data=json.dumps({"commandId": cid, "expectedRevision": h["revision"], "expectedHash": h["hash"], "origin": "tool:verify", "label": "shape", "ops": ops}).encode())
+                return json.load(urllib.request.urlopen(req))
+            plain = lane.evaluate("""async el => { const r = el.__gpu; const px = await r.pixels(200, 100, 0.6, 0.5); let n = 0; for (let i = 3; i < px.length; i += 4) if (px[i]) n++; return n }""")
+            commit([{"op": "setParam", "node": "show", "param": "shape", "value": "p + n * 0.6 * (1 + s1)"}], "shape-1")
+            pg.wait_for_function("document.querySelector('.lane .v') && [...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('모양 식') && !e.textContent.includes('준비'))", timeout=15000)
+            t1 = lane.locator(".v").text_content()
+            fat = lane.evaluate("""async el => { const r = el.__gpu; const f = await (await fetch('/api/field?src=' + encodeURIComponent('p + n * 0.6 * (1 + s1)'))).json();
+              const px = await r.pixels(200, 100, 0.6, 0.5, undefined, 1, 0, { wgsl: f.wgsl, t: 0, s: [0.5, 0, 0, 0] }); let n = 0; for (let i = 3; i < px.length; i += 4) if (px[i]) n++; return { n, wgsl: f.wgsl.length } }""")
+            check("a shape expression is compiled by the host (Rust) and drawn by the GPU: the tube swells (more pixels covered)", "모양 식" in (t1 or "") and "오류" not in (t1 or "") and fat["n"] > plain * 1.3, {"lane": t1, "plain_px": plain, "shaped_px": fat["n"]})
+            commit([{"op": "setParam", "node": "show", "param": "shape", "value": "p + q"}], "shape-2")
+            pg.wait_for_function("[...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('모양 식 오류'))", timeout=15000)
+            t2 = lane.locator(".v").text_content()
+            check("a wrong shape says where it is wrong (and the mesh is drawn as it is)", "4번째 글자" in (t2 or "") and "unknown name q" in (t2 or ""), t2)
         if cv is not None:
             pg.click("#sound"); pg.wait_for_timeout(2500)
             t2 = lane.locator(".v").text_content()

@@ -4,7 +4,7 @@
  *   intent (top line) · direct manipulation (stage scrubbing, value scrubbing, mesh view) · structure (graph, code)
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
-import { hueTint, MeshRenderer } from './gpu.ts'
+import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
@@ -676,16 +676,34 @@ function fit(cv: HTMLCanvasElement) {
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
 
 // ---------------------------------------------------------------- live mesh views (mesh_view nodes)
-const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue'] as const
+const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4'] as const
 type ViewCtl = Record<(typeof VIEW_KEYS)[number], number>
 const isMeshView = (node: string) => view?.surfaces[node]?.module.id === 'renat.prim.mesh_view'
+/** A mesh_view's shape expression, if it moves the mesh (mesh_view ≥ 0.1.1; "p" = unchanged). */
+function shapeOf(node: string): string | null {
+  const c = view?.surfaces[node]?.controls.find(x => x.id === 'shape'), v = typeof c?.value === 'string' ? c.value.trim() : ''
+  return v && v !== 'p' ? v : null
+}
+/** Compiled shapes (the host's Rust engine turns the expression into WGSL), by expression text. */
+const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
+function fieldFor(src: string, ready: () => void): { wgsl: string } | { error: string } | null {
+  const have = fields.get(src)
+  if (have === 'pending') return null
+  if (have) return have
+  fields.set(src, 'pending')
+  api(`/api/field?src=${encodeURIComponent(src)}`).then((r: any) => { fields.set(src, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at}번째 글자: ${r.error}` : r.error }); ready() },
+    () => { fields.set(src, { error: '호스트에 닿지 않음' }); ready() })
+  return null
+}
+/** The time a shape sees: the playhead (with the sound on it follows what is heard). */
+function viewTime(): number { return t01 * (view?.content.clock.duration_s ?? 0) }
 
 /**
  * Current view controls of a mesh_view node. With sound on: its parameters + the live values of its
  * connected inputs read from the audio thread (taps). Otherwise: the batch result at the playhead.
  */
 function viewControls(node: string): ViewCtl {
-  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47 }
+  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0 }
   const surf = view?.surfaces[node]
   for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
   if (audio && live.values && live.taps.some(tp => tp.view === node)) {
@@ -759,8 +777,10 @@ function paintLane(el: HTMLElement) {
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
       if (isMeshView(w.node)) {
         const c = viewControls(w.node)
-        st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell)
-        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}`
+        const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
+        const field: FieldDraw | undefined = f && 'wgsl' in f ? { wgsl: f.wgsl, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
+        st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${shape ? (f && 'error' in f ? ` · 모양 식 오류: ${f.error}` : field ? ' · 모양 식' : ' · 모양 식 준비 중') : ''}`
       } else {
         st.draw(v.yaw, v.pitch)
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`

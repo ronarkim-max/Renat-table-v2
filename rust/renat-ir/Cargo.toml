@@ -1,0 +1,13 @@
+[package]
+name = "renat-ir"
+version = "0.1.0"
+edition = "2021"
+license = "LicenseRef-owner-pending"
+description = "Renat Table V2 field expressions: a small typed, pure expression language evaluated on the CPU (reference) and compiled to WGSL (GPU)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+naga = { version = "27", features = ["wgsl-in"] }

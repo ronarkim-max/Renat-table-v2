@@ -1,0 +1,50 @@
+//! The generated WGSL is valid WGSL (naga, the shader compiler wgpu uses), for a spread of expressions,
+//! wrapped in a vertex shader like the workspace's.
+use renat_ir::{compile, wgsl, Ty};
+
+fn validate(src: &str, ty: Ty) {
+    let e = compile(src, ty).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    let call = match ty { Ty::V3 => "let q = field(p, n, u.t, u.s);", Ty::F => "let q = vec3f(field(p, n, u.t, u.s));" };
+    let shader = format!("{}\nstruct U {{ t: f32, s: vec4f }}\n@group(0) @binding(0) var<uniform> u: U;\n@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f) -> @builtin(position) vec4f {{ {call} return vec4f(q, 1.0); }}\n", wgsl(&e));
+    let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{src}: WGSL does not parse:\n{}\n{shader}", e.emit_to_string(&shader)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{src}: invalid WGSL: {e:?}\n{shader}"));
+}
+
+#[test]
+fn generated_wgsl_validates() {
+    for (src, ty) in [
+        ("p", Ty::V3), ("p + n * (0.15 * sin(8 * p.z - 3 * t) * s1)", Ty::V3), ("p * (1 + 0.3 * s2)", Ty::V3),
+        ("vec3(p.x * cos(t), p.y * sin(t), p.z)", Ty::V3), ("normalize(p) * mix(1, length(p), s3)", Ty::V3),
+        ("p + n * noise(p * 3 + vec3(0, 0, t))", Ty::V3), ("cross(p, n) * 0.1 + p", Ty::V3), ("clamp(p, -1, 1)", Ty::V3),
+        ("pow(abs(p), 1.5) * sign(p)", Ty::V3), ("smoothstep(0, 1, p) + step(0.5, p) * 0.1", Ty::V3), ("max(p, 0.2) - min(p, -0.2)", Ty::V3),
+        ("fract(p * 2) + floor(p)", Ty::V3), ("exp(-length(p)) + log(2) + sqrt(4) + tan(0.1) + dot(p, n)", Ty::F), ("-p.x", Ty::F), ("pi * 2", Ty::F),
+        ("p + n * 1e-3 * s4", Ty::V3),
+    ] { validate(src, ty) }
+}
+
+/// Random well-typed expressions (seeded): every one that compiles gives WGSL that validates.
+#[test]
+fn random_expressions_give_valid_wgsl() {
+    let mut x: u64 = 0x9e3779b97f4a7c15;
+    let mut r = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    fn gen(r: &mut impl FnMut() -> u64, d: u32, v: bool) -> String {
+        let k = r() % if d > 3 { 3 } else { 9 };
+        if v {
+            match k {
+                0 => "p".into(), 1 => "n".into(), 2 => format!("vec3({}, {}, {})", gen(r, d + 1, false), gen(r, d + 1, false), gen(r, d + 1, false)),
+                3 => { let b = r() % 2 == 0; format!("({} + {})", gen(r, d + 1, true), gen(r, d + 1, b)) }, 4 => format!("({} * {})", gen(r, d + 1, false), gen(r, d + 1, true)),
+                5 => format!("sin({})", gen(r, d + 1, true)), 6 => { let b = r() % 2 == 0; format!("mix({}, {}, {})", gen(r, d + 1, true), gen(r, d + 1, b), gen(r, d + 1, false)) },
+                7 => format!("normalize({} + vec3(1, 2, 3))", gen(r, d + 1, true)), _ => format!("clamp({}, {}, 1)", gen(r, d + 1, true), gen(r, d + 1, false)),
+            }
+        } else {
+            match k {
+                0 => format!("{}", (r() % 100) as f32 / 10.0), 1 => "t".into(), 2 => format!("s{}", 1 + r() % 4), 3 => format!("{}.{}", gen(r, d + 1, true), ["x", "y", "z"][(r() % 3) as usize]),
+                4 => format!("length({})", gen(r, d + 1, true)), 5 => format!("noise({})", gen(r, d + 1, true)), 6 => format!("({} - {})", gen(r, d + 1, false), gen(r, d + 1, false)),
+                7 => format!("pow(abs({}), 0.5)", gen(r, d + 1, false)), _ => format!("dot({}, {})", gen(r, d + 1, true), gen(r, d + 1, true)),
+            }
+        }
+    }
+    let mut n = 0;
+    for _ in 0..400 { let s = gen(&mut r, 0, true); if compile(&s, Ty::V3).is_ok() { validate(&s, Ty::V3); n += 1 } }
+    assert!(n > 300, "{n} compiled");
+}

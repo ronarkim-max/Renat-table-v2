@@ -188,6 +188,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
         return json(200, { ...plan, sig: planSignature(plan), externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
+      if (req.method === 'GET' && p === '/api/field') {
+        // a field expression (mesh_view shape) compiled by the Rust engine: WGSL for the GPU, or where it is wrong
+        const q = url.searchParams, r = await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3')
+        return json(r.ok ? 200 : 422, r)
+      }
       if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])
       if (req.method === 'GET' && p === '/api/fragments') return json(200, session.library.list())
       const wavOut = (r: Awaited<ReturnType<typeof session.exportWav>>, name: string) => {
