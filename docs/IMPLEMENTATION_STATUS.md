@@ -1,6 +1,6 @@
 # 구현 현황 (구현 브랜치 기준)
 
-갱신 2026-12-09 · 기준 코드: `claude/v2-runtime-02` @ `6b8719e` (+ 인수인계 브랜치 `claude/v2-handoff-2026-12-09`의 main 병합·문서·스크립트 보존 커밋, 코드 동작 변경 없음).
+갱신 2026-12-09 · 기준 코드: **`claude/v2-p0-03`**(인수인계 브랜치 `claude/v2-handoff-2026-12-09` d38264b에서 분기: 계약 재합류, PC 실측, 충돌 대기 후보).
 요약과 다음 작업은 [HANDOFF](../HANDOFF.md). 설계 정본은 main의 [ARCHITECTURE](ARCHITECTURE.md)·[ROADMAP](ROADMAP.md)·[DECISIONS](DECISIONS.md).
 
 증거 등급: **실기**(사용자 PC에서 실행) · **실행**(클라우드 Linux 컨테이너에서 실제 프로세스·파일·브라우저로 실행) · **시험**(자동 회귀 시험) · **코드만**(작성했으나 그 경로를 실행하지 않음) · **미구현**. Mock 없음. 컨테이너: x86-64, Node 22.23, Python 3.13 + numpy 2.5, GPU 없음, 오디오 장치 없음. 사용자 PC: Windows 11 (10.0.26300), Node 24.22, WSL2 Ubuntu 26.04 (커널 6.18.58.1), GTX 1660 SUPER 6 GB, RAM 16 GB.
@@ -9,7 +9,7 @@
 
 | 논리 구조(ARCHITECTURE) | 현재 구현 | 상태 |
 |---|---|---|
-| World Graph & Revision | `src/core/types.ts` 작품 문서(`renat.work/0.1`), `document.ts` typed op 18종, `store.ts` 내용 주소 스냅샷 + fsync 저널(저장·revision·Undo/Redo·재열기·복구 단일 메커니즘), 노드 안정 ID | 시험 |
+| World Graph & Revision | `src/core/types.ts` 작품 문서(`renat.work/0.1`), `document.ts` typed op 18종, `store.ts` 내용 주소 스냅샷 + fsync 저널(저장·revision·Undo/Redo·재열기·복구 단일 메커니즘), 충돌 대기 후보 `pending.jsonl`(Override & Pin), 노드 안정 ID | 시험 |
 | Typed Capability ABI | `contracts/lce-01`(`01-draft.2`: 스키마·`modhost.py`·`lce_conformance.py`·fixture·RFC 8785 벡터), `registry.ts`(네이티브와 저장 모듈을 같은 manifest로), `contract.ts`(파라미터·포트·단위·도메인), 명령/주체(사람·에이전트) 검사 `server.ts` | 시험 + 교차 런타임(Linux) |
 | Execution Islands | 배치 엔진 `engine.ts`(SCC·지연 간선·도메인별 표본수·캐시·장애 격리), 실시간 `rtgraph.ts` + `ui/audio-worklet.ts`, 공유 커널 `kernels.ts`, 격리 python worker `python-worker.ts`(Linux/WSL2), GPU `ui/gpu.ts`(WebGPU) | 아래 표별 |
 
@@ -35,18 +35,27 @@
 | 자체 DSP 커널(오실레이터 PolyBLEP·노이즈·biquad RBJ·딜레이·ADSR·셰이퍼·slew·변환·audio_out) | `timeline.test.ts`, `realtime.test.ts` | 시험 |
 | 실시간 = 배치: 128프레임 콜백 RtGraph vs 배치(17노드, 다중 속도, 피드백, python 노드 사전 렌더) 최대 차 3e-8, Node 부하 1.2 %(16 kHz) | `test/realtime.test.ts` | 시험 |
 | 실제 브라우저 AudioWorklet(OfflineAudioContext, 헤드리스 Chrome 158) vs Node RtGraph 최대 차 7.5e-9, 오프라인 렌더 부하 1.35 %(12노드 48 kHz) | `scripts/verify_worklet.py`, `evidence/worklet-chrome-linux.json` | 실행(장치 출력 아님) |
+| **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사 | `test/pending.test.ts`(4) | 시험 |
+| 작업 공간의 충돌 대기 패널: op별 체크(현재값 → 제안값, 보호 표시), 고른 항목 채택·거절. 실제 Chrome에서 보호 op 해제 후 채택 → freq 유지·amp 적용·사람 revision·출처 | `scripts/verify-pending-ui.py`, `evidence/pending-ui-2026-12-09.png` | 실행 |
+| **실제 GPU(WebGPU, GTX 1660 SUPER, Chrome 159)**: compute 1M×vec4 GPU 17 ms(전송 포함) vs JS 100 ms, 오차 1.9e-4. 1,023,488 삼각형 메시 프레임 중앙 3.5 ms·p95 6.9 ms, 업로드 98 ms | `evidence/pc-2026-12-09/` | **실기** |
+| **실제 오디오 장치 실시간 재생**(제품 worklet, 64보이스·384노드, 48 kHz, 무음 gain): 오디오 시계/벽시계 1.00007, worklet 보고 111/111, 출력 지연 40 ms. **동시에** 1M 삼각형 연속 그리기 2,795회(중앙 3.3 ms): 시계 비 0.99965, 보고 101/101 | 동일 | **실기** (언더런 직접 측정 아님, 아래 3절) |
+| worklet DSP 처리량(오프라인, PC): 16보이스 7.7 %, 64보이스 33.5 %, 256보이스 137.9 % (실시간 초과) | 동일 | **실기** |
 | GPU 없는 환경에서 2D 경로 자동 전환 | 헤드리스 Chrome 스크린샷 | 실행 |
 | 예시 작품: 물리 스프링(python worker)이 메시 형상과 필터 소리를 함께 움직이고 지연 피드백 에코 | `scripts/make-example-work.ts` | 실행 |
 
 ## 3. 작성했으나 검증하지 못한 것 (코드만)
-- **WebGPU 메시 렌더러·`gpuMap` compute**(`src/ui/gpu.ts`): 실제 GPU 어댑터에서 한 번도 실행되지 않았다. 렌더 정확성·성능·VRAM 모두 미검증. `scripts/gpu-bench.ts` + `scripts/windows/gpu-bench.ps1` 준비(사용자 승인 2026-12-09, 미실행).
-- **실제 오디오 장치 재생**(`소리 켜기`): 언더런·지연·CPU 미측정. 오프라인 렌더만 검증.
+- **오디오 언더런**: Windows Chrome 159의 `AudioContext.playbackStats`가 모든 값 0(totalDuration 포함)으로 실제 끊김을 측정하지 못했다. 시계 비·보고 간격은 간접 지표일 뿐이다. 들리는 재생 품질도 미확인(무음 gain).
+- **GPU 여유**: nvidia-smi 사용률이 유휴(다른 앱, 약 32 %)와 실측 중(약 37 %)이 거의 같다. 원인 미해명(작은 캔버스·샘플링 주기 가능). VRAM은 실행 중 최대 +0.4 GB(1.9 → 2.36 GB).
+- **화면 표시 속도에 맞춘 프레임 시간**: 원격 실행 창이 배경으로 취급돼 rAF가 보류되고 타이머가 1 Hz로 줄었다(run1). 동시 부하는 큐 완료 기준 연속 그리기로 측정했고, 보이는 창의 디스플레이 동기 프레임은 미측정.
+- 메시 렌더의 시각 정확성(픽셀 비교) 미검증. 측정된 것은 시간뿐이다.
 - UI 상호작용(드래그 연결, 슬라이더 → 오디오 스레드 live 파라미터): 스크린샷 수준, 자동 시험 없음.
 - `npm run conformance`의 참조 호스트 실행은 Windows에서 Windows Python을 쓴다(제품 경로는 WSL). Windows에서 미실행.
 
 ## 4. 미구현과 알려진 문제
 - **계약 분기**: PR #5(`contracts/lce-01-draft1`, ee76fc7)와 RENAT AI `genesis/lce-01`(8d2a483 등)은 `01-draft.1`에 "실패 메시지에 관측값 요약"을 추가했고 LCE-001 실측(c3c91c2)도 그 위에서 진행됐다. 이 브랜치의 `01-draft.2`(JCS·serve·plan/score·엄격 파싱·Apache-2.0)와 합쳐지지 않았다.
-- Override & Pin: 보호(값 고정)만 있다. Relative/Functional/Regional Override, Structural/Constraint Pin 미구현. 충돌 시 AI 명령은 **거부**된다. "충돌 대기 후보로 격리 → 명시적 해결·부분 채택"은 명령에 없다. 능력 제안에만 validated/rejected/applied 상태가 있고 메모리에만 있어 호스트 재시작 시 사라진다.
+- **계약 재합류 상태**: draft.1의 "실패 메시지 관측값"은 draft.2에 반영(85d5de6, 판정·digest 불변). RENAT AI 쪽 사본 갱신과 두 갈래 통합은 RENAT AI `claude/handoff-2026-12-09`의 첫 작업으로 남아 있다(이 브랜치는 RENAT AI 저장소를 바꾸지 않음).
+- Override & Pin: 보호(값 고정)와 충돌 대기 후보만 있다. Relative/Functional/Regional Override, Structural/Constraint Pin 미구현. 대상 노드가 사라진 후보의 표시·후보 만료 없음. 능력 제안은 여전히 메모리에만 있어 호스트 재시작 시 사라진다.
+- 에이전트 계약 변화: 충돌 시 `/api/commit`이 409 `conflict-pending`. RENAT AI `table_link.py`는 아직 이 코드를 모른다.
 - 네이티브 primitive 커널이 바뀌면 버전이 올라가고 기존 작품 pin이 깨진다(이전 버전 보관·자동 migration 없음).
 - 실시간 계획 재적재 시 DSP 상태 초기화(구조 편집 중 클릭 가능). live 파라미터는 즉시 반영.
 - `frame`·`event` 시간영역은 선언만. 오디오↔GPU 시각의 실시간 연결 없음: 메시는 배치 결과의 정적 표시.
@@ -62,6 +71,11 @@
 | Windows 두 번째 실행 | `WSL_INTEROP` 누출 1건 | WSL이 환경에 주입 → sandbox에서 `env -i` |
 | `to_audio` 첫 구현 | 실시간≠배치(최대 0.35) | 블록마다 보간 기준이 달라짐 → 절대 시간 위치, 제어 표본 경계 `ceil` |
 | 헤드리스 Chrome WebGPU | 어댑터 없음 | GPU 없는 컨테이너. 보안 약화 플래그는 쓰지 않음(거부됨) |
+| PC 실측 1회차 | UI 빌드 실패 | `build-ui.ts`가 `URL.pathname` 사용 → Windows에서 `/C:/…` → `fileURLToPath` |
+| PC 실측 2회차 | `setMesh` 스택 초과 | 6M 인덱스를 `push(...faces)`로 펼침 → 타입 배열을 그대로 사용 |
+| PC 실측 3회차 | 결과 없이 시간 초과 | 어디서 멈췄는지 기록이 없음 → 단계별 부분 결과·시간 제한. 이후 재현되지 않아 원인 미확정 |
+| PC 실측 4회차 | 동시 부하 11프레임 | 창이 배경 취급(rAF 보류, 타이머 1 Hz) → 큐 완료 기준 연속 그리기 |
+| `run-hidden.vbs`에 전체 경로 전달 | 아무것도 실행 안 됨 | 인자는 vbs 폴더 안의 파일 이름 |
 | agent-desktop로 PowerShell 직접 실행 | 같은 이름 프로세스 다수로 거부 | `wscript scripts/windows/run-hidden.vbs <ps1>` |
 | Obsidian 볼트 쓰기 | 접근 요청 거부 | GitHub 문서를 정본으로 유지 |
 
@@ -75,7 +89,8 @@ RENAT_JCS_NUMBERS=<es6testfile> npm test      # 공식 숫자 벡터 포함
 node scripts/verify-isolation.ts              # 이 기계의 격리 검증 (Linux 또는 Windows+WSL2)
 node scripts/smoke-session.ts                 # 제품 경로 smoke
 python scripts/verify_worklet.py <workDir>    # 실제 브라우저 AudioWorklet 비교 (python playwright + Chrome)
-node scripts/gpu-bench.ts                     # 출력된 URL을 WebGPU 브라우저로 열기
+node scripts/gpu-bench.ts                     # 출력된 URL을 WebGPU 브라우저로 열기 (Windows: scripts/windows/gpu-bench.ps1)
+python scripts/verify-pending-ui.py           # 충돌 대기 패널을 실제 Chrome으로 확인
 ```
 Windows: WSL2 + `scripts/setup-wsl-python.sh`(Table 전용 venv `~/.renat-table/py`, numpy 2.5.3, jsonschema 4.26.0). 실측 도구: [scripts/windows](../scripts/windows/README.md).
 
@@ -83,3 +98,4 @@ Windows: WSL2 + `scripts/setup-wsl-python.sh`(Table 전용 venv `~/.renat-table/
 - 2026-12-05 `claude/v2-core-vertical-01`(f730760): 첫 수직 기능, 독립 검토와 수정.
 - 2026-12-05 `claude/v2-runtime-02`(6b8719e): JCS 벡터·엄격 파싱, Apache-2.0, WSL2 격리 실기, 공통 시간축·피드백·DSP, 실시간 경로, WebGPU(미실측).
 - 2026-12-09 `claude/v2-handoff-2026-12-09`: main(2b54b8e) 병합, 문서 정합, Windows 실측 스크립트 보존, HANDOFF.
+- 2026-12-09 `claude/v2-p0-03`: 계약 관측값 메시지 draft.2 반영, 사용자 PC 첫 GPU·실제 오디오 장치·동시 부하 실측(버그 3개 수정), 충돌 대기 후보(Override & Pin) 저장·API·UI.

@@ -89,3 +89,14 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - **피드백 = 지연 간선**(`edge.delay` 샘플). 0-지연 순환은 거부. 루프(SCC)는 가장 짧은 지연 이하 블록으로 실행.
 - **Windows 격리 = WSL2 안에서 같은 sandbox 스크립트**(user/net/pid/mount namespace, 읽기 전용 최소 루트, 빈 환경, Table 전용 venv `~/.renat-table/py`). Windows 일반 권한 직접 실행 금지(사용자 지시).
 - **GPU = WebGPU(브라우저)**, 어댑터가 없으면 기존 2D 경로로 자동 전환. 호스트(Node) 쪽 GPU 연산은 도입하지 않음. 실제 GPU 성능은 미측정.
+
+## V2-IMPL-03 · 2026-12-09 · Override & Pin 최소 구현: 충돌 대기 후보 (구현 브랜치 `claude/v2-p0-03`)
+
+구현 에이전트의 기술 선택이며 사용자 확정 결정이 아니다. 시험: `test/pending.test.ts`, 브라우저 확인 `scripts/verify-pending-ui.py`.
+- **충돌의 범위**: 사람이 아닌 명령이 `stale`(그 사이 작품이 바뀜)·`protected`(보호된 값)·`forbidden`(보호 변경 등 사람만 할 수 있는 일)로 실패하면 거부로 끝내지 않고 후보로 보존한다. 잘못된 명령(미지 파라미터·범위·타입)과 사람의 명령은 지금처럼 오류로 돌려준다.
+- **저장 위치**: `<work>/pending.jsonl`(append-only, fsync, 찢긴 꼬리 절단). revision 저널과 분리했다. 후보는 revision이 아니므로 head가 움직이지 않고 다른 편집자가 stale이 되지 않는다. 재열기 시 재생.
+- **해결은 사람만**: 전체 또는 고른 op 번호를 *현재* head에 적용하는 일반 사람 revision(Undo 가능, 저널에 `adopts: {pending, proposer, ops}` 기록) 또는 거절. 적용이 실패하면(예: 아직 보호됨) 아무것도 바뀌지 않고 후보는 대기로 남는다. 보호된 값을 바꾸려면 사람이 먼저 직접 보호를 풀어야 한다: 채택이 보호를 대신 풀지 않는다.
+- 같은 commandId 재전송은 같은 후보(멱등), 내용이 다르면 거부. 사람의 제안 승인(apply)은 즉시 행동이므로 후보로 보내지 않는다.
+- **에이전트 쪽 계약 변화**: 충돌 시 `/api/commit`이 409 `{code: "conflict-pending", pending, reason}`를 돌려준다(이전: 409 `protected`/`stale`). RENAT AI `genesis/table_link.py`는 이 코드를 "사람 결정 대기"로 다뤄야 한다(RENAT AI 쪽 작업).
+- 미구현: Relative/Functional/Regional Override, Structural/Constraint Pin, 대상이 사라진 후보의 자동 표시, 후보 만료.
+

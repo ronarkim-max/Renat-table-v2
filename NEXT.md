@@ -8,7 +8,7 @@
 ## 현재 확인된 저장소 상태
 main은 설계 중심. [core vertical 구현](https://github.com/ronarkim-max/Renat-table-v2/tree/f730760e08e82a5e5e609e9093bcf3818554d6ff), [runtime 구현](https://github.com/ronarkim-max/Renat-table-v2/tree/6b8719e6010c89f93ccf5ef8453f3735dc5a341e), [LCE 계약 브랜치](https://github.com/ronarkim-max/Renat-table-v2/tree/ee76fc75ce00a89b994c552b051a9b7faf743a10)가 존재한다. runtime 브랜치에는 AudioWorklet, GPU, 격리/WSL2 등의 코드·증거 파일이 있다. 이전 [구현 현황](https://github.com/ronarkim-max/Renat-table-v2/blob/6b8719e6010c89f93ccf5ef8453f3735dc5a341e/docs/IMPLEMENTATION_STATUS.md)은 12-05 보고이므로 최신 완료 판정으로 사용하지 않는다. 실제 브랜치/로컬 상태와 계약·테스트를 재확인한다. 본 정리에서 코드를 실행하지 않았다.
 
-2026-12-09 구현 인수인계: 구현 브랜치 `claude/v2-handoff-2026-12-09`의 [HANDOFF](HANDOFF.md)와 [구현 현황](docs/IMPLEMENTATION_STATUS.md)이 최신 증거 기준이다(위 12-05 링크를 대체).
+2026-12-09 구현 인수인계: 구현 브랜치 `claude/v2-p0-03`(이전 `claude/v2-handoff-2026-12-09`에서 이어짐)의 [HANDOFF](HANDOFF.md)와 [구현 현황](docs/IMPLEMENTATION_STATUS.md)이 최신 증거 기준이다(위 12-05 링크를 대체). 같은 날 사용자 PC 첫 GPU·오디오 장치 실측과 충돌 대기 후보가 추가됐다.
 
 ## 완료 조건
 - 기존 구현과 계약의 차이를 확인하고 가장 가치 있는 실제 수직 작업을 선택한다. 무조건 새 구현을 시작하거나 이전 브랜치를 폐기하지 않는다.
