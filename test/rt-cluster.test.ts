@@ -71,11 +71,13 @@ test('short loops as clusters: realtime = batch (1, 7, 55 samples, with a plain 
   }
 })
 
-test('a control-rate loop cannot be clustered: the whole graph shrinks to its delay, as before, and still matches', async t => {
-  const s = WorkStore.create(tmp(t), 'clc'); t.after(() => s.close())
-  build(s, [1, 7], { controlLoop: 2 })
-  const g = await compare(t, s, 128, 'control loop')
-  assert.equal(g.schedule().sub, 2); assert.deepEqual(g.schedule().clusters.map(c => c.d), [1])
+test('a control-rate loop: its delay counts in control samples (1 at 441 Hz = 100 audio samples), not audio samples; still matches', async t => {
+  for (const [cd, sub] of [[1, 100], [2, 128]] as const) for (const block of [128, 37]) {
+    const s = WorkStore.create(tmp(t), `clc${cd}${block}`); t.after(() => s.close())
+    build(s, [1, 7], { controlLoop: cd })
+    const g = await compare(t, s, block, `control loop ${cd}`)
+    assert.equal(g.schedule().sub, sub); assert.deepEqual(g.schedule().clusters.map(c => c.d), [1, 7])
+  }
 })
 
 test('a clustered loop with a plain short delayed connection elsewhere (the whole graph shrinks to it) still matches', async t => {

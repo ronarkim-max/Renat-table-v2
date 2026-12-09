@@ -235,12 +235,18 @@ export class RtGraph {
       }
     }
     // short delayed connections: inside a loop → that loop's sub-block; otherwise → the whole graph's
+    // a delay counts in its producer's samples: d control samples allow ⌊d·audio/control⌋ audio samples per
+    // block (a block of m audio samples holds at most ⌈m·control/audio⌉ control samples, which must be ≤ d)
+    const ar = this.plan.audio_hz, cr = this.plan.control_hz
+    const inAudio = (f: NodeRt['feeds'][number]) => this.n[f.src]!.plan.domain === 'audio' ? f.delay : Math.floor((f.delay * ar) / cr)
     let globalShort = maxBlock
     const loopD = new Map<number, number>()
     this.n.forEach((node, i) => node.feeds.forEach(f => {
-      if (f.src < 0 || f.delay <= 0 || f.delay >= maxBlock) return
-      if (comp[f.src] === comp[i]) loopD.set(comp[i]!, Math.min(loopD.get(comp[i]!) ?? maxBlock, f.delay))
-      else globalShort = Math.min(globalShort, f.delay)
+      if (f.src < 0 || f.delay <= 0) return
+      const d = inAudio(f)
+      if (d >= maxBlock) return
+      if (comp[f.src] === comp[i]) loopD.set(comp[i]!, Math.min(loopD.get(comp[i]!) ?? maxBlock, d))
+      else globalShort = Math.min(globalShort, d)
     }))
     const members = new Map<number, number[]>()
     for (let i = 0; i < N; i++) if (loopD.has(comp[i]!)) { const m = members.get(comp[i]!) ?? []; m.push(i); members.set(comp[i]!, m) }
