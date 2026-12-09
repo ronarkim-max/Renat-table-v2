@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 
-test('steady-state realtime paths do not grow the heap (clusters, ahead reads, repeat with fade, monitor, guard)', () => {
+test('steady-state realtime paths do not grow the heap (clusters, ahead reads, repeat with fade, monitor, guard, a jump in progress)', () => {
   const r = spawnSync(process.execPath, ['--expose-gc', new URL('./probes/alloc-probe.ts', import.meta.url).pathname], { encoding: 'utf8', timeout: 120_000 })
   assert.equal(r.status, 0, r.stderr)
   const { paths } = JSON.parse(r.stdout.trim().split('\n').at(-1)!)

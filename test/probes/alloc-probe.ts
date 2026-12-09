@@ -25,13 +25,18 @@ s.commit({ commandId: 'b', expectedRevision: h.revision, expectedHash: h.hash, o
   { op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: { gain: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }, e('o', 'late', 'spk', 'left')] } as any)
 const plan = buildRtPlan(s.current.content, s.registry, null, true)
 const o = [new Float32Array(128), new Float32Array(128)]
-function measure(name: string, setup: () => { step: () => void }) {
-  const { step } = setup()
-  for (let i = 0; i < 3000; i++) step() // warm up (JIT, lazily created state)
-  gc(); const before = process.memoryUsage().heapUsed
-  for (let i = 0; i < 20000; i++) step()
-  gc(); const after = process.memoryUsage().heapUsed
-  return [name, (after - before) / 20000] as const
+function measure(name: string, setup: () => { step: () => void }, warm = 3000, runs = 20000) {
+  // the smallest of three tries: a stray allocation elsewhere in the process (timers, the test runner) is noise
+  let best = Infinity
+  for (let k = 0; k < 3; k++) {
+    const { step } = setup()
+    for (let i = 0; i < warm; i++) step() // warm up (JIT, lazily created state)
+    gc(); const before = process.memoryUsage().heapUsed
+    for (let i = 0; i < runs; i++) step()
+    gc(); const after = process.memoryUsage().heapUsed
+    best = Math.min(best, (after - before) / runs)
+  }
+  return [name, best] as const
 }
 const paths = Object.fromEntries([
   measure('rtgraph cluster + ahead read', () => { const g = new RtGraph(plan, 128); return { step: () => g.process(o, 128) } }),
@@ -40,6 +45,11 @@ const paths = Object.fromEntries([
     const gd = new OutputGuard(1e9)
     return { step: () => { l.process(o, 128); gd.process(o, 128) } }
   }),
+  // a jump in progress: the old graph plays and the new one is run ahead one block per callback
+  measure('seek fast-forward in progress', () => {
+    const l = new LiveGraph(); l.set(new RtGraph(plan, 128)); l.ffBlocks = 1; l.seek(new RtGraph(plan, 128), 4 * 48000 - 1)
+    return { step: () => { l.process(o, 128) } }
+  }, 200, 1200),
 ])
 console.log(JSON.stringify({ paths }))
 s.close()
