@@ -1,0 +1,12 @@
+﻿commit:
+4bb8bea
+browser:
+C:\Program Files\Google\Chrome\Application\chrome.exe
+159.0.8154.58
+display:
+NVIDIA GeForce GTX 1660 SUPER 3840x2160 @ 30 Hz
+power plan:
+전원 구성표 GUID: e0787763-2eab-4c13-8bed-618915cd5f9e  (최고의 성능)
+nvidia-smi:
+C:\WINDOWS\System32\nvidia-smi.exe
+NVIDIA GeForce GTX 1660 SUPER, 610.88, 6144 MiB

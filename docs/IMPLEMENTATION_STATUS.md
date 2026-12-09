@@ -35,6 +35,7 @@
 | 자체 DSP 커널(오실레이터 PolyBLEP·노이즈·biquad RBJ·딜레이·ADSR·셰이퍼·slew·변환·audio_out) | `timeline.test.ts`, `realtime.test.ts` | 시험 |
 | 실시간 = 배치: 128프레임 콜백 RtGraph vs 배치(17노드, 다중 속도, 피드백, python 노드 사전 렌더) 최대 차 3e-8, Node 부하 1.2 %(16 kHz) | `test/realtime.test.ts` | 시험 |
 | 실제 브라우저 AudioWorklet(OfflineAudioContext, 헤드리스 Chrome 158) vs Node RtGraph 최대 차 7.5e-9, 오프라인 렌더 부하 1.35 %(12노드 48 kHz) | `scripts/verify_worklet.py`, `evidence/worklet-chrome-linux.json` | 실행(장치 출력 아님) |
+| 실제 브라우저에서 재생 중 구조 편집: 제품 worklet이 2초 시점에 API로 삽입한 ×0.5 게인을 이어받음. 편집 전 차이 0, 편집 후 끊김 없는 소리 × 0.5와 차이 0.0, 재시작 대조군 0.3 | `scripts/verify-worklet-edit.py`, `evidence/worklet-edit-chrome-linux.json` | 실행 |
 | **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사 | `test/pending.test.ts`(4) | 시험 |
 | 작업 공간의 충돌 대기 패널: op별 체크(현재값 → 제안값, 보호 표시), 고른 항목 채택·거절. 실제 Chrome에서 보호 op 해제 후 채택 → freq 유지·amp 적용·사람 revision·출처 | `scripts/verify-pending-ui.py`, `evidence/pending-ui-2026-12-09.png` | 실행 |
 | **실제 GPU(WebGPU, GTX 1660 SUPER, Chrome 159)**: compute 1M×vec4 GPU 17 ms(전송 포함) vs JS 100 ms, 오차 1.9e-4. 1,023,488 삼각형 메시 프레임 중앙 3.5 ms·p95 6.9 ms, 업로드 98 ms | `evidence/pc-2026-12-09/` | **실기** |
@@ -48,8 +49,8 @@
 | 예시 작품: 물리 스프링(python worker)이 메시 형상과 필터 소리를 함께 움직이고 지연 피드백 에코 | `scripts/make-example-work.ts` | 실행 |
 
 ## 3. 작성했으나 검증하지 못한 것 (코드만)
-- **오디오 언더런**: 백그라운드 억제를 끄면 `playbackStats`가 실제 값을 준다(처음의 0은 억제된 창 때문). 10초 구간 4번 중 1번 언더런 1회(10 ms). 표본이 적어 비율은 말할 수 없다. 들리는 재생 품질은 미확인(무음 gain).
-- **30 Hz 프레임**: 라이브 뷰가 60 Hz가 아니라 30 Hz로 돈다. 원인(모니터 주사율·전원 설정·Chrome 정책)은 미확인.
+- **오디오 언더런**: 백그라운드 억제를 끄면 `playbackStats`가 실제 값을 준다(처음의 0은 억제된 창 때문). 억제를 끈 뒤 10초 구간 6번 중 1번 언더런 1회(10 ms). 표본이 적어 비율은 말할 수 없다. 들리는 재생 품질은 미확인(무음 gain).
+- 30 Hz 프레임: 원인 확인. 모니터가 3840×2160 @ 30 Hz로 설정돼 있다(run5). 출력 지연은 실행마다 다르다(평균 46.6 ms → 69 ms).
 - A/V 동기 0 ms는 Chrome 출력 타임스탬프 기준이다. 마이크·포토다이오드로 잰 실제 지연 차이가 아니다.
 - **GPU 여유**: nvidia-smi 사용률이 유휴(다른 앱, 약 32 %)와 실측 중(약 37 %)이 거의 같다. 원인 미해명(작은 캔버스·샘플링 주기 가능). VRAM은 실행 중 최대 +0.4 GB(1.9 → 2.36 GB).
 - **화면 표시 속도에 맞춘 프레임 시간**: 원격 실행 창이 배경으로 취급돼 rAF가 보류되고 타이머가 1 Hz로 줄었다(run1). 동시 부하는 큐 완료 기준 연속 그리기로 측정했고, 보이는 창의 디스플레이 동기 프레임은 미측정.

@@ -55,4 +55,5 @@ Added: Chrome flags `--disable-backgrounding-occluded-windows --disable-renderer
 
 - run3 showed that the picture led the sound by about 47 ms. The fix: a tap history keyed by the AudioContext time, and drawing at `getOutputTimestamp` advanced to now (`tapsAt`). run4 confirms it on the device. The "0 ms" is measured against Chrome's own output timestamp, not against a microphone or a photodiode.
 - With background throttling off, `playbackStats` reports real values. The earlier zeros came from the throttled window, not a missing API.
-- **Open:** the frames run at 30 Hz, not 60. The next run records the display refresh rate and power plan to find out why. The underrun in run3 did not repeat in run4: with 2 runs there is no rate to state.
+- **30 Hz explained (run5 `4bb8bea`):** the display runs at **3840×2160 @ 30 Hz** (`run5-4bb8bea-env.txt`, power plan "최고의 성능"). The live view runs at the display rate, so this is not a Table limit. run5 again had 0 underruns in both audio phases; output latency averaged 69 ms (max 80) this time, against 46.6 ms in run3/run4, so it varies between runs. Drawn picture 0 ms ahead of the output, 0 frames outside the history.
+- Underruns over 5 runs × 2 phases of 10 s, with throttling off from run3 on: 1 event (10 ms), in run3, audio alone.
