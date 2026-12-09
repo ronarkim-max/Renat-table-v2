@@ -30,7 +30,7 @@ enum Node {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Var { P, N, T, S(u8), Pi }
+pub enum Var { P, N, T, S(u8), Pi, /** a motion's rest position (where the point started) */ R }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Func { Sin, Cos, Tan, Exp, Log, Sqrt, Abs, Floor, Fract, Sign, Pow, Min, Max, Clamp, Mix, Step, Smooth, Length, Dot, Cross, Normalize, Vec3, Noise }
@@ -110,9 +110,9 @@ impl<'a> P<'a> {
                 return Ok(Node::Call(f, args));
             }
             return Ok(Node::Var(match name {
-                "p" => Var::P, "n" if !self.motion => Var::N, "v" if self.motion => Var::N, "t" => Var::T, "pi" => Var::Pi,
+                "p" => Var::P, "n" if !self.motion => Var::N, "v" if self.motion => Var::N, "r" if self.motion => Var::R, "t" => Var::T, "pi" => Var::Pi,
                 "s1" => Var::S(0), "s2" => Var::S(1), "s3" => Var::S(2), "s4" => Var::S(3),
-                _ => { self.i = st; return self.err(format!("unknown name {name} ({})", if self.motion { "p, v, t, s1..s4, pi" } else { "p, n, t, s1..s4, pi" })) }
+                _ => { self.i = st; return self.err(format!("unknown name {name} ({})", if self.motion { "p, v, r, t, s1..s4, pi" } else { "p, n, t, s1..s4, pi" })) }
             }));
         }
         self.err(format!("unexpected '{}'", c as char))
@@ -123,7 +123,7 @@ fn check(n: &Node, at: usize) -> Result<Ty, CompileError> {
     let e = |m: String| Err(CompileError { at, message: m });
     Ok(match n {
         Node::Num(_) => Ty::F,
-        Node::Var(v) => match v { Var::P | Var::N => Ty::V3, _ => Ty::F },
+        Node::Var(v) => match v { Var::P | Var::N | Var::R => Ty::V3, _ => Ty::F },
         Node::Neg(a) => check(a, at)?,
         Node::Swz(a, _) => { if check(a, at)? != Ty::V3 { return e(".x/.y/.z needs a vec3".into()) } Ty::F }
         Node::Bin(_, a, b) => { let (x, y) = (check(a, at)?, check(b, at)?); if x == Ty::V3 || y == Ty::V3 { Ty::V3 } else { Ty::F } }
@@ -176,7 +176,8 @@ impl Val {
     pub fn as_v3(self) -> [f32; 3] { self.lanes() }
     pub fn as_f(self) -> f32 { match self { Val::F(x) => x, Val::V(v) => v[0] } }
 }
-pub struct Inputs { pub p: [f32; 3], pub n: [f32; 3], pub t: f32, pub s: [f32; 4] }
+/// `r`: the rest position (motions only; elsewhere unused, give `p`).
+pub struct Inputs { pub p: [f32; 3], pub n: [f32; 3], pub t: f32, pub s: [f32; 4], pub r: [f32; 3] }
 
 fn map1(v: Val, f: impl Fn(f32) -> f32) -> Val { match v { Val::F(x) => Val::F(f(x)), Val::V(a) => Val::V([f(a[0]), f(a[1]), f(a[2])]) } }
 fn map2(a: Val, b: Val, f: impl Fn(f32, f32) -> f32) -> Val {
@@ -211,7 +212,7 @@ impl Expr {
 fn ev(n: &Node, x: &Inputs) -> Val {
     match n {
         Node::Num(v) => Val::F(*v),
-        Node::Var(v) => match v { Var::P => Val::V(x.p), Var::N => Val::V(x.n), Var::T => Val::F(x.t), Var::S(k) => Val::F(x.s[*k as usize]), Var::Pi => Val::F(std::f32::consts::PI) },
+        Node::Var(v) => match v { Var::P => Val::V(x.p), Var::N => Val::V(x.n), Var::T => Val::F(x.t), Var::S(k) => Val::F(x.s[*k as usize]), Var::Pi => Val::F(std::f32::consts::PI), Var::R => Val::V(x.r) },
         Node::Neg(a) => map1(ev(a, x), |v| -v),
         Node::Swz(a, k) => Val::F(ev(a, x).lanes()[*k as usize]),
         Node::Bin(op, a, b) => { let (a, b) = (ev(a, x), ev(b, x)); map2(a, b, |p, q| match op { '+' => p + q, '-' => p - q, '*' => p * q, _ => p / q }) }
@@ -257,10 +258,12 @@ pub fn uses_noise(e: &Expr) -> bool {
 }
 /// The expression as one WGSL function `fn <name>(p: vec3f, n: vec3f, t: f32, s: vec4f) -> …`, without the
 /// noise helper: several fields (shape, colour) go in one shader and share it. `name` must be an identifier.
-pub fn wgsl_fn(e: &Expr, name: &str) -> String {
+pub fn wgsl_fn(e: &Expr, name: &str) -> String { wgsl_fn_sig(e, name, false) }
+/// With `rest`: the function also takes `r: vec3f` (a motion's rest position).
+pub fn wgsl_fn_sig(e: &Expr, name: &str, rest: bool) -> String {
     assert!(!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()), "bad function name");
     let ret = match e.ty { Ty::F => "f32", Ty::V3 => "vec3f" };
-    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f) -> {ret} {{ return {}; }}\n", wrap(&e.root, &cg(&e.root), e.ty))
+    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f{}) -> {ret} {{ return {}; }}\n", if rest { ", r: vec3f" } else { "" }, wrap(&e.root, &cg(&e.root), e.ty))
 }
 fn wrap(_n: &Node, body: &str, ty: Ty) -> String { match ty { Ty::V3 => format!("vec3f({body})"), Ty::F => format!("f32({body})") } }
 fn lit(v: f32) -> String { let s = format!("{v:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
@@ -268,7 +271,7 @@ fn ty_of(n: &Node) -> Ty { check(n, 0).unwrap_or(Ty::F) }
 fn cg(n: &Node) -> String {
     match n {
         Node::Num(v) => lit(*v),
-        Node::Var(v) => match v { Var::P => "p".into(), Var::N => "n".into(), Var::T => "t".into(), Var::S(k) => format!("s.{}", ["x", "y", "z", "w"][*k as usize]), Var::Pi => "3.14159265358979".into() },
+        Node::Var(v) => match v { Var::P => "p".into(), Var::N => "n".into(), Var::T => "t".into(), Var::S(k) => format!("s.{}", ["x", "y", "z", "w"][*k as usize]), Var::Pi => "3.14159265358979".into(), Var::R => "r".into() },
         Node::Neg(a) => format!("(-{})", cg(a)),
         Node::Swz(a, k) => format!("({}).{}", cg(a), ["x", "y", "z"][*k as usize]),
         Node::Bin(op, a, b) => format!("({} {op} {})", cg(a), cg(b)),
@@ -308,7 +311,7 @@ pub mod motion;
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn at(p: [f32; 3], t: f32) -> Inputs { Inputs { p, n: [0.0, 0.0, 1.0], t, s: [0.5, 0.0, 0.0, 0.0] } }
+    fn at(p: [f32; 3], t: f32) -> Inputs { Inputs { p, n: [0.0, 0.0, 1.0], t, s: [0.5, 0.0, 0.0, 0.0], r: p } }
     #[test] fn arithmetic_and_broadcast() {
         let e = compile("p + n * (0.5 * s1)", Ty::V3).unwrap();
         assert_eq!(e.eval(&at([1.0, 2.0, 3.0], 0.0)), Val::V([1.0, 2.0, 3.25]));

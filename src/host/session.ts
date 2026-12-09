@@ -414,11 +414,11 @@ export class Session extends EventEmitter {
     try { const r = await rust.request({ cmd: 'motion', src }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
     catch (e) { const m = /at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[1]), error: m[2]! } : { ok: false, error: (e as Error).message } }
   }
-  /** The CPU reference of a motion: the state (8 numbers per point) after sig.length/4 steps from `from`. */
-  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array): Promise<Float32Array> {
+  /** The CPU reference of a motion: the state (8 numbers per point) after sig.length/4 steps from `from`; `positions` = the rest positions (start at rest). */
+  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array; rest: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array): Promise<Float32Array> {
     const rust = this.rustEngine()
     if (!rust) throw new Error('no Rust engine')
-    const r = await rust.request({ cmd: 'motion_run', src, ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state) }), dt, damp, from, sig: Array.from(sig) })
+    const r = await rust.request({ cmd: 'motion_run', src, ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state), rest: Array.from(start.rest) }), dt, damp, from, sig: Array.from(sig) })
     return Float32Array.from(r.state)
   }
 

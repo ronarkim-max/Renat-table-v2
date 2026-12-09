@@ -43,13 +43,13 @@ test('agent shapes: a broken one is refused with its position, a good one applie
   assert.deepEqual(await s.badShapes([{ op: 'setParam', node: 'show', param: 'colour', value: '' }]), [])
   // motion (mesh_view 0.1.3): a force field of p, v (velocity), t, s; `n` is not a name there
   const badM = await s.badShapes([{ op: 'setParam', node: 'show', param: 'motion', value: '-p - n' }])
-  assert.equal(badM[0]?.param, 'motion'); assert.ok(badM[0]!.error.includes('p, v, t'))
+  assert.equal(badM[0]?.param, 'motion'); assert.ok(badM[0]!.error.includes('p, v, r, t'))
   assert.deepEqual(await s.badShapes([{ op: 'setParam', node: 'show', param: 'motion', value: '-p * 4 - v' }]), [])
   // the CPU reference steps like the GPU kernel: in pieces = at once
   const pos = new Float32Array([1, 0, 0, 0, 2, 0]), sig = new Float32Array(40 * 4).fill(0.5)
   const once = await s.runMotion('-p * 4 - v + vec3(0, 0, s1)', { positions: pos }, 1 / 60, 0.99, 0, sig)
   const half = await s.runMotion('-p * 4 - v + vec3(0, 0, s1)', { positions: pos }, 1 / 60, 0.99, 0, sig.subarray(0, 80))
-  assert.deepEqual([...await s.runMotion('-p * 4 - v + vec3(0, 0, s1)', { state: half }, 1 / 60, 0.99, 20, sig.subarray(80))], [...once])
+  assert.deepEqual([...await s.runMotion('-p * 4 - v + vec3(0, 0, s1)', { state: half, rest: pos }, 1 / 60, 0.99, 20, sig.subarray(80))], [...once])
   const good = await commit('a2', 'p + n * 0.2 * s1', 'ai:x')
   assert.equal(good.status, 200)
   assert.equal(s.store.current.content.nodes['show']!.params['shape'], 'p + n * 0.2 * s1')

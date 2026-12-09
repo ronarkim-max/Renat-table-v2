@@ -146,7 +146,7 @@ export class MeshRenderer {
     this.mu ??= dev.createBuffer({ size: 32, usage: GPU.UNIFORM | GPU.COPY_DST })
     const n = this.startState.length / 8, CH = 1024
     if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: CH * 16, usage: GPU.STORAGE | GPU.COPY_DST })
-    const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.mu } }, { binding: 1, resource: { buffer: this.st } }, { binding: 2, resource: { buffer: this.sigBuf } }] })
+    const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.mu } }, { binding: 1, resource: { buffer: this.st } }, { binding: 2, resource: { buffer: this.sigBuf } }, { binding: 3, resource: { buffer: this.vbuf } }] })
     const steps = sig.length / 4
     for (let k = 0; k < steps; k += CH) {
       const m = Math.min(CH, steps - k)
@@ -205,7 +205,7 @@ export class MeshRenderer {
       return b
     }
     this.vbuf?.destroy(); this.nbuf?.destroy(); this.ibuf?.destroy()
-    this.vbuf = mk(pos, GPU.VERTEX); this.nbuf = mk(nrm, GPU.VERTEX); this.ibuf = mk(idx, GPU.INDEX)
+    this.vbuf = mk(pos, GPU.VERTEX | GPU.STORAGE); this.nbuf = mk(nrm, GPU.VERTEX); this.ibuf = mk(idx, GPU.INDEX)
     const st = new Float32Array((pos.length / 3) * 8)
     for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }
     this.st?.destroy(); this.startState = st; this.st = mk(st, GPU.STORAGE | GPU.COPY_SRC)
