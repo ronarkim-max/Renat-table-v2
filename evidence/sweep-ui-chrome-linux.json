@@ -50,6 +50,29 @@
    "passed": true
   },
   {
+   "step": "grid: four pairs in a table, the interaction stated",
+   "passed": true,
+   "detail": {
+    "cells": [
+     "-16.4 dB · 220 Hz이 쌍으로",
+     "-6.2 dB · 220 Hz이 쌍으로",
+     "-11.2 dB · 220 Hz이 쌍으로",
+     "-9.1 dB · 220 Hz이 쌍으로"
+    ],
+    "note": "잰 출력 lp.out · 0.00–1.00 s · 작품은 그대로입니다 · Freq × Q 4쌍 · 상호작용 최대 8.06 dB(두 효과의 합에서 벗어난 정도)"
+   }
+  },
+  {
+   "step": "adopt a pair: both values in one revision",
+   "passed": true,
+   "detail": {
+    "type": "lowpass",
+    "freq": 3000,
+    "q": 8,
+    "gain_db": 0
+   }
+  },
+  {
    "step": "listen to the 880 Hz candidate: the audio jumps to its plan; the toolbar says so",
    "passed": true,
    "detail": {

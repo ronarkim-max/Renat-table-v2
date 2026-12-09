@@ -1456,6 +1456,17 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
   for (const [id, sf] of Object.entries(view.surfaces)) for (const p of sf.outputs) if (p.type === 'signal') {
     const o = document.createElement('option'); o.value = `${id}\u0000${p.id}`; o.textContent = `${view.content.nodes[id]?.label ?? id}.${p.id}`; if (id === node && !outSel.value.startsWith(node)) o.selected = true; outSel.append(o)
   }
+  // optional second value: a grid of every pair (how the two interact)
+  const row2 = document.createElement('div'); row2.className = 'ctl'
+  const sel2 = document.createElement('select'); sel2.className = 'sweep-param2'
+  { const o = document.createElement('option'); o.value = ''; o.textContent = '함께 바꿀 값: 없음'; sel2.append(o) }
+  for (const c of nums) { const o = document.createElement('option'); o.value = c.id; o.textContent = `함께: ${c.label}`; sel2.append(o) }
+  const lo2 = document.createElement('input'), hi2 = document.createElement('input'), cnt2 = document.createElement('input')
+  for (const i of [lo2, hi2, cnt2]) { i.type = 'number'; i.className = 'sweep-n'; i.disabled = true }
+  lo2.className += ' sweep-lo2'; hi2.className += ' sweep-hi2'; cnt2.className += ' sweep-count2'; cnt2.value = '3'; cnt2.min = '2'; cnt2.max = '6'
+  row2.append(sel2, lo2, document.createTextNode('–'), hi2, document.createTextNode('×'), cnt2)
+  const span = (c: ControlSpec): [number, number] => { const v = Number(c.value), a = v > 0 ? v / 2 : v - 1, b = v > 0 ? v * 2 : v + 1; return [+Math.max(c.min ?? -Infinity, a).toPrecision(4), +Math.min(c.max ?? Infinity, b).toPrecision(4)] }
+  sel2.onchange = () => { const c = nums.find(x => x.id === sel2.value); for (const i of [lo2, hi2, cnt2]) i.disabled = !c; if (c) { const [a, b] = span(c); lo2.value = String(a); hi2.value = String(b) } }
   const fill = () => {
     const c = nums.find(x => x.id === sel.value)!
     const v = Number(c.value), lo0 = c.min ?? -Infinity, hi0 = c.max ?? Infinity
@@ -1487,21 +1498,27 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
       sl.append(li)
     }
   }
-  box.append(row, outSel, go, sens, sl, note, grid)
+  box.append(row, row2, outSel, go, sens, sl, note, grid)
   go.onclick = async () => {
     const n = Math.max(2, Math.min(12, Math.round(Number(cnt.value)))), a = Number(lo.value), b = Number(hi.value)
     if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) { note.textContent = '시작값과 끝값을 다르게 적으세요'; return }
     const c = nums.find(x => x.id === sel.value)!
     // log spacing for positive ranges wider than ×4 (frequencies, times), even spacing otherwise
     const logs = a > 0 && b > 0 && Math.max(a, b) / Math.min(a, b) > 4
-    const values = Array.from({ length: n }, (_, i) => { const t = i / (n - 1); const v = logs ? a * (b / a) ** t : a + (b - a) * t; return c.type === 'integer' ? Math.round(v) : +v.toPrecision(5) })
+    const spaced = (a: number, b: number, n: number, integer: boolean) => { const lg = a > 0 && b > 0 && Math.max(a, b) / Math.min(a, b) > 4; return [...new Set(Array.from({ length: n }, (_, i) => { const t = i / (n - 1); const v = lg ? a * (b / a) ** t : a + (b - a) * t; return integer ? Math.round(v) : +v.toPrecision(5) }))] }
+    void logs
+    const values = spaced(a, b, n, c.type === 'integer')
+    const c2 = nums.find(x => x.id === sel2.value)
+    const values2 = c2 ? spaced(Number(lo2.value), Number(hi2.value), Math.max(2, Math.min(6, Math.round(Number(cnt2.value)))), c2.type === 'integer') : null
+    if (c2 && c2.id === c.id) { note.textContent = '같은 값을 두 번 고를 수 없습니다'; return }
     const [onode, oport] = outSel.value.split('\u0000')
     const d = view!.content.clock.duration_s
-    note.textContent = `후보 ${n}개를 렌더하는 중…`; grid.innerHTML = ''
-    const r = await api('/api/sweep', { node, param: c.id, values: [...new Set(values)], output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}), origin: 'human' })
+    note.textContent = `후보 ${values.length * (values2?.length ?? 1)}개를 렌더하는 중…`; grid.innerHTML = ''
+    const r = await api('/api/sweep', { node, param: c.id, values, ...(c2 && values2 ? { param2: c2.id, values2 } : {}), output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}), origin: 'human' })
     if (!r.ok) { note.textContent = refusal(r, '탐색하지 못했습니다'); return }
     const sw = r.sweep
-    note.textContent = `${c.label} 후보 ${sw.candidates.length}개 · 잰 출력 ${view!.content.nodes[sw.output.node]?.label ?? sw.output.node}.${sw.candidates.find((x: any) => x.port)?.port ?? ''} · ${sw.from_s.toFixed(2)}–${sw.to_s.toFixed(2)} s${sw.to_s - sw.from_s < d - 1e-9 ? '(반복 구간)' : ''} · 작품은 그대로입니다`
+    note.textContent = `${sw.param2 ? '' : `${c.label} 후보 ${sw.candidates.length}개 · `}잰 출력 ${view!.content.nodes[sw.output.node]?.label ?? sw.output.node}.${sw.candidates.find((x: any) => x.port)?.port ?? ''} · ${sw.from_s.toFixed(2)}–${sw.to_s.toFixed(2)} s${sw.to_s - sw.from_s < d - 1e-9 ? '(반복 구간)' : ''} · 작품은 그대로입니다`
+    if (sw.param2) { drawSweepGrid(grid, note, sw, c, c2!); return }
     for (const cand of sw.candidates) {
       const card = document.createElement('div'); card.className = 'sweep-card' + (cand.value === sw.current ? ' current' : '')
       const t = document.createElement('div'); t.className = 'sweep-v'; t.textContent = `${fmt(cand.value)}${c.unit ? ' ' + c.unit : ''}${cand.value === sw.current ? ' (지금)' : ''}`
@@ -1527,6 +1544,43 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
     }
   }
   return box
+}
+
+/** A two-value sweep as a table: rows the first value, columns the second; each cell its measured level (and pitch), its interaction shown. */
+function drawSweepGrid(grid: HTMLElement, note: HTMLElement, sw: any, c: ControlSpec, c2: ControlSpec) {
+  const f = (x: any) => x?.features?.rms_db ?? null
+  const at = (i: number, j: number) => sw.candidates[i * sw.values2.length + j]
+  // interaction (dB): how far the pair is from "the two effects add up", against the first row and column
+  let inter = 0
+  for (let i = 1; i < sw.values.length; i++) for (let j = 1; j < sw.values2.length; j++) {
+    const v = [f(at(i, j)), f(at(i, 0)), f(at(0, j)), f(at(0, 0))]
+    if (v.every(x => x !== null)) inter = Math.max(inter, Math.abs(v[0] - v[1] - v[2] + v[3]))
+  }
+  note.textContent += ` · ${c.label} × ${c2.label} ${sw.candidates.length}쌍 · 상호작용 최대 ${inter.toFixed(2)} dB(두 효과의 합에서 벗어난 정도)`
+  const all = sw.candidates.map(f).filter((x: any) => x !== null) as number[], lo = Math.min(...all), hi = Math.max(...all)
+  const t = document.createElement('table'); t.className = 'sweep-table'
+  const hr = document.createElement('tr'); hr.append(Object.assign(document.createElement('th'), { textContent: `${c.label} \\ ${c2.label}` }))
+  for (const w of sw.values2) hr.append(Object.assign(document.createElement('th'), { textContent: fmt(w) + (w === sw.current2 ? ' (지금)' : '') }))
+  t.append(hr)
+  sw.values.forEach((v: number, i: number) => {
+    const tr = document.createElement('tr'); tr.append(Object.assign(document.createElement('th'), { textContent: fmt(v) + (v === sw.current ? ' (지금)' : '') }))
+    sw.values2.forEach((_w: number, j: number) => {
+      const cand = at(i, j), td = document.createElement('td'), x = f(cand)
+      td.className = 'sweep-cell'
+      if (x === null) td.textContent = cand?.error ? '실패' : '무음'
+      else {
+        const k = hi > lo ? (x - lo) / (hi - lo) : 0.5
+        td.style.background = `color-mix(in srgb, var(--signal) ${Math.round(15 + 55 * k)}%, transparent)`
+        td.textContent = `${x.toFixed(1)} dB${cand.features.pitch_hz ? ` · ${cand.features.pitch_hz.toFixed(0)} Hz` : ''}`
+        const ad = document.createElement('button'); ad.textContent = '이 쌍으로'; ad.className = 'sweep-adopt'
+        ad.onclick = () => commit(`탐색: ${c.label} ${fmt(cand.value)}, ${c2.label} ${fmt(cand.value2)} (${sw.candidates.length}쌍 중)`, cand.ops)
+        td.append(document.createElement('br'), ad)
+      }
+      tr.append(td)
+    })
+    t.append(tr)
+  })
+  grid.append(t)
 }
 
 /** Measure the pitch of a node's first output at the playhead (/api/pitch); writes into `res`, returns the result or null. */

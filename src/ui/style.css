@@ -183,3 +183,5 @@ a.button:hover { border-color: var(--dim); }
 .sens-list { margin: 0; padding-left: 16px; font-size: 11px; }
 .sens-list li[tabindex] { cursor: pointer; }
 .sens-list li[tabindex]:hover { color: var(--signal); }
+.sweep-table { border-collapse: collapse; font-size: 11px; grid-column: 1 / -1; }
+.sweep-table th, .sweep-table td { border: 1px solid var(--line); padding: 4px; text-align: center; font-variant-numeric: tabular-nums; }

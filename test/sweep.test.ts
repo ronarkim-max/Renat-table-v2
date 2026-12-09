@@ -67,3 +67,16 @@ test('sensitivity: each numeric value nudged ±5 %, the change in level and pitc
   assert.equal(r.values[0]!.param, 'freq', 'strongest first')
   assert.ok(r.values.every(v => ['freq', 'amp', 'offset', 'phase'].includes(v.param)), 'numbers only (not shape, bandlimit)')
 })
+
+test('a grid of two values: every pair rendered; the interaction is measurable (filter cutoff × resonance)', async t => {
+  const s = work(t)
+  const r = await s.sweep({ node: 'lp', param: 'freq', values: [300, 3000], param2: 'q', values2: [0.5, 8], output: { node: 'lp', port: 'out' } }, 'human')
+  assert.ok(r.ok, JSON.stringify(r)); if (!r.ok) return
+  assert.equal(r.sweep.candidates.length, 4)
+  assert.deepEqual(r.sweep.candidates.map(c => [c.value, c.value2]), [[300, 0.5], [300, 8], [3000, 0.5], [3000, 8]])
+  assert.deepEqual(r.sweep.candidates[3]!.ops, [{ op: 'setParam', node: 'lp', param: 'freq', value: 3000 }, { op: 'setParam', node: 'lp', param: 'q', value: 8 }])
+  const f = r.sweep.candidates.map(c => c.features!.rms_db!)
+  const interaction = f[3]! - f[2]! - f[1]! + f[0]!
+  assert.ok(Math.abs(interaction) > 0.5, `resonance matters differently at the two cutoffs: ${interaction} dB (${f})`)
+  assert.equal((await s.sweep({ node: 'lp', param: 'freq', values: [1, 2, 3, 4, 5, 6, 7], param2: 'q', values2: [1, 2, 3, 4, 5, 6] }, 'human') as any).code, 'invalid-command', 'at most 36 pairs')
+})

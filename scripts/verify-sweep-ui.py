@@ -75,6 +75,25 @@ try:
         check("영향 보기: Freq first with its pitch change; only numeric values", items[0].startswith("Freq") and "cent" in items[0] and len(items) == 4, items)
         pg.locator('#inspector .sens-list li[data-param="amp"]').click()
         check("clicking a value makes it the sweep target", pg.input_value("#inspector .sweep-param") == "amp")
+        # a grid: the filter's cutoff × resonance, measured on its output
+        pick("lp"); pg.wait_for_timeout(300)
+        pg.select_option("#inspector .sweep-param", label="Freq"); pg.fill("#inspector .sweep-lo", "300"); pg.fill("#inspector .sweep-hi", "3000"); pg.fill("#inspector .sweep-count", "2")
+        pg.select_option("#inspector .sweep-param2", "q"); pg.fill("#inspector .sweep-lo2", "0.5"); pg.fill("#inspector .sweep-hi2", "8"); pg.fill("#inspector .sweep-count2", "2")
+        pg.select_option("#inspector .sweep-out", label="lp.out")
+        pg.locator("#inspector .sweep button").first.click()
+        pg.wait_for_selector("#inspector .sweep-table", timeout=20000)
+        cells = pg.locator("#inspector .sweep-table td").all_text_contents()
+        nt = pg.locator("#inspector .sweep-note").text_content() or ""
+        check("grid: four pairs in a table, the interaction stated", len(cells) == 4 and all("dB" in x for x in cells) and "상호작용 최대" in nt, {"cells": cells, "note": nt})
+        rev0 = api()["head"]["revision"]
+        pg.locator("#inspector .sweep-table td").nth(3).locator("button.sweep-adopt").click(); pg.wait_for_timeout(1000)
+        w = api()
+        check("adopt a pair: both values in one revision", w["content"]["nodes"]["lp"]["params"]["freq"] == 3000 and w["content"]["nodes"]["lp"]["params"]["q"] == 8 and w["head"]["revision"] == rev0 + 1, w["content"]["nodes"]["lp"]["params"])
+        pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.keyboard.press("Control+z"); pg.wait_for_timeout(800)
+        pick("saw"); pg.wait_for_timeout(300)
+        pg.select_option("#inspector .sweep-param", label="Freq"); pg.fill("#inspector .sweep-lo", "110"); pg.fill("#inspector .sweep-hi", "880"); pg.fill("#inspector .sweep-count", "4")
+        pg.locator("#inspector .sweep button").first.click(); pg.wait_for_selector("#inspector .sweep-card button.sweep-listen", timeout=20000)
+        cards = pg.locator("#inspector .sweep-card")
         # listen to a candidate (sound on): a seek with that candidate's plan; the toolbar says what is heard
         pg.click("#sound"); pg.wait_for_timeout(1200)
         cards.nth(3).locator("button.sweep-listen").click(); pg.wait_for_timeout(1500)

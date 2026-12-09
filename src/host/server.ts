@@ -258,7 +258,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (p === '/api/sweep') {
         // explore one value: render candidates, change nothing (adopting one is a normal commit)
-        const r = await session.sweep({ node: String(b.node ?? ''), param: String(b.param ?? ''), values: Array.isArray(b.values) ? b.values : [], ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) }, originOf(b.origin))
+        const r = await session.sweep({ node: String(b.node ?? ''), param: String(b.param ?? ''), values: Array.isArray(b.values) ? b.values : [], ...(b.param2 ? { param2: String(b.param2), values2: Array.isArray(b.values2) ? b.values2 : [] } : {}), ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) }, originOf(b.origin))
         return json(r.ok ? 200 : 409, r)
       }
       if (p === '/api/undo') { const r = session.undo(originOf(b.origin)); return json(r.ok ? 200 : 409, r) }
