@@ -1244,6 +1244,7 @@ async function drawInspector() {
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   for (const c of s.controls) root.append(controlEl(selected, c))
   root.append(constraintBlock(selected))
+  root.append(sweepBlock(selected, s.controls))
   // this node's connections, as buttons: a wire can be chosen by keyboard, or when wires overlap
   const touching = Object.values(view!.content.edges).filter(x => x.from.node === selected || x.to.node === selected)
   if (touching.length) {
@@ -1435,6 +1436,75 @@ function drawGraph() {
 let wireFrom: { node: string; port: string } | null = null
 
 /** Samples of delay that make a feedback connection possible: one audio block, or one control sample. */
+/**
+ * Explore one value (ACS S1): render a few candidates on the host's engine, see each one's picture and
+ * measured features side by side, adopt one as a normal command (Undo works). Nothing changes until then.
+ */
+function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
+  const box = document.createElement('div'); box.className = 'sweep'
+  const nums = controls.filter(c => (c.type === 'number' || c.type === 'integer') && c.control !== 'text')
+  if (!nums.length || !view) return box
+  const h = document.createElement('h3'); h.textContent = '값 탐색'; box.append(h)
+  const row = document.createElement('div'); row.className = 'ctl'
+  const sel = document.createElement('select'); sel.className = 'sweep-param'
+  for (const c of nums) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.label; sel.append(o) }
+  const lo = document.createElement('input'), hi = document.createElement('input'), cnt = document.createElement('input')
+  for (const i of [lo, hi, cnt]) { i.type = 'number'; i.className = 'sweep-n' }
+  lo.className += ' sweep-lo'; hi.className += ' sweep-hi'; cnt.className += ' sweep-count'; cnt.min = '2'; cnt.max = '12'; cnt.value = '5'; cnt.step = '1'
+  lo.setAttribute('aria-label', '탐색 시작값'); hi.setAttribute('aria-label', '탐색 끝값'); cnt.setAttribute('aria-label', '후보 수')
+  const outSel = document.createElement('select'); outSel.className = 'sweep-out'; outSel.title = '어느 출력을 재서 비교할지'
+  for (const [id, sf] of Object.entries(view.surfaces)) for (const p of sf.outputs) if (p.type === 'signal') {
+    const o = document.createElement('option'); o.value = `${id}\u0000${p.id}`; o.textContent = `${view.content.nodes[id]?.label ?? id}.${p.id}`; if (id === node && !outSel.value.startsWith(node)) o.selected = true; outSel.append(o)
+  }
+  const fill = () => {
+    const c = nums.find(x => x.id === sel.value)!
+    const v = Number(c.value), lo0 = c.min ?? -Infinity, hi0 = c.max ?? Infinity
+    const a = v > 0 ? v / 2 : v - 1, b = v > 0 ? v * 2 : v + 1
+    lo.value = String(+Math.max(lo0, a).toPrecision(4)); hi.value = String(+Math.min(hi0, b).toPrecision(4))
+  }
+  sel.onchange = fill; fill()
+  const go = document.createElement('button'); go.textContent = '후보 렌더'; go.title = '이 값을 바꾼 후보를 호스트에서 렌더해 비교합니다(작품은 바뀌지 않음)'
+  const grid = document.createElement('div'); grid.className = 'sweep-grid'
+  const note = document.createElement('p'); note.className = 'quiet sweep-note'
+  row.append(sel, lo, document.createTextNode('–'), hi, document.createTextNode('×'), cnt)
+  box.append(row, outSel, go, note, grid)
+  go.onclick = async () => {
+    const n = Math.max(2, Math.min(12, Math.round(Number(cnt.value)))), a = Number(lo.value), b = Number(hi.value)
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) { note.textContent = '시작값과 끝값을 다르게 적으세요'; return }
+    const c = nums.find(x => x.id === sel.value)!
+    // log spacing for positive ranges wider than ×4 (frequencies, times), even spacing otherwise
+    const logs = a > 0 && b > 0 && Math.max(a, b) / Math.min(a, b) > 4
+    const values = Array.from({ length: n }, (_, i) => { const t = i / (n - 1); const v = logs ? a * (b / a) ** t : a + (b - a) * t; return c.type === 'integer' ? Math.round(v) : +v.toPrecision(5) })
+    const [onode, oport] = outSel.value.split('\u0000')
+    const d = view!.content.clock.duration_s
+    note.textContent = `후보 ${n}개를 렌더하는 중…`; grid.innerHTML = ''
+    const r = await api('/api/sweep', { node, param: c.id, values: [...new Set(values)], output: { node: onode, port: oport }, ...(loopOn && loopRange() ? { from_s: loopRange()![0], to_s: loopRange()![1] } : {}), origin: 'human' })
+    if (!r.ok) { note.textContent = refusal(r, '탐색하지 못했습니다'); return }
+    const sw = r.sweep
+    note.textContent = `${c.label} 후보 ${sw.candidates.length}개 · 잰 출력 ${view!.content.nodes[sw.output.node]?.label ?? sw.output.node}.${sw.candidates.find((x: any) => x.port)?.port ?? ''} · ${sw.from_s.toFixed(2)}–${sw.to_s.toFixed(2)} s${sw.to_s - sw.from_s < d - 1e-9 ? '(반복 구간)' : ''} · 작품은 그대로입니다`
+    for (const cand of sw.candidates) {
+      const card = document.createElement('div'); card.className = 'sweep-card' + (cand.value === sw.current ? ' current' : '')
+      const t = document.createElement('div'); t.className = 'sweep-v'; t.textContent = `${fmt(cand.value)}${c.unit ? ' ' + c.unit : ''}${cand.value === sw.current ? ' (지금)' : ''}`
+      const cv = document.createElement('canvas'); cv.width = 160; cv.height = 36
+      const f = document.createElement('div'); f.className = 'quiet sweep-f'
+      card.append(t, cv, f)
+      if (cand.error) { f.textContent = `실패: ${cand.error}`; grid.append(card); continue }
+      const g = cv.getContext('2d')!, P = cand.preview, mn = Math.min(...P.lo), mx = Math.max(...P.hi), sp = mx - mn || 1
+      // the same picture as a lane: the min..max band, outlined
+      const X = (i: number) => (i / Math.max(1, P.lo.length - 1)) * 159, Y = (v: number) => 34 - ((v - mn) / sp) * 32
+      g.fillStyle = css('--signal') + '55'; g.strokeStyle = css('--signal'); g.lineWidth = 1
+      g.beginPath(); for (let i = 0; i < P.hi.length; i++) g.lineTo(X(i), Y(P.hi[i])); for (let i = P.lo.length - 1; i >= 0; i--) g.lineTo(X(i), Y(P.lo[i])); g.closePath(); g.fill(); g.stroke()
+      const ft = cand.features
+      f.textContent = `${ft.rms_db === null ? '무음' : ft.rms_db.toFixed(1) + ' dB'} · 최대 ${fmt(ft.peak)}${ft.pitch_hz ? ` · ${ft.pitch_hz.toFixed(1)} Hz` : ` · 교차 ${ft.crossings_hz.toFixed(1)} Hz`}`
+      const adopt = document.createElement('button'); adopt.textContent = '이 값으로'; adopt.className = 'sweep-adopt'
+      adopt.onclick = () => commit(`탐색: ${c.label} ${fmt(cand.value)} (후보 ${sw.candidates.length}개 중)`, cand.ops)
+      if (cand.value !== sw.current) card.append(adopt)
+      grid.append(card)
+    }
+  }
+  return box
+}
+
 /** Measure the pitch of a node's first output at the playhead (/api/pitch); writes into `res`, returns the result or null. */
 async function measurePitch(node: string, res: HTMLElement): Promise<any | null> {
   const port = view!.surfaces[node]?.outputs[0]?.id

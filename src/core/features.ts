@@ -1,0 +1,65 @@
+/**
+ * Measured features of a rendered signal (no model, no judgement): what the sweep shows next to each
+ * candidate and what the pitch button reads. Plain arithmetic on the batch render, deterministic.
+ */
+
+/** Pitch by autocorrelation: the first strong peak (≥ 80 % of the best, avoids an octave below), parabolic refinement. */
+export function pitchAt(v: Float64Array, rate: number, a: number, n: number): { hz: number; clarity: number } | null {
+  a = Math.max(0, Math.min(v.length - 2, a)); n = Math.min(n, v.length - a - 1)
+  const maxLag = Math.min(Math.round(rate / 20), Math.floor(n / 2)), minLag = Math.max(2, Math.round(rate / 5000))
+  if (maxLag <= minLag) return null
+  let mean = 0; for (let i = a; i < a + n; i++) mean += v[i]!; mean /= Math.max(1, n)
+  const ac = (L: number) => { let x = 0; for (let i = a; i + L < a + n; i++) x += (v[i]! - mean) * (v[i + L]! - mean); return x / (n - L) }
+  const e0 = ac(0)
+  if (!(e0 > 1e-12)) return null
+  const vals: number[] = []; for (let L = minLag; L <= maxLag; L++) vals.push(ac(L))
+  const best = Math.max(...vals)
+  let k = vals.findIndex((x, i) => x >= 0.8 * best && i > 0 && x >= vals[i - 1]! && x >= (vals[i + 1] ?? -Infinity))
+  if (k < 0) k = vals.indexOf(best)
+  const y0 = vals[k - 1] ?? vals[k]!, y1 = vals[k]!, y2 = vals[k + 1] ?? vals[k]!, d = y0 - 2 * y1 + y2
+  const lag = minLag + k + (d !== 0 ? (0.5 * (y0 - y2)) / d : 0)
+  return { hz: rate / lag, clarity: y1 / e0 }
+}
+
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+export function noteOf(hz: number): { note: string; cents: number } {
+  const midi = 69 + 12 * Math.log2(hz / 440), near = Math.round(midi)
+  return { note: `${NOTE_NAMES[((near % 12) + 12) % 12]}${Math.floor(near / 12) - 1}`, cents: 100 * (midi - near) }
+}
+
+export interface SignalFeatures {
+  rms_db: number // 20·log10(rms), −Infinity for silence (sent as null in JSON)
+  peak: number
+  mean: number
+  /** zero crossings per second / 2 (≈ frequency for a simple tone; a rough brightness for noise) */
+  crossings_hz: number
+  /** for audio-rate signals with a clear period */
+  pitch_hz: number | null
+}
+
+/** Features over samples [a, a + n) of a signal at `rate` samples per second. */
+export function signalFeatures(v: Float64Array, rate: number, a = 0, n = v.length, audio = true): SignalFeatures {
+  a = Math.max(0, Math.min(v.length, a)); n = Math.max(0, Math.min(n, v.length - a))
+  let s2 = 0, s1 = 0, pk = 0, zc = 0
+  for (let i = a; i < a + n; i++) { const x = v[i]!; s2 += x * x; s1 += x; const ax = x < 0 ? -x : x; if (ax > pk) pk = ax }
+  const mean = n ? s1 / n : 0
+  for (let i = a + 1; i < a + n; i++) if ((v[i - 1]! - mean) * (v[i]! - mean) < 0) zc++
+  const rms = n ? Math.sqrt(s2 / n) : 0
+  // pitch on a short stretch in the middle (cost bounded: ~0.15 s)
+  const m = Math.min(n, Math.round(0.15 * rate))
+  const p = audio && m > 64 ? pitchAt(v, rate, a + Math.floor((n - m) / 2), m) : null
+  return { rms_db: rms > 0 ? 20 * Math.log10(rms) : -Infinity, peak: pk, mean, crossings_hz: n > 1 ? (zc / 2) * (rate / n) : 0, pitch_hz: p && p.clarity > 0.5 ? p.hz : null }
+}
+
+/** min/max per bucket, for a small picture of a signal. */
+export function preview(v: Float64Array, a: number, n: number, points: number): { lo: number[]; hi: number[] } {
+  const lo: number[] = [], hi: number[] = []
+  const pts = Math.max(1, Math.min(points, n))
+  for (let b = 0; b < pts; b++) {
+    const i0 = a + Math.floor((b * n) / pts), i1 = Math.max(i0 + 1, a + Math.floor(((b + 1) * n) / pts))
+    let l = Infinity, h = -Infinity
+    for (let i = i0; i < i1 && i < v.length; i++) { const x = v[i]!; if (x < l) l = x; if (x > h) h = x }
+    lo.push(l === Infinity ? 0 : l); hi.push(h === -Infinity ? 0 : h)
+  }
+  return { lo, hi }
+}

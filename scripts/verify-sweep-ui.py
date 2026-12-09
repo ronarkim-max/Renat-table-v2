@@ -1,0 +1,76 @@
+"""Exploring one value (ACS S1) in the real workspace (real Chrome, no AI).
+
+    python scripts/verify-sweep-ui.py [--chrome PATH] [--out evidence.json] [--shot out.png]
+
+saw (220 Hz) → low-pass → speaker. Select the saw, "값 탐색": Freq 110–880 × 4 (log spaced: 110, 220, 440,
+880), measured on the saw's own output → four candidates with a picture and measured pitch each; the work
+is unchanged. "이 값으로" on 440 → one revision with freq 440; Ctrl+Z → 220. Then the same sweep measured on
+the filter's output: the level falls as the saw moves past the cutoff.
+"""
+import json, re, subprocess, sys, tempfile, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+chrome, out, shot = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), arg("--shot")
+work = Path(tempfile.mkdtemp(prefix="renat-sweep-ui-")) / "w"
+subprocess.run(["node", "--input-type=module", "-e", f"""import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'
+const s = WorkStore.create(process.argv[1], 'swp', 'Sweep'); const H = m => s.registry.native('renat.prim.' + m).manifest.module.hash
+s.commit({{ commandId: 'b', expectedRevision: 0, expectedHash: s.current.head.hash, origin: 'human', label: 'build', ops: [...['oscillator', 'filter', 'audio_out'].map(m => ({{ op: 'pinModule', pin: s.registry.pinOf(H(m)) }})),
+  {{ op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 16000 }},
+  {{ op: 'addNode', node: {{ id: 'saw', module: H('oscillator'), label: 'saw', params: {{ freq: 220, shape: 'saw', amp: 0.5 }}, seed: 0, protected: [], state: null, at: {{ x: 40, y: 60 }}, domain: 'audio' }} }},
+  {{ op: 'addNode', node: {{ id: 'lp', module: H('filter'), label: 'lp', params: {{ freq: 400 }}, seed: 0, protected: [], state: null, at: {{ x: 260, y: 60 }}, domain: 'audio' }} }},
+  {{ op: 'addNode', node: {{ id: 'spk', module: H('audio_out'), label: 'spk', params: {{ gain: 0.3 }}, seed: 0, protected: [], state: null, at: {{ x: 480, y: 60 }} }} }},
+  {{ op: 'connect', edge: {{ id: 'e1', from: {{ node: 'saw', port: 'out' }}, to: {{ node: 'lp', port: 'in' }} }} }},
+  {{ op: 'connect', edge: {{ id: 'e2', from: {{ node: 'lp', port: 'out' }}, to: {{ node: 'spk', port: 'left' }} }} }}] }}); s.close()""", str(work)], check=True)
+srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
+launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+def api(path="/api/work"):
+    token = json.loads((work / ".table-session.json").read_text())["token"]
+    return json.load(urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + path, headers={"x-renat-token": token})))
+steps, ok = [], True
+def check(name, cond, detail=None):
+    global ok
+    steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})}); ok = ok and bool(cond)
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(launch); pg.wait_for_selector("#graph g.gnode", timeout=10000); pg.wait_for_timeout(600)
+        pick = lambda name: pg.locator("#graph g.gnode").filter(has=pg.locator("text", has_text=re.compile(f"^{name}$"))).first.locator("rect").first.click(position={"x": 60, "y": 15})
+        pick("saw"); pg.wait_for_timeout(300)
+        head = api()["head"]
+        pg.select_option("#inspector .sweep-param", label="Freq")
+        pg.fill("#inspector .sweep-lo", "110"); pg.fill("#inspector .sweep-hi", "880"); pg.fill("#inspector .sweep-count", "4")
+        pg.locator("#inspector .sweep button").first.click()
+        pg.wait_for_selector("#inspector .sweep-card", timeout=20000); pg.wait_for_timeout(300)
+        cards = pg.locator("#inspector .sweep-card")
+        texts = [cards.nth(i).text_content() or "" for i in range(cards.count())]
+        feats = [cards.nth(i).locator(".sweep-f").text_content() or "" for i in range(cards.count())]
+        hz = [float(m.group(1)) if (m := re.search(r"([\d.]+) Hz", t)) else None for t in feats]  # the measured pitch (features line), not the value label
+        check("four candidates, each with its measured pitch (110, 220, 440, 880 Hz)", len(texts) == 4 and all(h and abs(h - w) / w < 0.01 for h, w in zip(hz, [110, 220, 440, 880])), texts)
+        check("the current value is marked; the work is unchanged", "(지금)" in texts[1] and api()["head"] == head, texts[1])
+        if shot: pg.locator("#inspector .sweep").scroll_into_view_if_needed(); pg.locator("#inspector .sweep").screenshot(path=shot)
+        cards.nth(2).locator("button.sweep-adopt").click(); pg.wait_for_timeout(1000)
+        w = api()
+        check("adopt 440: one revision, freq 440", w["content"]["nodes"]["saw"]["params"]["freq"] == 440 and w["head"]["revision"] == head["revision"] + 1, w["content"]["nodes"]["saw"]["params"]["freq"])
+        pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.keyboard.press("Control+z"); pg.wait_for_timeout(1000)
+        check("Ctrl+Z → 220", api()["content"]["nodes"]["saw"]["params"]["freq"] == 220)
+        # measured on the filter instead
+        pick("saw"); pg.wait_for_timeout(300)
+        pg.select_option("#inspector .sweep-param", label="Freq"); pg.fill("#inspector .sweep-lo", "110"); pg.fill("#inspector .sweep-hi", "880"); pg.fill("#inspector .sweep-count", "4")
+        pg.select_option("#inspector .sweep-out", label="lp.out")
+        pg.locator("#inspector .sweep button").first.click()
+        pg.wait_for_function("() => document.querySelectorAll('#inspector .sweep-card').length === 4 && document.querySelector('#inspector .sweep-note').textContent.includes('lp')", timeout=20000)
+        cards = pg.locator("#inspector .sweep-card")
+        db = [float(m.group(1)) for i in range(4) if (m := re.search(r"(-?[\d.]+) dB", cards.nth(i).locator(".sweep-f").text_content() or ""))]
+        check("measured on the filter: the level falls as the saw passes the cutoff", len(db) == 4 and db[0] > db[1] > db[2] > db[3], db)
+        check("no page errors", not errs, errs)
+        b.close()
+finally:
+    srv.terminate()
+res = {"passed": ok, "steps": steps}
+if out: Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n")
+print(json.dumps(res, indent=1, ensure_ascii=False)); sys.exit(0 if ok else 1)

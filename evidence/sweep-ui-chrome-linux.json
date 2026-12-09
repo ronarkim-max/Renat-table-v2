@@ -1,0 +1,44 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "four candidates, each with its measured pitch (110, 220, 440, 880 Hz)",
+   "passed": true,
+   "detail": [
+    "110.0 Hz-10.8 dB · 최대 0.5000 · 110.0 Hz이 값으로",
+    "220.0 Hz (지금)-10.8 dB · 최대 0.5000 · 219.8 Hz",
+    "440.0 Hz-10.8 dB · 최대 0.5000 · 441.1 Hz이 값으로",
+    "880.0 Hz-10.8 dB · 최대 0.5000 · 883.6 Hz이 값으로"
+   ]
+  },
+  {
+   "step": "the current value is marked; the work is unchanged",
+   "passed": true,
+   "detail": "220.0 Hz (지금)-10.8 dB · 최대 0.5000 · 219.8 Hz"
+  },
+  {
+   "step": "adopt 440: one revision, freq 440",
+   "passed": true,
+   "detail": 440
+  },
+  {
+   "step": "Ctrl+Z → 220",
+   "passed": true
+  },
+  {
+   "step": "measured on the filter: the level falls as the saw passes the cutoff",
+   "passed": true,
+   "detail": [
+    -11.7,
+    -12.8,
+    -16.7,
+    -26.3
+   ]
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

@@ -1,0 +1,53 @@
+/** Exploration sweep (ACS S1): candidates for one value rendered on the same engine; nothing committed; recorded and replayable. */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Session } from '../src/host/session.ts'
+import type { Op } from '../src/core/types.ts'
+import { tmp } from './helpers.ts'
+
+function work(t: any) {
+  const s = Session.create(tmp(t), 'sw', 'Sweep')
+  t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = s.store.current.head
+  const ops: Op[] = [...['oscillator', 'filter', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 16000 },
+    { op: 'addNode', node: { id: 'osc', module: H('oscillator'), label: 'osc', params: { freq: 220, shape: 'saw', amp: 0.5 } as any, seed: 0, protected: ['amp'], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+    { op: 'addNode', node: { id: 'lp', module: H('filter'), label: 'lp', params: { freq: 800 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+    { op: 'connect', edge: { id: 'e', from: { node: 'osc', port: 'out' }, to: { node: 'lp', port: 'in' } } }]
+  assert.ok(s.commit({ commandId: 'b', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'b', ops }).ok)
+  return s
+}
+
+test('sweep: each candidate measured on the real engine; the work is unchanged; the run is recorded', async t => {
+  const s = work(t)
+  const head = s.store.current.head
+  const r = await s.sweep({ node: 'osc', param: 'freq', values: [110, 220, 440] }, 'human')
+  assert.ok(r.ok, JSON.stringify(r))
+  if (!r.ok) return
+  assert.deepEqual(s.store.current.head, head, 'nothing committed')
+  const hz = r.sweep.candidates.map(c => c.features!.pitch_hz!)
+  hz.forEach((x, i) => assert.ok(Math.abs(1200 * Math.log2(x / [110, 220, 440][i]!)) < 5, `pitch ${x}`))
+  assert.deepEqual(r.sweep.candidates.map(c => c.ops), [110, 220, 440].map(v => [{ op: 'setParam', node: 'osc', param: 'freq', value: v }]), 'each candidate is a typed command to adopt')
+  assert.equal(r.sweep.candidates[0]!.preview!.lo.length, 160)
+  // another output: the filter's level falls as the saw moves up past its cutoff
+  const f = await s.sweep({ node: 'osc', param: 'freq', values: [100, 3000], output: { node: 'lp', port: 'out' } }, 'human')
+  assert.ok(f.ok && f.sweep.candidates[1]!.features!.rms_db! < f.sweep.candidates[0]!.features!.rms_db! - 10, JSON.stringify(f.ok && f.sweep.candidates.map(c => c.features!.rms_db)))
+  // recorded, and replaying the record gives the same numbers (deterministic engine)
+  assert.equal(s.sweeps().length, 2)
+  const again = await s.sweep({ node: 'osc', param: 'freq', values: [110, 220, 440] }, 'human')
+  assert.ok(again.ok && JSON.stringify(again.sweep.candidates.map(c => c.features)) === JSON.stringify(r.sweep.candidates.map(c => c.features)))
+  // adopting a candidate is a normal human command (Undo works)
+  const c = r.sweep.candidates[2]!
+  const h = s.store.current.head
+  assert.ok(s.commit({ commandId: 'adopt', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: '탐색: freq 440', ops: c.ops }).ok)
+  assert.equal(s.store.current.content.nodes['osc']!.params['freq'], 440)
+  assert.ok(s.undo('human').ok); assert.equal(s.store.current.content.nodes['osc']!.params['freq'], 220)
+})
+
+test('sweep refuses what it cannot explore', async t => {
+  const s = work(t)
+  assert.equal((await s.sweep({ node: 'nope', param: 'freq', values: [1, 2] }, 'human') as any).code, 'unknown-node')
+  assert.equal((await s.sweep({ node: 'osc', param: 'shape', values: [1, 2] }, 'human') as any).code, 'unknown-param')
+  assert.equal((await s.sweep({ node: 'osc', param: 'freq', values: [1] }, 'human') as any).code, 'invalid-command')
+})

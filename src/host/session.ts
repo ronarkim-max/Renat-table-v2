@@ -1,4 +1,6 @@
 import { autoLayout } from '../core/layout.ts'
+import { preview, signalFeatures, type SignalFeatures } from '../core/features.ts'
+import { paramSpec, effectiveManifest } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -58,6 +60,13 @@ export interface Proposal {
 const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
 
 export interface Capture { id: string; label: string; revision: number; hash: string; from_s: number; to_s: number; by: string; at: string; sound: 'recomputed from the revision' }
+
+/** One exploration run: candidates for one value, each measured on the same engine (a record, replayable). */
+export interface Sweep {
+  id: string; base_revision: number; base_hash: string; node: string; param: string; current: number; values: number[]
+  output: { node: string; port: string }; from_s: number; to_s: number; by: string; at: string
+  candidates: { value: number; ops: Op[]; features?: Omit<SignalFeatures, 'rms_db'> & { rms_db: number | null }; preview?: { lo: number[]; hi: number[]; from_s: number; to_s: number }; port?: string; error?: string }[]
+}
 
 export class Session extends EventEmitter {
   readonly store: WorkStore
@@ -234,6 +243,7 @@ export class Session extends EventEmitter {
 
   close(): void {
     this.engine.dispose()
+    this.sweepEngine?.dispose()
     this.store.close()
   }
 
@@ -386,6 +396,55 @@ export class Session extends EventEmitter {
   captures(): Capture[] {
     const out: Capture[] = []
     if (existsSync(this.captureLog)) readJsonl<Capture>(this.captureLog, c => out.push(c))
+    return out
+  }
+
+  // ------------------------------------------------- exploration: sweep one value (ACS S1; <work>/sweeps.jsonl)
+  private sweepEngine: Engine | null = null
+  private get sweepLog(): string { return join(this.store.dir, 'sweeps.jsonl') }
+  /**
+   * Render the work with one numeric value set to each of a few candidates (nothing is committed) and
+   * measure one output for each: the same engine as the work, deterministic, so a sweep can be run again
+   * from its record and give the same results. A candidate is adopted by a normal human command.
+   */
+  async sweep(spec: { node: string; param: string; values: number[]; output?: { node: string; port: string }; from_s?: number; to_s?: number }, by: string): Promise<{ ok: true; sweep: Sweep } | { ok: false; code: string; message: string }> {
+    const { head, content } = this.store.current
+    const n = content.nodes[spec.node]
+    if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
+    const e = this.store.registry.get(n.module)
+    const ps = e ? paramSpec(effectiveManifest(e.manifest, n), spec.param) : undefined
+    if (!ps || ps.type !== 'number' && ps.type !== 'integer') return { ok: false, code: 'unknown-param', message: `${spec.node} has no numeric value ${spec.param}` }
+    const values = (spec.values ?? []).map(Number).filter(Number.isFinite)
+    if (values.length < 2 || values.length > 12) return { ok: false, code: 'invalid-command', message: 'a sweep takes 2 to 12 values' }
+    const out = spec.output ?? { node: spec.node, port: '' }
+    this.sweepEngine ??= new Engine(this.store.registry)
+    const d = content.clock.duration_s
+    const from = Math.max(0, Math.min(d, spec.from_s ?? 0)), to = Math.max(from, Math.min(d, spec.to_s ?? d))
+    const candidates: Sweep['candidates'] = []
+    for (const value of values) {
+      const ops: Op[] = [{ op: 'setParam', node: spec.node, param: spec.param, value }]
+      try {
+        const { next } = applyOps(content, ops, this.store.registry, 'human')
+        const r: RenderResult = await this.sweepEngine.render(next)
+        const res: RenderResult["nodes"][string] | undefined = r.nodes[out.node]
+        const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+        const v = res?.outputs[port]
+        if (!(v instanceof Float64Array)) { candidates.push({ value, ops, error: res?.error ?? `${out.node} gives no signal` }); continue }
+        const audio = v.length === Math.round(d * (content.clock.audio_hz ?? 48000)) && content.clock.audio_hz !== content.clock.rate_hz
+        const rate = v.length / d, a = Math.round(from * rate), len = Math.max(1, Math.round((to - from) * rate))
+        const f = signalFeatures(v, rate, a, len, audio)
+        // the picture: an audio-rate signal's waveform over 30 ms from the middle of the range (its shape), a control signal over the whole range
+        const pv = audio ? Math.min(len, Math.round(0.03 * rate)) : len, pa = audio ? a + Math.floor((len - pv) / 2) : a
+        candidates.push({ value, ops, features: { ...f, rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null }, preview: { ...preview(v, pa, pv, 160), from_s: pa / rate, to_s: (pa + pv) / rate }, port })
+      } catch (err) { candidates.push({ value, ops, error: (err as Error).message }) }
+    }
+    const sw: Sweep = { id: `s${head.revision}-${Date.now().toString(36)}`, base_revision: head.revision, base_hash: head.hash, node: spec.node, param: spec.param, current: n.params[spec.param] as number, values, output: out, from_s: from, to_s: to, by, at: new Date().toISOString(), candidates }
+    appendLine(this.sweepLog, sw)
+    return { ok: true, sweep: sw }
+  }
+  sweeps(): Sweep[] {
+    const out: Sweep[] = []
+    if (existsSync(this.sweepLog)) readJsonl<Sweep>(this.sweepLog, x => out.push(x))
     return out
   }
 
