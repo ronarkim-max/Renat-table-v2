@@ -44,6 +44,8 @@
 | 실제 브라우저에서 재생 중 구조 편집: 제품 worklet이 2초 시점에 API로 삽입한 ×0.5 게인을 이어받음. 편집 전 차이 0, 편집 후 끊김 없는 소리 × 0.5와 차이 0.0, 재시작 대조군 0.3 | `scripts/verify-worklet-edit.py`, `evidence/worklet-edit-chrome-linux.json` | 실행 |
 | **충돌 대기 후보(Override & Pin)**: 사람이 아닌 명령이 stale·보호 값·보호 변경과 충돌하면 적용·폐기하지 않고 `pending.jsonl`에 보존(head·보호·사람 수정 불변, revision 아님). 사람만 전체/부분 채택(현재 head에 사람 revision, 출처 기록, Undo 가능) 또는 거절. 채택 실패 시 대기 유지. 멱등 재전송, 재열기 유지, 찢긴 꼬리 절단, HTTP 주체 검사. **같은 충돌의 반복 제안 억제**(같은 제안자·같은 op면 기존 후보, 거절 뒤에는 새 후보). **대상이 사라진 op 표시**(orphaned, 자동 재바인딩·폐기 없음). **부분 채택 의존성 제안**(V1 D6: 후보 안 addNode에 기대는 connect 등은 그 항목 번호와 함께 거절, 몰래 포함하지 않음) | `test/pending.test.ts`(6) | 시험 |
 | **Relative Override(파라미터)**: 사람이 거는 "기본값 × 비율" 또는 "+ 차이". 기본값이 바뀌어도(AI가 바꿔도) 그대로 적용되고, 사용값은 파라미터 범위 안으로 맞춘다. 거는 것도 푸는 것도 사람만 한다. 배치·실시간·live 슬라이더·선택적 되돌리기(별도 change key)·버전 diff에 반영 | `test/override.test.ts`, `verify-workspace-ui.py` | 시험 + 실행 |
+| **Functional Override(고정 매핑)**: 사용값 = 기본값을 버전 고정 함수 `map-linear/1`(꺾은선 점들, 범위 밖은 평평)에 넣은 값. 사람만 건다. 기본값이 바뀌어도 매핑은 유지된다. 모르는 함수 이름과 잘못된 점은 거절한다 | `test/override.test.ts` | 시험 |
+| **수정한 기존 결함**: NaN 같은 JSON이 아닌 값이 든 명령에서 store가 예외를 던졌다 → `invalid-command`로 거절 | 동일 | 시험 |
 | **Regional Override(시간 구간)**: 사람이 타임라인의 [from, to) 구간에서만 값을 정하거나(=) 더하거나(+) 곱한다(×). 배치는 구간 경계에서 나눠 실행하고, 실시간은 같은 표본에서 블록을 나눈다. 제어 속도 표본은 그 표본이 처음인 블록에서 바뀐다. 실시간 = 배치(1e-6), 반복 재생과 계획 이어받기 포함. 네이티브 신호 커널의 live 숫자 값만 된다(변환 노드·파이썬 모듈은 이유와 함께 거절) | `test/regions.test.ts`, `verify-workspace-ui.py` | 시험 + 실행 |
 | **수정한 기존 결함**: 오실레이터가 위상을 블록 끝에서만 감아, 전체 실행(배치)과 128표본 블록(실시간)의 결과가 정확한 정수 위상에서 달랐다(naive saw에서 1.0). 블록 크기에 따라 결과가 달라지는 문제였다. 커널 0.1.1에서 매 표본 감는다. 0.1.0은 보관 장치로 그대로 남겨 옛 작품은 같은 결과를 낸다(첫 실제 사용) | `test/archive.test.ts` | 시험 |
 | **수정한 기존 결함**: 엔진 캐시 키에 override와 domain이 빠져, 그것만 바뀌면 이전 결과를 돌려줬다 | `test/override.test.ts` | 시험 |
@@ -74,7 +76,7 @@
 ## 4. 미구현과 알려진 문제
 - **계약 분기**: PR #5(`contracts/lce-01-draft1`, ee76fc7)와 RENAT AI `genesis/lce-01`(8d2a483 등)은 `01-draft.1`에 "실패 메시지에 관측값 요약"을 추가했고 LCE-001 실측(c3c91c2)도 그 위에서 진행됐다. 이 브랜치의 `01-draft.2`(JCS·serve·plan/score·엄격 파싱·Apache-2.0)와 합쳐지지 않았다.
 - **계약 재합류 상태**: draft.1의 "실패 메시지 관측값"은 draft.2에 반영(85d5de6, 판정·digest 불변). RENAT AI 쪽 사본 갱신과 두 갈래 통합은 RENAT AI `claude/handoff-2026-12-09`의 첫 작업으로 남아 있다(이 브랜치는 RENAT AI 저장소를 바꾸지 않음).
-- Override & Pin: 파라미터 보호, 노드 단위 Structural Pin, Relative Override(파라미터), Regional Override(시간 구간, 네이티브 커널), Constraint Pin(두 값의 비율·차이·순서), 충돌 대기 후보가 있다. Functional Override, 공간·주파수 구간, 변환 노드와 파이썬 모듈의 구간 값, 셋 이상의 관계식은 미구현이다. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
+- Override & Pin: 파라미터 보호, 노드 단위 Structural Pin, Relative Override(파라미터), Regional Override(시간 구간, 네이티브 커널), Functional Override(고정 매핑 `map-linear/1`), Constraint Pin(두 값의 비율·차이·순서), 충돌 대기 후보가 있다. 다른 함수 종류(곡선·식), 공간·주파수 구간, 변환 노드와 파이썬 모듈의 구간 값, 셋 이상의 관계식은 미구현이다. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
 - 에이전트 계약 변화: 충돌 시 `/api/commit`이 409 `conflict-pending`. RENAT AI `table_link.py`는 아직 이 코드를 모른다.
 - 네이티브 primitive 버전: 이전 버전 보관 장치를 만들었다(`src/core/primitives-archive`, `scripts/archive-primitive.ts`, 보관 없이는 lock이 버전을 올리지 않음). 옛 pin은 옛 커널로 배치·실시간 모두 실행되고, 사람이 replaceModule로 올린다(시험). 첫 실제 보관: oscillator@0.1.0(블록 크기 의존 결함 수정 전 버전). 자동 migration(파라미터 변환)은 없다.
 - 재생 중 편집: 계획 재적재는 이제 상태를 이어받는다. 단, 노드 종류가 바뀐 노드와 지연 길이가 바뀐 지연선은 새로 시작한다. 파이썬 노드(사전 렌더)의 변경은 배치 재렌더 뒤에 반영된다.

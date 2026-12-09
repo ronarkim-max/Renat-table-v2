@@ -73,3 +73,24 @@ test('regression: the engine cache sees override-only and domain-only changes (s
   const r2 = await out()
   assert.equal(r2.length, 8000, 'domain-only change re-renders at the audio rate')
 })
+
+test('functional override map-linear/1: the value used is a pinned mapping of the base value', t => {
+  const s = WorkStore.create(tmp(t), 'ovr3')
+  try {
+    const osc = s.registry.native('renat.prim.oscillator').manifest.module.hash
+    assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(osc) }, { op: 'addNode', node: { id: 'a', module: osc, label: 'a', params: { freq: 5 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }])).ok)
+    const used = () => buildRtPlan(s.current.content, s.registry, null).nodes.find(n => n.id === 'a')!.params['freq']
+    const map: Op = { op: 'setOverride', node: 'a', param: 'freq', mode: 'map', fn: 'map-linear/1', points: [[0, 0], [10, 100], [20, 100]] }
+    assert.equal((s.commitOrQuarantine(cmd(s, [map], { origin: 'ai:renat', commandId: 'ai-m' })) as any).reason.code, 'forbidden')
+    assert.ok(s.commit(cmd(s, [map])).ok)
+    assert.equal(used(), 50, '5 → 50 on the first segment')
+    assert.ok(s.commitOrQuarantine(cmd(s, [{ op: 'setParam', node: 'a', param: 'freq', value: 15 }], { origin: 'ai:renat', commandId: 'ai-b' })).ok)
+    assert.equal(used(), 100, 'the AI changes the base; the mapping still applies (15 → 100)')
+    assert.ok(s.commit(cmd(s, [{ op: 'setParam', node: 'a', param: 'freq', value: 400 }])).ok)
+    assert.equal(used(), 100, 'held flat past the last point')
+    for (const bad of [[[0, 0]], [[10, 0], [0, 1]], [[0, NaN], [1, 1]]] as any[]) {
+      assert.ok(['invalid-op', 'invalid-command'].includes((s.commit(cmd(s, [{ ...map, points: bad } as Op])) as any).code), JSON.stringify(bad)) // NaN is not JSON data: refused before the ops
+    }
+    assert.equal((s.commit(cmd(s, [{ ...map, fn: 'map-cubic/9' } as any])) as any).code, 'invalid-op', 'an unknown (unpinned) function is refused')
+  } finally { s.close() }
+})

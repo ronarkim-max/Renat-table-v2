@@ -121,7 +121,13 @@ export interface NodeDoc {
   regions?: Record<string, RegionOverride[]>
 }
 
-export interface ParamOverride { mode: 'add' | 'mul'; amount: number }
+/**
+ * add / mul: Relative Override (base + amount, base × amount).
+ * map: Functional Override — the value used is a pinned function of the base value; `fn` names the
+ * function and its version ('map-linear/1': piecewise-linear through `points` [[in, out], …], in
+ * increasing, held flat outside), so the same document always maps the same way.
+ */
+export type ParamOverride = { mode: 'add'; amount: number } | { mode: 'mul'; amount: number } | { mode: 'map'; fn: 'map-linear/1'; points: [number, number][] }
 export interface RegionOverride { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul'; amount: number }
 
 export interface EdgeDoc {
@@ -191,6 +197,7 @@ export type Op =
   | { op: 'setProtected'; node: NodeId; params: string[] }
   | { op: 'setPinned'; node: NodeId; pinned: boolean }
   | { op: 'setOverride'; node: NodeId; param: string; mode: 'add' | 'mul'; amount: number }
+  | { op: 'setOverride'; node: NodeId; param: string; mode: 'map'; fn: 'map-linear/1'; points: [number, number][] }
   | { op: 'clearOverride'; node: NodeId; param: string }
   | { op: 'setRegions'; node: NodeId; param: string; regions: RegionOverride[] }
   | { op: 'putConstraint'; constraint: ConstraintPin }

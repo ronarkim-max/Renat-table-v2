@@ -98,7 +98,7 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - **해결은 사람만**: 전체 또는 고른 op 번호를 *현재* head에 적용하는 일반 사람 revision(Undo 가능, 저널에 `adopts: {pending, proposer, ops}` 기록) 또는 거절. 적용이 실패하면(예: 아직 보호됨) 아무것도 바뀌지 않고 후보는 대기로 남는다. 보호된 값을 바꾸려면 사람이 먼저 직접 보호를 풀어야 한다: 채택이 보호를 대신 풀지 않는다.
 - 같은 commandId 재전송은 같은 후보(멱등), 내용이 다르면 거부. 사람의 제안 승인(apply)은 즉시 행동이므로 후보로 보내지 않는다.
 - **에이전트 쪽 계약 변화**: 충돌 시 `/api/commit`이 409 `{code: "conflict-pending", pending, reason}`를 돌려준다(이전: 409 `protected`/`stale`). RENAT AI `genesis/table_link.py`는 이 코드를 "사람 결정 대기"로 다뤄야 한다(RENAT AI 쪽 작업).
-- 미구현이던 것 중 같은 날 구현: Structural Pin(노드 단위, `pinned`, 충돌 코드 `pinned`), 대상이 사라진 후보 표시, 반복 억제. Relative Override(파라미터 `overrides`, 사람만, change key `node:<id>#<param>~override`)도 같은 날 구현. Constraint Pin(두 값의 ratio/offset/order, 사람만, 성립하던 관계를 깨는 비인간 명령은 `constraint` 충돌 → 후보, 사람의 위반은 경고)도 같은 날 구현. Regional Override(시간 구간 `regions`, 네이티브 신호 커널의 live 값, 배치·실시간이 같은 표본에서 바뀜)도 같은 날 구현. 아직 없음: Functional Override, 공간·주파수 구간, 후보 만료.
+- 미구현이던 것 중 같은 날 구현: Structural Pin(노드 단위, `pinned`, 충돌 코드 `pinned`), 대상이 사라진 후보 표시, 반복 억제. Relative Override(파라미터 `overrides`, 사람만, change key `node:<id>#<param>~override`)도 같은 날 구현. Constraint Pin(두 값의 ratio/offset/order, 사람만, 성립하던 관계를 깨는 비인간 명령은 `constraint` 충돌 → 후보, 사람의 위반은 경고)도 같은 날 구현. Regional Override(시간 구간 `regions`, 네이티브 신호 커널의 live 값, 배치·실시간이 같은 표본에서 바뀜)도 같은 날 구현. Functional Override(`mode: map`, `fn: map-linear/1`: 함수 이름에 버전을 넣어 같은 문서가 늘 같게 매핑)도 같은 날 구현. 아직 없음: 다른 함수 종류, 공간·주파수 구간, 후보 만료.
 
 ## V2-IMPL-04 · 2026-12-09 · 재생 중 편집·A/V 동기·네이티브 커널 동결 (구현 브랜치 `claude/v2-p0-03`)
 

@@ -383,7 +383,11 @@ export class WorkStore {
     if (typeof cmd.commandId !== 'string' || !/^[A-Za-z0-9_.:-]{1,80}$/.test(cmd.commandId)) {
       return { ok: false, code: 'invalid-command', message: 'commandId required', head: this.current.head }
     }
-    const commandHash = createHash('sha256').update(canonical({ ops: cmd.ops, origin: cmd.origin, label: cmd.label })).digest('hex')
+    let commandHash: string
+    try { commandHash = createHash('sha256').update(canonical({ ops: cmd.ops, origin: cmd.origin, label: cmd.label })).digest('hex') } catch (e) {
+      // not representable as I-JSON (NaN, Infinity, …): refuse, do not throw
+      return { ok: false, code: 'invalid-command', message: `command is not valid JSON data: ${(e as Error).message}`, head: this.current.head }
+    }
     const seen = this.byCommand.get(cmd.commandId)
     if (seen && seen.commandHash && seen.commandHash !== commandHash) {
       return { ok: false, code: 'command-id-reused', message: 'commandId was already used for a different command', head: this.current.head }

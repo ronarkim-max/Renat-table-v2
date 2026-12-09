@@ -168,10 +168,18 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         const p = paramSpec(man(n), op.param)
         if (!p) throw new OpError('unknown-param', `unknown parameter ${op.param}`, at)
         if (op.op === 'setOverride') {
-          if (p.type !== 'number' && p.type !== 'integer') throw new OpError('invalid-op', 'only number parameters take a relative override', at)
-          if (op.mode !== 'add' && op.mode !== 'mul') throw new OpError('invalid-op', 'mode is add or mul', at)
-          if (!Number.isFinite(op.amount)) throw new OpError('invalid-op', 'amount must be a finite number', at)
-          n.overrides = { ...(n.overrides ?? {}), [op.param]: { mode: op.mode, amount: op.amount } }
+          if (p.type !== 'number' && p.type !== 'integer') throw new OpError('invalid-op', 'only number parameters take an override', at)
+          if (op.mode === 'map') {
+            const pts = op.points
+            if (op.fn !== 'map-linear/1') throw new OpError('invalid-op', `unknown mapping function ${op.fn}`, at)
+            if (!Array.isArray(pts) || pts.length < 2 || pts.length > 64 || pts.some(q => !Array.isArray(q) || q.length !== 2 || !q.every(Number.isFinite))) throw new OpError('invalid-op', 'points: 2..64 pairs of finite numbers', at)
+            if (pts.some((q, i) => i > 0 && q[0] < pts[i - 1]![0])) throw new OpError('invalid-op', 'points must go in increasing input order', at)
+            n.overrides = { ...(n.overrides ?? {}), [op.param]: { mode: 'map', fn: op.fn, points: pts.map(q => [q[0], q[1]] as [number, number]) } }
+          } else {
+            if (op.mode !== 'add' && op.mode !== 'mul') throw new OpError('invalid-op', 'mode is add, mul or map', at)
+            if (!Number.isFinite(op.amount)) throw new OpError('invalid-op', 'amount must be a finite number', at)
+            n.overrides = { ...(n.overrides ?? {}), [op.param]: { mode: op.mode, amount: op.amount } }
+          }
         } else if (n.overrides?.[op.param]) {
           const { [op.param]: _gone, ...rest } = n.overrides
           void _gone

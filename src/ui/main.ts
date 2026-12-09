@@ -6,6 +6,7 @@
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer } from './gpu.ts'
 import { tapBufferSize, tapsAt } from '../core/rtgraph.ts'
+import { applyOverride } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -528,7 +529,7 @@ async function stopAudio() {
 function usedValue(node: string, c: ControlSpec, base: unknown): unknown {
   const o = view?.content.nodes[node]?.overrides?.[c.id]
   if (!o || typeof base !== 'number') return base
-  let v = o.mode === 'mul' ? base * o.amount : base + o.amount
+  let v = applyOverride(base, o)
   if (c.min !== undefined) v = Math.max(c.min, v)
   if (c.max !== undefined) v = Math.min(c.max, v)
   return c.type === 'integer' ? Math.round(v) : v
@@ -620,17 +621,24 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   const ovr = view?.content.nodes[node]?.overrides?.[c.id]
   const rel = document.createElement('button')
   rel.className = 'rel'
-  rel.textContent = ovr ? (ovr.mode === 'mul' ? `×${ovr.amount}` : `${ovr.amount >= 0 ? '+' : ''}${ovr.amount}`) : '비율'
-  rel.title = ovr ? `사용값 ${fmt(Number(usedValue(node, c, Number(c.value))))} = 기본값 ${c.value} ${ovr.mode === 'mul' ? '×' : '+'} ${ovr.amount}. 기본값이 바뀌어도 이 비율은 유지됩니다(사람만 바꿈). 누르면 고치거나 해제` : '기본값 대비 비율(×) 또는 차이(+)를 겁니다. 기본값이 바뀌어도 유지됩니다'
+  const ovrText = (o: typeof ovr) => !o ? '' : o.mode === 'mul' ? `x${o.amount}` : o.mode === 'add' ? `${o.amount >= 0 ? '+' : ''}${o.amount}` : `map ${o.points.map(p => `${p[0]}:${p[1]}`).join(', ')}`
+  rel.textContent = ovr ? (ovr.mode === 'map' ? 'f(x)' : ovrText(ovr).replace(/^x/, '×')) : '비율'
+  rel.title = ovr ? `사용값 ${fmt(Number(usedValue(node, c, Number(c.value))))} = ${ovr.mode === 'map' ? `기본값 ${c.value}을(를) 고정 매핑(${ovrText(ovr)})에 넣은 값` : `기본값 ${c.value} ${ovrText(ovr)}`}. 기본값이 바뀌어도 유지됩니다(사람만 바꿈). 누르면 고치거나 해제`
+    : '기본값 대비 비율(x1.5), 차이(+100), 또는 고정 매핑(map 0:0, 100:50, 1000:2000)을 겁니다. 기본값이 바뀌어도 유지됩니다'
   if (c.control === 'text' || !c.editable) rel.disabled = true
   rel.onclick = () => {
-    const cur = ovr ? (ovr.mode === 'mul' ? `x${ovr.amount}` : `+${ovr.amount}`) : 'x1.5'
-    const t = prompt('기본값 대비: x1.5 (비율) 또는 +100 / -20 (차이). 비우면 해제', cur)
+    const t = prompt('기본값 대비: x1.5 (비율) · +100 / -20 (차이) · map 0:0, 100:50, 1000:2000 (고정 매핑, 입력:출력). 비우면 해제', ovrText(ovr) || 'x1.5')
     if (t === null) return
-    const m = /^\s*([x×*+-])\s*(-?[\d.]+(?:e-?\d+)?)\s*$/i.exec(t)
     if (!t.trim()) { if (ovr) commit(`${c.label} 비율 해제`, [{ op: 'clearOverride', node, param: c.id }]); return }
-    if (!m) return toast('x1.5 또는 +100 처럼 적어 주세요', true)
-    const mode = '+-'.includes(m[1]!) ? 'add' : 'mul', amount = Number(m[1] === '-' ? '-' + m[2] : m[2])
+    const mm = /^\s*map\s+(.+)$/i.exec(t)
+    if (mm) {
+      const points = mm[1]!.split(',').map(x => x.trim().split(':').map(Number) as [number, number])
+      if (points.length < 2 || points.some(p => p.length !== 2 || !p.every(Number.isFinite))) return toast('map 입력:출력, 입력:출력 … 처럼 적어 주세요', true)
+      return commit(`${c.label} 매핑 ${points.length}점`, [{ op: 'setOverride', node, param: c.id, mode: 'map', fn: 'map-linear/1', points }])
+    }
+    const m = /^\s*([x×*+-])\s*(-?[\d.]+(?:e-?\d+)?)\s*$/i.exec(t)
+    if (!m) return toast('x1.5 · +100 · map 0:0, 100:50 처럼 적어 주세요', true)
+    const mode = '+-'.includes(m[1]!) ? 'add' as const : 'mul' as const, amount = Number(m[1] === '-' ? '-' + m[2] : m[2])
     commit(`${c.label} ${mode === 'mul' ? '×' : '+'}${amount}`, [{ op: 'setOverride', node, param: c.id, mode, amount }])
   }
   // Regional Override: values only within time ranges of the timeline (batch and realtime switch at the same sample)
@@ -1072,7 +1080,7 @@ function describeOp(op: any): string {
     case 'putConstraint': return `관계 고정 ${op.constraint.id}`
     case 'removeConstraint': return `관계 해제 ${op.id}`
     case 'setRegions': return `${name} · ${op.param}: 시간 구간 ${op.regions.length}개`
-    case 'setOverride': return `${name} · ${op.param}: 기본값 ${op.mode === 'mul' ? '×' : '+'} ${op.amount}`
+    case 'setOverride': return `${name} · ${op.param}: ${op.mode === 'map' ? `고정 매핑 ${op.points.length}점` : `기본값 ${op.mode === 'mul' ? '×' : '+'} ${op.amount}`}`
     case 'clearOverride': return `${name} · ${op.param}: 비율 해제`
     case 'removeNode': return `${name} 노드 삭제`
     case 'addNode': return `노드 추가: ${op.node?.label || op.node?.id}`

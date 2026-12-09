@@ -41,7 +41,7 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
     for (const k of new Set([...Object.keys(f.overrides ?? {}), ...Object.keys(n.overrides ?? {})])) {
       const a = f.overrides?.[k], b = n.overrides?.[k]
       if (same(a ?? null, b ?? null)) continue
-      ops.push(b ? { op: 'setOverride', node: id, param: k, mode: b.mode, amount: b.amount } : { op: 'clearOverride', node: id, param: k })
+      ops.push(b ? { op: 'setOverride', node: id, param: k, ...structuredClone(b) } as Op : { op: 'clearOverride', node: id, param: k })
     }
   }
   for (const [id, e] of Object.entries(to.edges)) if (!from.edges[id] || !same(from.edges[id], e)) ops.push({ op: 'connect', edge: structuredClone(e) })

@@ -14,7 +14,7 @@
 | 검증 완료 | 작품 문서·typed 명령·저장/Undo/재열기, 보호 파라미터, **충돌 대기 후보(AI 충돌 명령 보존 → 사람만 전체/부분 채택·거절, 재열기 유지)**, 상태 고정/복원, 장애 격리, 실행 중 모듈 추가(제안→격리 검증→사람 승인→적용), 사람/에이전트 주체 분리, 공유 계약 `01-draft.2`(관측값 실패 메시지 반영) 교차 런타임(Linux), RFC 8785 벡터, **Windows+WSL2 격리 16/16·제품 경로 smoke(사용자 PC 실기)**, 공통 시간축·지연 간선 피드백·자체 DSP, 실시간 경로(Node·헤드리스 Chrome AudioWorklet이 배치와 수치 일치) |
 | 실기 (2026-12-09, 사용자 PC) | WebGPU compute·1M 삼각형 렌더 시간, 제품 worklet의 실제 오디오 장치 실시간 재생, `playbackStats` 언더런(4구간 중 1회 10 ms), 오디오+GPU 동시 부하, DSP 처리량, VRAM, **라이브 뷰(51만 삼각형, 오디오 탭 → GPU) A/V 동기 0 ms**(출력 타임스탬프 기준) — [evidence/pc-2026-12-09](evidence/pc-2026-12-09/README.md) |
 | 측정 못 함 | 들리는 재생 품질, 마이크·포토다이오드 기준 실제 A/V 차이, GPU 사용률 해석, 렌더 픽셀 정확성, 작업 공간 UI 조작의 PC 실측(컨테이너 Chrome에서는 사람 편집 루프·충돌 대기·선택적 되돌리기를 자동 확인) |
-| 미구현 | Override & Pin 중 Functional Override, 공간·주파수 구간, 변환 노드·파이썬 모듈의 시간 구간, 둘을 넘는 관계식, 네이티브 모듈의 파라미터 자동 migration(버전 보관은 구현), frame/event 도메인, 오디오↔GPU 실시간 연결, V1 자산 감사, 동시 AI 부하 측정(모델 미준비) |
+| 미구현 | Override & Pin 중 다른 함수 종류(곡선·식), 공간·주파수 구간, 변환 노드·파이썬 모듈의 시간 구간, 둘을 넘는 관계식, 네이티브 모듈의 파라미터 자동 migration(버전 보관은 구현), frame/event 도메인, 오디오↔GPU 실시간 연결, V1 자산 감사, 동시 AI 부하 측정(모델 미준비) |
 
 ## 다음 작업 (순서 = ROADMAP P0 → P1)
 완료(2026-12-09, `claude/v2-p0-03`): P0-A의 Table 쪽(관측값 메시지 draft.2 반영), P0-C 첫 실측, P0-B 최소 범위(충돌 대기 후보). 근거는 [IMPLEMENTATION_STATUS](docs/IMPLEMENTATION_STATUS.md), 결정은 [DECISIONS](docs/DECISIONS.md) V2-IMPL-03.

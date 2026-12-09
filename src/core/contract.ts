@@ -84,6 +84,19 @@ export function resolveParams(man: Manifest, given: Record<string, unknown>): Re
   return out
 }
 
+/** One override applied to a value (before the range is enforced). */
+export function applyOverride(x: number, o: ParamOverride): number {
+  if (o.mode === 'mul') return x * o.amount
+  if (o.mode === 'add') return x + o.amount
+  const pts = o.points
+  if (x <= pts[0]![0]) return pts[0]![1]
+  for (let i = 1; i < pts.length; i++) {
+    const [x1, y1] = pts[i]!, [x0, y0] = pts[i - 1]!
+    if (x <= x1) return x1 === x0 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0)
+  }
+  return pts[pts.length - 1]![1]
+}
+
 /**
  * The values a node runs with: resolved parameters with its human relative overrides applied
  * (base + amount or base × amount, kept in the parameter's range; integers rounded).
@@ -93,7 +106,7 @@ export function nodeParams(man: Manifest, node: { params: Record<string, unknown
   for (const [id, o] of Object.entries(node.overrides ?? {})) {
     const p = paramSpec(man, id)
     if (!p || typeof out[id] !== 'number') continue
-    let v = o.mode === 'mul' ? (out[id] as number) * o.amount : (out[id] as number) + o.amount
+    let v = applyOverride(out[id] as number, o)
     const [lo, hi] = p.range ?? [null, null]
     if (lo !== null && lo !== undefined) v = Math.max(lo, v)
     if (hi !== null && hi !== undefined) v = Math.min(hi, v)
