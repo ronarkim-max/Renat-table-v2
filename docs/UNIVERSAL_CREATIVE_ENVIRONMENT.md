@@ -1,5 +1,11 @@
 # Universal Creative Environment — AI-native 독자 실행 설계
 
+## 현행 통합 기준 (2026-12-06)
+기존 UCE 전 매체 범위·UCE 사례와 기준 보존. [3-Primitive Core/Override/재현성](ARCHITECTURE.md)을 실행·편집 계약으로, [P0~P5](ROADMAP.md)를 개발 우선순위로 적용한다. AI 없는 작품 A 수직 경로 먼저, 실제 창작 중 LCE/ACS, 전문 품질 A와 B 순차 검증. 전 매체 구현 완료나 새 고정 기능 목록이 아니다.
+
+---
+
+
 2026-12-05 · [V2-NATIVE-01](DECISIONS.md#v2-native-01--2026-12-05--사용자-확정) · 현행 제품 설계 방향. 구현·기술 선정·실측은 별도 검증 대상이다.
 
 UCE는 창작 범위와 제품 아키텍처를, [LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)은 Table과 RENAT AI가 공유하는 실행·확장 계약을 정의한다. 이 문서는 [12월 4일 UCE 설계](https://github.com/ronarkim-max/Renat-table-v2/blob/d39cd54c168f69aa28d1d0c91126caef55a6f508/docs/UNIVERSAL_CREATIVE_ENVIRONMENT.md)와 [분기된 ICP 지침](https://github.com/ronarkim-max/Renat-table-v2/blob/3771eb901cd67e4361eefb9d10faeebe26dc4df7/AGENTS.md)에서 검토한 내용을 현행 계획에 반영한다.
@@ -82,3 +88,6 @@ RENAT AI는 의도 해석, 초학제 원리 전이, 프로그램 합성, 개방�
 재사용을 먼저 검토하고 필요한 능력만 활성화한다. 수치해석·실시간 안정성의 본질적 복잡성은 보존하고, 상태 복제·브리지 동기화·중복 하네스의 비용은 줄인다. 후보는 동일 과제에서 품질·창작 자유도·지연·자원·안정성·복구를 비교하고 정식 편입 전에 독립 검증과 기존 승인 경계를 적용한다. [공개 제품 지침](../AGENTS.md)에서 회사 ICP 정본의 위치를 안내한다.
 
 [Native Convergence](NATIVE_CONVERGENCE.md) · [V1 선별 이관](V1_MIGRATION.md) · [제품 로드맵](ROADMAP.md) · [공통 LCE](LIVE_CREATIVE_EXTENSIBILITY.md)
+
+## ACS-01 — 인간이 탐색 가능한 개방형 환경
+[LCE-01]의 기능 합성과 [ACS-01](ADAPTIVE_CREATIVE_SPACE.md)의 실제 창작 탐색을 결합한다. 미리 정의된 모든 예술 파라미터가 아니라 L0 raw 실행→L1 안정 조작→L2 작업 공간→L3 확장→L4 축적을 제공. 빈 시작/무목적 실험/기존 작업에서 선택적으로 실제 후보, 사용자 선택·직접 편집·고정·해제 및 새 구조 연구를 지원한다. 전문 출력 품질은 [AQB-001](ARTISTIC_QUALITY_BENCHMARK.md)과 별도로 ACS-001로 인간 창작 향상을 검증한다.

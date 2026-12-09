@@ -1,5 +1,11 @@
 # 결정 기록
 
+## 2026-12-06 최종 검토 반영 — 현행 기준
+세 차례 외부 평가 및 최종 조건부 검토를 반영한다. VEP·3-Primitive Core·Override & Pin(충돌시 원본 보호 및 명시 대기)·재현성 3종·LCE A/B 우선 및 제한된 C/D·ACS 네 탐색/창작 문법·P0~P5 작품 중심 개발·저자원 특화 프론티어급 가설을 기존 명세에 통합. [ARCHITECTURE](ARCHITECTURE.md), [ROADMAP](ROADMAP.md), [LCE](LIVE_CREATIVE_EXTENSIBILITY.md), [ACS](ADAPTIVE_CREATIVE_SPACE.md), [AQB](ARTISTIC_QUALITY_BENCHMARK.md)가 세부 정본이다. 이전 일정/시간 목표/장비 고정 해석에 우선. 기술 선정·재시도 정책 수치·평가 수치·하드웨어 구매는 미확정/별도 검증 승인. 기존 V2-NATIVE-01, LCE-01, ACS-01, AQB-001, 원본·권리·안전 및 역사 보존. 실제 PC/전문 품질/독자 모델 성능 미검증. 사용자 요청에 따른 문서 반영이며 코드 변경/지출/학습 실행 승인 아님.
+
+---
+
+
 **현행 우선:** 아래 [V2-NATIVE-01](#v2-native-01--2026-12-05--사용자-확정)은 초기 분야 기능 목록과 GEN-UI-01의 외부 도입 확정을 개정한다. 과거 기록은 결정 계보로 보존한다.
 
 날짜: 2026-11-26. 이 문서는 대화에서 확정된 방향과 아직 검토할 설계안을 구분한다.
@@ -54,6 +60,12 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - UCE가 제품 범위를, LCE-01이 양쪽 실행 계약을 정의한다. 두 프로젝트는 초기부터 동일 버전·시험 자료로 통합 검증한다. [UCE 현행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md) · [LCE 계약](LIVE_CREATIVE_EXTENSIBILITY.md).
 - 언어·런타임·라이브러리, V1 항목별 이관, UI 후보 채택, 스키마·호환 버전, 수용 기준 수치 및 실제 제품 성능은 미확정이다. 이 기록은 제품 구현 또는 설치·지출·권한 변경 승인이 아니다.
 
+## ACS-01 — 2026-12-06 사용자 요청 반영
+사용자 문제 제기: 무한 자유도와 매번 새 파라미터를 생성하는 방식은 창작 능력과 품질을 떨어뜨릴 수 있다. 고정 기본 파라미터의 일괄 도입은 요구하지 않는다. 결정 방향: [적응형 창작 공간](ADAPTIVE_CREATIVE_SPACE.md)을 기존 UCE/LCE에 통합하고 전문 품질 [AQB-001](ARTISTIC_QUALITY_BENCHMARK.md)을 별도 게이트로 유지. 세부 구현과 수치/알고리즘 채택은 검증 전 설계; 기존 정책·평가·V1 보존.
+
+## DOCS-01 — 2026-12-09 문서 운영 정리
+사용자 요청에 따라 [AGENTS](../AGENTS.md)는 안정적인 원칙, [NEXT](../NEXT.md)는 짧은 현재 작업 브리프, [README](../README.md)는 문서 지도, [TECHNOLOGY_PORTFOLIO](TECHNOLOGY_PORTFOLIO.md)는 기존 연구 기술의 참조 지도에 집중한다. 목표·완료 기준·권리/공통 계약은 엄격하게 유지하고 알고리즘/구현 방식은 실제 증거에 따라 위임한다. 창작 규칙 발명은 기존 UCE/LCE/ACS 실행·검증 책임에 연결하며 Table에 독자 지능 학습 시스템을 중복 구축하지 않는다. 상세 계약, 경로, 역사, 기존 구현 브랜치, 승인 및 잠금 평가 유지. 이 변경은 문서 정리이며 코드 병합·설치·비용·권한 확대 승인이 아니다. 이전 정본: 52da78be6b8b36a788e55241557c7255a7a24a08.
+
 ## V2-IMPL-01 · 2026-12-05 · 구현 결정 (실측 근거)
 
 이미 승인된 범위 안의 기술 선택이다. 근거·대안·재검토 조건을 함께 기록하며, 결과는 [구현 현황](IMPLEMENTATION_STATUS.md)에 있다.
@@ -67,4 +79,13 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - **제안된 모듈은 자기 fixture 시험을 반드시 포함**하고, Table 격리 런타임에서 통과해야 적용 후보가 된다. 네트워크·subprocess·장치 권한 요청은 별도 사람 승인 기록이 필요해 자동 거부한다. 적용은 사람 결정만 가능하다(`by`가 기록에 남음).
 - **UI 기준: 내부 SurfaceDoc(카탈로그 제한, 파라미터·포트 바인딩)이 정본.** A2UI 1.0은 같은 성격(선언형·카탈로그 기반)의 교환 규격이므로 렌더러를 들여오지 않고 어댑터로 비교한다. Diffusion UI·Gestalt는 이번에 평가하지 않았다.
 - **`lce/`(lce-preview/0.1, 로컬 커밋 51ecfa5)는 대체됨.** 그 규칙(expectedRevision·해시, 보호 파라미터, 불변 revision, 재열기)은 코어 store와 `test/work.test.ts`로 이관했다. 원본은 git 기록에 보존한다.
-- 미결정(승인 필요): Windows에서 OS 격리 없이 AI 생성 모듈을 실행할지(모듈별 승인 등), 계약 버전 고정 시점, 공유 계약 파일의 라이선스.
+- 미결정이던 항목의 처리(2026-12-05 사용자 지시): Windows 일반 권한 직접 실행은 채택하지 않음 → WSL2 + 동일 Linux 격리(V2-IMPL-02). 공유 계약·합성 fixture는 Apache-2.0(`contracts/lce-01`만). 계약 영구 고정은 다매체 실행·교차 런타임 검증 뒤로 보류.
+
+## V2-IMPL-02 · 2026-12-05 · 구현 결정 (구현 브랜치 `claude/v2-runtime-02`, 실측 근거)
+
+구현 에이전트의 기술 선택이며 사용자 확정 결정이 아니다. 근거와 측정은 [구현 현황](IMPLEMENTATION_STATUS.md)·`evidence/`.
+- **신호 커널 하나를 배치와 실시간이 공유**(`src/core/kernels.ts`, import 없는 순수 TS, process()에서 할당 금지). 실시간은 AudioWorklet 안의 `RtGraph`, 배치는 같은 커널을 감싼 `KernelInstance`. 두 경로의 출력 차이를 시험으로 고정(Node 3e-8, Chrome 7.5e-9). 네이티브 언어(Rust/C++/wasm) 전환은 이 부하·지연 실측이 기준 미달일 때 재검토.
+- **공통 시간축**: 하나의 timeline을 도메인별 속도(제어 `rate_hz`, 오디오 `audio_hz`)로 표본화. 도메인이 다른 연결은 명시적 변환 노드(`to_audio`/`to_control`)만 허용. 변환 커널은 절대 시간 위치로 계산해 블록 크기와 무관.
+- **피드백 = 지연 간선**(`edge.delay` 샘플). 0-지연 순환은 거부. 루프(SCC)는 가장 짧은 지연 이하 블록으로 실행.
+- **Windows 격리 = WSL2 안에서 같은 sandbox 스크립트**(user/net/pid/mount namespace, 읽기 전용 최소 루트, 빈 환경, Table 전용 venv `~/.renat-table/py`). Windows 일반 권한 직접 실행 금지(사용자 지시).
+- **GPU = WebGPU(브라우저)**, 어댑터가 없으면 기존 2D 경로로 자동 전환. 호스트(Node) 쪽 GPU 연산은 도입하지 않음. 실제 GPU 성능은 미측정.

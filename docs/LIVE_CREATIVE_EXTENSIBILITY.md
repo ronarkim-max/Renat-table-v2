@@ -1,10 +1,18 @@
 # Live Creative Extensibility — RENAT AI × Renat Table V2
 
+## 현행 LCE 우선 경로·실행 경계
+2026-12-06 최종 외부 검토 반영 · 현행 개발 지침. 아래 개정 사항이 이전 실행 순서·시간 목표와 충돌하면 우선한다. 기존 목표·권한·잠금 평가·역사 기록은 보존한다. 이는 설계 확정이며 구현/실측 완료가 아니다.
+A(기존 검증된 빌딩블록 재조합) → B(필요한 제한된 수식/셰이더/DSP/코드 합성)를 우선 검토. 적합하지 않은 이유를 기록하면 C(외부 의존성 흡수)/D(신규 알고리즘 연구) 가능. C/D의 신규 설치·실행/비용/네트워크·연구 자원은 기존 명시 승인 범위 확인; 범위 밖은 별도 승인. 타입/포트/단위/스키마 결정론적 생성·컴파일러 검사 → 격리 실행·관측/오류 → 모델의 국소 수정 → 재검증. 권리/공급망/버전 잠금, 자원(시간/CPU/GPU/RAM/VRAM/IO/프로세스/오디오 deadline) 및 재시도 상한을 과제별 시작 전에 명시하고 집행. 초기 정책 제안: 자동 수정 최대 2회, 총 3회 시도, 별도 승인으로 예산 확대 가능; 실제 p50/p95와 실패 비용에 따라 사전등록 정책 개정. 한도 초과·권한 불명·타임아웃·검증 실패 시 중단, 임시 상태 폐기/격리, 기존 유효 graph/revision·출력 보존, 원인 및 A/B 대안/수동 경로 표시. 미검증 코드는 정본/실시간 경로 투입 금지; sandbox도 완전 안전 보장 아님.
+기존 재사용 10초/단순 변경 1분/일반 5–10분/복잡 60분은 역사적 탐색 가설로 보존하고 현행 보장/SLA/일률 완료 게이트로 사용하지 않는다. 경로·복잡도·cold/warm·preview/creative-ready/production-ready별 측정 및 실패 포함. 사용 중단/rollback은 별도 수용시험. P0 최소 계약·격리, P1 AI 없는 작품 A 기본 루프, P2 실제 창작에서 본격 LCE. 보호 충돌 시 [아키텍처](ARCHITECTURE.md)의 원본 우선 및 충돌 대기 규칙 적용.
+
+---
+
+
 **V2-NATIVE-01 적용:** [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)가 제품 범위를 정의한다. 이 문서가 공통 계약의 유일한 정본이다. 외부 전문 앱 없이 실행되는 핵심 경로를 실증하며 A2UI·Diffusion UI·Gestalt는 [후보 검증](GENERATIVE_UI.md)을 거친다. 기존 계약 필드와 시험 목표는 유지하며 구체 스키마 버전은 공동 시험 후 고정한다.
 2026-12-05 · LCE-01 · 사용자 승인 설계 방향. 구현·성능 실측은 아직 미검증.
 이 문서는 두 제품이 공유하는 확장 계약의 정본이다. 기존 Creative State/Typed Creative IR, Capability ABI, UCR, Native Convergence, 내부 UISurfaceSpec, 거래/Undo 및 개인 능력 레지스트리를 확장하며 대체하거나 복제하지 않는다. 구체 스키마/백엔드는 공동 호환 시험 후 버전 고정한다.
 
-구현 브랜치의 [실행 명세·수용 시험](V2_EXECUTION_CONTRACT.md)과 [L0 수직 시제품](../lce/README.md).
+구현 브랜치의 [실행 명세·수용 시험](V2_EXECUTION_CONTRACT.md)과 [구현 현황](IMPLEMENTATION_STATUS.md). (이전 L0 시제품 `lce/`는 코어로 대체되어 git 기록에만 있다.)
 
 ## 1. 목적과 사용자 경험
 Creative Universality: 미리 내장하지 않은 창작 방법도 대화와 직접 편집을 오가며 구현한다. 사람이 아이디어를 제시하면 RENAT AI가 원리·방법·한계를 설명하고, 사용자가 선택하면 승인 범위 내 기술 설치/코드 작성/어댑터/포트/파라미터/노드/UI/검증/현재 작품 삽입까지 수행한다. 사용자는 AI 없이도 편집·실행·복원할 수 있다. 후속 요청은 모듈의 정의와 연결을 함께 증분 변경한다. 예시: 곡선·변환·메시 조합으로 절차적 형상 → 실제 포트/노브 바인딩 → 모듈 후속 변경 및 직접 편집. [이전 신경 동역학·EEG 사례](https://github.com/ronarkim-max/Renat-table-v2/blob/119b0c7dfa74e8b96115ecaef43b3b07966cfb5b/docs/LIVE_CREATIVE_EXTENSIBILITY.md#1-목적과-사용자-경험)는 선택적 연구 예시로 보존한다. 임의 아이디어의 물리적·계산적 실현 가능성은 별도 판단한다.
@@ -25,7 +33,7 @@ A 기존 능력 재조합, B 직접 코드/수식/DSP 합성, C 외부 라이브
 - lifecycle init/process-or-step/event/reset/cancel/health/dispose; snapshot/restore 및 state migration 가능 범위, deterministic/seed, offline/realtime/batch 지원. 모든 모듈이 모든 lifecycle을 지원한다고 가정하지 않는다.
 - UI는 schema 기반 기본 노드/컨트롤 자동 생성, 기존 UISurfaceSpec 및 카탈로그에서 필요에 따라 커스텀 패널. UI는 정본이 아니며 typed command/transaction으로 편집. 모든 기능은 기본 UI/코드에서도 접근 가능.
 - AI 생성물은 source/manifest/lock/tests/evidence를 프로젝트 또는 개인 registry에 저장. 프로젝트별 version pin, 변경 preview, protected range, 원자적 graph diff·undo/redo·부분 채택·분기·export/reopen/rollback. 호환되지 않는 state 변경은 안전한 reset/새 분기 및 사용자 통제. concurrent edit는 revision 비교 후 충돌 해결; 조용히 덮어쓰지 않는다.
-- 실행 가능한 초안(`01-draft.1`, 미고정): [contracts/lce-01](../contracts/lce-01/README.md)의 스키마·공통 conformance 도구·합성 fixture를 Table과 RENAT AI가 같은 파일로 사용한다. 양쪽 실행 보고서가 일치하기 전에는 호환 완료로 표시하지 않는다.
+- 실행 가능한 초안(이 브랜치: `01-draft.2`, 임시 공동 기준·미고정): [contracts/lce-01](../contracts/lce-01/README.md)의 스키마·공통 conformance 도구·합성 fixture를 Table과 RENAT AI가 같은 파일로 사용한다. 주의: PR #5와 RENAT AI `genesis/lce-01`은 `01-draft.1`+관측값 실패 메시지(ee76fc7/8d2a483)로 별도 진행 중이며 아직 draft.2와 합쳐지지 않았다([HANDOFF](../HANDOFF.md)). 양쪽 실행 보고서가 일치하기 전에는 호환 완료로 표시하지 않는다.
 
 ## 5. 실행과 품질
 기존 UCR에 native realtime, 격리 script/worker, GPU, optional external API/CLI의 실행 방식을 선택적 추가. Python은 프로젝트별 환경 및 캐시(uv 후보), 실제 보안 격리는 OS 권한·파일/네트워크 제한·CPU/GPU/RAM/시간 한도. 임의 설치 스크립트/공급망, 출처·라이선스·SBOM·플랫폼 확인. 신뢰된 API introspection은 격리 환경에서 수행하고 서명만으로 의미·안전·단위를 추정하지 않는다. 외부 문서/코드는 비신뢰 데이터. 비밀/개인 데이터 외부 전송 및 비용·권한 확대는 별도 승인.
@@ -42,3 +50,6 @@ L0: 기존 코드/IR/ABI/시간/권한/UI/Code Mode 및 V1 자산 감사; 양쪽
 
 ### 독자 실행 및 양쪽 호환 확인
 Table에 저장한 대표 작품을 외부 전문 앱이 설치되지 않은 환경에서 재열고 실행·수동 편집·저장·Undo·rollback한다. AI를 끊고 같은 출력·상태를 재현하며, 지원하는 모듈은 standalone과 같은 계약·시험 자료로 결과를 비교한다. 모듈 실패, stale revision, 누락된 선택적 의존성을 따로 시험한다. UI 후보를 제거한 기본 경로도 확인한다. 통과 여부와 허용 오차는 실제 증거로 기록한다.
+
+## ACS-01 연계
+[Adaptive Creative Space](ADAPTIVE_CREATIVE_SPACE.md)는 LCE의 대체가 아니다. 기존 능력·실제 축 탐색을 먼저 활용하며 새로운 구조가 필요할 때 LCE A/B/C/D 경로를 호출한다. parameter mapping/constraint/candidate는 기존 IR/ABI/UISurfaceSpec/Experiment Record/transaction으로 표현, 원시 제어와 독자 실행 보존. ACS의 새로운 축·제약·모듈은 실제 근거, revision, 사용자 채택 및 pin을 요구한다. LCE-001과 ACS-001, AQB-001은 별도 시험.

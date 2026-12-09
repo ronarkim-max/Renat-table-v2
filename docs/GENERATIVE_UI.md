@@ -1,4 +1,10 @@
 # Generative Creative Interface — 안정적인 편집과 적응형 UI
+
+## 현행 적응형 편집 기준
+[ACS](ADAPTIVE_CREATIVE_SPACE.md)와 [Override](ARCHITECTURE.md) 적용. 자동 축/제안은 보조, 수동 조작·사용자 수식·전문 파라미터·고정 매핑 동등 지원. P1 안정 기본 UI/직접 편집 먼저, P2 실제 요구에서 적응형 UI. 내부 계층·버전 복잡성 최소 노출, 충돌 대기 상태와 명시적 해결을 제공.
+
+---
+
 2026-12-05 · 적응형 UI 방향 확정, 외부 기술은 검증 조건부. 아래 상세 구현·시험 계획은 제안이며 구현 완료가 아니다.
 
 ## 1. 결정과 목표
@@ -51,3 +57,6 @@ UI4 (G4 또는 병렬 연구): Diffusion UI/Interface World Model 공개 후 공
 
 ## 2026-12-05 모듈 정의로부터 자동 UI
 [LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)의 Module Protocol metadata를 기존 UISurfaceSpec/카탈로그에 매핑하여 노드, port, parameter, 기본 편집 UI를 자동 구성한다. AI가 필요할 때만 복합 패널 생성; A2UI는 외부 교환 어댑터의 첫 비교 후보. 파라미터는 실제 local binding 및 modulation, live/rebuild update policy, stable ID/version/revision, 타입/단위/범위 검증을 공유한다. 포트 추가·UI 수정은 증분 diff, preview/commit/undo; 사용자 직접 편집 및 AI 없는 실행 유지. UI-001과 LCE-001 연계; 기본 UI 생성 1초 목표는 실측 전 가설.
+
+## ACS-01 탐색 인터페이스
+[공통 명세](ADAPTIVE_CREATIVE_SPACE.md) L1/L2. 기존 카탈로그로 raw control/의미 축/실제 후보 비교/constraint scope/anchor/부분 채택/원시 구조 접근을 제공. 관측된 mapping과 단위·범위·근거·미실측을 표시, 연속 제어와 topology 변경 구분. 사용자 pin, ID·조작 방향·자동화·키맵 유지 및 명시적 migration. 비동기 후보는 집중 작업을 방해하지 않으며 요청형 기본, opt-in 선제 제안. AI 단절에도 저장된 UI가 실행·편집 가능. 기존 UI 후보는 이 계약을 만족할 때만 활용.

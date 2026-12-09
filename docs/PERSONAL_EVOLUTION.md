@@ -1,5 +1,11 @@
 # 사용자별 개방형 자기진화 — Personalized Open-ended Evolution
 
+## 창작 문법과 보호 편집
+[ACS 개정](ADAPTIVE_CREATIVE_SPACE.md) 및 [Override](ARCHITECTURE.md) 적용. 사용자 창작 구조는 숨겨진 스타일 자동화 대신 수정 가능한 규칙/노드/수식·레시피로 축적. 재생성/개인화가 pin 또는 원본을 변경하면 충돌 대기·원본 보존. 평가와 승인, 편의/창작 분리 유지.
+
+---
+
+
 [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 역할 경계를 적용한다. RENAT AI가 개방형 진화의 실험 전략·후보 선택·학습을 맡고 Table은 버전이 고정된 레지스트리·작품 분기·직접 편집·가역 적용을 제공한다.
 
 ## 확정 방향
@@ -45,3 +51,6 @@ L1 작업기억/검색, L2 스킬과 프롬프트·전략의 진화, L3 신규 �
 
 ## 2026-12-05 능력 합성과 추상화
 [LCE-01](LIVE_CREATIVE_EXTENSIBILITY.md)에 따라 임시 모듈은 작품에 version pin, 반복적으로 검증된 능력만 개인/공용 registry 승격. RENAT AI Experience/Dreaming에서 성공·실패·반복 코드를 추출하고 독립 holdout에서 재사용 효율을 검증한다. 중복 Table 학습 시스템 금지. AI 가중치 학습은 RENAT AI의 권리·검증·승격 경로에 따르고, 단순 도구 축적과 구분한다.
+
+## ACS-01 숙련도와 개인 창작 문법
+[공통 명세](ADAPTIVE_CREATIVE_SPACE.md) L4. 의미 축·제약·매핑·조작 패널을 안정 ID/version으로 pin하여 다음 작품에서 재사용. 개인 라이브러리 승격은 사용자 선택, 범용 승격은 독립 검증 및 권리 확인. 축 의미/단위/방향/자동화·MIDI/OSC 바인딩 소급 변경 금지. 사용자가 학습한 조작은 보존하고 편의 학습과 미적 선호를 분리; 낯선 후보 및 무목적 탐색 유지. AI Dreaming은 일반화 후보만 제안한다.
