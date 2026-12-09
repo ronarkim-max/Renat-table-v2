@@ -48,7 +48,7 @@ const build = [...['oscillator', 'envelope', 'to_audio', 'math', 'filter', 'mix'
   { op: 'setRegions', node: 'clk', param: 'offset', regions: [{ from_s: 16, to_s: 28, mode: 'set', amount: 0.5 }] } as Op,
   node('kenv', 'envelope', { attack_s: 0.001, decay_s: 0.15, sustain: 0, release_s: 0.01 }), edge('clk', 'out', 'kenv', 'gate'), node('kenvA', 'to_audio'), edge('kenv', 'out', 'kenvA', 'in'),
   node('kosc', 'oscillator', { freq: 52 }, 'audio'), node('kick', 'math', { op: 'mul' }, 'audio'), edge('kosc', 'out', 'kick', 'a'), edge('kenvA', 'out', 'kick', 'b'),
-  node('out', 'mix', { g1: 1, g2: 0.8, gain: 0.8 }, 'audio'), edge('vca', 'out', 'out', 'in1'), edge('kick', 'out', 'out', 'in2'),
+  node('out', 'mix', { g1: 1, g2: 0.8, gain: 0.6 }, 'audio'), edge('vca', 'out', 'out', 'in1'), edge('kick', 'out', 'out', 'in2'),
   node('spk', 'audio_out', { gain: 1 }), edge('out', 'out', 'spk', 'left'), edge('out', 'out', 'spk', 'right')]
 const buildOps = commit(build, 'arrangement')
 
