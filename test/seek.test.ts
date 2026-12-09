@@ -124,3 +124,41 @@ test('seek with a cross-fade: the first F samples blend the old sound out and th
     assert.ok(Math.abs(got[i]! - want) < 1e-6, `sample ${i}: ${got[i]} vs ${want}`)
   }
 })
+
+test('random sequences of live actions (plans now / at a boundary / at a bar edge / held + fire, jumps, repeats, listening to a node) never throw, never go silent-forever or non-finite, and a plain jump is always exact', t => {
+  const p = plan(t), q = plan(t, true) // two plans (the second loops)
+  const ref = blocks(new RtGraph(p, 128), 200)
+  const rng = (seed: number) => { let x = seed; return () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32) }
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = rng(seed), live = new LiveGraph()
+    live.seekFade = r() < 0.5 ? 0 : 50; live.loopFade = r() < 0.5 ? 0 : 20
+    live.set(new RtGraph(p, 128))
+    const o = [new Float32Array(128), new Float32Array(128)]
+    let heard = 0
+    for (let step = 0; step < 60; step++) {
+      const a = r(), size = [128, 37, 64][Math.floor(r() * 3)]!
+      try {
+        if (a < 0.1) live.set(new RtGraph(r() < 0.5 ? p : q, 128))
+        else if (a < 0.18) live.set(new RtGraph(p, 128), { every: 2000 })
+        else if (a < 0.24) live.set(new RtGraph(p, 128), { edge: { node: 'clk', port: 'out' } })
+        else if (a < 0.3) live.set(new RtGraph(p, 128), { hold: true })
+        else if (a < 0.34) live.fire()
+        else if (a < 0.42) { live.ffBlocks = 1 + Math.floor(r() * 50); live.seek(new RtGraph(p, 128), Math.floor(r() * 20000)) }
+        else if (a < 0.5) { const s0 = Math.floor(r() * 15000); live.setLoop(new RtGraph(p, 128), s0, s0 + 100 + Math.floor(r() * 3000)) }
+        else if (a < 0.54) live.clearLoop()
+        else if (a < 0.6) live.monitor(r() < 0.5 ? 'osc' : null)
+      } catch (e) { assert.fail(`seed ${seed} step ${step}: ${(e as Error).message}`) }
+      const res = live.process(o.map(c => c.subarray(0, size)), size)
+      for (const c of o) for (let i = 0; i < size; i++) { assert.ok(Number.isFinite(c[i]!), `seed ${seed} step ${step}: non-finite`); if (c[i] !== 0) heard++ }
+      void res
+    }
+    assert.ok(heard > 0, `seed ${seed}: never a sound`)
+    // whatever came before: a plain jump (no fade, no repeat) is exact from the takeover
+    live.seekFade = 0; live.clearLoop(); live.monitor(null)
+    live.set(new RtGraph(p, 128), { fresh: true })
+    live.ffBlocks = 100000; live.seek(new RtGraph(p, 128), 7777)
+    while (!(live.process(o, 128) as any)?.sought) { /* until the takeover */ }
+    const got = blocks(live, 3)
+    assert.deepEqual(got, ref.slice(7777, 7777 + got.length), `seed ${seed}: the final jump is exact`)
+  }
+})
