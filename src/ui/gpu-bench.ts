@@ -344,17 +344,25 @@ async function run() {
   // (half a core) while the sound plays; does that cost underruns, and how quick is a jump to 100 s then?
   await mark('audio-warm')
   try {
-    r.audio_warm = await realtime(64, 12, async (stop, node, p0) => {
-      const p = { ...p0, duration_s: 120 }
+    r.audio_warm = await realtime(64, 12, async (stop, _node, p0) => {
       const w = new Worker('seek-worker.js')
-      w.postMessage({ warm: p })
+      w.postMessage({ warm: { ...p0, duration_s: 120 } })
       while (!stop()) await sleep(100)
-      const t = performance.now()
-      const res: any = await new Promise(rs => { w.onmessage = e => rs(e.data); w.postMessage({ id: 1, plan: p, at_s: 100 }) })
       w.terminate()
-      return { piece_s: 120, warm_s: 12, jump_to_s: 100, jump_ms: +(performance.now() - t).toFixed(1), worker_ms: res.ms, from_s: res.from_s, checkpoints: res.checkpoints, error: res.error ?? null }
+      return { piece_s: 120, warm_s: 12, what: 'background run-through only (10 ms work, 10 ms rest)' }
     })
   } catch (e) { r.audio_warm = { error: String(e) } }
+  // then, separately, the worst case it leaves: a jump 100 s into the long piece computed at full speed
+  // (one core busy for ~20 s) while 64 voices play
+  await mark('audio-farjump')
+  try {
+    r.audio_farjump = await realtime(64, 1, async (_stop, _node, p0) => {
+      const p = { ...p0, duration_s: 120 }, w = new Worker('seek-worker.js'), t = performance.now()
+      const res: any = await new Promise(rs => { w.onmessage = e => rs(e.data); w.postMessage({ id: 1, plan: p, at_s: 100 }) })
+      w.terminate()
+      return { piece_s: 120, jump_to_s: 100, jump_ms: +(performance.now() - t).toFixed(1), worker_ms: res.ms, from_s: res.from_s, error: res.error ?? null }
+    })
+  } catch (e) { r.audio_farjump = { error: String(e) } }
   if (dev) {
     await mark('live-view')
     try { r.live_view = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10) } catch (e) { r.live_view = { error: String(e) } }
