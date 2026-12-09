@@ -95,10 +95,14 @@ export class MeshRenderer {
 
   setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array): void {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as number[][]).flat())
-    const tri: number[] = []
-    if (faces instanceof Uint32Array) tri.push(...faces)
-    else for (const f of faces as number[][]) for (let k = 1; k + 1 < f.length; k++) tri.push(f[0]!, f[k]!, f[k + 1]!)
-    const idx = faces instanceof Uint32Array ? faces : Uint32Array.from(tri)
+    // Typed index arrays are used as-is (spreading millions of indices into push() overflows the stack).
+    let idx: Uint32Array
+    if (faces instanceof Uint32Array) idx = faces
+    else {
+      const tri: number[] = []
+      for (const f of faces as number[][]) for (let k = 1; k + 1 < f.length; k++) tri.push(f[0]!, f[k]!, f[k + 1]!)
+      idx = Uint32Array.from(tri)
+    }
     const nrm = normals(pos, idx)
     let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
     for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, pos[i + k]!); hi[k] = Math.max(hi[k]!, pos[i + k]!) }
