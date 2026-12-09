@@ -1014,6 +1014,18 @@ async function drawInspector() {
   pin.title = 'AI와 자동화가 이 노드의 값·연결·모듈을 바꾸거나 지우지 못하게 합니다(제안은 충돌 대기로 남습니다)'
   pin.onclick = () => commit(`${nd.label} ${nd.pinned ? '고정 해제' : '고정'}`, [{ op: 'setPinned', node: nd.id, pinned: !nd.pinned }])
   root.append(pin)
+  // a newer version of this node's native module: the person upgrades (old pins keep running the old code)
+  const curPin = view!.content.modules[nd.module] as { id: string; version: string } | undefined
+  const newer = curPin && view!.palette.find(m => m.id === curPin.id && m.hash !== nd.module && cmpVer(m.version, curPin.version) > 0)
+  if (curPin && newer) {
+    const up = document.createElement('button'); up.className = 'upgrade'
+    up.textContent = `새 버전으로 올리기: ${curPin.version} → ${newer.version}`
+    up.title = '같은 값과 연결로 새 버전 모듈로 바꿉니다. 실행 상태(위상 등)는 처음부터 시작합니다. Undo로 되돌릴 수 있습니다'
+    up.onclick = () => commit(`${nd.label} ${curPin.version} → ${newer.version}`, [
+      ...(view!.content.modules[newer.hash] ? [] : [{ op: 'pinModule', pin: { id: newer.id, version: newer.version, hash: newer.hash, runtime: newer.runtime as any } } as Op]),
+      { op: 'replaceModule', node: nd.id, to: newer.hash, params: nd.params } as Op])
+    root.append(up)
+  }
   // listen to this node alone (device monitoring; the work and its speakers are unchanged)
   if (s.outputs.some(p => p.domain === 'audio' || (nd as { domain?: string }).domain === 'audio')) {
     const lb = document.createElement('button')
@@ -1219,6 +1231,12 @@ function drawGraph() {
 let wireFrom: { node: string; port: string } | null = null
 
 /** Samples of delay that make a feedback connection possible: one audio block, or one control sample. */
+/** Compare dotted versions numerically (0.1.10 > 0.1.2). */
+function cmpVer(a: string, b: string): number {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d }
+  return 0
+}
 /** The domain a port runs in: a node placed in another domain (node.domain, polymorphic modules) moves its control-rate signal ports there (contract.effectiveManifest). */
 function portDomain(node: string, p: { type: string; domain: string }): string {
   const nd = (view?.content.nodes[node] as { domain?: string } | undefined)?.domain

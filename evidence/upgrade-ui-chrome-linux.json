@@ -1,0 +1,46 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "a node on the newest version offers no upgrade",
+   "passed": true
+  },
+  {
+   "step": "the 0.1.1 node offers 0.1.2",
+   "passed": true,
+   "detail": "새 버전으로 올리기: 0.1.1 → 0.1.2"
+  },
+  {
+   "step": "upgraded in one revision, values and connection kept",
+   "passed": true,
+   "detail": {
+    "version": "0.1.2",
+    "params": {
+     "freq": 330,
+     "amp": 0.2,
+     "offset": 0,
+     "phase": 0,
+     "shape": "saw",
+     "bandlimit": false
+    }
+   }
+  },
+  {
+   "step": "the node now has the phase_mod input",
+   "passed": true
+  },
+  {
+   "step": "no upgrade offered any more",
+   "passed": true
+  },
+  {
+   "step": "Ctrl+Z → back to 0.1.1",
+   "passed": true
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}
