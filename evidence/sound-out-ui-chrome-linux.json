@@ -2,6 +2,11 @@
  "passed": true,
  "steps": [
   {
+   "step": "the file name says which revision it is",
+   "passed": true,
+   "detail": "Drone trial-f53723aa.wav"
+  },
+  {
    "step": "WAV downloads the whole piece: float32, 2 ch, 48 kHz, 60 s, not silent",
    "passed": true,
    "detail": {
@@ -17,20 +22,25 @@
    "step": "capture: the 8 s before the playhead (22\u201330 s), this revision",
    "passed": true,
    "detail": {
-    "id": "c3-mxga50hn",
+    "id": "c3-mxgem4ft",
     "label": "drift moment",
     "revision": 3,
     "hash": "f53723aacf5c853896397a320f1427276c7404408a2524e4eb1486d37b327efb",
     "from_s": 22,
     "to_s": 30,
     "by": "human",
-    "at": "2026-12-09T15:25:16.091Z",
+    "at": "2026-12-09T17:30:32.825Z",
     "sound": "recomputed from the revision"
    }
   },
   {
    "step": "the work changes after the capture",
    "passed": true
+  },
+  {
+   "step": "the capture's file name keeps its label and the captured revision",
+   "passed": true,
+   "detail": "drift moment-f53723aa.wav"
   },
   {
    "step": "the capture's WAV from the list = the export of that range before the change (byte-identical)",

@@ -162,20 +162,23 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (req.method === 'GET' && p === '/api/fragments') return json(200, session.library.list())
       const wavOut = (r: Awaited<ReturnType<typeof session.exportWav>>, name: string) => {
         if (!r.ok) return json(409, r)
-        res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${name}.wav"`, 'x-renat-clipped-samples': String(r.clipped), 'x-renat-revision': r.revisionHash })
+        // the file name says which revision it is (a saved file has no headers); any language's letters are kept
+        const base = `${(name.normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').trim() || 'work')}-${r.revisionHash.slice(0, 8)}`
+        const ascii = base.replace(/[^A-Za-z0-9 _.-]/g, '_')
+        res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${ascii}.wav"; filename*=UTF-8''${encodeURIComponent(base)}.wav`, 'x-renat-clipped-samples': String(r.clipped), 'x-renat-revision': r.revisionHash })
         res.end(r.bytes)
       }
       if (req.method === 'GET' && p === '/api/export.wav') {
         const q = url.searchParams, num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined)
         const bits = q.get('bits') === '16' ? 16 : 32
-        return wavOut(await session.exportWav({ from_s: num('from'), to_s: num('to'), bits }), (session.store.current.content.title || 'work').replace(/[^A-Za-z0-9 _.-]/g, '_'))
+        return wavOut(await session.exportWav({ from_s: num('from'), to_s: num('to'), bits }), session.store.current.content.title || 'work')
       }
       if (req.method === 'GET' && p === '/api/captures') return json(200, session.captures())
       const cw = req.method === 'GET' ? p.match(/^\/api\/captures\/([\w-]+)\.wav$/) : null
       if (cw) {
         const c = session.captures().find(x => x.id === cw[1])
         if (!c) return json(404, { error: 'unknown capture' })
-        return wavOut(await session.exportWav({ hash: c.hash, from_s: c.from_s, to_s: c.to_s, bits: url.searchParams.get('bits') === '16' ? 16 : 32 }), c.label.replace(/[^A-Za-z0-9 _.-]/g, '_') || c.id)
+        return wavOut(await session.exportWav({ hash: c.hash, from_s: c.from_s, to_s: c.to_s, bits: url.searchParams.get('bits') === '16' ? 16 : 32 }), c.label || c.id)
       }
       if (req.method === 'GET' && p === '/api/library/tools') return json(200, session.library.tools())
       const fg = req.method === 'GET' ? p.match(/^\/api\/fragments\/([0-9a-f]{16})$/) : null

@@ -41,6 +41,8 @@ try:
         with pg.expect_download(timeout=60000) as dl:
             pg.click("#export")
         info = wav_info(Path(dl.value.path()).read_bytes())
+        h0 = json.loads(req("/api/work"))["head"]["hash"]
+        check("the file name says which revision it is", dl.value.suggested_filename == f"Drone trial-{h0[:8]}.wav", dl.value.suggested_filename)
         check("WAV downloads the whole piece: float32, 2 ch, 48 kHz, 60 s, not silent", info["format"] == "float" and info["channels"] == 2 and info["rate"] == 48000 and abs(info["seconds"] - 60) < 1e-6 and info["peak_first_part"] > 0.01, info)
         pg.evaluate("() => { const t = document.getElementById('time'); t.value = '500'; t.dispatchEvent(new Event('input', { bubbles: true })) }"); pg.wait_for_timeout(300)
         pg.click("#capture"); pg.wait_for_timeout(800)
@@ -57,6 +59,7 @@ try:
         with pg.expect_download(timeout=60000) as dl2:
             pg.click("#captures a.wav")
         got = Path(dl2.value.path()).read_bytes()
+        check("the capture's file name keeps its label and the captured revision", dl2.value.suggested_filename == f"drift moment-{c['hash'][:8]}.wav", dl2.value.suggested_filename)
         check("the capture's WAV from the list = the export of that range before the change (byte-identical)", got == before, {"bytes": len(got)})
         if shot: pg.screenshot(path=shot)
         b.close()
