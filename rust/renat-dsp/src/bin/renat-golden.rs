@@ -4,7 +4,8 @@
 //! node cases: relative difference max(|a−b|)/max(1,|b|) on f64 node outputs; device and state cases:
 //! absolute difference on the f32 device channel.
 
-use renat_dsp::{Graph, RtPlan};
+use renat_dsp::{Graph, LiveGraph, RtPlan};
+use renat_dsp::live::SwapWhen;
 use serde_json::{json, Value};
 use std::fs;
 
@@ -55,6 +56,39 @@ fn main() {
                 let mut got: Vec<f64> = Vec::with_capacity(w.len());
                 while got.len() + block <= w.len() { g.process(&mut [&mut l[..], &mut r[..]], block, None, 0); got.extend(l.iter().map(|&x| x as f64)) }
                 let mut worst = 0f64; let mut exact = got.len() == w.len();
+                for (a, b) in got.iter().zip(w.iter()) { if a != b { exact = false } let d = (a - b).abs(); if !(d <= worst) { worst = if d.is_nan() { f64::INFINITY } else { d } } }
+                (worst, exact)
+            }
+            "live" => {
+                let plans: std::collections::HashMap<String, RtPlan> = ["p", "q"].iter().map(|k| (k.to_string(), serde_json::from_value(meta["plans"][*k].clone()).unwrap())).collect();
+                let mk = |k: &str| Box::new(Graph::new(plans[k].clone(), 128).unwrap());
+                let mut live = LiveGraph::new();
+                let mut got: Vec<f64> = vec![];
+                for a in meta["actions"].as_array().unwrap() {
+                    let num = |k: &str| a[k].as_f64().unwrap_or(0.0);
+                    match a["op"].as_str().unwrap() {
+                        "fades" => { live.seek_fade = num("seek") as usize; live.loop_fade = num("loop") as usize; live.monitor_fade = num("monitor") as usize }
+                        "set" => {
+                            let edge = a["edge"].as_array().map(|e| (e[0].as_str().unwrap().to_string(), e[1].as_str().unwrap().to_string()));
+                            let when = SwapWhen { every: num("every"), edge, at: a["at"].as_f64() };
+                            live.set(mk(a["plan"].as_str().unwrap()), a["fresh"].as_bool().unwrap_or(false), a["hold"].as_bool().unwrap_or(false), when);
+                        }
+                        "fire" => { live.fire(SwapWhen { every: num("every"), ..Default::default() }); }
+                        "seek" => { live.ff_blocks = num("ff") as usize; live.seek(mk(a["plan"].as_str().unwrap()), num("target")) }
+                        "loop" => { live.ff_blocks = num("ff") as usize; live.set_loop(mk("p"), num("a"), num("b")); }
+                        "clearLoop" => live.clear_loop(),
+                        "monitor" => { live.monitor(a["node"].as_str(), None); }
+                        "process" => {
+                            let n = num("size") as usize; let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+                            live.process(&mut [&mut l[..], &mut r[..]], n, None, 48000.0);
+                            got.extend(l.iter().map(|&x| x as f64));
+                        }
+                        _ => {}
+                    }
+                }
+                let w = want[0];
+                let mut worst = 0f64; let mut exact = got.len() == w.len();
+                if got.len() != w.len() { failures.push(format!("{label}: {} samples vs {}", got.len(), w.len())) }
                 for (a, b) in got.iter().zip(w.iter()) { if a != b { exact = false } let d = (a - b).abs(); if !(d <= worst) { worst = if d.is_nan() { f64::INFINITY } else { d } } }
                 (worst, exact)
             }

@@ -13,6 +13,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { Engine } from '../src/core/engine.ts'
 import { RtGraph } from '../src/core/rtgraph.ts'
+import { LiveGraph } from '../src/core/rtswap.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import type { Op } from '../src/core/types.ts'
@@ -98,4 +99,52 @@ for (let seed = 1; seed <= Number(process.env.GOLDEN_FUZZ_N ?? 60); seed++) {
   }
   s.close()
 }
-console.log(JSON.stringify({ dir, primitive_cases: n, fuzz_cases: nf, state_cases: ns }))
+// ---------------------------------------------------------------- live actions (plan swaps, jumps, repeats, monitor)
+// A random sequence of LiveGraph actions on two fuzz plans, recorded with every callback's output; Rust
+// replays the same actions. Covers now / every / edge / at / hold + fire, seek (with and without fade),
+// repeat (with fade), monitor (with fade), callbacks of 128 / 37 / 64.
+let nl = 0
+{
+  const plans: any[] = []
+  for (let seed = 1; plans.length < 8 && seed < 40; seed++) {
+    const s = store(`lv${seed}`)
+    const { ops } = fuzzOps(seed, s)
+    if (!commit(s, ops).ok) { s.close(); continue }
+    const e = new Engine(s.registry), res = await e.render(s.current.content); e.dispose()
+    if (Object.values(res.nodes).some(x => x.status !== 'ok') || (res.nodes['mx']!.outputs['out'] as Float64Array).some(v => Math.abs(v) > 1e3)) { s.close(); continue }
+    plans.push(buildRtPlan(s.current.content, s.registry, res, true)); s.close()
+  }
+  for (let k = 0; k + 1 < plans.length; k++) for (let rep = 0; rep < 6; rep++) {
+    const P = { p: plans[k]!, q: plans[k + 1]! }
+    let x = (k * 977 + rep * 131 + 7) >>> 0
+    const r = () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32)
+    const live = new LiveGraph(), actions: any[] = [], out: number[] = []
+    const fades = { seek: r() < 0.5 ? 0 : 50, loop: r() < 0.5 ? 0 : 20, monitor: r() < 0.5 ? 0 : 30 }
+    live.seekFade = fades.seek; live.loopFade = fades.loop; live.monitorFade = fades.monitor
+    actions.push({ op: 'fades', ...fades })
+    const doSet = (a: any) => { actions.push(a); live.set(new RtGraph(P[a.plan as 'p' | 'q'], 128), { fresh: a.fresh, hold: a.hold, every: a.every, ...(a.edge ? { edge: { node: a.edge[0], port: a.edge[1] } } : {}), ...(a.at !== undefined ? { at: a.at } : {}) }) }
+    doSet({ op: 'set', plan: 'p', fresh: true })
+    const L = 2000
+    for (let step = 0; step < 70; step++) {
+      const a = r()
+      if (a < 0.08) doSet({ op: 'set', plan: r() < 0.5 ? 'p' : 'q' })
+      else if (a < 0.14) doSet({ op: 'set', plan: 'p', every: 1000 + Math.floor(r() * 2000) })
+      else if (a < 0.19) doSet({ op: 'set', plan: 'q', edge: ['src0', 'out'] })
+      else if (a < 0.23) doSet({ op: 'set', plan: 'p', at: Math.floor(r() * L) })
+      else if (a < 0.28) doSet({ op: 'set', plan: 'q', hold: true })
+      else if (a < 0.31) { const w = { op: 'fire', every: r() < 0.5 ? 0 : 500 }; actions.push(w); live.fire({ every: w.every }) }
+      else if (a < 0.39) { const w = { op: 'seek', plan: r() < 0.7 ? 'p' : 'q', target: Math.floor(r() * 1900), ff: 1 + Math.floor(r() * 20) }; actions.push(w); live.ffBlocks = w.ff; live.seek(new RtGraph(P[w.plan as 'p' | 'q'], 128), w.target) }
+      else if (a < 0.46) { const s0 = Math.floor(r() * 1500), w = { op: 'loop', plan: 'p', a: s0, b: s0 + 100 + Math.floor(r() * 400), ff: 1 + Math.floor(r() * 30) }; actions.push(w); live.ffBlocks = w.ff; live.setLoop(new RtGraph(P.p, 128), w.a, w.b) }
+      else if (a < 0.49) { actions.push({ op: 'clearLoop' }); live.clearLoop() }
+      else if (a < 0.55) { const w = { op: 'monitor', node: r() < 0.5 ? 'src0' : null }; actions.push(w); live.monitor(w.node) }
+      const size = [128, 37, 64][Math.floor(r() * 3)]!
+      actions.push({ op: 'process', size })
+      const o = [new Float32Array(size), new Float32Array(size)]
+      live.process(o, size)
+      out.push(...o[0]!)
+    }
+    save(`live-${String(nl).padStart(3, '0')}`, { kind: 'live', label: `live sequence ${k}/${rep}`, block: 128, plans: { p: planOf(P.p), q: planOf(P.q) }, actions, plan: planOf(P.p) }, [out])
+    nl++
+  }
+}
+console.log(JSON.stringify({ dir, primitive_cases: n, fuzz_cases: nf, state_cases: ns, live_cases: nl }))

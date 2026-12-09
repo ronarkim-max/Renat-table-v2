@@ -47,7 +47,10 @@ fn plan() -> RtPlan {
     })).unwrap()
 }
 
+// one #[test]: the allocation counter is process-wide, so parallel tests would count each other
 #[test]
+fn no_allocation_while_playing() { steady_state_allocates_nothing(); live_repeat_and_scheduled_swap_allocate_nothing_while_playing() }
+
 fn steady_state_allocates_nothing() {
     let mut g = Graph::new(plan(), 128).unwrap();
     assert!(!g.schedule().1.is_empty(), "the 1-sample loop runs as a cluster");
@@ -63,4 +66,27 @@ fn steady_state_allocates_nothing() {
     let after = ALLOCS.load(Ordering::SeqCst);
     assert_eq!(after - before, 0, "allocations in 400 callbacks (wrapping the 1 s loop several times)");
     assert!(l.iter().any(|x| *x != 0.0));
+}
+
+fn live_repeat_and_scheduled_swap_allocate_nothing_while_playing() {
+    use renat_dsp::live::SwapWhen;
+    use renat_dsp::LiveGraph;
+    let mut live = LiveGraph::new();
+    live.loop_fade = 16;
+    live.set(Box::new(Graph::new(plan(), 128).unwrap()), true, false, SwapWhen::default());
+    let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+    for _ in 0..10 { live.process(&mut [&mut l[..], &mut r[..]], 128, None, 8000.0); }
+    // message side (allocates): a repeat of 0.1–0.3 s, then a plan at the next 2000-sample boundary
+    live.ff_blocks = 1000;
+    assert!(live.set_loop(Box::new(Graph::new(plan(), 128).unwrap()), 800.0, 2400.0));
+    for _ in 0..4 { live.process(&mut [&mut l[..], &mut r[..]], 128, None, 8000.0); }
+    let before = ALLOCS.load(Ordering::SeqCst);
+    for _ in 0..200 { live.process(&mut [&mut l[..], &mut r[..]], 128, None, 8000.0); } // ~16 wraps
+    assert_eq!(ALLOCS.load(Ordering::SeqCst) - before, 0, "repeat wraps allocate nothing");
+    live.set(Box::new(Graph::new(plan(), 128).unwrap()), false, false, SwapWhen { every: 2000.0, ..Default::default() });
+    let before = ALLOCS.load(Ordering::SeqCst);
+    let mut swapped = 0;
+    for _ in 0..40 { if live.process(&mut [&mut l[..], &mut r[..]], 128, None, 8000.0).is_some() { swapped += 1 } }
+    assert_eq!(swapped, 1);
+    assert_eq!(ALLOCS.load(Ordering::SeqCst) - before, 0, "the swap at the boundary copies numbers only");
 }
