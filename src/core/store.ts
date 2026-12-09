@@ -194,7 +194,8 @@ export function appendLine(path: string, obj: unknown): void {
 /** Work directories open in this process (the pid lock cannot tell two opens in one process apart). */
 const OPEN = new Set<string>()
 
-interface Step { from: string; to: string; label: string; origin: string; coalesceKey?: string; lastSeq: number; firstSeq: number }
+/** `moved`: who last undid (on the redo stack) or redid (on the undo stack) this step, if anyone */
+interface Step { from: string; to: string; label: string; origin: string; coalesceKey?: string; lastSeq: number; firstSeq: number; moved?: string }
 
 function atomicWrite(path: string, data: string): void {
   const tmp = `${path}.tmp-${process.pid}`
@@ -412,11 +413,11 @@ export class WorkStore {
     } else if (e.kind === 'undo') {
       const s = this.undoStack.pop()
       if (!s || s.to !== e.from) throw new Error(`journal undo at ${e.seq} does not match history`)
-      this.redoStack.push(s)
+      this.redoStack.push({ ...s, moved: e.origin })
     } else if (e.kind === 'redo') {
       const s = this.redoStack.pop()
       if (!s || s.from !== e.from) throw new Error(`journal redo at ${e.seq} does not match history`)
-      this.undoStack.push({ ...s, lastSeq: e.seq })
+      this.undoStack.push({ ...s, lastSeq: e.seq, moved: e.origin })
     }
   }
 
@@ -703,6 +704,10 @@ export class WorkStore {
     // an AI or tool may only undo/redo its own step; a human may undo anything
     if (origin !== 'human' && s.origin !== origin) {
       return { ok: false, code: 'forbidden', message: `only a human or ${s.origin} can ${kind} "${s.label}"`, head: this.current.head }
+    }
+    // …and not over a person's decision: a step a human undid stays undone, one a human redid stays (only a human moves it back)
+    if (origin !== 'human' && s.moved !== undefined && s.moved !== origin) {
+      return { ok: false, code: 'forbidden', message: `${s.moved} ${kind === 'redo' ? 'undid' : 'redid'} "${s.label}"; only a human can ${kind} it now`, head: this.current.head }
     }
     try { this.load(to) } catch (e) { return { ok: false, code: 'snapshot-corrupt', message: (e as Error).message, head: this.current.head } }
     const seq = this.head.revision + 1

@@ -242,3 +242,28 @@ test('Structural Pin: an AI cannot change a pinned node or its connections; it b
   assert.equal(s.current.content.nodes['o']!.params['amp'], 0.3)
   assert.equal(s.current.content.nodes['o']!.pinned, true)
 })
+
+test('undo/redo: an AI cannot redo a step a person undid, nor undo a step a person redid; its own moves stay its own; survives reopen', t => {
+  const dir = tmp(t)
+  let s = WorkStore.create(dir, 'ur')
+  build(s)
+  const amp = () => s.current.content.nodes['o']!.params['amp']
+  const ai = (commandId: string, value: number) => s.commit(cmd(s, [{ op: 'setParam', node: 'o', param: 'amp', value }], { origin: 'ai:renat', commandId }))
+  assert.ok(ai('a1', 0.3).ok)
+  // its own step, nobody else moved it: the AI may take it back and put it again
+  assert.ok(s.undo('ai:renat').ok); assert.ok(s.redo('ai:renat').ok); assert.equal(amp(), 0.3)
+  // a person undoes it: the AI cannot put it back (found 2026-12-10: it could, and the person's undo was lost)
+  assert.ok(s.undo('human').ok)
+  const before = amp()
+  const r = s.redo('ai:renat') as any
+  assert.equal(r.ok, false); assert.equal(r.code, 'forbidden'); assert.equal(amp(), before)
+  // reopen: the history remembers who undid it
+  s.close(); s = WorkStore.open(dir)
+  assert.equal((s.redo('ai:renat') as any).code, 'forbidden')
+  // the person redoes it: the AI cannot take it back now either
+  assert.ok(s.redo('human').ok); assert.equal(amp(), 0.3)
+  assert.equal((s.undo('ai:renat') as any).code, 'forbidden')
+  assert.equal(amp(), 0.3)
+  assert.ok(s.undo('human').ok, 'a person still can')
+  s.close()
+})
