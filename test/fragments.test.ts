@@ -115,7 +115,7 @@ test('put into another work: fresh ids, placed at a point, one undo step, and it
   assert.ok(again.store.current.content.nodes['echo_2'])
 })
 
-test('bind a cut input to the target; agents go through the usual checks; foreign modules need binding', async t => {
+test('bind a cut input to the target; agents go through the usual checks', async t => {
   const root = tmp(t), lib = join(root, 'lib')
   const src = source(t, root, lib)
   const gid = (src.s.saveFragment(['bEnv', 'bEnvA', 'bVca'], 'gated vca') as any).id
@@ -134,13 +134,36 @@ test('bind a cut input to the target; agents go through the usual checks; foreig
   assert.equal(ag.ok, false)
   assert.equal(ag.code, 'conflict-pending')
   assert.deepEqual(dst.s.store.current.head, h2, 'nothing applied')
-  // a stored (non-native) module: needs-binding, and a work that lacks it cannot take the fragment
+})
+
+test('a stored (non-native) module travels with the fragment; only a person brings it into another work, through validation', async t => {
+  const root = tmp(t), lib = join(root, 'lib')
+  const src = source(t, root, lib)
   const spring = src.s.store.registry.admit(join(FIXTURES, 'damped_spring')).manifest.module.hash
-  assert.ok(src.commit([{ op: 'pinModule', pin: src.s.store.registry.pinOf(spring) }, { op: 'addNode', node: { id: 'spr', module: spring, label: 'spring', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }]).ok)
-  const sf = src.s.saveFragment(['spr'], 'spring')
+  assert.ok(src.commit([{ op: 'pinModule', pin: src.s.store.registry.pinOf(spring) }, { op: 'addNode', node: { id: 'spr', module: spring, label: 'spring', params: { stiffness: 20 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'push', module: src.H('oscillator'), label: 'push', params: { freq: 0.7, shape: 'square', amp: 3 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    src.edge('pf', 'push', 'out', 'spr', 'force')]).ok)
+  const sf = src.s.saveFragment(['push', 'spr'], 'pushed spring')
   assert.ok(sf.ok)
-  assert.equal(sf.fragment.verdict, 'needs-binding')
-  assert.match(sf.fragment.reasons[0]!, /not a native primitive/)
-  const x = dst.s.insertFragment(sf.id, { x: 0, y: 0 }, {}, 'human', { ...dst.s.store.current.head }) as any
-  assert.equal(x.ok, false); assert.equal(x.code, 'cannot-insert')
+  assert.deepEqual(sf.fragment.carried, [spring])
+  assert.equal(sf.fragment.verdict, 'runnable')
+  assert.match(sf.fragment.reasons[0]!, /travels with the fragment; a person admits it/)
+  const srcOut = (await src.s.render()).nodes['spr']!.outputs['position'] as Float64Array
+  const dst = open(t, join(root, 'dst'), 'other', lib)
+  assert.ok(dst.commit([{ op: 'setClock', rate_hz: 200, duration_s: 3, audio_hz: 8000 }]).ok)
+  assert.equal(dst.s.store.registry.get(spring), undefined, 'the other work does not hold the module')
+  const ag = dst.s.insertFragment(sf.id, { x: 0, y: 0 }, {}, 'ai:test', { ...dst.s.store.current.head }) as any
+  assert.equal(ag.code, 'needs-person'); assert.equal(dst.s.store.registry.get(spring), undefined, 'an agent does not bring a module in')
+  const ok = dst.s.insertFragment(sf.id, { x: 0, y: 0 }, {}, 'human', { ...dst.s.store.current.head })
+  assert.ok(ok.ok, (ok as any).message)
+  assert.ok(dst.s.store.registry.get(spring)?.kind === 'stored', 'admitted into this work after validation')
+  const out = (await dst.s.render()).nodes['spr']!.outputs['position'] as Float64Array
+  let d = 0; for (let i = 0; i < out.length; i++) d = Math.max(d, Math.abs(out[i]! - srcOut[i]!))
+  assert.equal(d, 0, 'the carried module runs the same in the other work')
+  // a tampered copy in the library does not get in
+  const { appendFileSync } = await import('node:fs')
+  appendFileSync(join(lib, 'modules', spring, 'module.py'), '\n# changed\n')
+  const third = open(t, join(root, 'third'), 'third', lib)
+  const x = third.s.insertFragment(sf.id, { x: 0, y: 0 }, {}, 'human', { ...third.s.store.current.head }) as any
+  assert.equal(x.ok, false); assert.equal(x.code, 'cannot-insert'); assert.equal(third.s.store.registry.get(spring), undefined)
 })

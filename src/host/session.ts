@@ -75,7 +75,9 @@ export class Session extends EventEmitter {
   /** Cut nodes of the current revision out as a fragment and keep it in the library. Changes nothing in the work. */
   saveFragment(ids: string[], title: string): { ok: true; id: string; fragment: Fragment } | { ok: false; message: string } {
     try {
-      const f = closure(this.store.current.content, this.store.current.head, ids, this.store.registry, title.trim() || ids.join(' + '))
+      const reg = this.store.registry
+      const carry = (h: string) => { const e = reg.get(h); return e?.kind === 'stored' && Boolean(e.dir) && this.library.saveModule(e.dir!, h) }
+      const f = closure(this.store.current.content, this.store.current.head, ids, reg, title.trim() || ids.join(' + '), carry)
       return { ok: true, id: this.library.save(f), fragment: f }
     } catch (e) { return { ok: false, message: (e as Error).message } }
   }
@@ -85,6 +87,13 @@ export class Session extends EventEmitter {
     const head = this.store.current.head
     const f = this.library.get(id)
     if (!f) return { ok: false, code: 'unknown-fragment', message: `no fragment ${id} in the library`, head }
+    // carried modules this work lacks come in only by a person's decision, through the same validation as any module
+    for (const h of f.carried ?? []) {
+      if (this.store.registry.get(h)) continue
+      const name = f.modules.find(m => m.hash === h)?.id ?? h
+      if (by !== 'human') return { ok: false, code: 'needs-person', message: `module ${name} would enter this work; a person decides that`, head }
+      try { this.store.registry.admit(this.library.moduleDir(h)) } catch (e) { return { ok: false, code: 'cannot-insert', message: `module ${name} did not pass validation: ${(e as Error).message}`, head } }
+    }
     const r = insertOps(f, this.store.current.content, this.store.registry, at, bind)
     if (!r.ok) return { ok: false, code: 'cannot-insert', message: r.message, head }
     return this.commit({ commandId: `frag-${id}-${expected.revision}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: `fragment: ${f.title}`, ops: r.ops })

@@ -10,10 +10,10 @@
  * Nothing is inferred or estimated: everything in a fragment is copied from one revision of the source.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonical } from './jcs.ts'
-import type { Registry } from './registry.ts'
+import { verifyStored, type Registry } from './registry.ts'
 import type { ConstraintPin, EdgeDoc, ModulePin, NodeDoc, Op, WorkContent } from './types.ts'
 import type { Tool } from './tools.ts'
 
@@ -30,11 +30,13 @@ export interface Fragment {
   constraints: ConstraintPin[]
   cut: { inputs: CutInput[]; outputs: CutOutput[]; constraints: string[] }
   state: { node: string; captured: boolean; stateful: boolean }[]
+  /** non-native modules whose sealed files travel with the fragment (library modules/<hash>); a person admits them on insert */
+  carried: string[]
   verdict: Verdict
   reasons: string[]
 }
 
-export function closure(content: WorkContent, head: { revision: number; hash: string }, ids: string[], registry: Registry, title: string): Fragment {
+export function closure(content: WorkContent, head: { revision: number; hash: string }, ids: string[], registry: Registry, title: string, carry?: (hash: string) => boolean): Fragment {
   const set = new Set(ids)
   const missing = ids.filter(id => !content.nodes[id])
   if (missing.length) throw new Error(`no such node: ${missing.join(', ')}`)
@@ -65,13 +67,16 @@ export function closure(content: WorkContent, head: { revision: number; hash: st
   const state = nodes.map(n => ({ node: n.id, captured: n.state !== null, stateful: Boolean(registry.get(n.module)?.manifest.lifecycle.supports.includes('snapshot')) }))
   const reasons: string[] = []
   const foreign = hashes.filter(h => registry.get(h)?.kind !== 'native')
-  for (const h of foreign) reasons.push(`module ${content.modules[h]?.id ?? h} is not a native primitive: its files are not carried, so only a work that already holds it can take this fragment`)
+  const carried = foreign.filter(h => carry?.(h))
+  const left = foreign.filter(h => !carried.includes(h))
+  for (const h of carried) reasons.push(`module ${content.modules[h]?.id ?? h} travels with the fragment; a person admits it (shared-tool validation) when putting the fragment into a work that lacks it`)
+  for (const h of left) reasons.push(`module ${content.modules[h]?.id ?? h} is not a native primitive and its files could not be carried, so only a work that already holds it can take this fragment`)
   const req = inputs.filter(i => i.required)
   for (const i of req) reasons.push(`required input ${i.node}.${i.port} was fed from ${i.was.node}.${i.was.port}, outside the fragment`)
-  const verdict: Verdict = foreign.length ? 'needs-binding' : req.length ? 'needs-inputs' : 'runnable'
+  const verdict: Verdict = left.length ? 'needs-binding' : req.length ? 'needs-inputs' : 'runnable'
   return {
     kind: 'renat.fragment/0', title, source: { workId: content.workId, title: content.title, revision: head.revision, hash: head.hash },
-    nodes, edges, modules, constraints, cut: { inputs, outputs: [...outs.values()], constraints: cutConstraints }, state, verdict, reasons,
+    nodes, edges, modules, constraints, cut: { inputs, outputs: [...outs.values()], constraints: cutConstraints }, state, carried, verdict, reasons,
   }
 }
 
@@ -121,6 +126,22 @@ export class FragmentLibrary {
     if (!/^[0-9a-f]{16}$/.test(id)) return null
     const path = join(this.folder, `${id}.json`)
     return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+  }
+  /** Where a carried module's sealed files are kept. */
+  moduleDir(hash: string): string { return join(this.dir, 'modules', hash) }
+  /** Keep a sealed module directory (verified before and after the copy). True when it is there. */
+  saveModule(srcDir: string, hash: string): boolean {
+    if (!/^[0-9a-f]{64}$/.test(hash)) return false
+    const dst = this.moduleDir(hash)
+    try {
+      if (existsSync(dst)) return verifyStored(dst).module.hash === hash
+      if (verifyStored(srcDir).module.hash !== hash) return false
+      mkdirSync(join(this.dir, 'modules'), { recursive: true })
+      const tmp = `${dst}.${process.pid}.tmp`
+      cpSync(srcDir, tmp, { recursive: true })
+      renameSync(tmp, dst)
+      return verifyStored(dst).module.hash === hash
+    } catch { return false }
   }
   /** A registered tool shared with other works. Same tool (ops, roles, name), same id. */
   saveTool(tool: Tool, source: { workId: string; title: string }): string {
