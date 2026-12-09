@@ -1,0 +1,39 @@
+# PC measurement, 2026-12-09 (Windows, GTX 1660 SUPER)
+
+Real hardware run of `scripts/windows/gpu-bench.ps1` → `scripts/gpu-bench.ts` + `src/ui/gpu-bench.ts`.
+
+| Item | Value |
+|---|---|
+| Machine | i5-12400F, 16 GB, GTX 1660 SUPER 6 GB, driver 610.88 |
+| Browser | Chrome 159.0.8154.58. Temporary profile `%TEMP%\renat-gpu-bench-profile`, deleted after the run (log: `profile removed: True`). The user's own profile was not used. |
+| WebGPU adapter | vendor nvidia, architecture turing |
+| Audio | default output device, 48 kHz, `latencyHint: interactive`. Production worklet (`dist/ui/worklet.js`, RtGraph + shared kernels), routed through a zero-gain node: the device path is real but silent. |
+| Load graph | generic N × (bandlimited saw → biquad with LFO cutoff → soft clip) summed into `audio_out`. Built through WorkStore → buildRtPlan. A load fixture, not a product feature. |
+
+Files:
+- `run2-a8acf61.json` — the valid run.
+- `run2-a8acf61-samples.csv` — nvidia-smi VRAM/GPU% and Windows CPU% every ~0.7 s, Unix ms, aligned to the JSON `marks`.
+- `run1-2cb8933.*` — kept only as the failure record; its concurrent phase is not valid (see below).
+
+## Measured (run2, commit a8acf61)
+
+| Phase | Result |
+|---|---|
+| GPU compute, 1M × vec4 | GPU 17.1 ms median (including upload and readback) vs JS on the CPU 100.5 ms. Max abs diff 1.9e-4 (f32 vs f64). |
+| GPU render, 1,023,488-triangle mesh | upload 98 ms; frame median 3.5 ms, p95 6.9 ms |
+| DSP throughput, offline worklet | 16 voices / 96 nodes: 7.7% of real time · 64 / 384: 33.5% · 256 / 1536: 137.9% (does not fit in real time) |
+| Realtime audio alone, 64 voices, 11 s | audio clock ÷ wall clock 1.00007; 111 of 111 expected worklet reports; report gap max 102 ms (nominal 99.6); baseLatency 10 ms, outputLatency 40 ms |
+| Realtime audio + saturating GPU draws, 10 s | 2,795 draws of the 1M-triangle mesh back to back (median 3.3 ms, p95 6.5, max 14.1). Audio clock ratio 0.99965; 101 of 101 reports; report gap max 101 ms. |
+| VRAM | idle (other apps) 1.92–1.96 GB; peak during the run 2.36 GB (+≈0.4 GB). |
+
+## Not verified / caveats
+
+- **Underruns are not measured.** `AudioContext.playbackStats` exists in Chrome 159 on Windows but stayed at 0 for every field, including `totalDuration`. Clock ratio and report gaps are indirect signs only: they do not rule out glitches.
+- **GPU% barely rose above idle** (median about 32% → 37%) even under saturating draws. Other apps were already using the GPU, and the 960×540 canvas is small. Not explained yet; nvidia-smi utilisation is not evidence of GPU headroom.
+- **The window was treated as background.** In run1, `requestAnimationFrame` was withheld and timers ran at 1 Hz, so the rAF-paced concurrent phase drew only 11 frames. Run2 paces draws by queue completion instead. Display-paced, visible-window frame pacing is still unmeasured.
+- **Not measured:** load with a RENAT AI model running at the same time; real audible playback; the UI interactions.
+- **Failures found by this run and fixed in the branch:**
+  - `build-ui.ts` used `URL.pathname`, giving `/C:/...` on Windows.
+  - `MeshRenderer.setMesh` spread a 6M-entry index array into `push()`, overflowing the stack.
+  - The bench page could hang without saying where; it now writes a partial result per phase and has step timeouts.
+  - The first launch passed a full path to `run-hidden.vbs`, which takes a file name relative to its own folder.

@@ -1,0 +1,186 @@
+{
+ "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+ "started": 1796821097717,
+ "adapter": {},
+ "compute": {
+  "items": 1048576,
+  "gpu_ms_median_incl_transfer": 20,
+  "cpu_js_ms_median": 47.1,
+  "max_abs_diff": 0.00019094347953796387
+ },
+ "render": {
+  "triangles": 1023488,
+  "vertices": 512000,
+  "upload_ms": 68.8,
+  "frame_ms_median": 3,
+  "frame_ms_p95": 5
+ },
+ "audio_offline": [
+  {
+   "voices": 16,
+   "nodes": 96,
+   "audio_s": 4,
+   "render_ms": 319.6,
+   "load_pct_of_realtime": 7.99,
+   "peak": 1.232
+  },
+  {
+   "voices": 64,
+   "nodes": 384,
+   "audio_s": 4,
+   "render_ms": 1156.8,
+   "load_pct_of_realtime": 28.92,
+   "peak": 1.0361
+  },
+  {
+   "voices": 256,
+   "nodes": 1536,
+   "audio_s": 4,
+   "render_ms": 4950.6,
+   "load_pct_of_realtime": 123.77,
+   "peak": 0.6452
+  }
+ ],
+ "audio_device": {
+  "state_at_create": "running",
+  "sink": ""
+ },
+ "audio_realtime": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10,
+  "audio_clock_s": 10,
+  "clock_ratio": 0.99996,
+  "worklet_reports": 102,
+  "expected_reports": 101,
+  "report_gap_ms_median": 99.5,
+  "report_gap_ms_max": 148.9,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "worklet_error": null
+ },
+ "audio_with_gpu": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 11.01,
+  "audio_clock_s": 11.011,
+  "clock_ratio": 1.00005,
+  "worklet_reports": 111,
+  "expected_reports": 111,
+  "report_gap_ms_median": 99.4,
+  "report_gap_ms_max": 102.2,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "worklet_error": null,
+  "during": {
+   "frames": 11,
+   "frames_withheld": 11,
+   "frame_interval_ms_median": 999.9,
+   "frame_interval_ms_p95": 1000.9,
+   "frame_interval_ms_max": 1000.9,
+   "triangles": 1023488
+  }
+ },
+ "marks": [
+  {
+   "t": 1796821098621,
+   "phase": "gpu-compute"
+  },
+  {
+   "t": 1796821099261,
+   "phase": "gpu-render"
+  },
+  {
+   "t": 1796821099809,
+   "phase": "audio-offline"
+  },
+  {
+   "t": 1796821107607,
+   "phase": "audio-realtime"
+  },
+  {
+   "t": 1796821107712,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796821107772,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796821107783,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796821107785,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796821118518,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796821118521,
+   "phase": "audio+gpu"
+  },
+  {
+   "t": 1796821118644,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796821118667,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796821118677,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796821118680,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796821130527,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796821130530,
+   "phase": "end"
+  }
+ ]
+}
