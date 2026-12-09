@@ -257,6 +257,11 @@ const DEFS: Def[] = [
     ],
   },
   {
+    name: 'mix', title: 'Mixer', kernel: 'Mix', capabilities: ['signal.combine', 'signal.mix', POLY], stateful: false,
+    ports: [...[1, 2, 3, 4, 5, 6, 7, 8].map(k => sig(`in${k}`, 'in', '1', { optional: true })), sig('out', 'out')],
+    parameters: [...[1, 2, 3, 4, 5, 6, 7, 8].map(k => num(`g${k}`, 1, [-4, 4])), num('gain', 1, [0, 4])],
+  },
+  {
     name: 'steps', title: 'Step sequencer', kernel: 'Steps', capabilities: ['signal.sequence', 'signal.generate', POLY], stateful: true,
     state_schema: { idx: 'step (−1 before the first clock edge)', prev: 'last clock input', prevR: 'last reset input' },
     ports: [sig('clock', 'in', '1', { optional: true }), sig('reset', 'in', '1', { optional: true }), sig('value', 'out'), sig('gate', 'out')],

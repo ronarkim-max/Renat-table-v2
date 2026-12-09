@@ -4,6 +4,7 @@
  * that swells with the kick and turns with the bass — then edit the bass line during playback.
  * Trial 2: the bass line is a `steps` sequencer clocked once per bar; its value is a signal, so it also
  * turns the form (trial 1 wrote the line as 8 time ranges and turned the form from a separate clock).
+ * The voices meet in one `mix` node with a gain per voice (trial 1 chained two adders).
  * Prints what it took (nodes, edges, regions) and the realtime load, to find missing expression.
  *   node scripts/trials/pulse-piece.ts <dir>
  */
@@ -15,7 +16,7 @@ import type { Op } from '../../src/core/types.ts'
 const dir = process.argv[2] ?? 'trial-pulse'
 const s = Session.create(dir, 'pulse', 'Pulse trial')
 const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
-let ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'envelope', 'shaper', 'to_audio', 'to_control', 'audio_out', 'sweep_tube', 'mesh_view', 'map_range', 'steps']
+let ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'envelope', 'shaper', 'to_audio', 'to_control', 'audio_out', 'sweep_tube', 'mesh_view', 'map_range', 'steps', 'mix']
   .map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op)
 const node = (id: string, m: string, params: Record<string, unknown> = {}, domain?: 'audio'): Op =>
   ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 3, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
@@ -40,10 +41,9 @@ ops.push(node('bar', 'oscillator', { freq: 0.5, shape: 'square', amp: 0.5, offse
   node('bFreqA', 'to_audio'), edge('bSeq', 'value', 'bFreqA', 'in'),
   node('bOsc', 'oscillator', { freq: 0, shape: 'saw', bandlimit: true, amp: 0.35 }, 'audio'), edge('bFreqA', 'out', 'bOsc', 'freq_mod'),
   node('bLp', 'filter', { freq: 600, q: 2 }, 'audio'), edge('bOsc', 'out', 'bLp', 'in'))
-// mix: Math has two inputs, so three voices need two adders
-ops.push(node('mix1', 'math', { op: 'add' }, 'audio'), edge('kVca', 'out', 'mix1', 'a'), edge('hVca', 'out', 'mix1', 'b'),
-  node('mix2', 'math', { op: 'add' }, 'audio'), edge('mix1', 'out', 'mix2', 'a'), edge('bLp', 'out', 'mix2', 'b'),
-  node('soft', 'shaper', { drive: 1.2 }, 'audio'), edge('mix2', 'out', 'soft', 'in'), node('spk', 'audio_out', { gain: 0.5 }), edge('soft', 'out', 'spk', 'left'), edge('soft', 'out', 'spk', 'right'))
+// mix: one mixer, a gain per voice (trial 1 chained two two-input adders)
+ops.push(node('mix', 'mix', { g1: 1, g2: 0.8, g3: 1 }, 'audio'), edge('kVca', 'out', 'mix', 'in1'), edge('hVca', 'out', 'mix', 'in2'), edge('bLp', 'out', 'mix', 'in3'),
+  node('soft', 'shaper', { drive: 1.2 }, 'audio'), edge('mix', 'out', 'soft', 'in'), node('spk', 'audio_out', { gain: 0.5 }), edge('soft', 'out', 'spk', 'left'), edge('soft', 'out', 'spk', 'right'))
 // visual: the form swells with the kick and turns with the bass pitch (49..73 Hz → 0..1 turn)
 ops.push(node('kLevel', 'to_control', { mode: 'rms' }), edge('kVca', 'out', 'kLevel', 'in'), node('swellAmt', 'math', { op: 'mul', b: 0.4 }), edge('kLevel', 'out', 'swellAmt', 'a'),
   node('turnBass', 'map_range', { in_min: 49, in_max: 73.42, out_min: 0, out_max: 1 }), edge('bSeq', 'value', 'turnBass', 'in'),

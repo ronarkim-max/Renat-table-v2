@@ -359,6 +359,25 @@ export class ToControl implements RtKernel {
   reset() { this.k = 0; this.ai = 0; this.acc = 0; this.peak = 0; this.cnt = 0; this.held = 0 }
 }
 
+/** Mixer: up to eight inputs, each with its own gain (g1..g8), summed, times a master gain. Missing inputs are silent. */
+const MIX_GAINS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8']
+export class Mix implements RtKernel {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const out = outs[0]!, master = this.p.gain
+    out.fill(0, 0, n)
+    for (let k = 0; k < 8; k++) {
+      const x = ins[k]
+      if (!x) continue
+      const g = this.p[MIX_GAINS[k]!] * master
+      if (g === 0) continue
+      for (let i = 0; i < n; i++) out[i]! += x[i]! * g
+    }
+  }
+}
+
 /**
  * Step sequencer: a list of values (`values`, e.g. "55 65.4 73.4 -"; "-" is a rest that keeps the last
  * value with the gate off) advanced one step on each rising edge of `clock`; `reset` (rising edge) goes
@@ -421,5 +440,5 @@ export class AudioOut implements RtKernel {
 }
 
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix,
 }

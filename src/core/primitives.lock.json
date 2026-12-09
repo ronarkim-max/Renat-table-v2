@@ -55,6 +55,10 @@
   "version": "0.1.0",
   "sha256": "7a2ca7a2bb3222109213dd10c0083f1a1a49a98a282bc6d829d3dcfc48abcb5a"
  },
+ "mix": {
+  "version": "0.1.0",
+  "sha256": "7c0311f55c74b7a37c4e48d4bc5423cc6682ede8aa46f16b3f4ec855ba825ca7"
+ },
  "steps": {
   "version": "0.1.1",
   "sha256": "c1d22714f98c0f960b1bc684ac05ec24e2899d0075060026f8f12c37f0869e28"
