@@ -104,6 +104,9 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 
 .prop { border-left: 3px solid var(--ai); padding: 6px 0 8px 10px; margin: 8px 0 14px; }
 .prop.rejected { border-color: var(--bad); }
+.prop.pending { border-color: var(--bad); }
+.prop .ops { margin: 4px 0; padding-left: 0; list-style: none; font-size: 13px; }
+.prop .ops li { margin: 2px 0; }
 .prop.applied { border-color: var(--line); opacity: .75; }
 .prop p { margin: 2px 0; font-size: 13px; }
 .prop .ev { font-size: 12px; color: var(--dim); }

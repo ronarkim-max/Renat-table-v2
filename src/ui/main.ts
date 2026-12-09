@@ -16,6 +16,8 @@ interface View {
   palette: { hash: string; id: string; version: string; title: string; runtime: string; trust: string }[]
   issues: { errors: { code: string; message: string; at?: string }[]; warnings: { code: string; message: string; at?: string }[] }
   history: { undo: { label: string; origin: string }[]; redo: { label: string; origin: string }[] }
+  /** conflict-pending candidates (store.ts): AI changes kept, not applied, until a human decides */
+  pending: { id: string; origin: string; label: string; ops: any[]; base: { revision: number }; reason: { code: string; message: string } }[]
 }
 type SignalOut = { kind: 'signal'; length: number; min: number; max: number; lo: number[]; hi: number[]; last: number }
 type MeshOut = { kind: 'mesh'; vertices: number[][]; faces: number[][] }
@@ -560,6 +562,12 @@ function sideInline(): HTMLElement {
   const d = document.createElement('div')
   d.className = 'side-inline'
   if (window.matchMedia('(min-width: 1400px)').matches) return d
+  if (view?.pending?.length) {
+    const hp = document.createElement('h2'); hp.textContent = '충돌 대기'
+    const pd = document.createElement('div')
+    drawPending(pd)
+    d.append(hp, pd)
+  }
   const p = $('proposals').cloneNode(true) as HTMLElement
   p.removeAttribute('id')
   wireProposalButtons(p)
@@ -725,9 +733,72 @@ function wireProposalButtons(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-reject]').forEach(b => (b.onclick = async () => { await api(`/api/proposals/${b.dataset.reject}/reject`, {}); loadProposals() }))
 }
 
+// ---------------------------------------------------------------- conflict-pending (Override & Pin)
+/** One readable line per op; the current value is shown next to the proposed one. */
+function describeOp(op: any): string {
+  const n = op.node ? view?.content.nodes[op.node] : null
+  const name = n ? (n.label || n.id) : op.node ?? op.id ?? ''
+  switch (op.op) {
+    case 'setParam': return `${name} · ${op.param}: ${JSON.stringify(n?.params[op.param] ?? '기본값')} → ${JSON.stringify(op.value)}${n?.protected.includes(op.param) ? ' (보호됨)' : ''}`
+    case 'setProtected': return `${name} 보호 대상 → [${(op.params ?? []).join(', ')}]`
+    case 'removeNode': return `${name} 노드 삭제`
+    case 'addNode': return `노드 추가: ${op.node?.label || op.node?.id}`
+    case 'connect': return `연결 ${op.edge?.from?.node}.${op.edge?.from?.port} → ${op.edge?.to?.node}.${op.edge?.to?.port}`
+    case 'disconnect': return `연결 해제 ${op.id}`
+    default: return `${op.op} ${name}`
+  }
+}
+
+const REASON: Record<string, string> = { protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경' }
+
+function drawPending(root: HTMLElement = $('pending')) {
+  const list: any[] = view?.pending ?? []
+  $('pending-wrap').hidden = !list.length
+  root.innerHTML = ''
+  for (const c of list) {
+    const d = document.createElement('div')
+    d.className = 'prop pending'
+    d.innerHTML = `<p><b></b></p><p class="ev"></p><ul class="ops"></ul><div class="acts"></div>`
+    d.querySelector('b')!.textContent = c.label || '이름 없는 변경'
+    d.querySelector('.ev')!.textContent = `${c.origin} · r${c.base.revision} 기준 · ${REASON[c.reason.code] ?? c.reason.code}: ${c.reason.message}`
+    const ul = d.querySelector('.ops')!
+    c.ops.forEach((op: any, i: number) => {
+      const li = document.createElement('li')
+      const lab = document.createElement('label')
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.op = String(i)
+      lab.append(cb, document.createTextNode(' ' + describeOp(op)))
+      li.append(lab); ul.append(li)
+    })
+    const acts = d.querySelector('.acts')!
+    const a = document.createElement('button'); a.className = 'primary'; a.textContent = '고른 항목 채택'; a.dataset.adopt = c.id
+    const r = document.createElement('button'); r.textContent = '거절'; r.dataset.rejectPending = c.id
+    acts.append(a, r)
+    root.append(d)
+  }
+  wirePending(root)
+}
+
+function wirePending(root: HTMLElement) {
+  root.querySelectorAll<HTMLButtonElement>('[data-adopt]').forEach(b => (b.onclick = async () => {
+    const box = b.closest('.prop')!
+    const ops = [...box.querySelectorAll<HTMLInputElement>('input[data-op]')].filter(x => x.checked).map(x => Number(x.dataset.op))
+    if (!ops.length) return toast('채택할 항목을 하나 이상 고르세요', true)
+    const r = await api(`/api/pending/${b.dataset.adopt}/adopt`, { expected: { revision: view!.head.revision, hash: view!.head.hash }, ops })
+    if (r.ok) toast('채택했습니다. 되돌리기로 취소할 수 있습니다.')
+    else toast(r.code === 'protected' ? `${r.message} — 보호를 먼저 풀어야 채택할 수 있습니다` : r.message ?? '채택하지 못했습니다', true)
+    refresh()
+  }))
+  root.querySelectorAll<HTMLButtonElement>('[data-reject-pending]').forEach(b => (b.onclick = async () => {
+    const r = await api(`/api/pending/${b.dataset.rejectPending}/reject`, {})
+    if (!r.ok) toast(r.message ?? '거절하지 못했습니다', true)
+    refresh()
+  }))
+}
+
 // ---------------------------------------------------------------- wiring
 function drawAll() {
   drawHeader()
+  drawPending()
   drawGraph()
   drawInspector()
   drawStage()
@@ -791,6 +862,7 @@ window.addEventListener('resize', () => drawStage())
 const es = new EventSource('/api/events')
 es.addEventListener('change', () => scheduleRefresh())
 es.addEventListener('proposal', () => loadProposals())
+es.addEventListener('pending', () => scheduleRefresh())
 
 refresh()
 loadProposals()
