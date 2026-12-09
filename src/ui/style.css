@@ -34,12 +34,14 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
 
 .table { display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(260px, 1fr) minmax(220px, 34vh); height: calc(100% - 55px); }
 .stage { grid-column: 1; grid-row: 1; overflow: auto; padding: 12px 16px; }
-.inspector { grid-column: 2; grid-row: 1 / span 2; border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; background: var(--surface); }
+.inspector { grid-column: 2; grid-row: 1; border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; background: var(--surface); }
 .structure { grid-column: 1; grid-row: 2; border-top: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; position: relative; }
-.side { display: none; }
+/* below 1400 px the side panel (proposals, versions, tools, captures, fragments, history) sits under the inspector — the real panel, not a copy */
+.side { display: block; grid-column: 2; grid-row: 2; border-left: 1px solid var(--line); border-top: 1px solid var(--line); overflow: auto; padding: 12px 14px; min-height: 0; }
 @media (min-width: 1400px) {
   .table { grid-template-columns: minmax(0, 1fr) 320px 280px; }
-  .side { display: block; grid-column: 3; grid-row: 1 / span 2; border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; }
+  .inspector { grid-row: 1 / span 2; }
+  .side { grid-column: 3; grid-row: 1 / span 2; border-top: 0; }
 }
 @media (max-width: 860px) {
   .table { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; height: auto; }

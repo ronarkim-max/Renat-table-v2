@@ -850,7 +850,6 @@ async function drawInspector() {
     p.className = 'quiet'
     p.textContent = '노드나 결과를 선택하면 조작 도구가 여기에 생깁니다. 모든 조작 도구는 모듈 명세에서 자동으로 만들어집니다.'
     root.append(p)
-    root.append(sideInline())
     return
   }
   const s = view.surfaces[selected]!
@@ -939,29 +938,6 @@ async function drawInspector() {
   del.onclick = () => commit(`${node.label} 삭제`, [{ op: 'removeNode', id: selected! }]).then(ok => ok && select(null))
   prov.append(pv, src, ' ', del, pre)
   root.append(prov)
-  root.append(sideInline())
-}
-
-/** On narrower screens proposals/history live inside the inspector column. */
-function sideInline(): HTMLElement {
-  const d = document.createElement('div')
-  d.className = 'side-inline'
-  if (window.matchMedia('(min-width: 1400px)').matches) return d
-  if (view?.pending?.length) {
-    const hp = document.createElement('h2'); hp.textContent = '충돌 대기'
-    const pd = document.createElement('div')
-    drawPending(pd)
-    d.append(hp, pd)
-  }
-  const p = $('proposals').cloneNode(true) as HTMLElement
-  p.removeAttribute('id')
-  wireProposalButtons(p)
-  const h1 = document.createElement('h2'); h1.textContent = '새 기능 제안'
-  const h2 = document.createElement('h2'); h2.textContent = '기록'
-  const hist = $('history').cloneNode(true) as HTMLElement
-  hist.removeAttribute('id')
-  d.append(h1, p, h2, hist)
-  return d
 }
 
 // ---------------------------------------------------------------- structure graph

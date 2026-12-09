@@ -4,7 +4,8 @@
 
 The drone trial work (scripts/trials/drone-piece.ts: every node at 0,0, as a script leaves it) →
 "자동 배치" → one new revision; on the page no two node boxes overlap and every zero-delay wire runs
-left to right (read from the drawn SVG and from the host API) → Ctrl+Z puts the nodes back.
+left to right (read from the drawn SVG and from the host API) → Ctrl+Z puts the nodes back → at 1280 px
+(between the narrow and wide layouts) every side section is there and the history's revert button works on an earlier step.
 """
 import json, re, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
@@ -42,6 +43,29 @@ try:
         if shot: pg.screenshot(path=shot)
         pg.keyboard.press("Control+z"); pg.wait_for_timeout(900)
         check("Ctrl+Z puts the nodes back", all(n["at"] == {"x": 0, "y": 0} for n in api()["content"]["nodes"].values()))
+
+        b.close()
+finally:
+    srv.terminate()
+# a common laptop width (between 860 and 1400 px), on a fresh copy of the work: the side panel is the real one,
+# under the inspector, with every section and working buttons (it used to be a partial copy)
+work2 = work.parent / "w2"
+subprocess.run(["node", str(ROOT / "scripts/trials/drone-piece.ts"), str(work2)], check=True, stdout=subprocess.DEVNULL)
+work = work2
+srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
+launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        mid = b.new_page(viewport={"width": 1280, "height": 720})
+        mid.on("dialog", lambda d: d.accept())
+        mid.goto(launch); mid.wait_for_selector("#history button.revert", timeout=10000); mid.wait_for_timeout(800)
+        secs = {s: mid.locator(s).count() == 1 and mid.locator(s).is_visible() for s in ["#save-version", "#tools", "#captures", "#save-fragment", "#history"]}
+        check("1280 px: versions, tools, captures, fragments and history are all there", all(secs.values()), secs)
+        rev = mid.locator("#history li", has_text="new ping pitches").locator("button.revert:not(.record)")
+        rev.scroll_into_view_if_needed(); rev.click(); mid.wait_for_timeout(1000)
+        c = api()["content"]
+        check("1280 px: the history's revert button works (an earlier step reverted on its own, the later one kept)", c["nodes"]["ping"]["params"]["values"].startswith("440 523.25") and c["nodes"]["d2"]["params"]["freq"] == 56.1, mid.locator("#toast").text_content())
         b.close()
 finally:
     srv.terminate()
