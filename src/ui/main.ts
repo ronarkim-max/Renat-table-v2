@@ -955,7 +955,7 @@ async function drawInspector() {
     const row = document.createElement('div'); row.className = 'ctl'
     const lab = document.createElement('label'); lab.textContent = '지연(표본)'
     const inp = document.createElement('input'); inp.type = 'number'; inp.min = '0'; inp.step = '1'; inp.value = String(e.delay ?? 0); inp.dataset.edgeDelay = e.id
-    const ms = document.createElement('span'); ms.className = 'quiet'; ms.textContent = `${(1000 * (e.delay ?? 0) / d.rate).toFixed(1)} ms`
+    const ms = document.createElement('span'); ms.className = 'quiet'; ms.textContent = `${(1000 * (e.delay ?? 0) / d.rate).toFixed(1)} ms${e.delay ? ` · ${(d.rate / e.delay).toFixed(e.delay > d.rate / 100 ? 2 : 1)} Hz` : ''}`; ms.title = '지연만으로 정해지는 고리 주기입니다. 고리 안 필터 등이 더하는 지연 때문에 실제 음높이는 조금 낮습니다'
     inp.onchange = () => {
       const n = Math.max(0, Math.round(Number(inp.value)))
       if (!Number.isFinite(n) || n === (e.delay ?? 0)) return
