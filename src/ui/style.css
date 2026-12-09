@@ -173,7 +173,9 @@ a.button:hover { border-color: var(--dim); }
 .level[hidden] { display: none; }
 .gnode.inloop rect { stroke: var(--human); stroke-width: 1.5; }
 .sweep { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
-.sweep h3 { margin: 0; font-size: 12px; }
+.sweep > summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.sweep[open] { display: flex; }
+.sweep:not([open]) { display: block; }
 .sweep .sweep-n { width: 5em; }
 .sweep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
 .sweep-card { border: 1px solid var(--line); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }

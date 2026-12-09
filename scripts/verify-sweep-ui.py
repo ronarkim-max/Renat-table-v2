@@ -43,6 +43,7 @@ try:
         pg.goto(launch); pg.wait_for_selector("#graph g.gnode", timeout=10000); pg.wait_for_timeout(600)
         pick = lambda name: pg.locator("#graph g.gnode").filter(has=pg.locator("text", has_text=re.compile(f"^{name}$"))).first.locator("rect").first.click(position={"x": 60, "y": 15})
         pick("saw"); pg.wait_for_timeout(300)
+        pg.locator("#inspector details.sweep > summary").click()  # folded by default; stays open from here on
         head = api()["head"]
         pg.select_option("#inspector .sweep-param", label="Freq")
         pg.fill("#inspector .sweep-lo", "110"); pg.fill("#inspector .sweep-hi", "880"); pg.fill("#inspector .sweep-count", "4")

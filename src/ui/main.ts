@@ -1440,11 +1440,14 @@ let wireFrom: { node: string; port: string } | null = null
  * Explore one value (ACS S1): render a few candidates on the host's engine, see each one's picture and
  * measured features side by side, adopt one as a normal command (Undo works). Nothing changes until then.
  */
+let sweepOpen = false
 function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
-  const box = document.createElement('div'); box.className = 'sweep'
+  // folded by default (the inspector stays short); once opened it stays open while editing
+  const box = document.createElement('details'); box.className = 'sweep'; box.open = sweepOpen
+  box.addEventListener('toggle', () => { sweepOpen = box.open })
   const nums = controls.filter(c => (c.type === 'number' || c.type === 'integer') && c.control !== 'text')
   if (!nums.length || !view) return box
-  const h = document.createElement('h3'); h.textContent = '값 탐색'; box.append(h)
+  const h = document.createElement('summary'); h.textContent = '값 탐색 · 영향 보기'; box.append(h)
   const row = document.createElement('div'); row.className = 'ctl'
   const sel = document.createElement('select'); sel.className = 'sweep-param'
   for (const c of nums) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.label; sel.append(o) }
