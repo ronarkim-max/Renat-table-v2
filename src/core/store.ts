@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { canonical } from './jcs.ts'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { applyOps, contentHash, emptyWork, OpError, validate } from './document.ts'
 import { diffOps } from './diff.ts'
 import { Registry } from './registry.ts'
@@ -185,6 +185,7 @@ export function appendLine(path: string, obj: unknown): void {
     if (size > 0) { const b = Buffer.alloc(1); readSync(fd, b, 0, 1, size - 1); if (b[0] !== 0x0a) lead = '\n' }
     writeSync(fd, lead + JSON.stringify(obj) + '\n')
     fsyncSync(fd)
+    if (size === 0) fsyncDir(dirname(path)) // a new log file: make its directory entry durable too
   } finally {
     closeSync(fd)
   }
@@ -205,11 +206,35 @@ function atomicWrite(path: string, data: string): void {
     closeSync(fd)
   }
   renameSync(tmp, path)
+  // make the rename itself durable before anything (the journal) refers to the new file: after a power
+  // loss a synced journal line could otherwise point at a snapshot whose directory entry was never written
+  fsyncDir(dirname(path))
+}
+
+/** Move journal lines from index k (of its non-empty lines) on to a side file, then cut the journal there. */
+function moveTail(path: string, k: number): { file: string } {
+  const raw = readFileSync(path, 'utf8')
+  const lines = raw.split('\n')
+  let seen = 0, offset = 0, i = 0
+  for (; i < lines.length; i++) { if (lines[i]!.trim()) { if (seen === k) break; seen++ } offset += Buffer.byteLength(lines[i]!) + 1 }
+  const file = `journal.recovered-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`
+  atomicWrite(join(dirname(path), file), lines.slice(i).filter(l => l.trim()).join('\n') + '\n')
+  const fd = openSync(path, 'r+')
+  try { ftruncateSync(fd, offset); fsyncSync(fd) } finally { closeSync(fd) }
+  return { file }
+}
+
+/** fsync a directory (Linux/macOS). Windows cannot open a directory this way; there the call is skipped. */
+function fsyncDir(dir: string): void {
+  let fd: number | null = null
+  try { fd = openSync(dir, 'r'); fsyncSync(fd) } catch { /* not supported on this platform */ } finally { if (fd !== null) closeSync(fd) }
 }
 
 export class WorkStore {
   readonly registry: Registry
   private journal: JournalEntry[] = []
+  /** set by open() when part of the work could not be read and was set aside (see moveTail) */
+  recovered: { file: string; from_revision: number; entries: number; versions: string[]; versions_file?: string } | null = null
   private undoStack: Step[] = []
   private redoStack: Step[] = []
   private byCommand = new Map<string, JournalEntry>()
@@ -245,17 +270,44 @@ export class WorkStore {
   }
 
   /** Reopen: replay the journal, verify every snapshot hash and the module registry. */
-  static open(dir: string): WorkStore {
+  /**
+   * Open a work. A missing or corrupt snapshot refuses the open (tampering is never accepted), and the
+   * message says what a recovery would do. `recover` (a person's decision: host --recover) opens at the last
+   * revision that verifies instead; unreadable records are moved to side files, not deleted.
+   */
+  static open(dir: string, opts: { recover?: boolean } = {}): WorkStore {
     const s = new WorkStore(dir)
     s.lock()
     try {
-      readJsonl<JournalEntry>(join(dir, 'journal.jsonl'), e => s.replay(e))
+      const jp = join(dir, 'journal.jsonl')
+      const all: JournalEntry[] = []
+      readJsonl<JournalEntry>(jp, e => all.push(e))
+      // every revision the history can return to must exist and verify, not only the head. If a snapshot
+      // is missing or corrupt (disk damage), open at the last revision before it: the unreadable tail of the
+      // journal is moved, not deleted, to journal.recovered-<time>.jsonl, and the person is told.
+      let k = 0
+      for (; k < all.length; k++) { try { s.load(all[k]!.to) } catch { break } }
+      if (k === 0) throw new Error(`snapshot of the first revision is corrupt or missing: no revision of this work can be read`)
+      if (k < all.length) {
+        if (!opts.recover) throw new Error(`snapshot ${all[k]!.to.slice(0, 12)}… of revision ${all[k]!.seq} is corrupt or missing; the work was not opened. Opening with recovery (host --recover) continues from revision ${all[k - 1]!.seq}: the ${all.length - k} unreadable journal record(s) are moved to a side file, not deleted.`)
+        s.recovered = { ...moveTail(jp, k), from_revision: all[k]!.seq, entries: all.length - k, versions: [] }
+      }
+      for (const e of all.slice(0, k)) s.replay(e)
       const pp = join(dir, 'pending.jsonl')
       if (existsSync(pp)) readJsonl<PendingLine>(pp, e => s.replayPending(e))
       const vp = join(dir, 'versions.jsonl')
-      if (existsSync(vp)) readJsonl<SavedVersion>(vp, v => { s.load(v.hash); s.versionList.push(v) })
-      // every revision the history can return to must exist and verify, not only the head
-      for (const e of s.journal) s.load(e.to)
+      if (existsSync(vp)) {
+        const broken: SavedVersion[] = []
+        readJsonl<SavedVersion>(vp, v => { try { s.load(v.hash); s.versionList.push(v) } catch { broken.push(v) } })
+        if (broken.length) {
+          if (!opts.recover) throw new Error(`snapshot of saved version "${broken[0]!.label}" is corrupt or missing; the work was not opened. Opening with recovery (host --recover) sets ${broken.length} unreadable version(s) aside in a side file.`)
+          // set the unreadable versions aside once (moved, not deleted), so the list and later opens are clean
+          const file = `versions.recovered-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`
+          atomicWrite(join(dir, file), broken.map(v => JSON.stringify(v)).join('\n') + '\n')
+          atomicWrite(vp, s.versionList.map(v => JSON.stringify(v) + '\n').join(''))
+          s.recovered = { ...(s.recovered ?? { file: '', from_revision: -1, entries: 0 }), versions: broken.map(v => v.label), versions_file: file }
+        }
+      }
       const last = s.journal.at(-1)
       if (!last) throw new Error('empty journal')
       const c = s.load(last.to)

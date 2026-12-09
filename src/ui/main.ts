@@ -34,6 +34,7 @@ interface RenderView {
 let view: View | null = null
 let render: RenderView | null = null
 let selected: string | null = null
+let recoveredShown = false
 /** nodes gathered with Shift-click (for a fragment) */
 const picked = new Set<string>()
 let selectedEdge: string | null = null
@@ -97,6 +98,11 @@ async function refresh() {
   refreshing = true
   try {
     view = await api('/api/work')
+    const rec = (view as any)?.recovered
+    if (rec && !recoveredShown) {
+      recoveredShown = true
+      toast(rec.entries ? `이 작품의 마지막 기록 ${rec.entries}개(r${rec.from_revision}부터)를 읽을 수 없어 그 앞에서 열었습니다. 읽지 못한 기록은 ${rec.file}에 옮겨 두었습니다(지우지 않음).` : `읽을 수 없는 버전 ${rec.versions.length}개를 목록에서 뺐습니다: ${rec.versions.join(', ')}`, true)
+    }
     drawAll()
     drawApplyAt()
     const r = await api('/api/render')

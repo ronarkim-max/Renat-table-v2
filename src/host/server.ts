@@ -263,7 +263,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const args = process.argv.slice(2)
   const dir = resolve(args[0] ?? 'work')
   const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined }
-  const session = opt('--create') ? Session.create(dir, opt('--create')!, opt('--title')) : Session.open(dir)
+  // --recover: a person chose to open a damaged work at its last readable revision (see WorkStore.open)
+  const session = opt('--create') ? Session.create(dir, opt('--create')!, opt('--title')) : Session.open(dir, { recover: args.includes('--recover') })
   if (opt('--library')) session.library = new FragmentLibrary(resolve(opt('--library')!))
   const { ready } = startServer(session, Number(opt('--port') ?? 4870))
   ready.then(({ launch }) => console.log(`Renat Table V2 — open ${launch}  (work: ${dir})`))

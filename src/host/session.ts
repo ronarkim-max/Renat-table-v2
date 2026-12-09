@@ -105,8 +105,8 @@ export class Session extends EventEmitter {
     return this.commit({ commandId: `frag-${id}-${expected.revision}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: `fragment: ${f.title}`, ops: r.ops })
   }
 
-  static open(dir: string): Session {
-    const s = new Session(WorkStore.open(dir))
+  static open(dir: string, opts: { recover?: boolean } = {}): Session {
+    const s = new Session(WorkStore.open(dir, opts))
     s.loadProposals()
     if (existsSync(s.toolLog)) readJsonl<Tool>(s.toolLog, t => s.tools.set(t.id, t))
     return s
@@ -250,7 +250,7 @@ export class Session extends EventEmitter {
       title: e.manifest.module.title ?? e.manifest.module.id, runtime: e.manifest.source.runtime,
       capabilities: e.manifest.capabilities, trust: e.manifest.rights.trust,
     }))
-    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history(), pending: this.store.pending() }
+    return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history(), pending: this.store.pending(), recovered: this.store.recovered }
   }
 
   /** Commit; a conflicting AI/tool command is kept as a conflict-pending candidate (see WorkStore). */
