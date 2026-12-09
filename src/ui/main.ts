@@ -1166,7 +1166,7 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
 
 /** parameters whose curve editor was opened (kept across inspector redraws) */
 const curvesOpen = new Set<string>()
-type Region = { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number }
+type Region = { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number; curve?: 'linear' | 'exp' | 'smooth' }
 /**
  * The parameter over the piece's time, drawn and edited directly: the base value as a line, each time range
  * as a bar (set), a line (ramp) or a shaded band (×, +). Drag a ramp's end point (time and value; Shift:
@@ -1178,7 +1178,7 @@ function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement
   const cv = document.createElement('canvas')
   cv.className = 'curve'; cv.height = 64
   cv.setAttribute('aria-label', `${c.label} 시간에 따른 값 (끌어서 편집)`)
-  cv.title = '끌기: 램프 끝점·막대 높이·구간 가장자리 · Shift: 값만 · 더블클릭: 램프 추가 · Alt+클릭: 구간 지우기'
+  cv.title = '끌기: 램프 끝점·막대 높이·구간 가장자리 · Shift: 값만 · 빈 곳 더블클릭: 램프 추가 · 램프 더블클릭: 직선→같은 비율(exp)→부드럽게 · Alt+클릭: 구간 지우기'
   const dur = view!.content.clock.duration_s || 1, base = Number(c.value)
   let regs: Region[] = regs0.map(r => ({ ...r }))
   let lo = 0, hi = 1
@@ -1208,7 +1208,10 @@ function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement
       g.strokeStyle = ink; g.lineWidth = 2; g.beginPath()
       const a = r.mode === 'set' ? r.amount : r.mode === 'ramp' ? r.amount : r.mode === 'add' ? base + r.amount : base * r.amount
       const b = r.mode === 'ramp' ? r.to! : a
-      g.moveTo(x0, vy(a)); g.lineTo(x1, vy(b)); g.stroke()
+      if (r.mode === 'ramp' && r.curve && r.curve !== 'linear' && !(r.curve === 'exp' && !(a * b > 0))) {
+        for (let i = 0; i <= 32; i++) { const u = i / 32, v = r.curve === 'exp' ? a * Math.pow(b / a, u) : a + (b - a) * u * u * (3 - 2 * u); i ? g.lineTo(x0 + (x1 - x0) * u, vy(v)) : g.moveTo(x0, vy(v)) }
+      } else { g.moveTo(x0, vy(a)); g.lineTo(x1, vy(b)) }
+      g.stroke()
       g.fillStyle = ink
       for (const [x, y] of [[x0, vy(a)], [x1, vy(b)]] as const) { g.beginPath(); g.arc(x, y, 3.5, 0, Math.PI * 2); g.fill() }
     }
@@ -1250,6 +1253,7 @@ function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement
       if (h.what === 'a' || (h.what === 'body' && r.mode === 'set')) { if (r.mode === 'ramp' || r.mode === 'set') r.amount = v }
       if (h.what === 'b') { if (r.mode === 'ramp') r.to = v; else if (r.mode === 'set') r.amount = v }
       if (h.what === 'body' && r.mode === 'ramp') { const d = v - (r.amount + r.to!) / 2; r.amount = snap(r.amount + d); r.to = snap(r.to! + d) }
+      if (r.curve === 'exp' && !(r.amount * r.to! > 0)) delete r.curve // an exp ramp cannot cross or touch zero
       paint()
     }
     const up = () => { cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); if (moved) save(`${h.what === 'body' ? '높이' : '끝점'} 이동`) }
@@ -1258,7 +1262,16 @@ function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement
   cv.addEventListener('dblclick', e => {
     if (!c.editable) return
     const { x } = pos(e), t = xt(x)
-    if (regs.some(r => t >= r.from_s && t <= r.to_s) || regs.length >= 32) return
+    // inside a ramp: its curve linear → exp (when both ends share a sign) → smooth → linear
+    const inside = regs.find(r => t >= r.from_s && t <= r.to_s)
+    if (inside) {
+      if (inside.mode !== 'ramp') return
+      const order: ('linear' | 'exp' | 'smooth')[] = inside.amount * inside.to! > 0 ? ['linear', 'exp', 'smooth'] : ['linear', 'smooth']
+      const next = order[(order.indexOf(inside.curve ?? 'linear') + 1) % order.length]!
+      if (next === 'linear') delete inside.curve; else inside.curve = next
+      paint(); save(`모양 ${next}`); return
+    }
+    if (regs.length >= 32) return
     const sorted = [...regs].sort((p, q) => p.from_s - q.from_s)
     const minT = Math.max(0, ...sorted.filter(r => r.to_s <= t).map(r => r.to_s)), maxT = Math.min(dur, ...sorted.filter(r => r.from_s >= t).map(r => r.from_s))
     const half = Math.min(dur / 8, (maxT - minT) / 2)
@@ -1367,18 +1380,18 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   const reg = document.createElement('button')
   reg.className = 'reg'
   reg.textContent = regs.length ? `구간 ${regs.length}` : '구간'
-  const fmtR = (r: any) => r.mode === 'ramp' ? `${r.from_s}-${r.to_s}=${r.amount}~${r.to}` : `${r.from_s}-${r.to_s}${r.mode === 'set' ? '=' : r.mode === 'mul' ? '*' : '+'}${r.amount}`
-  reg.title = regs.length ? `시간 구간 값: ${regs.map(fmtR).join('; ')} (초). 누르면 고치거나 비워서 해제` : '시간 구간에서만 값을 바꿉니다: 예) 2-4=2000; 5-6*0.5; 0-8=200~4000 (8초 동안 200에서 4000으로) (초)'
+  const fmtR = (r: any) => r.mode === 'ramp' ? `${r.from_s}-${r.to_s}=${r.amount}~${r.to}${r.curve && r.curve !== 'linear' ? ` ${r.curve}` : ''}` : `${r.from_s}-${r.to_s}${r.mode === 'set' ? '=' : r.mode === 'mul' ? '*' : '+'}${r.amount}`
+  reg.title = regs.length ? `시간 구간 값: ${regs.map(fmtR).join('; ')} (초). 누르면 고치거나 비워서 해제` : '시간 구간에서만 값을 바꿉니다: 예) 2-4=2000; 5-6*0.5; 0-8=200~4000 (8초 동안 200에서 4000으로); 0-8=200~4000 exp (같은 비율로); 0-2=0~1 smooth (부드럽게) (초)'
   if (c.control === 'text' || !c.editable || c.update !== 'live' || view?.surfaces[node]?.module.runtime !== 'native') reg.disabled = true
   reg.onclick = () => {
-    const t = prompt('시간 구간(초)별 값: 2-4=2000 (값), 5-6*0.5 (배), 1-3+100 (더함), 0-8=200~4000 (직선으로 바뀜). ;로 여럿. 비우면 해제', regs.map(fmtR).join('; '))
+    const t = prompt('시간 구간(초)별 값: 2-4=2000 (값), 5-6*0.5 (배), 1-3+100 (더함), 0-8=200~4000 (직선으로 바뀜, 뒤에 exp: 같은 비율로, smooth: 부드럽게). ;로 여럿. 비우면 해제', regs.map(fmtR).join('; '))
     if (t === null) return
     const parts = t.split(';').map(x => x.trim()).filter(Boolean)
-    const out: { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number }[] = []
+    const out: Region[] = []
     for (const p of parts) {
-      const m = /^([\d.]+)\s*-\s*([\d.]+)\s*([=*+])\s*(-?[\d.]+(?:e-?\d+)?)(?:\s*~\s*(-?[\d.]+(?:e-?\d+)?))?$/i.exec(p)
-      if (!m || (m[5] !== undefined && m[3] !== '=')) return toast(`"${p}" 를 읽지 못했습니다. 예) 2-4=2000, 0-8=200~4000`, true)
-      if (m[5] !== undefined) out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: 'ramp', amount: Number(m[4]), to: Number(m[5]) })
+      const m = /^([\d.]+)\s*-\s*([\d.]+)\s*([=*+])\s*(-?[\d.]+(?:e-?\d+)?)(?:\s*~\s*(-?[\d.]+(?:e-?\d+)?)(?:\s+(linear|exp|smooth))?)?$/i.exec(p)
+      if (!m || (m[5] !== undefined && m[3] !== '=')) return toast(`"${p}" 를 읽지 못했습니다. 예) 2-4=2000, 0-8=200~4000, 0-8=200~4000 exp`, true)
+      if (m[5] !== undefined) out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: 'ramp', amount: Number(m[4]), to: Number(m[5]), ...(m[6] && m[6].toLowerCase() !== 'linear' ? { curve: m[6].toLowerCase() as 'exp' | 'smooth' } : {}) })
       else out.push({ from_s: Number(m[1]), to_s: Number(m[2]), mode: m[3] === '=' ? 'set' : m[3] === '*' ? 'mul' : 'add', amount: Number(m[4]) })
     }
     commit(out.length ? `${c.label} 구간 ${out.map(fmtR).join('; ')}` : `${c.label} 구간 해제`, [{ op: 'setRegions', node, param: c.id, regions: out }])

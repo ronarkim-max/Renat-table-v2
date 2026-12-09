@@ -131,9 +131,11 @@ export type ParamOverride = { mode: 'add'; amount: number } | { mode: 'mul'; amo
 /**
  * A value within [from_s, to_s) of the timeline: `set` to amount, `add`/`mul` amount to what is there, or
  * `ramp`: a straight line from amount (at from_s) to `to` (at to_s), stepping at the work's control rate
- * (automation drawn between two points). Outside its range a region does nothing.
+ * (automation drawn between two points). Outside its range a region does nothing. A ramp's `curve`:
+ * `linear` (default), `exp` (equal ratios in equal times — pitch, cutoff, gain in dB; both ends the same
+ * sign and not zero) or `smooth` (eases in and out: 3u² − 2u³).
  */
-export interface RegionOverride { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number }
+export interface RegionOverride { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number; curve?: 'linear' | 'exp' | 'smooth' }
 
 export interface EdgeDoc {
   id: EdgeId

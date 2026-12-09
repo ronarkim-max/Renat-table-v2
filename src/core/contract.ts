@@ -147,7 +147,8 @@ export function paramBreaks(man: Manifest, node: { params: Record<string, unknow
         if (r.mode === 'ramp') {
           // the value of the control sample this piece starts at (its time, not the audio sample's)
           const tc = Math.floor((k * ctlRate) / rate + 1e-9) / ctlRate, u = Math.min(1, Math.max(0, (tc - r.from_s) / (r.to_s - r.from_s)))
-          v = r.amount + ((r.to ?? r.amount) - r.amount) * u
+          const b = r.to ?? r.amount
+          v = r.curve === 'exp' ? r.amount * Math.pow(b / r.amount, u) : r.curve === 'smooth' ? r.amount + (b - r.amount) * (u * u * (3 - 2 * u)) : r.amount + (b - r.amount) * u
         } else v = r.mode === 'set' ? r.amount : r.mode === 'mul' ? v * r.amount : v + r.amount
       }
       const [lo, hi] = p.range ?? [null, null]

@@ -129,3 +129,27 @@ test('ramp regions (automation between two points): a straight line stepping at 
     assert.deepEqual([...rr.left], [...TL], 'Rust = TypeScript, bit for bit')
   }
 })
+
+test('ramp curves: exp (equal ratios in equal times), smooth (eases in and out); checked on commit', async t => {
+  const s = WorkStore.create(tmp(t), 'curves')
+  const H = s.registry.native('renat.prim.oscillator').manifest.module.hash
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(H) }, { op: 'setClock', rate_hz: 100, duration_s: 2 },
+    ...['e', 'm'].map(id => ({ op: 'addNode', node: { id, module: H, label: id, params: { freq: 0, amp: 0, offset: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }) as Op)])).ok)
+  const bad = (regions: any[]) => (s.commit(cmd(s, [{ op: 'setRegions', node: 'e', param: 'offset', regions }])) as any).code
+  assert.equal(bad([{ from_s: 0, to_s: 1, mode: 'ramp', amount: 0, to: 2000, curve: 'exp' }]), 'invalid-op', 'exp from 0')
+  assert.equal(bad([{ from_s: 0, to_s: 1, mode: 'ramp', amount: -1, to: 2, curve: 'exp' }]), 'invalid-op', 'exp across 0')
+  assert.equal(bad([{ from_s: 0, to_s: 1, mode: 'set', amount: 1, curve: 'smooth' }]), 'invalid-op', 'a curve on a set range')
+  assert.equal(bad([{ from_s: 0, to_s: 1, mode: 'ramp', amount: 1, to: 2, curve: 'wiggle' }]), 'invalid-op')
+  assert.ok(s.commit(cmd(s, [{ op: 'setRegions', node: 'e', param: 'offset', regions: [{ from_s: 0, to_s: 1, mode: 'ramp', amount: 200, to: 2000, curve: 'exp' }] },
+    { op: 'setRegions', node: 'm', param: 'offset', regions: [{ from_s: 0, to_s: 1, mode: 'ramp', amount: 0, to: 1, curve: 'smooth' }, { from_s: 1, to_s: 2, mode: 'ramp', amount: 1, to: 0, curve: 'linear' }] }])).ok)
+  assert.deepEqual(s.current.content.nodes['m']!.regions!['offset']!.map(r => r.curve), ['smooth', undefined], 'linear is the default, not stored')
+  const eng = new Engine(s.registry); t.after(() => eng.dispose())
+  const r = await eng.render(s.current.content)
+  const e = r.nodes['e']!.outputs['out'] as Float64Array, m = r.nodes['m']!.outputs['out'] as Float64Array
+  for (const k of [0, 25, 50, 75]) {
+    const u = k / 100
+    assert.ok(Math.abs(e[k]! - 200 * 10 ** u) < 1e-9, `exp at ${u}: ${e[k]}`)
+    assert.ok(Math.abs(m[k]! - (u * u * (3 - 2 * u))) < 1e-12, `smooth at ${u}: ${m[k]}`)
+  }
+  assert.ok(Math.abs(e[50]! / e[25]! - e[75]! / e[50]!) < 1e-9, 'equal ratios in equal times')
+})

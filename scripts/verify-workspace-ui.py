@@ -116,6 +116,14 @@ try:
         n = api(launch)["content"]["nodes"][osc]
         check("undo brings the range back", [r["mode"] for r in n.get("regions", {}).get("offset", [])] == ["set", "ramp"], n.get("regions"))
         pg.locator("#graph g.gnode").first.click(); settle()
+        # double-click inside the ramp: its curve (0 → x cannot be exp, so linear → smooth)
+        cv = pg.locator("#inspector .ctl", has=pg.locator("label[title^='offset ']")).locator("canvas.curve")
+        cv.scroll_into_view_if_needed(); pg.wait_for_timeout(200)
+        geo = cv.evaluate("""c => { const b = c.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height } }""")
+        pg.mouse.dblclick(geo["x"] + 0.7 / dur * geo["w"], geo["y"] + geo["h"] * 0.9); settle()
+        n = api(launch)["content"]["nodes"][osc]
+        ramp = [r for r in n.get("regions", {}).get("offset", []) if r["mode"] == "ramp"]
+        check("double-click on a ramp changes its curve (linear → smooth)", len(ramp) == 1 and ramp[0].get("curve") == "smooth", n.get("regions"))
         # 8. pin the node; an agent's change to it becomes a candidate, not an edit
         pg.locator("#inspector button.pin").click(); settle()
         check("pin the node", api(launch)["content"]["nodes"][osc].get("pinned") is True)

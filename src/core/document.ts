@@ -209,8 +209,10 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
           if (!(Number.isFinite(r.from_s) && Number.isFinite(r.to_s) && r.from_s >= 0 && r.to_s > r.from_s)) throw new OpError('invalid-op', 'a region needs 0 ≤ from_s < to_s', at)
           if (!['set', 'add', 'mul', 'ramp'].includes(r.mode) || !Number.isFinite(r.amount)) throw new OpError('invalid-op', 'mode set|add|mul|ramp and a finite amount', at)
           if (r.mode === 'ramp' && !Number.isFinite(r.to)) throw new OpError('invalid-op', 'a ramp needs a finite end value `to`', at)
+          if (r.curve !== undefined && (r.mode !== 'ramp' || !['linear', 'exp', 'smooth'].includes(r.curve))) throw new OpError('invalid-op', 'curve: linear | exp | smooth, on a ramp', at)
+          if (r.curve === 'exp' && !(r.amount * (r.to as number) > 0)) throw new OpError('invalid-op', 'an exp ramp needs both ends the same sign and not zero', at)
         }
-        if (op.regions.length) n.regions = { ...(n.regions ?? {}), [op.param]: op.regions.map(r => ({ from_s: r.from_s, to_s: r.to_s, mode: r.mode, amount: r.amount, ...(r.mode === 'ramp' ? { to: r.to } : {}) })) }
+        if (op.regions.length) n.regions = { ...(n.regions ?? {}), [op.param]: op.regions.map(r => ({ from_s: r.from_s, to_s: r.to_s, mode: r.mode, amount: r.amount, ...(r.mode === 'ramp' ? { to: r.to } : {}), ...(r.mode === 'ramp' && r.curve && r.curve !== 'linear' ? { curve: r.curve } : {}) })) }
         else if (n.regions?.[op.param]) { const { [op.param]: _g, ...rest } = n.regions; void _g; if (Object.keys(rest).length) n.regions = rest; else delete n.regions }
         changed.add(`node:${n.id}#${op.param}~regions`)
         break
