@@ -39,7 +39,9 @@ let recoveredShown = false
 let lastPlan: any = null
 /** the plan that is sounding when it is not the work's own (a saved version being listened to) */
 let hearingVersion: { id: string; label: string; plan: any } | null = null
-const soundingPlan = () => hearingVersion?.plan ?? lastPlan
+/** the work's plan the audio thread is playing now (lastPlan may be one waiting for its moment) and that waiting message */
+let playingPlan: any = null, waitingMsg: any = null
+const soundingPlan = () => hearingVersion?.plan ?? playingPlan ?? lastPlan
 let seekPlan: any = null
 /** the node the person is listening to instead of the speakers (monitor; the work is not changed) */
 let monitorNode: string | null = null
@@ -773,7 +775,7 @@ async function loadPlan() {
   if (hearingVersion) {
     // listening to a saved version: the edit is recorded; it is heard on going back to the work
     toast('버전을 듣는 중입니다. 편집은 기록되었고, "지금 작품으로"를 누르면 들립니다') // called only after the work changed (planHead)
-    lastPlan = plan; planHead = view.head.hash
+    lastPlan = plan; playingPlan = plan; waitingMsg = null; planHead = view.head.hash
     return
   }
   // only live values changed (a slider, an undo of one, an agent's value): send them, not a new plan —
@@ -781,8 +783,13 @@ async function loadPlan() {
   if (lastPlan && plan.sig && plan.sig === lastPlan.sig) {
     for (const n of plan.nodes) {
       const was = lastPlan.nodes.find((x: any) => x.id === n.id)
-      for (const k of n.live ?? []) if (was && JSON.stringify(was.params[k]) !== JSON.stringify(n.params[k])) audio.node.port.postMessage({ type: 'param', node: n.id, id: k, value: n.params[k] })
+      for (const k of n.live ?? []) if (was && JSON.stringify(was.params[k]) !== JSON.stringify(n.params[k])) {
+        audio.node.port.postMessage({ type: 'param', node: n.id, id: k, value: n.params[k] })
+        // the playing graph took the value too: keep its plan in step (a jump rebuilds from it)
+        const pn = playingPlan?.nodes.find((x: any) => x.id === n.id); if (pn && pn !== n) pn.params = { ...pn.params, [k]: n.params[k] }
+      }
     }
+    if (waitingMsg) waitingMsg = { ...waitingMsg, plan }; else playingPlan = plan
     lastPlan = plan; planHead = view.head.hash
     return
   }
@@ -793,7 +800,9 @@ async function loadPlan() {
   const edge = sel.startsWith('edge:') ? { node: sel.slice(5, sel.lastIndexOf('.')), port: sel.slice(sel.lastIndexOf('.') + 1) } : null
   const hold = sel === 'hold', atPos = sel === 'at'
   const every_s = edge || hold || atPos ? 0 : sel === 'loop' ? view.content.clock.duration_s : Number(sel)
-  audio.node.port.postMessage({ type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}), ...(edge ? { edge } : {}), ...(hold ? { hold: true } : {}), ...(atPos ? { at_s: t01 * view.content.clock.duration_s } : {}) })
+  const msg = { type: 'plan', plan, ...(every_s > 0 ? { every_s } : {}), ...(edge ? { edge } : {}), ...(hold ? { hold: true } : {}), ...(atPos ? { at_s: t01 * view.content.clock.duration_s } : {}) }
+  audio.node.port.postMessage(msg)
+  if (every_s > 0 || edge || hold || atPos) waitingMsg = msg; else { playingPlan = plan; waitingMsg = null }
   // the tap layout changes when the audio thread actually switches (now, or at the boundary)
   if (every_s > 0 || edge || hold || atPos) live.nextTaps = plan.taps ?? []
   else { live.taps = plan.taps ?? []; live.nextTaps = null }
@@ -815,6 +824,7 @@ async function startAudio() {
       if (e.data.taps) live.values = Float64Array.from(e.data.taps)
       if (!live.shared && !e.data.taps && !seekingAudio) setTime((e.data.t % view.content.clock.duration_s) / view.content.clock.duration_s)
     } else if (e.data.type === 'adopted') {
+      if (waitingMsg) { playingPlan = waitingMsg.plan; waitingMsg = null }
       if ((e.data.monitor ?? null) !== monitorNode) { setMonitor(e.data.monitor ?? null); toast('듣던 노드가 없어져 스피커 출력으로 돌아갔습니다') }
       if (live.nextTaps) { live.taps = live.nextTaps; live.nextTaps = null; ($('fire') as HTMLButtonElement).hidden = true }
       armLoop() // a new plan ended the repeat: start it again with that plan
@@ -826,7 +836,8 @@ async function startAudio() {
     else if (e.data.type === 'sought') {
       seekingAudio = false
       if (seekPlan) { live.taps = seekPlan.taps ?? []; live.nextTaps = null }
-      ;($('fire') as HTMLButtonElement).hidden = true // a held or scheduled change is in: the jump took the newest plan
+      // the jump played the plan that was sounding; a change still waiting for its moment (held, at a bar…) waits again
+      if (waitingMsg && !hearingVersion) { audio?.node.port.postMessage(waitingMsg); live.nextTaps = waitingMsg.plan.taps ?? [] }
       toast(hearingVersion ? `버전 "${hearingVersion.label}": ${Number(e.data.at_s).toFixed(2)} s부터 듣습니다` : `${Number(e.data.at_s).toFixed(2)} s부터 재생합니다`)
       armLoop()
     }
@@ -859,7 +870,7 @@ async function startAudio() {
   live.taps = plan.taps ?? []
   if (!live.frame) live.frame = requestAnimationFrame(liveFrame)
   node.port.postMessage({ type: 'plan', plan })
-  lastPlan = plan
+  lastPlan = plan; playingPlan = plan; waitingMsg = null
   armLoop()
   planHead = view?.head.hash ?? ''
   $('sound').textContent = '소리 끄기'
@@ -877,7 +888,7 @@ async function stopAudio() {
   paintMeshViews()
   $('sound').textContent = '소리 켜기'
   $('sound').setAttribute('aria-pressed', 'false')
-  seekingAudio = false
+  seekingAudio = false; playingPlan = null; waitingMsg = null
   $('level').hidden = true
   setHearing(null)
   setMonitor(null)
@@ -1549,7 +1560,7 @@ function setHearing(h: typeof hearingVersion) {
   b.hidden = !h
   b.textContent = h ? `버전 "${h.label}" 듣는 중 · 지금 작품으로` : ''
 }
-$('version-off').onclick = () => { if (!hearingVersion) return; setHearing(null); seekAudio(t01, lastPlan) }
+$('version-off').onclick = () => { if (!hearingVersion) return; setHearing(null); seekAudio(t01, playingPlan ?? lastPlan) }
 $('save-version').onclick = async () => {
   const label = prompt('버전 이름', `r${view?.head.revision ?? ''}`)
   if (label === null) return

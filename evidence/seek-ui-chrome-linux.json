@@ -6,7 +6,7 @@
    "passed": true,
    "detail": {
     "at_s": 14,
-    "wall_ms_to_takeover": 469
+    "wall_ms_to_takeover": 580
    }
   },
   {
@@ -18,8 +18,8 @@
    "step": "the playhead runs on from there",
    "passed": true,
    "detail": {
-    "before_seek_s": 1.42,
-    "1.5_s_after_takeover_s": 15.47
+    "before_seek_s": 1.41,
+    "1.5_s_after_takeover_s": 15.49
    }
   },
   {
@@ -27,19 +27,19 @@
    "passed": true,
    "detail": [
     2.12,
-    2.33,
+    2.32,
     2.53,
     2.73,
-    2.93,
+    2.95,
     2.15,
-    2.35,
+    2.37,
     2.57,
     2.77,
-    2.97,
+    2.98,
     2.18,
-    2.38,
+    2.4,
     2.6,
-    2.8,
+    2.82,
     2.02,
     2.22
    ]
@@ -58,6 +58,25 @@
    "detail": 3.88
   },
   {
+   "step": "held change + jump: the jump uses the sounding plan, then the change is held again",
+   "passed": true,
+   "detail": {
+    "sent": [
+     {
+      "type": "seek",
+      "nodes": 11,
+      "hold": false
+     },
+     {
+      "type": "plan",
+      "nodes": 12,
+      "hold": true
+     }
+    ],
+    "fire_visible": true
+   }
+  },
+  {
    "step": "no page errors",
    "passed": true,
    "detail": []
@@ -66,7 +85,7 @@
    "step": "time from the slider release to the takeover (14 s of piece fast-forwarded)",
    "passed": true,
    "detail": {
-    "ms": 469
+    "ms": 580
    }
   }
  ]

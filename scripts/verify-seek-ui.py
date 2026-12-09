@@ -32,6 +32,10 @@ s.commit({{ commandId: 'b', expectedRevision: 0, expectedHash: s.current.head.ha
   n('spk', 'audio_out', {{ gain: 0.3 }}), e('q', 'sum', 'out', 'spk', 'left')] }}); s.close()""", str(work)], check=True)
 srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
 launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+def api(path="/api/work", body=None):
+    token = json.loads((work / ".table-session.json").read_text())["token"]
+    rq = urllib.request.Request(launch.split("/?")[0] + path, data=None if body is None else json.dumps(body).encode(), headers={"x-renat-token": token, "content-type": "application/json"})
+    return json.load(urllib.request.urlopen(rq))
 steps, ok = [], True
 def check(name, cond, detail=None):
     global ok
@@ -40,7 +44,8 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
         pg = b.new_page(viewport={"width": 1500, "height": 950})
-        pg.add_init_script("""(() => { window.__in = []; const d = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+        pg.add_init_script("""(() => { window.__out = []; const po = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (m, ...r) { try { if (m && (m.type === 'seek' || m.type === 'plan')) window.__out.push({ type: m.type, nodes: m.plan.nodes.length, hold: !!m.hold }) } catch {} ; return po.call(this, m, ...r) };
+          window.__in = []; const d = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
           Object.defineProperty(MessagePort.prototype, 'onmessage', { set(f) { d.set.call(this, e => { try { if (e.data && e.data.type && e.data.type !== 'time') window.__in.push({ ...e.data, wall: performance.now() }) } catch {} ; return f(e) }) }, get() { return d.get.call(this) } }) })()""")
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(launch); pg.wait_for_selector("#sound", timeout=10000); pg.wait_for_timeout(600)
@@ -67,6 +72,18 @@ try:
         if shot: pg.screenshot(path=shot)
         pg.click("#loop-toggle"); pg.wait_for_timeout(1500)
         check("repeat off: playback runs on past 3 s", clock() > 3.05, clock())
+        # a held structural change, then a jump: the jump plays what was sounding; the change stays held
+        pg.select_option("#apply-at", "hold"); pg.wait_for_timeout(200)
+        w = api()
+        H = w["content"]["nodes"]["osc"]["module"]
+        r = api("/api/commit", {"commandId": "hold-edit", "expectedRevision": w["head"]["revision"], "expectedHash": w["head"]["hash"], "origin": "ai:verify", "label": "extra", "ops": [{"op": "addNode", "node": {"id": "extra", "module": H, "label": "extra", "params": {"freq": 3}, "seed": 0, "protected": [], "state": None, "at": {"x": 40, "y": 400}}}]})
+        pg.wait_for_function("window.__in.some(m => m.type === 'held')", timeout=10000)
+        n_old = len(w["content"]["nodes"])
+        pg.evaluate("window.__out = []; window.__in = []")
+        pg.evaluate("() => { const t = document.getElementById('time'); t.value = '300'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new Event('change', { bubbles: true })) }")
+        pg.wait_for_function("window.__in.some(m => m.type === 'sought')", timeout=15000); pg.wait_for_timeout(500)
+        o = pg.evaluate("window.__out")
+        check("held change + jump: the jump uses the sounding plan, then the change is held again", r.get("ok") and len(o) == 2 and o[0]["type"] == "seek" and o[0]["nodes"] == n_old and o[1]["type"] == "plan" and o[1]["hold"] and o[1]["nodes"] == n_old + 1 and pg.locator("#fire").is_visible(), {"sent": o, "fire_visible": pg.locator("#fire").is_visible()})
         check("no page errors", not errs, errs)
         steps.append({"step": "time from the slider release to the takeover (14 s of piece fast-forwarded)", "passed": True, "detail": {"ms": took_ms}})
         b.close()
