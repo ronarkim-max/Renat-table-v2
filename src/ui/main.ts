@@ -585,6 +585,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
+  if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room
   numIn.value = String(c.value)
   numIn.disabled = !c.editable
   if (c.step) numIn.step = String(c.step || 'any')
@@ -867,14 +868,23 @@ function drawGraph() {
     const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
     const r = document.createElementNS(ns, 'rect')
     r.setAttribute('width', String(NW)); r.setAttribute('height', String(h)); r.setAttribute('rx', '8')
+    // with many inputs (a mixer) or several outputs (value + gate) the dots alone don't say which is which: name them
+    const nameIns = (s?.inputs.length ?? 0) >= 3, nameOuts = (s?.outputs.length ?? 0) >= 2
+    const lx = nameIns ? 40 : 12, chars = 22 - (nameIns ? 4 : 0) - (nameOuts ? 6 : 0)
     const t = document.createElementNS(ns, 'text')
-    t.setAttribute('x', '12'); t.setAttribute('y', String(h / 2 - 2)); t.textContent = n.label.slice(0, 22)
+    t.setAttribute('x', String(lx)); t.setAttribute('y', String(h / 2 - 2)); t.textContent = n.label.slice(0, chars)
     const t2 = document.createElementNS(ns, 'text')
-    t2.setAttribute('x', '12'); t2.setAttribute('y', String(h / 2 + 13)); t2.setAttribute('class', 'sub')
+    t2.setAttribute('x', String(lx)); t2.setAttribute('y', String(h / 2 + 13)); t2.setAttribute('class', 'sub')
     t2.textContent = `${n.pinned ? '고정 · ' : ''}${s?.module.id.split('.').slice(-1)[0] ?? '?'}${st && st !== 'ok' && st !== 'cached' ? ' · ' + st : ''}`
     g.append(r, t, t2)
-    s?.inputs.forEach((p, i) => g.append(portDot(ns, 0, portY(i), 'in', n.id, p)))
-    s?.outputs.forEach((p, i) => g.append(portDot(ns, NW, portY(i), 'out', n.id, p)))
+    const portName = (x: number, i: number, id: string, end: boolean) => {
+      const l = document.createElementNS(ns, 'text')
+      l.setAttribute('x', String(x)); l.setAttribute('y', String(portY(i) + 3)); l.setAttribute('class', 'pname')
+      if (end) l.setAttribute('text-anchor', 'end')
+      l.textContent = id.slice(0, 7); g.append(l)
+    }
+    s?.inputs.forEach((p, i) => { if (nameIns) portName(9, i, p.id, false); g.append(portDot(ns, 0, portY(i), 'in', n.id, p)) })
+    s?.outputs.forEach((p, i) => { if (nameOuts) portName(NW - 9, i, p.id, true); g.append(portDot(ns, NW, portY(i), 'out', n.id, p)) })
     // drag to move (layout is part of the work: an undoable, coalesced command)
     g.addEventListener('pointerdown', ev => {
       if ((ev.target as Element).classList.contains('port')) return

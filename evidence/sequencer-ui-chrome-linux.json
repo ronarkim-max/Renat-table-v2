@@ -1,0 +1,51 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "mixer names its eight inputs",
+   "passed": true,
+   "detail": [
+    "in1",
+    "in2",
+    "in3",
+    "in4",
+    "in5",
+    "in6",
+    "in7",
+    "in8"
+   ]
+  },
+  {
+   "step": "inputs do not overlap",
+   "passed": true,
+   "detail": 13.0
+  },
+  {
+   "step": "wires on in1, in4, in8",
+   "passed": true,
+   "detail": [
+    "in1",
+    "in4",
+    "in8"
+   ]
+  },
+  {
+   "step": "sequencer names value and gate",
+   "passed": true
+  },
+  {
+   "step": "the line of values has a wide field",
+   "passed": true,
+   "detail": 196
+  },
+  {
+   "step": "typed line saved as a revision",
+   "passed": true,
+   "detail": 2
+  },
+  {
+   "step": "Ctrl+Z restores the old line",
+   "passed": true
+  }
+ ]
+}
