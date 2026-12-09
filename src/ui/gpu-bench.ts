@@ -6,7 +6,8 @@
  * device path is real but nothing is heard. Each phase start is posted to /mark so the host can line up
  * GPU memory/utilisation samples taken outside the browser.
  */
-import { gpuDevice, gpuMap, MeshRenderer } from './gpu.ts'
+import { gpuDevice, gpuMap, hueTint, MeshRenderer } from './gpu.ts'
+import { TAP_HEADER } from '../core/rtgraph.ts'
 
 const med = (a: number[]) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]!
 const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))]!
@@ -68,6 +69,66 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
   await step('close')
   await timed(ctx.close(), 5000, 'AudioContext.close').catch(e => { (r as any).close_error = String(e) })
   return r
+}
+
+/**
+ * Live view, the workspace's own path: the audio thread publishes the mesh_view inputs (taps) into a
+ * SharedArrayBuffer after every block; each display frame reads them and draws the mesh on the GPU.
+ * Measures frame pacing, how many frames saw new audio data, and how far the drawn audio time is ahead
+ * of what the speaker is playing (tap time − getOutputTimestamp().contextTime).
+ */
+async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number) {
+  const p = await (await fetch(`/plan?voices=${voices}&view=1`)).json()
+  if (!p.mesh) return { error: 'no mesh in plan' }
+  const isolated = (globalThis as any).crossOriginIsolated === true
+  if (!isolated) return { error: 'page is not cross-origin isolated: no SharedArrayBuffer' }
+  const mr = await MeshRenderer.create(canvas)
+  if (!mr) return { error: 'no WebGPU' }
+  const t0 = performance.now()
+  mr.setMesh(new Float32Array(p.mesh.vertices), new Uint32Array(p.mesh.faces))
+  await mr.done()
+  const upload_ms = performance.now() - t0
+  const triangles = p.mesh.faces.length / 3
+  const taps: { view: string; input: string }[] = p.taps ?? []
+  const iTurn = taps.findIndex(x => x.input === 'turn'), iSwell = taps.findIndex(x => x.input === 'swell')
+  const ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: p.audio_hz })
+  await timed(ctx.audioWorklet.addModule('worklet.js'), 10000, 'addModule')
+  const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
+  node.connect(new GainNode(ctx, { gain: 0 })).connect(ctx.destination)
+  const sab = new SharedArrayBuffer(8 * (TAP_HEADER + 64)), tb = new Float64Array(sab)
+  node.port.postMessage({ type: 'taps', buffer: sab })
+  delete p.mesh
+  node.port.postMessage({ type: 'plan', plan: p })
+  await timed(ctx.resume(), 5000, 'AudioContext.resume')
+  await sleep(500)
+  const frames: number[] = [], draw: number[] = [], lead: number[] = []
+  let fresh = 0, lastSeq = tb[0]!, last = performance.now(), withheld = 0, swellMax = 0
+  const end = performance.now() + secs * 1000
+  while (performance.now() < end) {
+    const got = await new Promise<boolean>(res => { const t = setTimeout(() => res(false), 100); requestAnimationFrame(() => { clearTimeout(t); res(true) }) })
+    if (!got) withheld++
+    const now = performance.now(); frames.push(now - last); last = now
+    const seq = tb[0]!
+    if (seq !== lastSeq) fresh++
+    lastSeq = seq
+    const ts = ctx.getOutputTimestamp?.()
+    if (ts?.contextTime !== undefined && ts.contextTime > 0) lead.push((tb[1]! - ts.contextTime) * 1000)
+    const turn = 0 + tb[TAP_HEADER + iTurn]!, swell = tb[TAP_HEADER + iSwell]!
+    swellMax = Math.max(swellMax, swell)
+    const d0 = performance.now()
+    mr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1, swell)
+    await mr.done()
+    draw.push(performance.now() - d0)
+  }
+  await timed(ctx.close(), 5000, 'close').catch(() => undefined)
+  const f = frames.slice(1)
+  return {
+    voices, triangles, upload_ms: +upload_ms.toFixed(1), taps: taps.length, frames: f.length, frames_withheld: withheld,
+    frame_interval_ms_median: +med(f).toFixed(2), frame_interval_ms_p95: +pct(f, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...f).toFixed(2),
+    frames_with_new_audio_data_pct: +((fresh / f.length) * 100).toFixed(1), draw_ms_median: +med(draw).toFixed(2), draw_ms_p95: +pct(draw, 0.95).toFixed(2),
+    visual_lead_over_output_ms_median: lead.length ? +med(lead).toFixed(1) : null, visual_lead_over_output_ms_p95: lead.length ? +pct(lead, 0.95).toFixed(1) : null,
+    output_latency_ms: +(((ctx as any).outputLatency ?? NaN) * 1000).toFixed(1), swell_max: +swellMax.toFixed(3),
+  }
 }
 
 async function run() {
@@ -165,6 +226,10 @@ async function run() {
       }
       return { pacing: 'queue-done (saturating)', draws: ft.length, draw_ms_median: +med(ft).toFixed(2), draw_ms_p95: +pct(ft, 0.95).toFixed(2), draw_ms_max: +Math.max(...ft).toFixed(2), triangles: r.render.triangles }
     }).catch(e => ({ error: String(e) }))
+  }
+  if (dev) {
+    await mark('live-view')
+    try { r.live_view = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10) } catch (e) { r.live_view = { error: String(e) } }
   }
   await mark('end')
   await fetch('/result', { method: 'POST', body: JSON.stringify(r) })

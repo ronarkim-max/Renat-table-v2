@@ -3,6 +3,8 @@
 # profile, sign-ins and settings are not touched. Audio goes to the default device through a zero-gain node
 # (real device path, silent). GPU memory/utilisation is sampled outside the browser with nvidia-smi
 # (fallback: Windows GPU counters), timestamps in Unix ms so they line up with the page's phase marks.
+# The three --disable-*background* flags only stop Chrome from throttling a window it thinks is hidden
+# (the first runs showed rAF withheld and timers at 1 Hz); they do not weaken any security feature.
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $branch = if ($env:RENAT_TABLE_BRANCH) { $env:RENAT_TABLE_BRANCH } else { 'claude/v2-p0-03' }
 $repo = if ($env:RENAT_TABLE_TEST_CLONE) { $env:RENAT_TABLE_TEST_CLONE } else { Join-Path $env:USERPROFILE 'Documents\Codex\renat-table-v2-wsltest' }
@@ -41,7 +43,7 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
   Start-Sleep -Seconds 3 # idle baseline samples
   $p = Start-Process node -ArgumentList @('scripts/gpu-bench.ts', '--out', $out) -PassThru -WindowStyle Hidden
   Start-Sleep -Seconds 2
-  $flags = @('--window-size=1000,600', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', 'http://127.0.0.1:4891/')
+  $flags = @('--window-size=1000,600', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', 'http://127.0.0.1:4891/')
   $c = Start-Process $chrome -ArgumentList $flags -PassThru
   $p.WaitForExit(200000) | Out-Null
   Start-Sleep -Seconds 2

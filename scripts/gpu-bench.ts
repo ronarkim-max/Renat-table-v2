@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WorkStore } from '../src/core/store.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
+import { Engine } from '../src/core/engine.ts'
 import type { Op, ParamValue } from '../src/core/types.ts'
 
 const args = process.argv.slice(2)
@@ -18,13 +19,19 @@ const out = args.includes('--out') ? args[args.indexOf('--out') + 1]! : 'gpu-ben
 const port = args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : 4891
 const dir = new URL('../dist/ui/', import.meta.url)
 
-export function loadPlan(voices: number) {
+/**
+ * With `view`: the same load graph plus a live mesh view — an LFO turns a swept tube (1M triangles at
+ * the default size) and the loudness of the mix (to_control RMS) swells it. Returns the realtime plan
+ * (with taps) and the mesh from the batch run.
+ */
+export async function loadPlan(voices: number, view = false) {
   const tmp = mkdtempSync(join(tmpdir(), 'renat-bench-'))
   try {
     const s = WorkStore.create(join(tmp, 'w'), 'bench', 'bench load')
     const P = (id: string) => s.registry.native(`renat.prim.${id}`)
     const osc = P('oscillator'), filt = P('filter'), shp = P('shaper'), math = P('math'), toA = P('to_audio'), outp = P('audio_out')
-    const ops: Op[] = [osc, filt, shp, math, toA, outp].map(e => ({ op: 'pinModule', pin: s.registry.pinOf(e.manifest.module.hash) }) as Op)
+    const toC = P('to_control'), tube = P('sweep_tube'), mview = P('mesh_view')
+    const ops: Op[] = [osc, filt, shp, math, toA, outp, toC, tube, mview].map(e => ({ op: 'pinModule', pin: s.registry.pinOf(e.manifest.module.hash) }) as Op)
     ops.push({ op: 'setClock', rate_hz: 100, duration_s: 8, audio_hz: 48000 })
     const node = (id: string, e: typeof osc, params: Record<string, ParamValue>, domain?: 'audio'): Op => ({ op: 'addNode', node: { id, module: e.manifest.module.hash, label: id, params, seed: 7, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
     let k = 0
@@ -38,14 +45,29 @@ export function loadPlan(voices: number) {
       if (prev) { ops.push(node(`m${v}`, math, { op: 'add' }, 'audio'), edge(prev, 'out', `m${v}`, 'a'), edge(`c${v}`, 'out', `m${v}`, 'b')); prev = `m${v}` } else prev = `c${v}`
     }
     ops.push(node('spk', outp, { gain: 1 }), edge(prev, 'out', 'spk', 'left'), edge(prev, 'out', 'spk', 'right'))
+    if (view) {
+      ops.push(node('vlfo', osc, { freq: 0.25, amp: 0.5 }), node('vlevel', toC, { mode: 'rms' }), node('vamt', math, { op: 'mul', b: 2 }),
+        node('vform', tube, { segments: 4000, sides: 64, turns: 6 }), node('vshow', mview, { swell: 0 }),
+        edge(prev, 'out', 'vlevel', 'in'), edge('vlevel', 'out', 'vamt', 'a'), edge('vamt', 'out', 'vshow', 'swell'),
+        edge('vlfo', 'out', 'vshow', 'turn'), edge('vform', 'mesh', 'vshow', 'mesh'))
+    }
     for (let i = 0; i < ops.length; i += 400) { // a command carries at most 500 ops
       const h = s.current.head
       const r = s.commit({ commandId: `bench-${voices}-${i}`, expectedRevision: h.revision, expectedHash: h.hash, origin: 'tool:bench', label: 'bench load', ops: ops.slice(i, i + 400) })
       if (!r.ok) throw new Error(r.message)
     }
-    const plan = buildRtPlan(s.current.content, s.registry, null, true)
+    let mesh: { vertices: number[]; faces: number[] } | null = null
+    let rendered = null
+    if (view) {
+      const eng = new Engine(s.registry)
+      rendered = await eng.render(s.current.content)
+      eng.dispose()
+      const m = rendered.nodes['vform']?.outputs['mesh'] as { vertices: number[][]; faces: number[][] } | undefined
+      if (m) mesh = { vertices: m.vertices.flat(), faces: m.faces.flat() }
+    }
+    const plan = buildRtPlan(s.current.content, s.registry, rendered, true)
     s.close()
-    return { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }
+    return { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })), ...(mesh ? { mesh } : {}) }
   } finally { rmSync(tmp, { recursive: true, force: true }) }
 }
 
@@ -67,11 +89,14 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     }
     if (url.pathname === '/plan') {
       const v = Math.max(1, Math.min(512, Number(url.searchParams.get('voices') ?? 16)))
-      try { const body = JSON.stringify(loadPlan(v)); res.writeHead(200, { 'content-type': 'application/json' }); return res.end(body) } catch (e) { console.error(e); res.writeHead(500); return res.end(String(e)) }
+      loadPlan(v, url.searchParams.get('view') === '1').then(p => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(p)) },
+        e => { console.error(e); res.writeHead(500); res.end(String(e)) })
+      return
     }
     const f = url.pathname === '/' ? 'gpu-bench.html' : url.pathname.slice(1)
     if (!['gpu-bench.html', 'gpu-bench.js', 'worklet.js'].includes(f)) { res.writeHead(404); return res.end() }
-    res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html' })
+    // cross-origin isolated like the workspace, so the page can share the tap buffer with the audio thread
+    res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
     res.end(readFileSync(new URL(f, dir)))
   })
   srv.listen(port, '127.0.0.1', () => console.log(`open http://127.0.0.1:${port}/`))
