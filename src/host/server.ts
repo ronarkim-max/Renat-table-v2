@@ -124,6 +124,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const plan = buildRtPlan(session.store.current.content, session.store.registry, r, true)
         return json(200, { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) })
       }
+      if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])
       if (req.method === 'GET' && p === '/api/versions') return json(200, session.store.versions())
       const vc = req.method === 'GET' ? p.match(/^\/api\/versions\/([\w-]+)\/compare$/) : null
       if (vc) { const r = await session.compareVersion(vc[1]!); return json(r.ok ? 200 : 404, r) }
@@ -160,6 +161,15 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (m[2] === 'reject') return json(200, { ok: session.reject(m[1]!) })
         const r = session.apply(m[1]!, 'human', expected(b.expected), b.overrides ?? {})
         return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/tools') {
+        if (!Number.isSafeInteger(b.from) || !Number.isSafeInteger(b.to)) return json(400, { error: 'from and to (history revisions) required' })
+        const r = session.recordTool(b.from, b.to, String(b.name ?? ''), originOf(b.origin)); return json(r.ok ? 200 : 409, r)
+      }
+      const tm = p.match(/^\/api\/tools\/([\w-]+)\/(register|run)$/)
+      if (tm) {
+        if (tm[2] === 'register') { const r = session.registerTool(tm[1]!, principal === 'human' ? 'human' : 'agent'); return json(r.ok ? 200 : 409, r) }
+        const r = session.runTool(tm[1]!, b.bind ?? {}, originOf(b.origin), expected(b.expected)); return json(r.ok ? 200 : 409, r)
       }
       if (p === '/api/versions') return json(200, session.store.saveVersion(String(b.label ?? ''), originOf(b.origin)))
       const vo = p.match(/^\/api\/versions\/([\w-]+)\/offer$/)

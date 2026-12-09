@@ -115,6 +115,12 @@ function drawHeader() {
       b.dataset.first = String(h.first); b.dataset.last = String(h.last)
       li.append(' ', b)
     }
+    if (h.first > 0) {
+      const tb = document.createElement('button')
+      tb.className = 'revert record'; tb.textContent = '여기부터 도구로'; tb.title = '이 단계부터 마지막 단계까지의 편집을 다른 노드에도 쓸 수 있는 도구로 만듭니다'
+      tb.dataset.from = String(h.first); tb.dataset.to = String(undo[undo.length - 1]!.last)
+      li.append(' ', tb)
+    }
     ol.append(li)
   })
   for (const h of [...view.history.redo].reverse().slice(0, 6)) {
@@ -139,9 +145,68 @@ async function revertStep(first: number, last: number, label: string) {
   refresh()
 }
 document.addEventListener('click', e => {
+  const r = (e.target as HTMLElement).closest<HTMLButtonElement>('button.record')
+  if (r) { recordTool(Number(r.dataset.from), Number(r.dataset.to)); return }
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button.revert')
   if (b) revertStep(Number(b.dataset.first), Number(b.dataset.last), b.parentElement?.firstChild?.textContent ?? '')
 })
+
+// ---------------------------------------------------------------- tools from demonstrated edits
+let tools: any[] = []
+async function loadTools() {
+  const r = await api('/api/tools')
+  tools = Array.isArray(r) ? r : Object.values(r).filter((x: any) => x && x.id)
+  drawTools()
+}
+async function recordTool(from: number, to: number) {
+  const name = prompt('도구 이름', '')
+  if (name === null) return
+  const r = await api('/api/tools', { from, to, name })
+  if (!r.ok) return toast(r.message ?? '도구를 만들지 못했습니다', true)
+  toast(r.tool.status === 'tested' ? `"${r.tool.name}" 도구를 만들었습니다 (시험 통과). 등록하면 쓸 수 있습니다.` : `도구 시험 실패: ${r.tool.test?.message}`, r.tool.status !== 'tested')
+  loadTools()
+}
+function drawTools() {
+  const ul = document.querySelector('#tools ul')!
+  ul.innerHTML = ''
+  const status: Record<string, string> = { draft: '초안(시험 실패)', tested: '시험 통과 · 등록 전', registered: '등록됨' }
+  for (const t of [...tools].reverse()) {
+    const li = document.createElement('li')
+    li.innerHTML = '<span class="name"></span> <span class="quiet st"></span><div class="roles"></div>'
+    li.querySelector('.name')!.textContent = t.name
+    li.querySelector('.st')!.textContent = `${status[t.status] ?? t.status}${t.origin !== 'human' ? ` · ${t.origin}` : ''}`
+    if (t.status === 'tested') {
+      const b = document.createElement('button'); b.textContent = '등록'; b.dataset.register = t.id
+      b.onclick = async () => { const r = await api(`/api/tools/${t.id}/register`, {}); if (!r.ok) toast(r.message, true); loadTools() }
+      li.append(' ', b)
+    }
+    if (t.status === 'registered' && view) {
+      const roles = li.querySelector('.roles')!
+      const sels: Record<string, HTMLSelectElement> = {}
+      for (const r of t.roles) {
+        const lab = document.createElement('label')
+        lab.textContent = `${r.var} ${r.label} → `
+        const sel = document.createElement('select'); sel.dataset.role = r.var
+        for (const n of Object.values(view.content.nodes)) {
+          if (view.surfaces[n.id]?.module.id !== r.module) continue
+          const o = document.createElement('option'); o.value = n.id; o.textContent = n.label || n.id; sel.append(o)
+        }
+        sels[r.var] = sel
+        lab.append(sel); roles.append(lab)
+      }
+      const run = document.createElement('button'); run.className = 'primary'; run.textContent = '실행'; run.dataset.run = t.id
+      run.onclick = async () => {
+        const bind = Object.fromEntries(Object.entries(sels).map(([k, s]) => [k, s.value]))
+        const r = await api(`/api/tools/${t.id}/run`, { bind, expected: { revision: view!.head.revision, hash: view!.head.hash } })
+        if (r.ok) toast(`"${t.name}"을(를) 실행했습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
+        else toast(r.message ?? '실행하지 못했습니다', true)
+        refresh()
+      }
+      roles.append(run)
+    }
+    ul.append(li)
+  }
+}
 
 // ---------------------------------------------------------------- stage
 function fmt(x: number) {
@@ -960,6 +1025,7 @@ function wirePending(root: HTMLElement) {
 // ---------------------------------------------------------------- wiring
 function drawAll() {
   drawHeader()
+  if (tools.length) drawTools()
   drawPending()
   drawGraph()
   drawInspector()
@@ -1029,3 +1095,4 @@ es.addEventListener('pending', () => scheduleRefresh())
 refresh()
 loadProposals()
 loadVersions()
+loadTools()

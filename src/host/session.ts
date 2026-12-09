@@ -11,6 +11,10 @@ import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
+import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
+import { applyOps } from '../core/document.ts'
+import { canonical } from '../core/jcs.ts'
+import { resolveParams } from '../core/contract.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
 import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
 
@@ -51,6 +55,7 @@ export class Session extends EventEmitter {
   readonly store: WorkStore
   readonly engine: Engine
   readonly proposals = new Map<string, Proposal>()
+  readonly tools = new Map<string, Tool>()
   private lastRender: { hash: string; result: RenderResult } | null = null
   private rendering: Promise<RenderResult> | null = null
 
@@ -63,7 +68,70 @@ export class Session extends EventEmitter {
   static open(dir: string): Session {
     const s = new Session(WorkStore.open(dir))
     s.loadProposals()
+    if (existsSync(s.toolLog)) readJsonl<Tool>(s.toolLog, t => s.tools.set(t.id, t))
     return s
+  }
+
+  // ------------------------------------------------- tools from demonstrated edits (<work>/tools.jsonl)
+  private get toolLog(): string { return join(this.store.dir, 'tools.jsonl') }
+  private saveTool(t: Tool): void { appendLine(this.toolLog, t); this.tools.set(t.id, t) }
+  private moduleId = (h: string) => this.store.registry.get(h)?.manifest.module.id ?? h
+  /** content with every node's parameters resolved (defaults filled), for comparing outcomes */
+  private normal(c: any): string {
+    const x = structuredClone(c)
+    for (const n of Object.values(x.nodes) as any[]) { const e = this.store.registry.get(n.module); if (e) n.params = resolveParams(e.manifest, n.params); n.protected.sort() }
+    return canonical(x)
+  }
+
+  /**
+   * Record history steps from..to (consecutive commits) as a tool and test it at once: replayed on the
+   * start state it must give the end state. An AI may record (draft); registering is a human's.
+   */
+  recordTool(from: number, to: number, name: string, origin: string): { ok: true; tool: Tool } | { ok: false; message: string } {
+    const j = this.store.history().journal
+    const steps = j.filter(e => e.seq >= from && e.seq <= to)
+    if (!steps.length || steps.length !== to - from + 1) return { ok: false, message: 'those steps are not in the recent history' }
+    if (steps.some(e => e.kind !== 'commit')) return { ok: false, message: 'the range contains an undo or redo; record a straight run of edits' }
+    let tool: Tool
+    try {
+      tool = recordTool(`t${this.tools.size + 1}-${Date.now().toString(36)}`, name, origin,
+        steps.map(e => ({ seq: e.seq, before: this.store.load(e.from!), after: this.store.load(e.to) })), this.moduleId)
+    } catch (e) { return { ok: false, message: (e as Error).message } }
+    const base = this.store.load(steps[0]!.from!), result = this.store.load(steps.at(-1)!.to)
+    tool.recorded.base = steps[0]!.from!; tool.recorded.result = steps.at(-1)!.to
+    const sb = selfBinding(tool)
+    const inst = instantiate(tool, base, sb.bind, sb.fresh, this.moduleId)
+    try {
+      if (!inst.ok) throw new Error(inst.message)
+      const { next } = applyOps(base, inst.ops, this.store.registry, 'human')
+      tool.test = this.normal(next) === this.normal(result) ? { ok: true, message: 'replayed on its start state it gives the recorded end state' } : { ok: false, message: 'replay differs from the recording' }
+    } catch (e) { tool.test = { ok: false, message: `replay failed: ${(e as Error).message}` } }
+    if (tool.test.ok) tool.status = 'tested'
+    this.saveTool(tool)
+    return { ok: true, tool }
+  }
+
+  registerTool(id: string, by: string): { ok: boolean; message?: string } {
+    const t = this.tools.get(id)
+    if (by !== 'human') return { ok: false, message: 'registering a tool is a human decision' }
+    if (!t) return { ok: false, message: `no tool ${id}` }
+    if (t.status !== 'tested') return { ok: false, message: t.status === 'registered' ? 'already registered' : `not tested: ${t.test?.message ?? ''}` }
+    this.saveTool({ ...t, status: 'registered' })
+    return { ok: true }
+  }
+
+  /** Run a registered tool with roles bound to nodes of this work: one command, one undo step. */
+  runTool(id: string, bind: Record<string, string>, by: string, expected: { revision: number; hash: string }): QuarantineResult | { ok: false; code: string; message: string; head: any } {
+    const t = this.tools.get(id)
+    const { head, content } = this.store.current
+    if (!t) return { ok: false, code: 'unknown-tool', message: `no tool ${id}`, head }
+    if (t.status !== 'registered') return { ok: false, code: 'not-registered', message: 'a tool runs after a human registered it', head }
+    const used = new Set([...Object.keys(content.nodes), ...Object.keys(content.edges), ...Object.keys(content.surfaces)])
+    const fresh = (_k: string, orig: string) => { let k = 2, x = `${orig}_${k}`; while (used.has(x)) x = `${orig}_${++k}`; used.add(x); return x }
+    const inst = instantiate(t, content, bind, fresh, this.moduleId)
+    if (!inst.ok) return { ok: false, code: 'role-mismatch', message: inst.message, head }
+    if (!inst.ops.length) return { ok: false, code: 'nothing-to-do', message: 'the tool changes nothing here', head }
+    return this.commit({ commandId: `tool-${id}-${expected.revision}-${Object.values(bind).join('.')}`.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80), expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: `tool: ${t.name}`, ops: inst.ops })
   }
 
   // ------------------------------------------------- proposal persistence (<work>/proposals.jsonl)

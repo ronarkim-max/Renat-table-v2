@@ -128,3 +128,9 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 #versions li { margin: 4px 0; }
 #versions li button { font-size: 11px; padding: 1px 6px; }
 #versions .cmp { font-size: 12px; margin-top: 2px; }
+
+#tools ul.tools { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
+#tools li { margin: 6px 0; }
+#tools .roles label { display: block; font-size: 12px; margin: 2px 0; }
+#tools .roles select { font-size: 12px; }
+#tools li button { font-size: 11px; padding: 1px 6px; }
