@@ -97,6 +97,21 @@ for (const seed of Array.from({ length: Number(process.env.STORE_FUZZ_N ?? 40) }
       res.code === 'conflict-pending' ? stats.pending++ : stats.refused++
       assert.deepEqual(s.current.head, head, `seed ${seed} step ${step}: a refused/waiting command left the head as it was`)
     }
+    // undo / redo by a person or an agent: an agent only moves its own step, and never over a person's move
+    if (R() < 0.12) {
+      const who = R() < 0.5 ? 'human' : pick(['ai:fuzz', 'tool:fuzz']), kind = R() < 0.6 ? 'undo' : 'redo'
+      const before = structuredClone(s.current.content), h0 = s.current.head.hash
+      const mv = kind === 'undo' ? s.undo(who) : s.redo(who)
+      if (mv.ok && who !== 'human') {
+        const j = s.history().journal
+        // the entry that last moved this step the other way (an undo for a redo, a redo for an undo), if any
+        const prev = [...j.slice(0, -1)].reverse().find(e => kind === 'redo' ? e.kind === 'undo' && e.from === s.current.head.hash : e.kind === 'redo' && e.to === h0)
+        if (prev) assert.equal(prev.origin, who, `seed ${seed} step ${step}: ${who} ${kind} over a move by ${prev.origin}`)
+        // an undo/redo returns exactly to a state the history already had (its own step on top, nothing after
+        // it): a relation that only held because of the agent's step may stop holding again; everything else stays
+        assert.deepEqual(violations(before, s.current.content, s.registry).filter(x => !/^relation .* broken$/.test(x)), [], `seed ${seed} step ${step}: agent ${kind}`)
+      }
+    }
     // a person sometimes adopts the oldest waiting candidate (a human decision may override protection)
     if (human && R() < 0.15) {
       const pend = s.pending().filter(x => x.status === 'pending')
