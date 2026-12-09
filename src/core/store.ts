@@ -84,7 +84,7 @@ const sameItem = (a: WorkContent, b: WorkContent, key: string) => {
 }
 
 /** Failure codes that mean "conflicts with the work as it is", as opposed to a malformed command. */
-export const CONFLICT_CODES = new Set(['stale', 'protected', 'forbidden'])
+export const CONFLICT_CODES = new Set(['stale', 'protected', 'forbidden', 'pinned'])
 
 export interface PendingCandidate {
   id: string

@@ -4,11 +4,12 @@
 
 Empty throwaway work → add an oscillator and a math node from the palette → drag a wire from the
 oscillator's output to the math node's input → type a frequency → nudge the phase slider with the
-keyboard → protect freq → Ctrl+Z / Ctrl+Shift+Z → stop the host, start a new one on the same folder,
+keyboard → protect freq → Ctrl+Z / Ctrl+Shift+Z → pin the node (an agent's change to it waits as a
+candidate) → stop the host, start a new one on the same folder,
 open the new launch link: same head, same nodes, edges, values and protection. Every step is read
 back through the host API (agent token), not from the page.
 """
-import json, re, subprocess, sys, tempfile, time, urllib.request
+import json, re, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -75,7 +76,19 @@ try:
         pg.keyboard.press("Control+Shift+z"); settle()
         w = api(launch)
         check("Ctrl+Shift+Z brings it back", w["content"]["nodes"][osc]["protected"] == ["freq"])
-        before = {"head": w["head"]["hash"], "content": w["content"]}
+        # 7. pin the node; an agent's change to it becomes a candidate, not an edit
+        pg.locator("#graph g.gnode").first.click(); settle()
+        pg.locator("#inspector button.pin").click(); settle()
+        check("pin the node", api(launch)["content"]["nodes"][osc].get("pinned") is True)
+        h = api(launch)["head"]
+        token = json.loads((work / ".table-session.json").read_text())["token"]
+        req = urllib.request.Request(launch.split("/?")[0] + "/api/commit", method="POST", headers={"x-renat-token": token, "content-type": "application/json"},
+            data=json.dumps({"commandId": "ai-amp", "expectedRevision": h["revision"], "expectedHash": h["hash"], "origin": "ai:test", "label": "AI amp", "ops": [{"op": "setParam", "node": osc, "param": "amp", "value": 0.1}]}).encode())
+        try: res = json.load(urllib.request.urlopen(req))
+        except urllib.error.HTTPError as e: res = json.load(e)
+        pg.wait_for_selector("#pending .prop", timeout=10000)
+        w = api(launch); before = {"head": w["head"]["hash"], "content": w["content"]}
+        check("an agent's change to the pinned node waits as a candidate", res.get("code") == "conflict-pending" and res["reason"]["code"] == "pinned" and api(launch)["content"]["nodes"][osc]["params"].get("amp", 1) != 0.1, res.get("reason"))
         if shot: pg.screenshot(path=shot)
         b.close()
     # 7. stop the host, start a new one on the same folder, open the new launch link

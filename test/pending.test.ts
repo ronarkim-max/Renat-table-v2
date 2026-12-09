@@ -202,3 +202,41 @@ test('partial adoption: an op that relies on another op of the candidate is refu
   assert.ok(s.adoptPending(id, 'human', at(), [1, 2, 3]).ok)
   assert.ok(s.current.content.edges['m1']); assert.equal(s.current.content.nodes['o']!.params['freq'], 0.5)
 })
+
+test('Structural Pin: an AI cannot change a pinned node or its connections; it becomes a candidate; a human can', t => {
+  const s = WorkStore.create(tmp(t), 'p7')
+  t.after(() => s.close())
+  build(s)
+  const mod = s.current.content.nodes['o']!.module
+  assert.ok(s.commit(cmd(s, [
+    { op: 'addNode', node: { id: 'q', module: mod, label: 'q', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'e1', from: { node: 'q', port: 'out' }, to: { node: 'o', port: 'freq_mod' } } },
+  ])).ok)
+  assert.equal((s.commitOrQuarantine(cmd(s, [{ op: 'setPinned', node: 'o', pinned: true }], { origin: 'ai:renat', commandId: 'ai-pin' })) as any).reason.code, 'forbidden', 'an AI cannot pin')
+  assert.ok(s.commit(cmd(s, [{ op: 'setPinned', node: 'o', pinned: true }])).ok)
+  const before = s.current.head.hash
+  const tries: [string, Op][] = [
+    ['amp', { op: 'setParam', node: 'o', param: 'amp', value: 0.3 }],
+    ['move', { op: 'setNodeMeta', node: 'o', at: { x: 9, y: 9 } }],
+    ['unwire', { op: 'disconnect', id: 'e1' }],
+    ['remove', { op: 'removeNode', id: 'o' }],
+    ['unpin', { op: 'setPinned', node: 'o', pinned: false }],
+  ]
+  for (const [name, op] of tries) {
+    const r = s.commitOrQuarantine(cmd(s, [op], { origin: 'ai:renat', commandId: `ai-${name}` })) as any
+    assert.equal(r.code, 'conflict-pending', name)
+    assert.ok(['pinned', 'forbidden'].includes(r.reason.code), `${name}: ${r.reason.code}`)
+  }
+  // wiring into a pinned node from outside is a change of its connections too
+  const r = s.commitOrQuarantine(cmd(s, [{ op: 'disconnect', id: 'e1' }, { op: 'connect', edge: { id: 'e2', from: { node: 'q', port: 'out' }, to: { node: 'o', port: 'freq_mod' } } }], { origin: 'ai:renat', commandId: 'ai-rewire' })) as any
+  assert.equal(r.reason.code, 'pinned')
+  assert.equal(s.current.head.hash, before, 'the pinned node and its connections are untouched')
+  // the other node stays free for the AI
+  assert.ok(s.commitOrQuarantine(cmd(s, [{ op: 'setParam', node: 'q', param: 'amp', value: 0.2 }], { origin: 'ai:renat', commandId: 'ai-q' })).ok)
+  // a human may change it, and adopt a candidate
+  assert.ok(s.commit(cmd(s, [{ op: 'setParam', node: 'o', param: 'amp', value: 0.9 }])).ok)
+  const amp = s.pending().find(c => c.commandId === 'ai-amp')!
+  assert.ok(s.adoptPending(amp.id, 'human', { revision: s.current.head.revision, hash: s.current.head.hash }).ok)
+  assert.equal(s.current.content.nodes['o']!.params['amp'], 0.3)
+  assert.equal(s.current.content.nodes['o']!.pinned, true)
+})

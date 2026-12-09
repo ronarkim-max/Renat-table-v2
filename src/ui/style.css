@@ -134,3 +134,7 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 #tools .roles label { display: block; font-size: 12px; margin: 2px 0; }
 #tools .roles select { font-size: 12px; }
 #tools li button { font-size: 11px; padding: 1px 6px; }
+
+#inspector button.pin { margin: 6px 0 10px; font-size: 12px; }
+#inspector button.pin[aria-pressed=true] { border-color: var(--human, #9ad); }
+#graph g.gnode.pinned rect { stroke-dasharray: 4 2; }

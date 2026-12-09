@@ -102,6 +102,11 @@ export interface NodeDoc {
   at: { x: number; y: number }
   /** Rate for domain-polymorphic signal primitives (capability signal.domain-polymorphic); default: manifest's */
   domain?: 'control' | 'audio'
+  /**
+   * Structural Pin (ARCHITECTURE Override & Pin): no command but a human's may change this node — its
+   * values, label/place, seed, state, module, its connections in and out, or remove it. Absent = false.
+   */
+  pinned?: boolean
 }
 
 export interface EdgeDoc {
@@ -154,6 +159,7 @@ export type Op =
   | { op: 'removeNode'; id: NodeId }
   | { op: 'setParam'; node: NodeId; param: string; value: ParamValue }
   | { op: 'setProtected'; node: NodeId; params: string[] }
+  | { op: 'setPinned'; node: NodeId; pinned: boolean }
   | { op: 'setNodeMeta'; node: NodeId; label?: string; at?: { x: number; y: number } }
   | { op: 'setSeed'; node: NodeId; seed: number }
   | { op: 'connect'; edge: EdgeDoc }

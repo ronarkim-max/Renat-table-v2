@@ -666,6 +666,14 @@ async function drawInspector() {
   mod.className = 'mod'
   mod.textContent = `${s.module.id} ${s.module.version} · ${s.module.runtime} · ${s.module.trust}`
   root.append(h, mod)
+  // Structural Pin: the node, its values and connections only change by a person
+  const nd = view!.content.nodes[selected]!
+  const pin = document.createElement('button')
+  pin.className = 'pin'; pin.setAttribute('aria-pressed', String(Boolean(nd.pinned)))
+  pin.textContent = nd.pinned ? '노드 고정됨 · 해제' : '노드 고정'
+  pin.title = 'AI와 자동화가 이 노드의 값·연결·모듈을 바꾸거나 지우지 못하게 합니다(제안은 충돌 대기로 남습니다)'
+  pin.onclick = () => commit(`${nd.label} ${nd.pinned ? '고정 해제' : '고정'}`, [{ op: 'setPinned', node: nd.id, pinned: !nd.pinned }])
+  root.append(pin)
   const rs = render?.nodes[selected]
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   for (const c of s.controls) root.append(controlEl(selected, c))
@@ -798,7 +806,7 @@ function drawGraph() {
     const s = surf[n.id]
     const g = document.createElementNS(ns, 'g')
     const st = render?.nodes[n.id]?.status
-    g.setAttribute('class', `gnode${selected === n.id ? ' sel' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
+    g.setAttribute('class', `gnode${selected === n.id ? ' sel' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
     const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
     const r = document.createElementNS(ns, 'rect')
@@ -807,7 +815,7 @@ function drawGraph() {
     t.setAttribute('x', '12'); t.setAttribute('y', String(h / 2 - 2)); t.textContent = n.label.slice(0, 22)
     const t2 = document.createElementNS(ns, 'text')
     t2.setAttribute('x', '12'); t2.setAttribute('y', String(h / 2 + 13)); t2.setAttribute('class', 'sub')
-    t2.textContent = `${s?.module.id.split('.').slice(-1)[0] ?? '?'}${st && st !== 'ok' && st !== 'cached' ? ' · ' + st : ''}`
+    t2.textContent = `${n.pinned ? '고정 · ' : ''}${s?.module.id.split('.').slice(-1)[0] ?? '?'}${st && st !== 'ok' && st !== 'cached' ? ' · ' + st : ''}`
     g.append(r, t, t2)
     s?.inputs.forEach((p, i) => g.append(portDot(ns, 0, portY(i), 'in', n.id, p)))
     s?.outputs.forEach((p, i) => g.append(portDot(ns, NW, portY(i), 'out', n.id, p)))
@@ -965,6 +973,7 @@ function describeOp(op: any): string {
   switch (op.op) {
     case 'setParam': return `${name} · ${op.param}: ${JSON.stringify(n?.params[op.param] ?? '기본값')} → ${JSON.stringify(op.value)}${n?.protected.includes(op.param) ? ' (보호됨)' : ''}`
     case 'setProtected': return `${name} 보호 대상 → [${(op.params ?? []).join(', ')}]`
+    case 'setPinned': return `${name} 노드 ${op.pinned ? '고정' : '고정 해제'}`
     case 'removeNode': return `${name} 노드 삭제`
     case 'addNode': return `노드 추가: ${op.node?.label || op.node?.id}`
     case 'connect': return `연결 ${op.edge?.from?.node}.${op.edge?.from?.port} → ${op.edge?.to?.node}.${op.edge?.to?.port}`
@@ -973,7 +982,7 @@ function describeOp(op: any): string {
   }
 }
 
-const REASON: Record<string, string> = { protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경' }
+const REASON: Record<string, string> = { pinned: '고정된 노드', protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경' }
 
 function drawPending(root: HTMLElement = $('pending')) {
   const list: any[] = view?.pending ?? []

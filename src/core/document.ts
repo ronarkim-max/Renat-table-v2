@@ -49,6 +49,16 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
   }
   ops.forEach((op, i) => {
     const at = `ops[${i}]`
+    // Structural Pin: only a human touches a pinned node or its connections
+    if (!isHuman(origin)) {
+      const o = op as any
+      const touched: string[] = op.op === 'connect' ? [o.edge.from.node, o.edge.to.node]
+        : op.op === 'disconnect' ? (c.edges[o.id] ? [c.edges[o.id]!.from.node, c.edges[o.id]!.to.node] : [])
+        : op.op === 'removeNode' ? [o.id]
+        : typeof o.node === 'string' ? [o.node] : []
+      const hit = touched.find(id => c.nodes[id]?.pinned)
+      if (hit) throw new OpError('pinned', `node ${hit} is pinned; only a human can change it or its connections`, at)
+    }
     switch (op.op) {
       case 'pinModule': {
         const pin = reg.pinOf(op.pin.hash)
@@ -72,6 +82,8 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!Array.isArray(n.protected) || n.protected.some(p => typeof p !== 'string')) throw new OpError('invalid-op', 'protected must be a list of parameter ids', at)
         if (!n.params || typeof n.params !== 'object' || Array.isArray(n.params)) throw new OpError('invalid-op', 'params must be an object', at)
         if (n.protected.length && !isHuman(origin)) throw new OpError('forbidden', 'only a human can protect parameters', at)
+        if (n.pinned !== undefined && n.pinned !== true) throw new OpError('invalid-op', 'pinned is true or absent', at)
+        if (n.pinned && !isHuman(origin)) throw new OpError('forbidden', 'only a human can pin a node', at)
         if (n.domain !== undefined && (!['control', 'audio'].includes(n.domain) || !reg.get(n.module)?.manifest.capabilities.includes(POLYMORPHIC))) {
           throw new OpError('invalid-domain', 'only domain-polymorphic signal modules take a domain (control|audio)', at)
         }
@@ -137,6 +149,15 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
           n.at = { x: Math.round(op.at.x), y: Math.round(op.at.y) }
         }
         changed.add(`layout:${n.id}`)
+        break
+      }
+      case 'setPinned': {
+        const n = node(op.node, at)
+        if (!isHuman(origin)) throw new OpError('forbidden', 'only a human can pin or unpin a node', at)
+        if (typeof op.pinned !== 'boolean') throw new OpError('invalid-op', 'pinned must be true or false', at)
+        if (op.pinned) n.pinned = true
+        else delete n.pinned
+        changed.add(`node:${n.id}`)
         break
       }
       case 'setSeed': {

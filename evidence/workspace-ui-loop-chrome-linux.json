@@ -15,7 +15,7 @@
    "passed": true,
    "detail": [
     {
-     "id": "emxg6ij15",
+     "id": "emxg77gso",
      "from": {
       "node": "oscillator",
       "port": "out"
@@ -34,7 +34,7 @@
   {
    "step": "phase slider moves the value",
    "passed": true,
-   "detail": 0.046
+   "detail": 0.036
   },
   {
    "step": "protect freq",
@@ -47,6 +47,18 @@
   {
    "step": "Ctrl+Shift+Z brings it back",
    "passed": true
+  },
+  {
+   "step": "pin the node",
+   "passed": true
+  },
+  {
+   "step": "an agent's change to the pinned node waits as a candidate",
+   "passed": true,
+   "detail": {
+    "code": "pinned",
+    "message": "node oscillator is pinned; only a human can change it or its connections"
+   }
   },
   {
    "step": "reopen after host restart: same head and content",
