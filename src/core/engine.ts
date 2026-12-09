@@ -170,13 +170,25 @@ export class Engine {
     return sha(canonical({ m: n.module, p: n.params, o: n.overrides ?? null, r: n.regions ?? null, d: n.domain ?? null, s: n.seed, st: n.state, clk: c.clock, up: upstream }))
   }
 
-  private queue: Promise<unknown> = Promise.resolve()
+  private tasks: { urgent: boolean; run: () => Promise<void> }[] = []
+  private running = false
 
-  /** Renders are serialized: workers are stateful, two runs must never interleave their ops. */
-  render(c: WorkContent, opts: RenderOptions = {}): Promise<RenderResult> {
-    const run = this.queue.then(() => this.renderNow(c, opts))
-    this.queue = run.catch(() => undefined)
-    return run
+  /**
+   * Renders are serialized: workers are stateful, two runs must never interleave their ops. An `urgent`
+   * render (what the sound waits for: the realtime plan) goes ahead of renders that have not started yet;
+   * one that is already running finishes first.
+   */
+  render(c: WorkContent, opts: RenderOptions & { urgent?: boolean } = {}): Promise<RenderResult> {
+    return new Promise((resolve, reject) => {
+      const task = { urgent: Boolean(opts.urgent), run: () => this.renderNow(c, opts).then(resolve, reject) }
+      if (task.urgent) { const i = this.tasks.findIndex(t => !t.urgent); i < 0 ? this.tasks.push(task) : this.tasks.splice(i, 0, task) } else this.tasks.push(task)
+      void this.pump()
+    })
+  }
+  private async pump(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try { for (let t = this.tasks.shift(); t; t = this.tasks.shift()) await t.run() } finally { this.running = false }
   }
 
   private async renderNow(c: WorkContent, opts: RenderOptions): Promise<RenderResult> {

@@ -105,10 +105,12 @@ async function refresh() {
     }
     drawAll()
     drawApplyAt()
+    // the sound first: the realtime plan needs only a partial render; ask for it before the full one so it
+    // never queues behind it (the engine runs one render at a time)
+    if (audio && view && planHead !== view.head.hash) await loadPlan()
     const r = await api('/api/render')
     if (r.hash === view!.head.hash || !render) render = r
     if (r.hash === view!.head.hash) { render = r; drawStage(); drawGraph(); drawInspector() }
-    if (audio && view && planHead !== view.head.hash) loadPlan()
   } finally {
     refreshing = false
     if (again) { again = false; refresh() }

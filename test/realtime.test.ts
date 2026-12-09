@@ -133,3 +133,23 @@ test('realtime plan from a partial render (non-realtime nodes + upstream) equals
   const again = await e2.render(s.current.content, { only: realtimeBatchNodes(s.current.content, s.registry) })
   assert.deepEqual(Object.values(again.nodes).map(n => n.status), ['cached', 'cached'])
 })
+
+// What the sound waits for (the realtime plan's partial render) must not queue behind full renders that
+// have not started: Engine.render({ urgent }) goes ahead of them; one already running finishes first.
+test('engine: an urgent render overtakes queued renders, not the running one', async t => {
+  const s = WorkStore.create(tmp(t), 'urgent')
+  t.after(() => s.close())
+  const H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(H('oscillator')) }, { op: 'setClock', rate_hz: 100, duration_s: 60, audio_hz: 48000 },
+    { op: 'addNode', node: { id: 'o', module: H('oscillator'), label: 'o', params: { freq: 220 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } }])).ok)
+  const eng = new Engine(s.registry)
+  t.after(() => eng.dispose())
+  const order: string[] = []
+  const c = s.current.content
+  const variant = (f: number) => ({ ...c, nodes: { o: { ...c.nodes['o']!, params: { freq: f } } } })
+  const a = eng.render(variant(221)).then(() => order.push('A running'))
+  const b = eng.render(variant(222)).then(() => order.push('B queued'))
+  const u = eng.render(variant(223), { urgent: true }).then(() => order.push('U urgent'))
+  await Promise.all([a, b, u])
+  assert.deepEqual(order, ['A running', 'U urgent', 'B queued'])
+})

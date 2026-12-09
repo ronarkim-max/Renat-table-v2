@@ -385,7 +385,7 @@ export class Session extends EventEmitter {
   renderForRealtime(): Promise<RenderResult> {
     const { content } = this.store.current
     if (this.lastRender?.hash === this.store.current.head.hash) return Promise.resolve(this.lastRender.result)
-    return this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry) })
+    return this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry), urgent: true })
   }
 
   async render(): Promise<RenderResult> {
