@@ -5,7 +5,7 @@
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer } from './gpu.ts'
-import { tapBufferSize, tapsAt } from '../core/rtgraph.ts'
+import { tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
@@ -560,10 +560,48 @@ function loopRange(): [number, number] | null {
   return Number.isFinite(a) && Number.isFinite(b) && b > a && a >= 0 && a < d ? [a, Math.min(b, d)] : null
 }
 function armLoop() {
-  if (!audio || !soundingPlan() || !loopOn) return
+  const plan = soundingPlan()
+  if (!audio || !plan || !loopOn) return
   const r = loopRange()
   if (!r) { toast('반복 구간이 비었습니다(끝이 시작보다 커야 합니다)', true); setLoopOn(false); return }
-  audio.node.port.postMessage({ type: 'loop', plan: soundingPlan(), a_s: r[0], b_s: r[1] })
+  // the section's start state is computed off the audio thread; the worklet runs it itself if that fails
+  prepareAt(plan, r[0], state => {
+    if (!audio || !loopOn || soundingPlan() !== plan) return
+    const now = loopRange()
+    if (!now || now[0] !== r[0] || now[1] !== r[1]) return // the section changed meanwhile: that arming wins
+    audio.node.port.postMessage({ type: 'loop', plan, a_s: r[0], b_s: r[1], ...(state ? { state } : {}) })
+  }, 'loop')
+}
+
+/**
+ * Off-thread fast-forward (seek-worker.js): a graph of `plan` runs at full speed to `at_s` and its state
+ * comes back. One request per purpose at a time (a newer jump replaces an older one). `done(null)` when
+ * the worker is not available or failed: the caller sends the plain message and the worklet runs it.
+ */
+let seekWorker: Worker | null = null, seekWorkerBroken = false
+const prepWant: Record<string, number> = {}
+let prepId = 0
+const prepDone = new Map<number, { purpose: string; done: (state: unknown | null) => void }>()
+function prepareAt(plan: RtPlan, at_s: number, done: (state: unknown | null) => void, purpose: string) {
+  if (!seekWorker && !seekWorkerBroken) {
+    try {
+      seekWorker = new Worker('seek-worker.js')
+      seekWorker.onmessage = e => {
+        const r = e.data, w = prepDone.get(r.id)
+        if (!w) return
+        prepDone.delete(r.id)
+        if (prepWant[w.purpose] !== r.id) return // superseded
+        if (r.error) console.warn('seek worker:', r.error)
+        w.done(r.error ? null : r.state)
+      }
+      seekWorker.onerror = () => { seekWorkerBroken = true; seekWorker = null; for (const [, w] of prepDone) w.done(null); prepDone.clear() }
+    } catch { seekWorkerBroken = true }
+  }
+  if (!seekWorker) return done(null)
+  const id = ++prepId
+  prepWant[purpose] = id
+  prepDone.set(id, { purpose, done })
+  seekWorker.postMessage({ id, plan, at_s })
 }
 /** The WAV link takes the repeated section when repeat is on, else the whole piece. */
 function updateExportLink() {
@@ -593,8 +631,14 @@ let seekingAudio = false
 function seekAudio(u: number, plan = soundingPlan()) {
   if (!audio || !plan || !view) return
   seekingAudio = true; seekPlan = plan
-  audio.node.port.postMessage({ type: 'seek', plan, at_s: u * view.content.clock.duration_s })
-  toast(`${(u * view.content.clock.duration_s).toFixed(2)} s로 가는 중…`)
+  const at_s = u * view.content.clock.duration_s
+  toast(`${at_s.toFixed(2)} s로 가는 중…`)
+  prepareAt(plan, at_s, state => {
+    if (!audio) return
+    // the sounding plan changed while the worker ran (an edit, a version to hear): jump with that one
+    if (soundingPlan() !== plan) return seekAudio(u)
+    audio.node.port.postMessage({ type: 'seek', plan, at_s, ...(state ? { state } : {}) })
+  }, 'seek')
 }
 
 function setTime(u: number) {

@@ -109,6 +109,14 @@ export const STATE_FIELDS: Record<string, string[]> = {
   Steps: ['idx', 'prev', 'prevR'], Chance: ['k', 'since', 'left', 'prev', 'val'],
 }
 
+/** RtGraph.exportState(): plain values, so it can cross threads (postMessage). */
+export interface GraphState {
+  plan_nodes: number
+  t: number
+  kernels: { node: number; id: string; v: Record<string, unknown> }[]
+  rings: { node: number; feed: number; buf: Float64Array; w: number }[]
+}
+
 export interface AdoptPlan {
   prev: RtGraph
   copies: { to: Record<string, any>; from: Record<string, any>; fields: string[] }[]
@@ -386,6 +394,41 @@ export class RtGraph {
     if (prev.tapBuf && !this.tapBuf) this.setTapBuffer(prev.tapBuf)
     else if (this.tapBuf) this.writeTapHeader()
     return a.result
+  }
+
+  /**
+   * The whole running state as plain values (structured-cloneable): timeline position, every stateful
+   * kernel's STATE_FIELDS, every delay ring. A fresh graph of the same plan that imports it continues
+   * exactly as this one would (test/seek-state.test.ts). Lets a seek run on another thread at full
+   * speed and hand the audio thread only the result.
+   */
+  exportState(): GraphState {
+    const kernels: GraphState['kernels'] = [], rings: GraphState['rings'] = []
+    this.n.forEach((node, i) => {
+      const fields = STATE_FIELDS[node.plan.kernel] ?? STATE_FIELDS[node.plan.kernel.split('@')[0]!]
+      if (fields) {
+        const v: Record<string, unknown> = {}
+        for (const f of fields) { const x = (node.k as any)[f]; v[f] = x instanceof Float64Array ? x.slice() : x }
+        kernels.push({ node: i, id: node.plan.id, v })
+      }
+      node.feeds.forEach((f, k) => { if (f.ring) rings.push({ node: i, feed: k, buf: f.ring.buf.slice(), w: f.ring.w }) })
+    })
+    return { plan_nodes: this.n.length, t: this.t, kernels, rings }
+  }
+  /** Take over an exported state (same plan). Message handler only: no allocation beyond the copies here. */
+  importState(s: GraphState): boolean {
+    if (s.plan_nodes !== this.n.length) return false
+    for (const k of s.kernels) if (this.n[k.node]?.plan.id !== k.id) return false
+    for (const r of s.rings) { const ring = this.n[r.node]?.feeds[r.feed]?.ring; if (!ring || ring.buf.length !== r.buf.length) return false }
+    this.t = s.t
+    if (this.splits.length) this.rewindSplits()
+    for (const k of s.kernels) {
+      const to = this.n[k.node]!.k as any
+      for (const f in k.v) { const v = k.v[f]; if (v instanceof Float64Array) { const d = to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v); else to[f] = v.slice() } else to[f] = v }
+    }
+    for (const r of s.rings) { const ring = this.n[r.node]!.feeds[r.feed]!.ring!; ring.buf.set(r.buf); ring.w = r.w }
+    if (this.tapBuf) this.writeTapHeader()
+    return true
   }
 
   /** While true the graph writes no taps (it runs silently ahead of the one playing: seeking). */

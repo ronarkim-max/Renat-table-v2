@@ -109,6 +109,14 @@ test('random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37);
       while (!(live.process(o, 37) as any)?.sought) { /* the old sound plays on */ }
       const got: number[] = []; for (let i = 0; i < 6; i++) { live.process(o, 37); got.push(...o[0]!) }
       if (got.some((v, i) => v !== ref[target + i])) failures.push(`seed ${seed}: seek to ${target} differs`)
+      // the same jump computed on another thread: run a graph to the target, export its state (through a
+      // structured clone, as postMessage does), import it into a fresh graph: it continues exactly
+      { const A = new RtGraph(plan, 128), oa = [new Float32Array(37), new Float32Array(37)]
+        while (A.position < target) A.process(oa, Math.min(37, target - A.position))
+        const B = new RtGraph(plan, 128)
+        if (!B.importState(structuredClone(A.exportState()))) failures.push(`seed ${seed}: state import refused`)
+        const gb: number[] = []; for (let i = 0; i < 6; i++) { B.process(o, 37); gb.push(...o[0]!) }
+        if (gb.some((v, i) => v !== ref[target + i])) failures.push(`seed ${seed}: imported state at ${target} differs`) }
       live.ffBlocks = 10000; live.setLoop(new RtGraph(plan, 128), a, b)
       // playing inside the section already: it plays on to the end of it, then repeats from the start
       const p0 = live.g!.position, exp: number[] = p0 >= a && p0 < b ? ref.slice(p0, b) : []

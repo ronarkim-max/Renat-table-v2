@@ -44,7 +44,7 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
         pg = b.new_page(viewport={"width": 1500, "height": 950})
-        pg.add_init_script("""(() => { window.__out = []; const po = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (m, ...r) { try { if (m && (m.type === 'seek' || m.type === 'plan')) window.__out.push({ type: m.type, nodes: m.plan.nodes.length, hold: !!m.hold }) } catch {} ; return po.call(this, m, ...r) };
+        pg.add_init_script("""(() => { window.__out = []; const po = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (m, ...r) { try { if (m && (m.type === 'seek' || m.type === 'plan' || (m.type === 'loop' && m.plan))) window.__out.push({ type: m.type, nodes: m.plan.nodes.length, hold: !!m.hold, state: !!m.state }) } catch {} ; return po.call(this, m, ...r) };
           window.__in = []; const d = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
           Object.defineProperty(MessagePort.prototype, 'onmessage', { set(f) { d.set.call(this, e => { try { if (e.data && e.data.type && e.data.type !== 'time') window.__in.push({ ...e.data, wall: performance.now() }) } catch {} ; return f(e) }) }, get() { return d.get.call(this) } }) })()""")
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -57,6 +57,9 @@ try:
         sought = next(m for m in pg.evaluate("window.__in") if m["type"] == "sought")
         took_ms = round(sought["wall"] - sent)
         check("the audio thread took over at 14 s", abs(sought["at_s"] - 14) < 1e-6, {"at_s": sought["at_s"], "wall_ms_to_takeover": took_ms})
+        seeks = [m for m in pg.evaluate("window.__out") if m["type"] == "seek"]
+        check("the jump was computed off the audio thread (seek worker): the worklet got the state and ran no fast-forward of its own",
+              bool(seeks) and seeks[-1]["state"] and sought.get("ff_calls", 99) <= 1, {"sent_with_state": seeks[-1]["state"] if seeks else None, "worklet_ff_callbacks": sought.get("ff_calls")})
         check("the page says it", "14.00 s부터" in (pg.locator("#toast").text_content() or ""), pg.locator("#toast").text_content())
         pg.wait_for_timeout(1500)
         t_after = clock()
@@ -67,6 +70,9 @@ try:
         seen = []
         for _ in range(16): pg.wait_for_timeout(200); seen.append(clock())
         check("repeat 2–3 s: over 3.2 s the playhead stays in the section and wraps", all(1.95 <= x <= 3.05 for x in seen[2:]) and any(seen[i + 1] < seen[i] for i in range(2, len(seen) - 1)), seen)
+        loops = [m for m in pg.evaluate("window.__out") if m["type"] == "loop"]
+        ready = [m for m in pg.evaluate("window.__in") if m["type"] == "loop-ready"]
+        check("the section start was computed off the audio thread too", bool(loops) and loops[-1]["state"] and (not ready or ready[-1].get("ff_calls", 99) <= 1), {"loop_sent_with_state": loops[-1]["state"] if loops else None, "loop_ready": ready[-1] if ready else None})
         ex = pg.locator("#export")
         check("with repeat on, the WAV link takes the section", ex.text_content() == "구간 WAV" and (ex.get_attribute("href") or "").endswith("from=2&to=3"), {"text": ex.text_content(), "href": ex.get_attribute("href")})
         if shot: pg.screenshot(path=shot)

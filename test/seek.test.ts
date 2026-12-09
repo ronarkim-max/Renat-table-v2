@@ -178,3 +178,33 @@ test('fastForwarding covers a repeat approaching its start, not only a seek (the
   live.seek(new RtGraph(p, 128), 2000)
   assert.equal(live.fastForwarding, true, 'a seek')
 })
+
+test('jump computed elsewhere (exported state): takes over at the next callback, exact; repeat start too; wrong plan refused', t => {
+  for (const loop of [false, true]) {
+    const p = plan(t, loop)
+    const ref = blocks(new RtGraph(p, 128), 200)
+    const at = (g: RtGraph, target: number) => { const o = [new Float32Array(100), new Float32Array(100)]; while (g.position < target) g.process(o, Math.min(100, target - g.position)); return structuredClone(g.exportState()) }
+    const live = new LiveGraph(); live.set(new RtGraph(p, 128)); blocks(live, 4)
+    const target = 15000, next = new RtGraph(p, 128)
+    assert.ok(next.importState(at(new RtGraph(p, 128), target)))
+    live.ffBlocks = 0 // no fast-forward left to do on the audio thread
+    live.seek(next, target)
+    const o = [new Float32Array(128), new Float32Array(128)]
+    assert.ok((live.process(o, 128) as any)?.sought, 'takes over at the end of the next callback')
+    const got = blocks(live, 8)
+    for (let i = 0; i < got.length; i++) assert.equal(got[i], ref[target + i], `sample ${i} (loop ${loop})`)
+    // repeat whose start state was computed elsewhere: ready at once, every pass = [a, b) of the reference
+    const a = 9000, b = 9900, st = new RtGraph(p, 128)
+    assert.ok(st.importState(at(new RtGraph(p, 128), a)))
+    assert.ok(live.setLoop(st, a, b))
+    const lp = blocks(live, 30), p0 = target + 128 * 8
+    assert.equal(live.loopArmed, true, 'armed in the first callback, nothing run silently')
+    const exp: number[] = p0 >= a && p0 < b ? ref.slice(p0, b) : []
+    while (exp.length < lp.length) exp.push(...ref.slice(a, b))
+    for (let i = 0; i < lp.length; i++) assert.equal(lp[i], exp[i], `repeat sample ${i}`)
+  }
+  const p = plan(t), other = plan(t, true)
+  const s = new RtGraph(p, 128).exportState()
+  s.kernels[0]!.id = 'nope'
+  assert.equal(new RtGraph(other, 128).importState(s), false, 'a state from another plan is refused')
+})

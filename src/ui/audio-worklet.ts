@@ -98,13 +98,18 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         const next = new RtGraph(plan, 128)
         if (!this.shared) this.taps = this.taps && this.taps.length >= tapBufferSize(plan.taps?.length ?? 0) ? this.taps : new Float64Array(tapBufferSize(plan.taps?.length ?? 0))
         next.setTapBuffer(this.taps, false)
-        this.live.seek(next, Number(m.at_s) * sampleRate)
+        // computed elsewhere (seek worker): the graph is already at the position; takes over next callback
+        const ready = m.state ? next.importState(m.state) : false
+        if (m.state && !ready) this.port.postMessage({ type: 'error', message: 'jump state does not fit this plan: running the jump here instead' })
+        this.live.seek(next, ready ? next.position : Number(m.at_s) * sampleRate)
         this.pace.start(); this.ffSeekCalls = 0; this.ffSeekMax = 0
       } else if (m.type === 'loop') {
         // repeat [a_s, b_s): a fresh graph of this plan runs silently to a_s once, its state starts every pass
         if (m.off) { this.live.clearLoop(); this.port.postMessage({ type: 'loop', ok: true, off: true }); return }
         this.pace.start(); this.ffSeekCalls = 0; this.ffSeekMax = 0
-        const ok = this.live.setLoop(new RtGraph(m.plan as RtPlan, 128), Number(m.a_s) * sampleRate, Number(m.b_s) * sampleRate)
+        const start = new RtGraph(m.plan as RtPlan, 128)
+        if (m.state && !start.importState(m.state)) this.port.postMessage({ type: 'error', message: 'repeat start state does not fit this plan: running it here instead' })
+        const ok = this.live.setLoop(start, Number(m.a_s) * sampleRate, Number(m.b_s) * sampleRate)
         this.port.postMessage({ type: 'loop', ok, a_s: m.a_s, b_s: m.b_s, waiting: !ok && (this.live.pending !== null || this.live.seeking !== null) })
       } else if (m.type === 'fadeout') {
         this.rampTo = 0

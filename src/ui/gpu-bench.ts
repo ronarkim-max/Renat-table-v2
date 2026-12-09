@@ -241,28 +241,43 @@ async function run() {
   // Jumps and repeats on the real device (the 2026-12-10 sound features): 16 voices; a seek (wait for arrival, then 0.3 s) to a varying
   // position (fresh graph fast-forwarded silently, budgeted per callback, then a 5 ms cross-fade), then a
   // 1 s repeat for 10 s (2 ms fade at every wrap). Underruns come from playback statistics before/after.
-  await mark('audio-seek')
-  try {
-    r.audio_seek = await realtime(Number(new URLSearchParams(location.search).get('seekvoices') ?? 16), 10, async (stop, node, p) => {
-      const got: any[] = [], waits: number[] = []
-      let arrived: (() => void) | null = null
-      node.port.addEventListener('message', e => { if (e.data.type === 'sought') { got.push(e.data); arrived?.() } })
-      let k = 0
-      while (!stop()) {
-        const at = 1 + ((k++ * 7.3) % Math.max(1, p.duration_s - 2)), t = performance.now()
-        node.port.postMessage({ type: 'seek', plan: p, at_s: at })
-        const ok = await new Promise<boolean>(res => { const to = setTimeout(() => res(false), 3000); arrived = () => { clearTimeout(to); res(true) } })
-        arrived = null
-        if (ok) waits.push(performance.now() - t)
-        await sleep(300)
+  // jumps the workspace's way (seek worker: full-speed fast-forward off the audio thread, the worklet
+  // imports the state), for a light and a heavy work; then the in-worklet path (fallback) on the light one
+  const seekPhase = (voices: number, viaWorker: boolean) => realtime(voices, 10, async (stop, node, p) => {
+    const got: any[] = [], waits: number[] = [], workerMs: number[] = []
+    let arrived: (() => void) | null = null
+    node.port.addEventListener('message', e => { if (e.data.type === 'sought') { got.push(e.data); arrived?.() } })
+    const w = viaWorker ? new Worker('seek-worker.js') : null
+    let k = 0
+    while (!stop()) {
+      const at = 1 + ((k++ * 7.3) % Math.max(1, p.duration_s - 2)), t = performance.now()
+      let state: unknown = undefined
+      if (w) {
+        const r: any = await new Promise(res => { w.onmessage = e => res(e.data); w.postMessage({ id: k, plan: p, at_s: at }) })
+        if (r.error) throw new Error(r.error)
+        state = r.state; workerMs.push(r.ms)
       }
-      const calls = got.map(x => x.ff_calls), mx = got.map(x => x.ff_ms_max)
-      return { seeks_sent: k, seeks_arrived: got.length, arrival_ms_median: waits.length ? +med(waits).toFixed(1) : null, arrival_ms_max: waits.length ? +Math.max(...waits).toFixed(1) : null,
-        ff_callbacks_median: calls.length ? med(calls) : null, ff_callbacks_max: calls.length ? Math.max(...calls) : null,
-        slowest_ff_callback_ms_median: mx.length ? med(mx) : null, slowest_ff_callback_ms_max: mx.length ? Math.max(...mx) : null,
-        callback_budget_ms: +((128 / p.audio_hz) * 1000).toFixed(3), ff_rate_last: got.at(-1)?.ff_rate ?? null, clock: got.at(-1)?.clock ?? null }
-    })
-  } catch (e) { r.audio_seek = { error: String(e) } }
+      node.port.postMessage({ type: 'seek', plan: p, at_s: at, ...(state ? { state } : {}) })
+      const ok = await new Promise<boolean>(res => { const to = setTimeout(() => res(false), 3000); arrived = () => { clearTimeout(to); res(true) } })
+      arrived = null
+      if (ok) waits.push(performance.now() - t)
+      await sleep(300)
+    }
+    w?.terminate()
+    const calls = got.map(x => x.ff_calls), mx = got.map(x => x.ff_ms_max)
+    return { path: viaWorker ? 'seek worker' : 'in the worklet', seeks_sent: k, seeks_arrived: got.length,
+      arrival_ms_median: waits.length ? +med(waits).toFixed(1) : null, arrival_ms_max: waits.length ? +Math.max(...waits).toFixed(1) : null,
+      worker_ms_median: workerMs.length ? +med(workerMs).toFixed(1) : null,
+      ff_callbacks_median: calls.length ? med(calls) : null, ff_callbacks_max: calls.length ? Math.max(...calls) : null,
+      slowest_ff_callback_ms_median: mx.length ? med(mx) : null, slowest_ff_callback_ms_max: mx.length ? Math.max(...mx) : null,
+      callback_budget_ms: +((128 / p.audio_hz) * 1000).toFixed(3), ff_rate_last: got.at(-1)?.ff_rate ?? null, clock: got.at(-1)?.clock ?? null }
+  })
+  await mark('audio-seek')
+  try { r.audio_seek = await seekPhase(16, true) } catch (e) { r.audio_seek = { error: String(e) } }
+  await mark('audio-seek-heavy')
+  try { r.audio_seek_heavy = await seekPhase(64, true) } catch (e) { r.audio_seek_heavy = { error: String(e) } }
+  await mark('audio-seek-inworklet')
+  try { r.audio_seek_inworklet = await seekPhase(16, false) } catch (e) { r.audio_seek_inworklet = { error: String(e) } }
   await mark('audio-loop')
   try {
     r.audio_loop = await realtime(16, 10, async (stop, node, p) => {

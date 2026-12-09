@@ -94,7 +94,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       return
     }
     const f = url.pathname === '/' ? 'gpu-bench.html' : url.pathname.slice(1)
-    if (!['gpu-bench.html', 'gpu-bench.js', 'worklet.js'].includes(f)) { res.writeHead(404); return res.end() }
+    if (!['gpu-bench.html', 'gpu-bench.js', 'worklet.js', 'seek-worker.js'].includes(f)) { res.writeHead(404); return res.end() }
     // cross-origin isolated like the workspace, so the page can share the tap buffer with the audio thread
     res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
     res.end(readFileSync(new URL(f, dir)))
