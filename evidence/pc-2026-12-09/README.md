@@ -57,3 +57,6 @@ Added: Chrome flags `--disable-backgrounding-occluded-windows --disable-renderer
 - With background throttling off, `playbackStats` reports real values. The earlier zeros came from the throttled window, not a missing API.
 - **30 Hz explained (run5 `4bb8bea`):** the display runs at **3840×2160 @ 30 Hz** (`run5-4bb8bea-env.txt`, power plan "최고의 성능"). The live view runs at the display rate, so this is not a Table limit. run5 again had 0 underruns in both audio phases; output latency averaged 69 ms (max 80) this time, against 46.6 ms in run3/run4, so it varies between runs. Drawn picture 0 ms ahead of the output, 0 frames outside the history.
 - Underruns over 5 runs × 2 phases of 10 s, with throttling off from run3 on: 1 event (10 ms), in run3, audio alone.
+- **run6 `37abc7d`** (after regional overrides, oscillator 0.1.1 and the realtime split changes): no regression. 0 underruns in both audio phases; output latency avg 69–75 ms; live view 289 frames at the 30 Hz display, 100 % with new audio data, drawn picture 0 ms ahead of the output; DSP offline 64 voices 32.8 %, 256 voices 136 %; mesh frame median 3.0 ms.
+- Underruns so far, with throttling off (run3–run6, 8 phases of 10 s): 1 event of 10 ms (run3, audio alone).
+
