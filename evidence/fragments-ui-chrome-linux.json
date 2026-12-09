@@ -10,7 +10,7 @@
    "step": "library holds the fragment: 3 nodes, runnable, cut input m.in8",
    "passed": true,
    "detail": {
-    "id": "81c3537ec8d107e1",
+    "id": "c4eacbbd148ca59a",
     "title": "three voices",
     "verdict": "runnable",
     "nodes": 3,
@@ -65,6 +65,16 @@
   {
    "step": "Ctrl+Z removes the whole fragment",
    "passed": true
+  },
+  {
+   "step": "work C: the cut input m.in8 is fed from this work's lfo when the fragment goes in",
+   "passed": true,
+   "detail": [
+    "a",
+    "b",
+    "lfo",
+    "m"
+   ]
   }
  ]
 }

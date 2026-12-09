@@ -234,15 +234,31 @@ function drawFragments() {
     li.innerHTML = '<span class="name"></span> <span class="quiet st"></span><div class="quiet more"></div>'
     li.querySelector('.name')!.textContent = f.title
     li.querySelector('.st')!.textContent = `노드 ${f.nodes}개 · ${VERDICT[f.verdict] ?? f.verdict}`
-    const more = [`원본: ${f.source.title} r${f.source.revision}`, f.cut_inputs.length ? `잘린 입력: ${f.cut_inputs.join(', ')} (넣은 뒤 직접 연결)` : '']
-    li.querySelector('.more')!.textContent = more.filter(Boolean).join(' · ')
+    li.querySelector('.more')!.textContent = `원본: ${f.source.title} r${f.source.revision}`
     if (f.reasons?.length) li.title = f.reasons.join('\n')
+    // each cut input can be fed from an output of this work when the fragment goes in
+    const binds: Record<string, HTMLSelectElement> = {}
+    if (f.cut_inputs.length && view) {
+      const box = document.createElement('div'); box.className = 'binds'
+      for (const k of f.cut_inputs) {
+        const lab = document.createElement('label'); lab.textContent = `${k} ← `
+        const sel = document.createElement('select'); sel.dataset.bind = k
+        const none = document.createElement('option'); none.value = ''; none.textContent = '(연결 안 함)'; sel.append(none)
+        for (const n of Object.values(view.content.nodes)) for (const p of view.surfaces[n.id]?.outputs ?? []) {
+          if (p.type !== 'signal') continue
+          const o = document.createElement('option'); o.value = `${n.id}.${p.id}`; o.textContent = `${n.label || n.id}.${p.id}`; sel.append(o)
+        }
+        binds[k] = sel; lab.append(sel); box.append(lab)
+      }
+      li.append(box)
+    }
     const b = document.createElement('button'); b.textContent = '이 작품에 넣기'; b.dataset.insert = f.id
     b.onclick = async () => {
       if (!view) return
       const ns = Object.values(view.content.nodes)
       const at = ns.length ? { x: Math.max(...ns.map(n => n.at.x)) + NW + 60, y: Math.min(...ns.map(n => n.at.y)) } : { x: 40, y: 40 }
-      const r = await api(`/api/fragments/${f.id}/insert`, { at, expected: { revision: view.head.revision, hash: view.head.hash } })
+      const bind = Object.fromEntries(Object.entries(binds).filter(([, sel]) => sel.value).map(([k, sel]) => { const i = sel.value.lastIndexOf('.'); return [k, { node: sel.value.slice(0, i), port: sel.value.slice(i + 1) }] }))
+      const r = await api(`/api/fragments/${f.id}/insert`, { at, bind, expected: { revision: view.head.revision, hash: view.head.hash } })
       if (r.ok) toast(`"${f.title}"을(를) 넣었습니다. 되돌리기 한 번으로 취소할 수 있습니다.`)
       else toast(r.message ?? '넣지 못했습니다', true)
       refresh()

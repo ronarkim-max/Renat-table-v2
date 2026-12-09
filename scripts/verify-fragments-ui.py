@@ -5,7 +5,8 @@
 Work A (scripts/trials/make-mixer-work.ts) → Shift-click three nodes → "save as fragment" (name typed in
 the prompt) → the shared library holds it (3 nodes, runnable, the cut input m.in8 listed) and work A is
 unchanged → stop that host, open an empty work B with the same library → the panel lists the fragment →
-"insert" → work B has the three nodes and their two edges in one revision → Ctrl+Z removes them.
+"insert" → work B has the three nodes and their two edges in one revision → Ctrl+Z removes them →
+work C (one oscillator): bind the cut input m.in8 to it in the panel, insert → the wire is there.
 Every step is read back through the host API (agent token), not from the page.
 """
 import json, re, subprocess, sys, tempfile, urllib.request
@@ -16,9 +17,12 @@ ROOT = Path(__file__).resolve().parent.parent
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 chrome, shot, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--shot"), arg("--out")
 tmp = Path(tempfile.mkdtemp(prefix="renat-frag-ui-"))
-lib, wa, wb = tmp / "library", tmp / "a", tmp / "b"
+lib, wa, wb, wc = tmp / "library", tmp / "a", tmp / "b", tmp / "c"
 subprocess.run(["node", str(ROOT / "scripts/trials/make-mixer-work.ts"), str(wa)], check=True)
 subprocess.run(["node", "--input-type=module", "-e", f"import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'; WorkStore.create(process.argv[1], 'b', 'Work B').close()", str(wb)], check=True)
+subprocess.run(["node", "--input-type=module", "-e", f"""import {{ WorkStore }} from '{ROOT.as_posix()}/src/core/store.ts'
+const s = WorkStore.create(process.argv[1], 'c', 'Work C'); const H = s.registry.native('renat.prim.oscillator').manifest.module.hash
+s.commit({{ commandId: 'c0', expectedRevision: 0, expectedHash: s.current.head.hash, origin: 'human', label: 'lfo', ops: [{{ op: 'pinModule', pin: s.registry.pinOf(H) }}, {{ op: 'addNode', node: {{ id: 'lfo', module: H, label: 'lfo', params: {{}}, seed: 0, protected: [], state: null, at: {{ x: 40, y: 40 }} }} }}] }}); s.close()""", str(wc)], check=True)
 
 def host(work):
     srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0", "--library", str(lib)], stdout=subprocess.PIPE, text=True)
@@ -65,6 +69,16 @@ with sync_playwright() as p:
         if shot: pg.screenshot(path=shot)
         pg.keyboard.press("Control+z"); pg.wait_for_timeout(900)
         check("Ctrl+Z removes the whole fragment", api(wb, launch)["content"]["nodes"] == {})
+    finally:
+        srv.terminate(); srv.wait()
+    srv, launch = host(wc)
+    try:
+        pg = b.new_page(viewport={"width": 1400, "height": 900})
+        pg.goto(launch); pg.wait_for_selector('#fragments select[data-bind="m.in8"]', timeout=10000); pg.wait_for_timeout(500)
+        pg.select_option('#fragments select[data-bind="m.in8"]', value="lfo.out")
+        pg.click("#fragments li button"); pg.wait_for_timeout(1200)
+        c = api(wc, launch)["content"]
+        check("work C: the cut input m.in8 is fed from this work's lfo when the fragment goes in", any(e["from"] == {"node": "lfo", "port": "out"} and e["to"] == {"node": "m", "port": "in8"} for e in c["edges"].values()), sorted(c["nodes"]))
     finally:
         srv.terminate(); srv.wait()
     b.close()

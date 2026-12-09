@@ -151,3 +151,5 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 a.button { display: inline-block; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; color: var(--text); text-decoration: none; }
 a.button:hover { border-color: var(--dim); }
 #captures a.wav { font-size: 12px; color: var(--signal); margin-left: 4px; }
+#fragments .binds { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; font-size: 12px; }
+#fragments .binds select { max-width: 14em; }
