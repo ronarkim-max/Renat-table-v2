@@ -95,6 +95,43 @@ export class RtGraph {
     }
   }
 
+  /**
+   * Continue from a running graph after the plan was rebuilt (a structural edit during playback):
+   * keep the timeline position, the state of every kernel whose node id and kernel are unchanged, and
+   * the history of every delayed edge whose endpoints and delay are unchanged. New nodes start fresh;
+   * removed ones are dropped. Called from the worklet's message handler, never inside process().
+   * Returns how many node states and delay lines were carried over.
+   */
+  adopt(prev: RtGraph): { nodes: number; rings: number } {
+    let nodes = 0, rings = 0
+    this.t = prev.t
+    if (this.plan.loop && this.t >= this.plan.duration_s * this.plan.audio_hz) this.t = 0
+    for (const node of this.n) {
+      const j = prev.index.get(node.plan.id)
+      if (j === undefined) continue
+      const old = prev.n[j]!
+      if (old.plan.kernel !== node.plan.kernel || old.plan.domain !== node.plan.domain) continue
+      const st = old.k.snapshot?.()
+      if (st && node.k.restore) { node.k.restore(st); nodes++ }
+      node.feeds.forEach((f, k) => {
+        if (!f.ring) return
+        const port = node.plan.ins[k]
+        const ok = old.plan.ins.indexOf(port!)
+        const of = ok >= 0 ? old.feeds[ok] : undefined
+        if (!of?.ring || of.delay !== f.delay || of.src < 0 || f.src < 0) return
+        if (prev.n[of.src]!.plan.id !== this.n[f.src]!.plan.id || prev.n[of.src]!.plan.outs[of.srcPort] !== this.n[f.src]!.plan.outs[f.srcPort]) return
+        // copy the last `delay` samples in order, oldest first
+        const L = of.ring.buf.length, M = f.ring.buf.length
+        for (let i = 0; i < f.delay; i++) {
+          let r = of.ring.w - f.delay + i; r = ((r % L) + L) % L
+          f.ring.buf[(f.ring.w - f.delay + i + M * 2) % M] = of.ring.buf[r]!
+        }
+        rings++
+      })
+    }
+    return { nodes, rings }
+  }
+
   setParam(node: string, id: string, v: unknown): void {
     const i = this.index.get(node)
     if (i !== undefined) this.n[i]!.k.set(id, v)

@@ -1,8 +1,12 @@
 /**
  * AudioWorklet processor: Table's realtime DSP path. Runs the RtGraph (shared kernels) in the audio
  * thread. Everything is allocated when a plan arrives (message handler), never inside process().
- * Messages in:  {type:'plan', plan}  {type:'param', node, id, value}  {type:'seek', t}  {type:'run', on}
- * Messages out: {type:'time', t} roughly every 100 ms of audio (one small object per ~37 callbacks).
+ * Messages in:  {type:'plan', plan, fresh?}  {type:'param', node, id, value}  {type:'run', on}
+ *   A plan arriving while one runs continues from it (timeline position, kernel state and delay lines of
+ *   unchanged nodes carried over: RtGraph.adopt) unless `fresh` is set — so structural edits during
+ *   playback do not restart or click.
+ * Messages out: {type:'time', t} roughly every 100 ms of audio (one small object per ~37 callbacks);
+ *   {type:'adopted', nodes, rings} after a continued plan.
  */
 import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
 
@@ -21,7 +25,9 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
       if (m.type === 'plan') {
         const plan = m.plan as RtPlan
         if (plan.audio_hz !== sampleRate) this.port.postMessage({ type: 'error', message: `plan rate ${plan.audio_hz} ≠ device ${sampleRate}` })
-        this.g = new RtGraph(plan, 128)
+        const next = new RtGraph(plan, 128)
+        if (this.g && !m.fresh) this.port.postMessage({ type: 'adopted', ...next.adopt(this.g) })
+        this.g = next
       } else if (m.type === 'param') this.g?.setParam(m.node, m.id, m.value)
       else if (m.type === 'run') this.on = m.on
     }
