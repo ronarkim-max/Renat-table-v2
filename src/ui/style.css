@@ -120,3 +120,6 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 #toast.show { opacity: 1; }
 #toast.bad { border-color: var(--bad); }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+.history button.revert { font-size: 11px; padding: 1px 6px; margin-left: 4px; opacity: .55; }
+.history li:hover button.revert, .history button.revert:focus-visible { opacity: 1; }

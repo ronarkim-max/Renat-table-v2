@@ -10,7 +10,7 @@ import { tableConformance, type ConformanceReport } from '../core/conformance.ts
 import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
-import { appendLine, readJsonl, WorkStore, type QuarantineResult } from '../core/store.ts'
+import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
 import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
 
@@ -135,6 +135,12 @@ export class Session extends EventEmitter {
   adoptPending(id: string, by: string, expected: { revision: number; hash: string }, ops?: number[]): CommitResult {
     const r = this.store.adoptPending(id, by, expected, ops)
     if (r.ok) this.emit('change', { head: r.head, origin: by, label: `adopt ${id}`, changed: r.changed })
+    return r
+  }
+
+  revertStep(seq: number, by: string, expected: { revision: number; hash: string }, includeLater = false, through = seq): RevertResult {
+    const r = this.store.revertStep(seq, by, expected, includeLater, through)
+    if (r.ok) this.emit('change', { head: r.head, origin: by, label: `revert ${seq}`, changed: r.changed })
     return r
   }
 

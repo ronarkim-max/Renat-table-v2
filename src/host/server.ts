@@ -158,6 +158,12 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = session.apply(m[1]!, 'human', expected(b.expected), b.overrides ?? {})
         return json(r.ok ? 200 : 409, r)
       }
+      if (p === '/api/revert') {
+        if (principal !== 'human') return json(403, { error: 'a selective revert is a human decision (an agent may undo its own last step)' })
+        if (!Number.isSafeInteger(b.seq)) return json(400, { error: 'seq required' })
+        const r = session.revertStep(b.seq, 'human', expected(b.expected), b.includeLater === true, Number.isSafeInteger(b.through) ? b.through : b.seq)
+        return json(r.ok ? 200 : 409, r)
+      }
       const pm = p.match(/^\/api\/pending\/([\w-]+)\/(adopt|reject)$/)
       if (pm) {
         if (principal !== 'human') return json(403, { error: 'resolving a conflict-pending candidate is a human decision' })

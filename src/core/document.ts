@@ -111,8 +111,9 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (err) throw new OpError('param-invalid', err, at)
         n.params[op.param] = op.value
         // a rebuild-class parameter starts a new run: a captured state of the old setup is invalid
-        if (p.update === 'rebuild' && n.state) n.state = null
-        changed.add(`node:${n.id}`)
+        if (p.update === 'rebuild' && n.state) { n.state = null; changed.add(`node:${n.id}`) }
+        // one parameter: a finer key, so a later change of another parameter does not block a selective revert
+        else changed.add(`node:${n.id}#${op.param}`)
         break
       }
       case 'setProtected': {
@@ -166,7 +167,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         c.edges[e.id] = structuredClone(e)
         if (hasCycle(c)) throw new OpError('cycle', 'connection would create a zero-delay cycle', at)
         changed.add(`edge:${e.id}`)
-        changed.add(`node:${e.to.node}`)
+        changed.add(`input:${e.to.node}.${e.to.port}`)
         break
       }
       case 'disconnect': {
@@ -174,7 +175,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!e) throw new OpError('unknown-edge', `no edge ${op.id}`, at)
         delete c.edges[op.id]
         changed.add(`edge:${op.id}`)
-        changed.add(`node:${e.to.node}`)
+        changed.add(`input:${e.to.node}.${e.to.port}`)
         break
       }
       case 'captureState': {

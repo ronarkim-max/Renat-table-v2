@@ -16,7 +16,7 @@ interface View {
   surfaces: Record<string, NodeSurface>
   palette: { hash: string; id: string; version: string; title: string; runtime: string; trust: string }[]
   issues: { errors: { code: string; message: string; at?: string }[]; warnings: { code: string; message: string; at?: string }[] }
-  history: { undo: { label: string; origin: string }[]; redo: { label: string; origin: string }[] }
+  history: { undo: { label: string; origin: string; first: number; last: number }[]; redo: { label: string; origin: string }[] }
   /** conflict-pending candidates (store.ts): AI changes kept, not applied, until a human decides */
   pending: { id: string; origin: string; label: string; ops: any[]; base: { revision: number }; reason: { code: string; message: string }; orphaned?: number[] }[]
 }
@@ -102,13 +102,21 @@ function drawHeader() {
   const ol = $('history')
   ol.innerHTML = ''
   const cls = (o: string) => (o === 'human' ? 'human' : o.startsWith('ai:') ? 'ai' : '')
-  for (const h of view.history.undo.slice(-14)) {
+  const undo = view.history.undo
+  undo.slice(-14).forEach((h, i, shown) => {
     const li = document.createElement('li')
     li.className = cls(h.origin)
     li.textContent = h.label
     li.title = h.origin
+    // earlier steps (not the last: that is plain undo) can be reverted on their own
+    if (i < shown.length - 1 && h.first > 0) {
+      const b = document.createElement('button')
+      b.className = 'revert'; b.textContent = '이것만 되돌리기'; b.title = '이후의 다른 변경은 그대로 두고 이 변경만 되돌립니다'
+      b.dataset.first = String(h.first); b.dataset.last = String(h.last)
+      li.append(' ', b)
+    }
     ol.append(li)
-  }
+  })
   for (const h of [...view.history.redo].reverse().slice(0, 6)) {
     const li = document.createElement('li')
     li.className = 'redo ' + cls(h.origin)
@@ -116,6 +124,24 @@ function drawHeader() {
     ol.append(li)
   }
 }
+
+async function revertStep(first: number, last: number, label: string) {
+  if (!view) return
+  const body = { seq: first, through: last, expected: { revision: view.head.revision, hash: view.head.hash } }
+  let r = await api('/api/revert', body)
+  if (!r.ok && r.code === 'revert-conflict') {
+    const names = r.later.map((x: any) => `· ${x.label} (${x.origin === 'human' ? '사람' : x.origin})`).join('\n')
+    if (!confirm(`"${label}" 뒤에 같은 곳을 바꾼 변경이 있습니다:\n${names}\n\n이 변경들도 함께 되돌릴까요?`)) return toast('되돌리지 않았습니다')
+    r = await api('/api/revert', { ...body, includeLater: true })
+  }
+  if (r.ok) toast(`"${label}"을(를) 되돌렸습니다. 되돌리기로 취소할 수 있습니다.`)
+  else toast(r.message ?? '되돌리지 못했습니다', true)
+  refresh()
+}
+document.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button.revert')
+  if (b) revertStep(Number(b.dataset.first), Number(b.dataset.last), b.parentElement?.firstChild?.textContent ?? '')
+})
 
 // ---------------------------------------------------------------- stage
 function fmt(x: number) {

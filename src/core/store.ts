@@ -41,6 +41,45 @@ export interface JournalEntry {
   changed?: string[]
   /** set when a human adopted a conflict-pending candidate: which one, and who proposed it */
   adopts?: { pending: string; proposer: string; ops: number[] }
+  /** set by a selective revert: the earlier steps it reverted */
+  reverts?: number[]
+}
+
+/** Two change keys touch the same thing: equal, or one is a part of the other ("node:a" ⊃ "node:a#freq"). */
+export const keysOverlap = (a: string, b: string) => a === b || a === '*' || b === '*' || a.startsWith(b + '#') || b.startsWith(a + '#')
+
+export type RevertResult =
+  | CommitResult
+  | { ok: false; code: 'revert-conflict'; message: string; head: WorkHead; later: { seq: number; label: string; origin: string; keys: string[] }[] }
+
+/** Copy the item a change key names from `src` into `dst` (or remove it when `src` has none). */
+function restoreKey(dst: WorkContent, src: WorkContent, key: string): void {
+  const [kind, rest = ''] = key.split(/:(.*)/s)
+  const [id, part] = rest.split('#')
+  const put = <T>(m: Record<string, T>, k: string, v: T | undefined) => { if (v === undefined) delete m[k]; else m[k] = structuredClone(v) }
+  switch (kind) {
+    case 'node':
+      if (part !== undefined) {
+        const d = dst.nodes[id!], s = src.nodes[id!]
+        if (!d) return
+        if (s && part in s.params) d.params[part] = structuredClone(s.params[part]!)
+        else delete d.params[part]
+      } else put(dst.nodes, id!, src.nodes[id!])
+      return
+    case 'layout': { const d = dst.nodes[id!], s = src.nodes[id!]; if (d && s) { d.at = { ...s.at }; d.label = s.label }; return }
+    case 'edge': put(dst.edges, id!, src.edges[id!]); return
+    case 'module': put(dst.modules, id!, src.modules[id!]); return
+    case 'surface': put(dst.surfaces, id!, src.surfaces[id!]); return
+    case 'clock': dst.clock = structuredClone(src.clock); return
+    case 'title': dst.title = src.title; return
+    case 'input': return // which edge feeds an input: restored through the edge keys; the key only detects overlap
+    default: throw new Error(`cannot restore ${key}`)
+  }
+}
+const sameItem = (a: WorkContent, b: WorkContent, key: string) => {
+  const x = structuredClone(a), y = structuredClone(b)
+  restoreKey(x, b, key) // x with b's item
+  return canonical(x) === canonical(a) || (restoreKey(y, a, key), canonical(y) === canonical(b))
 }
 
 /** Failure codes that mean "conflicts with the work as it is", as opposed to a malformed command. */
@@ -121,7 +160,7 @@ export function appendLine(path: string, obj: unknown): void {
 /** Work directories open in this process (the pid lock cannot tell two opens in one process apart). */
 const OPEN = new Set<string>()
 
-interface Step { from: string; to: string; label: string; origin: string; coalesceKey?: string; lastSeq: number }
+interface Step { from: string; to: string; label: string; origin: string; coalesceKey?: string; lastSeq: number; firstSeq: number }
 
 function atomicWrite(path: string, data: string): void {
   const tmp = `${path}.tmp-${process.pid}`
@@ -269,7 +308,7 @@ export class WorkStore {
         top.to = e.to
         top.lastSeq = e.seq
       } else {
-        this.undoStack.push({ from: e.from!, to: e.to, label: e.label, origin: e.origin, ...(e.coalesceKey ? { coalesceKey: e.coalesceKey } : {}), lastSeq: e.seq })
+        this.undoStack.push({ from: e.from!, to: e.to, label: e.label, origin: e.origin, ...(e.coalesceKey ? { coalesceKey: e.coalesceKey } : {}), lastSeq: e.seq, firstSeq: e.seq })
       }
       this.redoStack = []
     } else if (e.kind === 'undo') {
@@ -287,8 +326,8 @@ export class WorkStore {
     return { head: { ...this.head }, content: this.load(this.head.hash) }
   }
 
-  history(): { undo: { label: string; origin: string }[]; redo: { label: string; origin: string }[]; journal: JournalEntry[] } {
-    const v = (s: Step) => ({ label: s.label, origin: s.origin })
+  history(): { undo: { label: string; origin: string; first: number; last: number }[]; redo: { label: string; origin: string }[]; journal: JournalEntry[] } {
+    const v = (s: Step) => ({ label: s.label, origin: s.origin, first: s.firstSeq, last: s.lastSeq })
     return { undo: this.undoStack.map(v), redo: this.redoStack.map(v), journal: this.journal.slice(-200) }
   }
 
@@ -434,6 +473,68 @@ export class WorkStore {
     if (c.status !== 'pending') return { ok: false, code: 'already-resolved', message: `candidate ${id} is ${c.status}` }
     this.appendPending({ kind: 'resolve', id, decision: 'rejected', at: new Date().toISOString() })
     return { ok: true }
+  }
+
+  // ------------------------------------------------------------- selective revert (V1 D7, adapted)
+
+  /**
+   * Revert one earlier step (anyone's) without undoing what came after it, as a new human revision
+   * (undoable). Only the things that step changed are put back. If a later step changed the same thing,
+   * nothing happens and the later steps are listed (revert-conflict); passing `includeLater` reverts
+   * them together, newest first. Refused when an undo/redo happened after the step (the history then is
+   * not a straight line from it), when a reverted item no longer matches what that step left (nothing
+   * is guessed), or when the result would not validate.
+   */
+  revertStep(seq: number, by: Origin, expected: { revision: number; hash: string }, includeLater = false, through = seq): RevertResult {
+    const head = this.current.head
+    if (by !== 'human') return { ok: false, code: 'forbidden', message: 'only a human can revert a past step selectively (an AI or tool may undo its own last step)', head }
+    if (expected.revision !== head.revision || expected.hash !== head.hash) return { ok: false, code: 'stale', message: 'work changed; re-read before reverting', head }
+    const target = this.journal.find(e => e.seq === seq)
+    if (!target || target.kind !== 'commit') return { ok: false, code: 'not-revertible', message: `revision ${seq} is not a committed step`, head }
+    const after = this.journal.filter(e => e.seq > seq)
+    if (after.some(e => e.kind !== 'commit')) return { ok: false, code: 'not-revertible', message: 'an undo or redo happened after that step; use undo/redo instead', head }
+    if (!target.changed?.length || target.changed.includes('*')) return { ok: false, code: 'not-revertible', message: 'that step records no revertible changes', head }
+    // which later steps touch what it changed (transitively when they are included)
+    const steps = [target]
+    let keys = new Set(target.changed)
+    const later: { seq: number; label: string; origin: string; keys: string[] }[] = []
+    for (const e of after) {
+      // commits merged into the same undo step (a knob drag) belong to it
+      if (e.seq <= through) { steps.push(e); for (const k of e.changed ?? ['*']) keys.add(k); continue }
+      const hit = (e.changed ?? ['*']).filter(k => [...keys].some(t => keysOverlap(k, t)))
+      if (!hit.length) continue
+      later.push({ seq: e.seq, label: e.label, origin: e.origin, keys: hit })
+      if (includeLater) { steps.push(e); for (const k of e.changed ?? ['*']) keys.add(k) }
+    }
+    if (later.length && !includeLater) {
+      return { ok: false, code: 'revert-conflict', message: `${later.length} later step(s) changed the same things; revert them too or leave it`, head, later }
+    }
+    if ([...keys].includes('*')) return { ok: false, code: 'not-revertible', message: 'a later step records no change keys', head }
+    // put back, newest step first; each item must still be exactly what that step left
+    const cur = this.current.content
+    const next = structuredClone(cur)
+    for (const e of [...steps].reverse()) {
+      const before = this.load(e.from!), left = this.load(e.to)
+      for (const k of e.changed!) {
+        // items a later included step changed are checked against that step instead
+        const owner = [...steps].reverse().find(x => x.seq > e.seq && x.changed!.some(y => keysOverlap(y, k)))
+        if (!owner && !sameItem(next, left, k)) return { ok: false, code: 'not-revertible', message: `${k} no longer matches what step ${e.seq} left; nothing was changed`, head }
+        restoreKey(next, before, k)
+      }
+    }
+    const v = validate(next, this.registry)
+    if (v.errors.length) return { ok: false, code: v.errors[0]!.code, message: `reverting would leave the work invalid: ${v.errors[0]!.message}`, head }
+    const to = this.writeSnapshot(next)
+    if (to === head.hash) return { ok: false, code: 'nothing-to-revert', message: 'the work already looks like that', head }
+    const reverts = steps.map(e => e.seq).sort((a, b) => a - b)
+    const label = `revert: ${target.label}${reverts.length > 1 ? ` (+${reverts.length - 1} later)` : ''}`
+    const s2 = head.revision + 1
+    this.append({ seq: s2, kind: 'commit', from: head.hash, to, at: new Date().toISOString(), origin: 'human', label,
+      commandId: `revert-${reverts.join('.')}-${s2}`, commandHash: createHash('sha256').update(canonical({ reverts, from: head.hash })).digest('hex'),
+      changed: [...keys], reverts })
+    this.head = { ...this.head, revision: s2, hash: to }
+    this.writeHead()
+    return { ok: true, head: { ...this.head }, changed: [...keys] }
   }
 
   private move(kind: 'undo' | 'redo', origin: string): CommitResult {
