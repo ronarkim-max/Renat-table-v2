@@ -19,7 +19,7 @@ import { tmp } from './helpers.ts'
 function rng(seed: number) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
 /** what both must agree on (timestamps differ by nature) */
 const norm = (r: any): any => r === null || typeof r !== 'object' ? r : Array.isArray(r) ? r.map(norm)
-  : Object.fromEntries(Object.entries(r).filter(([k]) => !['at', 'created', 'workId'].includes(k) || (k === 'at' && typeof r[k] !== 'string')).map(([k, v]) => [k, k === 'changed' && Array.isArray(v) ? [...v].sort() : norm(v)]).sort(([a], [b]) => a < b ? -1 : 1))
+  : Object.fromEntries(Object.entries(r).filter(([k]) => !['at', 'created', 'workId'].includes(k) || (k === 'at' && typeof r[k] !== 'string')).map(([k, v]) => [k, norm(v)]).sort(([a], [b]) => a < b ? -1 : 1))
 
 test('Rust work store = TypeScript work store: commands, undo/redo, candidates, versions, reopen across, torn journal, lost snapshot', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
   const eng = RustEngine.find()!
@@ -45,7 +45,7 @@ test('Rust work store = TypeScript work store: commands, undo/redo, candidates, 
     const both = async (what: string, tsCall: () => unknown, call: string, args: unknown) => { const a = tsCall(); const b = await rs(call, args); same(`seed ${seed} ${what}`, a, b); return a as any }
     const cmdOf = (ops: Op[], origin: string, extra: Record<string, unknown> = {}) => { const h = ts.current.head; return { commandId: `c${seed}-${cid++}`, expectedRevision: h.revision, expectedHash: h.hash, origin, label: 'fuzz', ops, ...extra } }
     { const c = cmdOf(MODS.map(m => ({ op: 'pinModule', pin: ts.registry.pinOf(H(m)) }) as Op), 'human'); await both('pin', () => ts.commitOrQuarantine(c), 'commitOrQuarantine', { cmd: c }) }
-    const counts = { ok: 0, pending: 0, refused: 0, undo: 0, redo: 0, adopt: 0, reject: 0 }
+    const counts: Record<string, number> = { ok: 0, pending: 0, refused: 0, undo: 0, redo: 0, adopt: 0, reject: 0 }
     let justUndid = false
     for (let step = 0; step < 160; step++) {
       const c = ts.current.content, ids = Object.keys(c.nodes)
@@ -66,6 +66,22 @@ test('Rust work store = TypeScript work store: commands, undo/redo, candidates, 
         continue
       }
       if (r < 0.21) { const label = pick(['', 'a version', 'v'.repeat(130)]); const a = ts.saveVersion(label, origin as any); const b = await rs('saveVersion', { label, origin }); same(`version ${step}`, a, b); continue }
+      if (r < 0.25) {
+        // selective revert of an earlier step (with or without the later steps that touched the same things)
+        const commits = ts.history().journal.filter(e => e.kind === 'commit')
+        if (commits.length) {
+          const e = pick(commits), h = ts.current.head, inc = R() < 0.5, by = R() < 0.9 ? 'human' : 'ai:fuzz'
+          const x = await both(`revert ${step} r${e.seq}${inc ? '+later' : ''}`, () => ts.revertStep(e.seq, by as any, { revision: h.revision, hash: h.hash }, inc), 'revert', { seq: e.seq, by, expected: { revision: h.revision, hash: h.hash }, includeLater: inc })
+          if (x.ok) counts.revert = (counts.revert ?? 0) + 1
+        }
+        continue
+      }
+      if (r < 0.27 && ts.versions().length) {
+        const v = pick(ts.versions()), by = pick(['human', 'ai:fuzz'])
+        const x = await both(`offer ${step} ${v.id}`, () => ts.offerVersion(v.id, by as any), 'offerVersion', { id: v.id, by })
+        if (x.code === 'conflict-pending' && !x.duplicate) counts.offer = (counts.offer ?? 0) + 1
+        continue
+      }
       let ops: Op[]
       const q = R()
       if (!ids.length || q < 0.15) {
@@ -91,6 +107,13 @@ test('Rust work store = TypeScript work store: commands, undo/redo, candidates, 
       same(`seed ${seed} pending ${step}`, { list: ts.pending(true) }, { list: await rs('pending', { all: true }) })
     }
     t.diagnostic(`seed ${seed}: ${JSON.stringify(counts)}`)
+    // diffOps between pairs of works on the way (each direction)
+    const { diffOps } = await import('../src/core/diff.ts')
+    const hashes = [...new Set(ts.history().journal.map(e => e.to))]
+    for (let i = 0; i < 12 && hashes.length > 1; i++) {
+      const a = ts.load(pick(hashes)), b = ts.load(pick(hashes))
+      assert.deepEqual(await rs('diff', { from: a, to: b }), diffOps(a, b), `seed ${seed} diff ${i}`)
+    }
     for (const [k, v] of Object.entries(counts)) total[k] = (total[k] ?? 0) + v
     // reopen across: each opens the other's files
     ts.close(); await rs('close')
@@ -130,5 +153,5 @@ test('Rust work store = TypeScript work store: commands, undo/redo, candidates, 
   }
   t.diagnostic(`lost-snapshot recoveries compared: ${recoveries}`)
   assert.ok(recoveries > 0)
-  assert.ok(total.ok! > 100 && total.pending! > 20 && total.undo! > 10 && total.redo! > 0 && total.adopt! > 3 && total.reject! > 3, JSON.stringify(total))
+  assert.ok(total.ok! > 100 && total.pending! > 20 && total.undo! > 10 && total.redo! > 0 && total.adopt! > 3 && total.reject! > 3 && total.revert! > 3 && total.offer! > 2, JSON.stringify(total))
 })

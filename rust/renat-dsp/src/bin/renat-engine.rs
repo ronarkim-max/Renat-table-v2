@@ -83,7 +83,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             let one = |c: &Value| -> Value {
                 let ops = c["ops"].as_array().cloned().unwrap_or_default();
                 match renat_core::document::apply_ops(&c["content"], &ops, &reg, c["origin"].as_str().unwrap_or("")) {
-                    Ok((next, changed)) => json!({ "hash": renat_core::document::content_hash(&next), "changed": changed, "next": if c["want_next"].as_bool() == Some(true) { next } else { Value::Null } }),
+                    Ok((next, changed)) => json!({ "hash": renat_core::document::content_hash(&next), "changed": changed.into_iter().collect::<Vec<_>>(), "next": if c["want_next"].as_bool() == Some(true) { next } else { Value::Null } }),
                     Err(e) => json!({ "error": { "code": e.code, "message": e.message, "at": e.at } }),
                 }
             };
@@ -129,6 +129,9 @@ fn handle(req: &Value) -> Result<Value, String> {
                     "content" => st.content()?,
                     "saveVersion" => st.save_version(&s("label"), &s("origin"))?,
                     "versions" => json!(st.versions()),
+                    "revert" => st.revert_step(a["seq"].as_i64().unwrap_or(-1), &s("by"), &a["expected"], a["includeLater"].as_bool() == Some(true), a["through"].as_i64().unwrap_or(a["seq"].as_i64().unwrap_or(-1))),
+                    "offerVersion" => st.offer_version(&s("id"), &s("by")),
+                    "diff" => json!(renat_core::diff::diff_ops(&a["from"], &a["to"])),
                     other => return Err(format!("unknown store call {other}")),
                 } }))
             })

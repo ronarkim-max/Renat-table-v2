@@ -6,6 +6,7 @@
 
 use sha2::{Digest, Sha256};
 
+pub mod diff;
 pub mod document;
 pub mod store;
 

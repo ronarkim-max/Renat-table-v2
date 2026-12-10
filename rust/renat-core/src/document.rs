@@ -10,7 +10,8 @@
 //! rounds halves up, and object keys keep their insertion order (serde_json `preserve_order`).
 
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use indexmap::IndexSet;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpError { pub code: String, pub message: String, pub at: Option<String> }
@@ -191,9 +192,9 @@ fn obj_mut<'a>(v: &'a mut Value, k: &str) -> &'a mut Map<String, Value> {
 }
 
 /// Apply ops to a copy. The first invalid op is an error; the input is never changed.
-pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -> Result<(Value, BTreeSet<String>), OpError> {
+pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -> Result<(Value, IndexSet<String>), OpError> {
     let mut c = content.clone();
-    let mut changed = BTreeSet::new();
+    let mut changed = IndexSet::new();
     let human = origin == "human";
     let manifest_of = |c: &Value, nid: &str| -> Result<Value, OpError> {
         let n = &c["nodes"][nid];
@@ -240,7 +241,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
             "unpinModule" => {
                 let h = js_str(op.get("hash"));
                 if c["nodes"].as_object().is_some_and(|ns| ns.values().any(|n| n["module"].as_str() == Some(&h))) { return err("module-in-use", "module still used by a node", at) }
-                obj_mut(&mut c, "modules").remove(&h);
+                obj_mut(&mut c, "modules").shift_remove(&h);
                 changed.insert(format!("module:{h}"));
             }
             "addNode" => {
@@ -282,10 +283,10 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if rn["protected"].as_array().is_some_and(|p| !p.is_empty()) && !human { return err("protected", format!("node {id} has protected parameters; only a human can remove it"), at) }
                 let has = |k: &str| rn.get(k).and_then(|o| o.as_object()).is_some_and(|o| !o.is_empty());
                 if !human && (has("overrides") || has("regions")) { return err("protected", format!("node {id} carries a person's overrides or time ranges; only a human can remove it"), at) }
-                obj_mut(&mut c, "nodes").remove(&id);
+                obj_mut(&mut c, "nodes").shift_remove(&id);
                 let edges = obj_mut(&mut c, "edges");
                 let gone: Vec<String> = edges.iter().filter(|(_, e)| e["from"]["node"].as_str() == Some(&id) || e["to"]["node"].as_str() == Some(&id)).map(|(k, _)| k.clone()).collect();
-                for k in gone { edges.remove(&k); changed.insert(format!("edge:{k}")); }
+                for k in gone { edges.shift_remove(&k); changed.insert(format!("edge:{k}")); }
                 if let Some(ss) = c["surfaces"].as_object_mut() {
                     for s in ss.values_mut() {
                         if let Some(ctls) = s["controls"].as_array_mut() { ctls.retain(|ctl| !control_nodes(ctl).contains(&id)) }
@@ -334,7 +335,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if !human { return err("forbidden", "only a human can pin or unpin a node", at) }
                 let Some(b) = op.get("pinned").and_then(|b| b.as_bool()) else { return err("invalid-op", "pinned must be true or false", at) };
                 let n = c["nodes"][&id].as_object_mut().unwrap();
-                if b { n.insert("pinned".into(), json!(true)); } else { n.remove("pinned"); }
+                if b { n.insert("pinned".into(), json!(true)); } else { n.shift_remove("pinned"); }
                 changed.insert(format!("node:{id}"));
             }
             "setOverride" | "clearOverride" => {
@@ -361,7 +362,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                     let n = c["nodes"][&id].as_object_mut().unwrap();
                     let o = n.get_mut("overrides").unwrap().as_object_mut().unwrap();
                     o.shift_remove(&pid);
-                    if o.is_empty() { n.remove("overrides"); }
+                    if o.is_empty() { n.shift_remove("overrides"); }
                 }
                 changed.insert(format!("node:{id}#{pid}~override"));
             }
@@ -401,7 +402,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                     let n = c["nodes"][&id].as_object_mut().unwrap();
                     let o = n.get_mut("regions").unwrap().as_object_mut().unwrap();
                     o.shift_remove(&pid);
-                    if o.is_empty() { n.remove("regions"); }
+                    if o.is_empty() { n.shift_remove("regions"); }
                 }
                 changed.insert(format!("node:{id}#{pid}~regions"));
             }
@@ -412,7 +413,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                     if !c.get("constraints").and_then(|k| k.get(&kid)).is_some_and(|x| !x.is_null()) { return err("unknown-constraint", format!("no constraint {kid}"), at) }
                     let ks = c["constraints"].as_object_mut().unwrap();
                     ks.shift_remove(&kid);
-                    if ks.is_empty() { c.as_object_mut().unwrap().remove("constraints"); }
+                    if ks.is_empty() { c.as_object_mut().unwrap().shift_remove("constraints"); }
                     changed.insert(format!("constraint:{kid}"));
                     continue;
                 }

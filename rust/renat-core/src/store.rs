@@ -12,7 +12,7 @@
 //! or rejects it. An agent undoes or redoes only its own step, and never over a person's move.
 //! A store written by either implementation opens in the other (`test/rust-store.test.ts`).
 //!
-//! Not here yet: selective revert and bringing back a saved version (TypeScript only), the module
+//! Not here yet: the module
 //! registry's admission (the caller passes the registry), the cross-process lock's liveness check
 //! outside Linux.
 
@@ -465,6 +465,160 @@ impl Store {
     }
     pub fn undo(&mut self, origin: &str) -> Value { self.move_step("undo", origin) }
     pub fn redo(&mut self, origin: &str) -> Value { self.move_step("redo", origin) }
+}
+
+/// Two change keys touch the same thing: equal, or one is a part of the other ("node:a" ⊃ "node:a#freq").
+pub fn keys_overlap(a: &str, b: &str) -> bool { a == b || a == "*" || b == "*" || a.starts_with(&format!("{b}#")) || b.starts_with(&format!("{a}#")) }
+
+/// Copy the item a change key names from `src` into `dst` (or remove it when `src` has none).
+fn restore_key(dst: &mut Value, src: &Value, key: &str) -> Result<(), String> {
+    let (kind, rest) = key.split_once(':').unwrap_or((key, ""));
+    let (id, part) = match rest.split_once('#') { Some((a, b)) => (a, Some(b)), None => (rest, None) };
+    let put = |dst: &mut Value, field: &str, v: Option<&Value>| {
+        if !dst[field].is_object() { dst[field] = json!({}) }
+        let m = dst[field].as_object_mut().unwrap();
+        match v.filter(|x| !x.is_null()) { Some(x) => { m.insert(id.to_string(), x.clone()); } None => { m.shift_remove(id); } }
+    };
+    match kind {
+        "node" => {
+            if let Some(part) = part {
+                if !dst["nodes"].get(id).is_some_and(truthy) { return Ok(()) }
+                let s = src["nodes"].get(id).cloned();
+                for (suffix, field) in [("~regions", "regions"), ("~override", "overrides")] {
+                    if let Some(k) = part.strip_suffix(suffix) {
+                        let sv = s.as_ref().and_then(|s| s.get(field)).and_then(|o| o.get(k)).filter(|x| truthy(x)).cloned();
+                        let d = &mut dst["nodes"][id];
+                        if let Some(v) = sv { if !d[field].is_object() { d[field] = json!({}) } d[field].as_object_mut().unwrap().insert(k.into(), v); }
+                        else if d.get(field).and_then(|o| o.get(k)).is_some_and(truthy) {
+                            let o = d[field].as_object_mut().unwrap(); o.shift_remove(k);
+                            if o.is_empty() { d.as_object_mut().unwrap().shift_remove(field); }
+                        }
+                        return Ok(());
+                    }
+                }
+                let d = &mut dst["nodes"][id];
+                match s.as_ref().and_then(|s| s["params"].get(part)) {
+                    Some(v) => { d["params"][part] = v.clone(); }
+                    None => { if let Some(p) = d["params"].as_object_mut() { p.shift_remove(part); } }
+                }
+            } else { put(dst, "nodes", src["nodes"].get(id)) }
+            Ok(())
+        }
+        "layout" => {
+            if dst["nodes"].get(id).is_some_and(truthy) { if let Some(s) = src["nodes"].get(id).filter(|x| truthy(x)) { let (at, label) = (s["at"].clone(), s["label"].clone()); dst["nodes"][id]["at"] = at; dst["nodes"][id]["label"] = label; } }
+            Ok(())
+        }
+        "edge" => { put(dst, "edges", src["edges"].get(id)); Ok(()) }
+        "module" => { put(dst, "modules", src["modules"].get(id)); Ok(()) }
+        "surface" => { put(dst, "surfaces", src["surfaces"].get(id)); Ok(()) }
+        "clock" => { dst["clock"] = src["clock"].clone(); Ok(()) }
+        "title" => { dst["title"] = src["title"].clone(); Ok(()) }
+        "input" => Ok(()),
+        "constraint" => {
+            let v = src.get("constraints").and_then(|k| k.get(id)).filter(|x| truthy(x)).cloned();
+            if let Some(v) = v { if !dst["constraints"].is_object() { dst["constraints"] = json!({}) } dst["constraints"].as_object_mut().unwrap().insert(id.into(), v); }
+            else if dst.get("constraints").and_then(|k| k.get(id)).is_some_and(truthy) {
+                let o = dst["constraints"].as_object_mut().unwrap(); o.shift_remove(id);
+                if o.is_empty() { dst.as_object_mut().unwrap().shift_remove("constraints"); }
+            }
+            Ok(())
+        }
+        _ => Err(format!("cannot restore {key}")),
+    }
+}
+fn same_item(a: &Value, b: &Value, key: &str) -> Result<bool, String> {
+    let (mut x, mut y) = (a.clone(), b.clone());
+    restore_key(&mut x, b, key)?;
+    if canon(&x) == canon(a) { return Ok(true) }
+    restore_key(&mut y, a, key)?;
+    Ok(canon(&y) == canon(b))
+}
+
+impl Store {
+    /// revertStep (store.ts): put back what one earlier step changed, as a new human revision.
+    pub fn revert_step(&mut self, seq: i64, by: &str, expected: &Value, include_later: bool, through: i64) -> Value {
+        let head = self.head.clone();
+        if by != "human" { return fail("forbidden", "only a human can revert a past step selectively (an AI or tool may undo its own last step)", &head) }
+        if !crate::document::strict_eq_pub(expected.get("revision"), head.get("revision")) || !crate::document::strict_eq_pub(expected.get("hash"), head.get("hash")) { return fail("stale", "work changed; re-read before reverting", &head) }
+        let Some(target) = self.journal.iter().find(|e| e["seq"].as_i64() == Some(seq)).cloned().filter(|e| e["kind"] == "commit") else { return fail("not-revertible", format!("revision {seq} is not a committed step"), &head) };
+        let after: Vec<Value> = self.journal.iter().filter(|e| e["seq"].as_i64().unwrap_or(-1) > seq).cloned().collect();
+        if after.iter().any(|e| e["kind"] != "commit") { return fail("not-revertible", "an undo or redo happened after that step; use undo/redo instead", &head) }
+        let keys_of = |e: &Value| -> Vec<String> { e.get("changed").and_then(|c| c.as_array()).map(|a| a.iter().map(|x| crate::document::js_str(Some(x))).collect()).unwrap_or_else(|| vec!["*".into()]) };
+        let tch = target.get("changed").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        if tch.is_empty() || tch.iter().any(|x| x == "*") { return fail("not-revertible", "that step records no revertible changes", &head) }
+        let mut steps = vec![target.clone()];
+        let mut keys: Vec<String> = vec![];
+        for k in keys_of(&target) { if !keys.contains(&k) { keys.push(k) } }
+        let mut later = vec![];
+        for e in &after {
+            let es = e["seq"].as_i64().unwrap_or(-1);
+            if es <= through { steps.push(e.clone()); for k in keys_of(e) { if !keys.contains(&k) { keys.push(k) } } continue }
+            let hit: Vec<String> = keys_of(e).into_iter().filter(|k| keys.iter().any(|t| keys_overlap(k, t))).collect();
+            if hit.is_empty() { continue }
+            later.push(json!({ "seq": es, "label": e["label"], "origin": e["origin"], "keys": hit }));
+            if include_later { steps.push(e.clone()); for k in keys_of(e) { if !keys.contains(&k) { keys.push(k) } } }
+        }
+        if !later.is_empty() && !include_later {
+            let mut f = fail("revert-conflict", format!("{} later step(s) changed the same things; revert them too or leave it", later.len()), &head);
+            f["later"] = json!(later); return f;
+        }
+        if keys.iter().any(|k| k == "*") { return fail("not-revertible", "a later step records no change keys", &head) }
+        let cur = match self.content() { Ok(c) => c, Err(e) => return fail("snapshot-corrupt", e, &head) };
+        let mut next = cur.clone();
+        let rev: Vec<Value> = steps.iter().rev().cloned().collect();
+        for e in &rev {
+            let (before, left) = match (self.load(e["from"].as_str().unwrap_or("")), self.load(e["to"].as_str().unwrap_or(""))) { (Ok(a), Ok(b)) => (a, b), (Err(x), _) | (_, Err(x)) => return fail("snapshot-corrupt", x, &head) };
+            let es = e["seq"].as_i64().unwrap_or(-1);
+            for k in keys_of(e) {
+                let owner = rev.iter().any(|x| x["seq"].as_i64().unwrap_or(-1) > es && keys_of(x).iter().any(|y| keys_overlap(y, &k)));
+                if !owner {
+                    match same_item(&next, &left, &k) { Ok(true) => {} Ok(false) => return fail("not-revertible", format!("{k} no longer matches what step {es} left; nothing was changed"), &head), Err(x) => return fail("not-revertible", x, &head) }
+                }
+                if let Err(x) = restore_key(&mut next, &before, &k) { return fail("not-revertible", x, &head) }
+            }
+        }
+        let (errors, _) = validate(&next, &self.registry);
+        if let Some(e) = errors.first() { return fail(&e.code, format!("reverting would leave the work invalid: {}", e.message), &head) }
+        let to = match self.write_snapshot(&next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
+        if head["hash"].as_str() == Some(&to) { return fail("nothing-to-revert", "the work already looks like that", &head) }
+        let mut reverts: Vec<i64> = steps.iter().map(|e| e["seq"].as_i64().unwrap_or(-1)).collect();
+        reverts.sort();
+        let label = format!("revert: {}{}", crate::document::js_str(target.get("label")), if reverts.len() > 1 { format!(" (+{} later)", reverts.len() - 1) } else { String::new() });
+        let s2 = head["revision"].as_i64().unwrap_or(0) + 1;
+        let rs: Vec<String> = reverts.iter().map(|x| x.to_string()).collect();
+        let entry = json!({ "seq": s2, "kind": "commit", "from": head["hash"], "to": to, "at": iso_now(), "origin": "human", "label": label,
+            "commandId": format!("revert-{}-{s2}", rs.join(".")), "commandHash": sha_hex(&canon(&json!({ "reverts": reverts, "from": head["hash"] }))), "changed": keys, "reverts": reverts });
+        if let Err(x) = self.append(entry) { return fail("io", x, &head) }
+        self.head["revision"] = json!(s2); self.head["hash"] = json!(to);
+        if let Err(x) = self.write_head() { return fail("io", x, &self.head.clone()) }
+        json!({ "ok": true, "head": self.head, "changed": keys })
+    }
+
+    /// offerVersion (store.ts): bring a saved version back as a candidate (diffOps), adopted by a person.
+    pub fn offer_version(&mut self, id: &str, by: &str) -> Value {
+        let head = self.head.clone();
+        let Some(v) = self.versions.iter().find(|x| x["id"].as_str() == Some(id)).cloned() else { return fail("unknown-version", format!("no version {id}"), &head) };
+        let (cur, old) = match (self.content(), self.load(v["hash"].as_str().unwrap_or(""))) { (Ok(a), Ok(b)) => (a, b), (Err(x), _) | (_, Err(x)) => return fail("snapshot-corrupt", x, &head) };
+        let ops = crate::diff::diff_ops(&cur, &old);
+        if ops.is_empty() { return fail("nothing-to-revert", "the work already matches that version", &head) }
+        if ops.len() > 500 { return fail("invalid-command", format!("bringing it back takes {} commands (max 500)", ops.len()), &head) }
+        let vid = crate::document::js_str(v.get("id"));
+        let origin = format!("tool:version({vid})");
+        let payload = sha_hex(&canon(&json!({ "origin": origin, "ops": ops })));
+        if let Some(&i) = self.pending_by_payload.get(&payload) {
+            let same = &self.pending[i];
+            if same["status"] == "pending" { return json!({ "ok": false, "code": "conflict-pending", "message": format!("already offered as candidate {}", crate::document::js_str(same.get("id"))), "pending": same["id"], "reason": same["reason"], "head": head, "duplicate": true }) }
+        }
+        let command_id = format!("version-{vid}-r{}", head["revision"]);
+        let cid = format!("pc-{}", &sha_hex(&command_id)[..12]);
+        let vo = crate::document::js_str(v.get("origin"));
+        let cand = json!({ "id": cid, "origin": origin, "label": format!("back to \"{}\" (r{})", crate::document::js_str(v.get("label")), v["revision"]), "commandId": command_id,
+            "commandHash": sha_hex(&canon(&json!({ "ops": ops, "origin": origin, "label": v["label"] }))), "ops": ops, "base": { "revision": head["revision"], "hash": head["hash"] },
+            "reason": { "code": "version", "message": format!("{} change(s) from now back to the version saved at r{} by {vo}{}", ops.len(), v["revision"], if by != vo { format!(" (offered by {by})") } else { String::new() }) },
+            "created": iso_now() });
+        if let Err(x) = self.append_pending(json!({ "kind": "pending", "cand": cand })) { return fail("io", x, &head) }
+        json!({ "ok": false, "code": "conflict-pending", "message": format!("offered as candidate {cid}: adopt all or part of it"), "pending": cid, "reason": cand["reason"], "head": head })
+    }
 }
 
 trait Pipe: Sized { fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T { f(self) } }

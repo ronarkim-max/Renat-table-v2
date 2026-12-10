@@ -1,0 +1,90 @@
+//! diffOps (src/core/diff.ts): the typed commands that turn one work into another, ordered so that a
+//! person can apply them in sequence (pins, removals, additions, per-node changes with protection lifted
+//! around protected value changes, connections, the rest, unpins last).
+
+use crate::document::js_str;
+use serde_json::{json, Map, Value};
+
+fn canon(v: &Value) -> String { crate::canonical(&crate::parse_strict(&serde_json::to_string(v).unwrap()).unwrap()) }
+fn same(a: &Value, b: &Value) -> bool { canon(a) == canon(b) }
+fn obj(v: &Value) -> Map<String, Value> { v.as_object().cloned().unwrap_or_default() }
+fn truthy(v: Option<&Value>) -> bool {
+    match v { None | Some(Value::Null) => false, Some(Value::Bool(b)) => *b, Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0), Some(Value::String(s)) => !s.is_empty(), _ => true }
+}
+/// a value present and not undefined (Object.keys / `?? null` semantics on JSON)
+fn or_null(v: Option<&Value>) -> Value { v.cloned().unwrap_or(Value::Null) }
+
+pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
+    let mut ops = vec![];
+    let (fm, tm) = (obj(&from["modules"]), obj(&to["modules"]));
+    for (h, pin) in &tm { if !truthy(fm.get(h)) { ops.push(json!({ "op": "pinModule", "pin": pin })) } }
+    let (fe, te) = (obj(&from["edges"]), obj(&to["edges"]));
+    for (id, e) in &fe { if !truthy(te.get(id)) || !same(e, &te[id]) { ops.push(json!({ "op": "disconnect", "id": id })) } }
+    let (fnodes, tnodes) = (obj(&from["nodes"]), obj(&to["nodes"]));
+    for id in fnodes.keys() { if !truthy(tnodes.get(id)) { ops.push(json!({ "op": "removeNode", "id": id })) } }
+    for (id, n) in &tnodes {
+        let Some(f) = fnodes.get(id).filter(|f| truthy(Some(f))) else { ops.push(json!({ "op": "addNode", "node": n })); continue };
+        let mut prot: Vec<Value> = f["protected"].as_array().cloned().unwrap_or_default();
+        let mut state = or_null(f.get("state"));
+        let (fp, np) = (obj(&f["params"]), obj(&n["params"]));
+        let dropped = fp.keys().any(|k| !np.contains_key(k));
+        if f["module"] != n["module"] || dropped {
+            ops.push(json!({ "op": "replaceModule", "node": id, "to": n["module"], "params": n["params"] }));
+            state = Value::Null;
+        } else {
+            let changed: Vec<&String> = np.keys().filter(|k| !same(&or_null(fp.get(*k)), &np[*k])).collect();
+            if changed.iter().any(|k| prot.iter().any(|p| p.as_str() == Some(k.as_str()))) {
+                prot.retain(|p| !changed.iter().any(|k| p.as_str() == Some(k.as_str())));
+                ops.push(json!({ "op": "setProtected", "node": id, "params": prot }));
+            }
+            for k in changed { ops.push(json!({ "op": "setParam", "node": id, "param": k, "value": np[k] })) }
+        }
+        let label_diff = f["label"] != n["label"];
+        let at_diff = !same(&or_null(f.get("at")), &or_null(n.get("at")));
+        if label_diff || at_diff {
+            let mut o = Map::new();
+            o.insert("op".into(), json!("setNodeMeta")); o.insert("node".into(), json!(id));
+            if label_diff { o.insert("label".into(), n["label"].clone()); }
+            if at_diff { o.insert("at".into(), n["at"].clone()); }
+            ops.push(Value::Object(o));
+        }
+        if !crate::document::strict_eq_pub(f.get("seed"), n.get("seed")) { ops.push(json!({ "op": "setSeed", "node": id, "seed": n["seed"] })) }
+        if truthy(n.get("domain")) && !crate::document::strict_eq_pub(Some(&or_null(f.get("domain"))), n.get("domain")) { ops.push(json!({ "op": "setDomain", "node": id, "domain": n["domain"] })); state = Value::Null; }
+        if !same(&state, &or_null(n.get("state"))) { ops.push(if truthy(n.get("state")) { json!({ "op": "captureState", "node": id, "state": n["state"] }) } else { json!({ "op": "clearState", "node": id }) }) }
+        let sorted = |v: &[Value]| { let mut s: Vec<String> = v.iter().map(|x| js_str(Some(x))).collect(); s.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16())); s };
+        let nprot = n["protected"].as_array().cloned().unwrap_or_default();
+        if sorted(&prot) != sorted(&nprot) { ops.push(json!({ "op": "setProtected", "node": id, "params": nprot })) }
+        if truthy(f.get("pinned")) != truthy(n.get("pinned")) { ops.push(json!({ "op": "setPinned", "node": id, "pinned": truthy(n.get("pinned")) })) }
+        for field in ["regions", "overrides"] {
+            let (a, b) = (obj(&or_null(f.get(field))), obj(&or_null(n.get(field))));
+            let mut keys: Vec<String> = a.keys().cloned().collect();
+            for k in b.keys() { if !keys.contains(k) { keys.push(k.clone()) } }
+            for k in keys {
+                if field == "regions" {
+                    let (x, y) = (a.get(&k).cloned().unwrap_or(json!([])), b.get(&k).cloned().unwrap_or(json!([])));
+                    if !same(&x, &y) { ops.push(json!({ "op": "setRegions", "node": id, "param": k, "regions": y })) }
+                } else {
+                    let (x, y) = (or_null(a.get(&k)), or_null(b.get(&k)));
+                    if same(&x, &y) { continue }
+                    if truthy(Some(&y)) {
+                        let mut o = Map::new();
+                        o.insert("op".into(), json!("setOverride")); o.insert("node".into(), json!(id)); o.insert("param".into(), json!(k));
+                        for (kk, vv) in obj(&y) { o.insert(kk, vv); }
+                        ops.push(Value::Object(o));
+                    } else { ops.push(json!({ "op": "clearOverride", "node": id, "param": k })) }
+                }
+            }
+        }
+    }
+    for (id, e) in &te { if !truthy(fe.get(id)) || !same(&fe[id], e) { ops.push(json!({ "op": "connect", "edge": e })) } }
+    if !same(&or_null(from.get("clock")), &or_null(to.get("clock"))) { let mut o = Map::new(); o.insert("op".into(), json!("setClock")); for (k, v) in obj(&to["clock"]) { o.insert(k, v); } ops.push(Value::Object(o)) }
+    if from["title"] != to["title"] { ops.push(json!({ "op": "setTitle", "title": to["title"] })) }
+    let (fs, ts) = (obj(&from["surfaces"]), obj(&to["surfaces"]));
+    for (id, s) in &ts { if !truthy(fs.get(id)) || !same(&fs[id], s) { ops.push(json!({ "op": "putSurface", "surface": s })) } }
+    for id in fs.keys() { if !truthy(ts.get(id)) { ops.push(json!({ "op": "removeSurface", "id": id })) } }
+    let (fk, tk) = (obj(&or_null(from.get("constraints"))), obj(&or_null(to.get("constraints"))));
+    for (id, k) in &tk { if !same(&or_null(fk.get(id)), k) { ops.push(json!({ "op": "putConstraint", "constraint": k })) } }
+    for id in fk.keys() { if !truthy(tk.get(id)) { ops.push(json!({ "op": "removeConstraint", "id": id })) } }
+    for h in fm.keys() { if !truthy(tm.get(h)) { ops.push(json!({ "op": "unpinModule", "hash": h })) } }
+    ops
+}
