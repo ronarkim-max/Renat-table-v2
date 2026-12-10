@@ -334,6 +334,48 @@ async function run() {
           motions.push({ motion: code, ...sx, damping, steps: '120 + 120', after_2s: diff(g1, c1), after_4s: diff(g2, c2), pixels: comparePixels(g, c), ...(spacing ? { grid_vs_all_pairs } : {}) })
         }
       } catch (e) { motions.push({ skipped: String(e) }) }
+      // division and square root on this GPU: the raw WGSL operators and the corrected ones (motion.rs EXACT_WGSL)
+      // against IEEE f32 (JavaScript's double result rounded to f32 is exactly rounded for f32 operands)
+      try {
+        const x = await rust({ cmd: 'exact_wgsl' }), N = 1 << 18, dev = (pr as any).device
+        let seed = 12345
+        const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296 }
+        const a = new Float32Array(N), b = new Float32Array(N)
+        for (let i = 0; i < N; i++) { a[i] = Math.fround((rnd() * 2 - 1) * 10 ** (rnd() * 8 - 4)); b[i] = Math.fround((rnd() * 2 - 1) * 10 ** (rnd() * 8 - 4)) }
+        const code = x.wgsl + `
+@group(0) @binding(0) var<storage, read> ia: array<f32>;
+@group(0) @binding(1) var<storage, read> ib: array<f32>;
+@group(0) @binding(2) var<storage, read_write> o: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> o2: array<vec2f>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= arrayLength(&ia)) { return; }
+  let aa = ia[i]; let bb = ib[i];
+  o[i] = vec4f(aa / bb, xdiv(aa, bb), sqrt(abs(aa)), xsqrt(abs(aa)));
+  // the correction from guesses up to 4 ulp off (as a less exact GPU would give)
+  let off = i32(i % 9u) - 4;
+  let q0 = bitcast<f32>(u32(i32(bitcast<u32>(aa / bb)) + off)); let y0 = bitcast<f32>(u32(i32(bitcast<u32>(sqrt(abs(aa)))) + off));
+  o2[i] = vec2f(xdiv_from(aa, bb, q0), xsqrt_from(abs(aa), y0));
+}`
+        const G = (globalThis as any).GPUBufferUsage
+        const mk = (data: Float32Array) => { const buf = dev.createBuffer({ size: data.byteLength, usage: G.STORAGE | G.COPY_DST }); dev.queue.writeBuffer(buf, 0, data); return buf }
+        const ba = mk(a), bb = mk(b), bo = dev.createBuffer({ size: N * 16, usage: G.STORAGE | G.COPY_SRC }), rd = dev.createBuffer({ size: N * 16, usage: G.MAP_READ | G.COPY_DST })
+        const bo2 = dev.createBuffer({ size: N * 8, usage: G.STORAGE | G.COPY_SRC }), rd2 = dev.createBuffer({ size: N * 8, usage: G.MAP_READ | G.COPY_DST })
+        const pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code }), entryPoint: 'main' } })
+        const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [ba, bb, bo, bo2].map((buffer, binding) => ({ binding, resource: { buffer } })) })
+        const enc = dev.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(N / 64)); pass.end()
+        enc.copyBufferToBuffer(bo, 0, rd, 0, N * 16); enc.copyBufferToBuffer(bo2, 0, rd2, 0, N * 8); dev.queue.submit([enc.finish()])
+        await rd.mapAsync(1); const o = new Float32Array(rd.getMappedRange().slice(0)); rd.unmap()
+        await rd2.mapAsync(1); const o2 = new Float32Array(rd2.getMappedRange().slice(0)); rd2.unmap()
+        let fromOff = [0, 0]
+        const bad = [0, 0, 0, 0], worst = [0, 0, 0, 0], ulps = (u: number, v: number) => { const f = new Float32Array([u, v]), i = new Int32Array(f.buffer); return Math.abs(i[0]! - i[1]!) }
+        for (let i = 0; i < N; i++) {
+          const ref = [Math.fround(a[i]! / b[i]!), Math.fround(a[i]! / b[i]!), Math.fround(Math.sqrt(Math.abs(a[i]!))), Math.fround(Math.sqrt(Math.abs(a[i]!)))]
+          for (let c = 0; c < 4; c++) if (o[i * 4 + c] !== ref[c]) { bad[c]!++; worst[c] = Math.max(worst[c]!, ulps(o[i * 4 + c]!, ref[c]!)) }
+          if (o2[i * 2] !== ref[0]) fromOff[0]!++
+          if (o2[i * 2 + 1] !== ref[2]) fromOff[1]!++
+        }
+        r.exact_arith = { n: N, div_raw_wrong: bad[0], div_raw_worst_ulp: worst[0], div_exact_wrong: bad[1], div_exact_worst_ulp: worst[1], sqrt_raw_wrong: bad[2], sqrt_raw_worst_ulp: worst[2], sqrt_exact_wrong: bad[3], sqrt_exact_worst_ulp: worst[3], from_4_ulp_off_div_wrong: fromOff[0], from_4_ulp_off_sqrt_wrong: fromOff[1] }
+      } catch (e) { r.exact_arith = { skipped: String(e) } }
       r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases, shaped, motions }
     } catch (e) { r.render_pixels = { error: String(e) } }
   }

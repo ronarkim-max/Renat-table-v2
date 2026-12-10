@@ -150,6 +150,8 @@ fn handle(req: &Value) -> Result<Value, String> {
                 } }))
             })
         }
+        // the GPU kernels' exactly rounded division and square root (the bench checks them on the hardware)
+        "exact_wgsl" => Ok(json!({ "wgsl": renat_ir::motion::EXACT_WGSL })),
         "jcs" => {
             // RFC 8785 canonical form and SHA-256 of each text (renat-core): the store's and the contract's hash encoding
             let texts = req["texts"].as_array().ok_or("texts: a list of JSON texts")?;

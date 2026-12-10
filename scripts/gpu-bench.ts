@@ -125,5 +125,5 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     res.end(readFileSync(new URL(f, dir)))
   })
   srv.listen(port, '127.0.0.1', () => console.log(`open http://127.0.0.1:${port}/`))
-  setTimeout(() => { console.error('timeout'); process.exit(2) }, 240_000)
+  setTimeout(() => { console.error('timeout'); process.exit(2) }, 600_000) // SwiftShader (no GPU) needs minutes for the crowds
 }

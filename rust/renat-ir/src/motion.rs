@@ -76,7 +76,10 @@ fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4], 
 }
 /// The same in WGSL, for a kernel that has `p`, `v`, `t` and the step's `sg` in scope.
 fn collide_wgsl(bounce: f32, moving: bool, friction: f32, rev: u8) -> String {
-    let grad = if rev >= 1 { format!(" * {}", wgsl_f32(INV2H)) } else { " / (2.0 * h)".to_string() };
+    let grad = |x: &str| if rev >= 1 { format!("({x}) * {}", wgsl_f32(INV2H)) } else { format!("xdiv({x}, 2.0 * h)") };
+    let gx = grad("solid(p + vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg)");
+    let gy = grad("solid(p + vec3f(0.0, h, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, h, 0.0), vec3f(0.0), t, sg)");
+    let gz = grad("solid(p + vec3f(0.0, 0.0, h), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, 0.0, h), vec3f(0.0), t, sg)");
     let b = { let s = format!("{bounce:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } };
     let d0 = if moving { "solid(p, vec3f(0.0), t - mu.dt, sp)" } else { "d" };
     let fr = if friction > 0.0 { let f = { let s = format!("{friction:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }; format!("          {{ let a = v.x * nn.x + v.y * nn.y + v.z * nn.z; v = v - (v - nn * a) * {f}; }}\n") } else { String::new() };
@@ -86,14 +89,14 @@ fn collide_wgsl(bounce: f32, moving: bool, friction: f32, rev: u8) -> String {
       if (d < 0.0) {{
         let d0 = {d0};
         let h = 1e-3;
-        let g = vec3f(solid(p + vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg),
-                      solid(p + vec3f(0.0, h, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, h, 0.0), vec3f(0.0), t, sg),
-                      solid(p + vec3f(0.0, 0.0, h), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, 0.0, h), vec3f(0.0), t, sg)){grad};
-        let gl = sqrt(g.x * g.x + g.y * g.y + g.z * g.z);
+        let g = vec3f({gx},
+                      {gy},
+                      {gz});
+        let gl = xsqrt(g.x * g.x + g.y * g.y + g.z * g.z);
         if (gl > 0.0) {{
-          let nn = g / gl;
-          p = p - nn * (d / gl);
-          let u = -(d - d0) / (gl * mu.dt);
+          let nn = xdiv3(g, gl);
+          p = p - nn * xdiv(d, gl);
+          let u = xdiv(-(d - d0), gl * mu.dt);
           let vn = v.x * nn.x + v.y * nn.y + v.z * nn.z - u;
           if (vn < 0.0) {{ v = v - nn * ((1.0 + {bb}) * vn); }}
 {fr}        }}
@@ -107,7 +110,8 @@ fn collide_wgsl(bounce: f32, moving: bool, friction: f32, rev: u8) -> String {
 /// bit-identical to comparing all pairs (as on the CPU, [`Grid`]). A point that is itself far out compares all.
 fn crowd_wgsl(spacing: f32, rev: u8) -> String {
     let sp = wgsl_f32(spacing);
-    let share = if rev >= 1 { format!("    if (f32(cnt) > {0}) {{ let k = {0} / f32(cnt); push = push * k; dv = dv * k; }}\n", wgsl_f32(CROWD_SHARE)) } else { String::new() };
+    let far = wgsl_f32(((spacing as f64 * 1.001).powi(2)) as f32);
+    let share = if rev >= 1 { format!("    if (f32(cnt) > {0}) {{ let k = xdiv({0}, f32(cnt)); push = push * k; dv = dv * k; }}\n", wgsl_f32(CROWD_SHARE)) } else { String::new() };
     format!(r#"  {{
     var push = vec3f(0.0); var dv = vec3f(0.0); var cnt = 0u;
     let cc = crowd_cell(q);
@@ -140,12 +144,15 @@ fn crowd_wgsl(spacing: f32, rev: u8) -> String {
       }}
       if (j == i) {{ continue; }}
       let dvec = q - src[2u * j].xyz;
-      let d = sqrt(dvec.x * dvec.x + dvec.y * dvec.y + dvec.z * dvec.z);
+      let dd = dvec.x * dvec.x + dvec.y * dvec.y + dvec.z * dvec.z;
+      // far apart (the CPU's d is then above spacing ≥ goal too): skip the exact square roots
+      if (!(dd < {far})) {{ continue; }}
+      let d = xsqrt(dd);
       let rq = r - vec3f(rest[3u * j], rest[3u * j + 1u], rest[3u * j + 2u]);
-      let goal = min({sp}, sqrt(rq.x * rq.x + rq.y * rq.y + rq.z * rq.z));
+      let goal = min({sp}, xsqrt(rq.x * rq.x + rq.y * rq.y + rq.z * rq.z));
       if (d < goal && d > 1e-6) {{
         cnt++;
-        let nn = dvec / d;
+        let nn = xdiv3(dvec, d);
         push = push + nn * ((goal - d) * 0.5);
         let w = v - src[2u * j + 1u].xyz;
         let vr = w.x * nn.x + w.y * nn.y + w.z * nn.z;
@@ -240,8 +247,72 @@ var<workgroup> part: array<u32, 256>;
 }}
 "#)
 }
+/// Division and square root rounded as IEEE f32 (as the CPU), for GPU kernels. WGSL lets `/` and `sqrt` be off by
+/// up to 2.5 ulp (the GTX 1660 was, and a crowd turned that into a different pile); `+`, `-` and `*` must be
+/// correctly rounded. Each takes the GPU's answer and corrects it: the remainder `a − q·b` (or `x − y²`) is exact
+/// with Dekker's product (Veltkamp split), and the answer steps one ulp at a time until it is the nearest float
+/// (a tie goes to the even one). Finite, normal operands in the motions' range; anything else keeps the GPU's answer.
+pub const EXACT_WGSL: &str = r#"
+fn xsplit(a: f32) -> vec2f { let c = 4097.0 * a; let hi = c - (c - a); return vec2f(hi, a - hi); }
+// a·b = p + e exactly
+fn xprod(a: f32, b: f32) -> vec2f {
+  let p = a * b; let sa = xsplit(a); let sb = xsplit(b);
+  return vec2f(p, ((sa.x * sb.x - p) + sa.x * sb.y + sa.y * sb.x) + sa.y * sb.y);
+}
+// the next float from q in the direction of the sign of `dir`
+fn xstep(q: f32, dir: f32) -> f32 {
+  let u = bitcast<u32>(q);
+  if (q == 0.0) { return select(-1e-45, 1e-45, dir > 0.0); }
+  if ((q > 0.0) == (dir > 0.0)) { return bitcast<f32>(u + 1u); }
+  return bitcast<f32>(u - 1u);
+}
+fn xfinite(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u; }
+fn xnormal(x: f32) -> bool { let e = bitcast<u32>(x) & 0x7f800000u; return e != 0x7f800000u && e != 0u; }
+fn xdiv(a: f32, b: f32) -> f32 { return xdiv_from(a, b, a / b); }
+// from a first guess q (within a few ulp)
+fn xdiv_from(a: f32, b: f32, q0: f32) -> f32 {
+  var q = q0;
+  if (!(xnormal(a) && xnormal(b) && xnormal(q)) || abs(q) > 1e30 || abs(q) < 1e-30) { return q; }
+  for (var k = 0; k < 6; k++) {
+    let pe = xprod(q, b);
+    let r = (a - pe.x) - pe.y;           // a − q·b
+    if (r == 0.0) { return q; }
+    let dir = r * b;                      // the sign of (a/b − q)
+    let q2 = xstep(q, dir);
+    let h = abs(q2 - q) * 0.5;           // half the gap towards q2 (exact)
+    let hb = h * abs(b);
+    if (abs(r) < hb) { return q; }
+    if (abs(r) == hb) { return select(q2, q, (bitcast<u32>(q) & 1u) == 0u); }
+    q = q2;
+  }
+  return q;
+}
+fn xsqrt(x: f32) -> f32 { return xsqrt_from(x, sqrt(x)); }
+fn xsqrt_from(x: f32, y0: f32) -> f32 {
+  var y = y0;
+  if (!(xnormal(x) && x > 0.0 && xnormal(y))) { return y; }
+  for (var k = 0; k < 6; k++) {
+    let pe = xprod(y, y);
+    let r = (x - pe.x) - pe.y;           // x − y²
+    if (r == 0.0) { return y; }
+    let y2 = xstep(y, r);
+    let h = abs(y2 - y) * 0.5;
+    // nearest: x below the midpoint's square (y ± h)² = y² ± 2yh + h²
+    let t = abs(r) - 2.0 * y * h;
+    if (select(t < h * h, t < -h * h, r < 0.0)) { return y; }
+    y = y2;
+  }
+  return y;
+}
+fn xdiv3(v: vec3f, b: f32) -> vec3f { return vec3f(xdiv(v.x, b), xdiv(v.y, b), xdiv(v.z, b)); }
+"#;
 /// The noise helper once, whether the force, the solid or both use it.
-fn noise_for(e: &Expr, solid: Option<&Solid>) -> &'static str { if uses_noise(e) || solid.is_some_and(|s| s.e.is_some_and(uses_noise)) { NOISE_WGSL } else { "" } }
+fn noise_for(e: &Expr, solid: Option<&Solid>) -> String {
+    let noise = if uses_noise(e) || solid.is_some_and(|s| s.e.is_some_and(uses_noise)) { NOISE_WGSL } else { "" };
+    // the solid and the crowd divide and take square roots: exactly rounded, as on the CPU
+    let exact = if solid.is_some_and(|s| s.e.is_some() || s.spacing > 0.0) { EXACT_WGSL } else { "" };
+    format!("{noise}{exact}")
+}
 
 /// State layout: 8 floats per point (p.xyz, 1, v.xyz, 0) — two vec4f on the GPU.
 pub const STRIDE: usize = 8;
