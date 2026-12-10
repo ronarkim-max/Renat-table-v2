@@ -496,6 +496,7 @@ export class Place implements RtKernel {
   primed = 0
   hl = [0, 0] // the head filters' memory, left: x1, y1
   hr = [0, 0]
+  pn = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] // the ear filters (0.1.6): left notch x1 x2 y1 y2, right the same, low-passes
   fb = new Float64Array(0) // the tail's 8 lines, one after another
   fw = [0, 0, 0, 0, 0, 0, 0, 0] // their write positions
   flen = [0, 0, 0, 0, 0, 0, 0, 0]
@@ -560,6 +561,21 @@ export class Place implements RtKernel {
           if (e) r = y; else l = y
         }
       }
+      if (this.p.pinna > 0) {
+        // the outer ear (0.1.6): a notch rising with the height, and a duller sound from behind, on the direct sound
+        const el = Math.atan2(pz, h), f = Math.min(0.45 * this.rate, 8000 + 2800 * Math.sin(el)), w0 = (2 * Math.PI * f) / this.rate
+        const cw = Math.cos(w0), al = Math.sin(w0) / 4, a0 = 1 + al, pn = this.pn, amt = this.p.pinna
+        const back = d > 0 ? Math.max(0, -py / d) * amt : 0, cl = Math.exp((-2 * Math.PI * 4000) / this.rate)
+        for (let e = 0; e < 2; e++) {
+          const o = e * 4, xv = e ? r : l
+          const y = (xv - 2 * cw * pn[o]! + pn[o + 1]! + 2 * cw * pn[o + 2]! - (1 - al) * pn[o + 3]!) / a0
+          pn[o + 1] = pn[o]!; pn[o] = xv; pn[o + 3] = pn[o + 2]!; pn[o + 2] = y
+          const v = xv + amt * (y - xv)
+          pn[8 + e] = (1 - cl) * v + cl * pn[8 + e]!
+          const out = v + back * (pn[8 + e]! - v)
+          if (e) r = out; else l = out
+        }
+      }
       const W = this.p.room_w, D = this.p.room_d, Hh = this.p.room_h, keep = 1 - this.p.absorb
       if (W > 0 || D > 0 || Hh > 0) for (let m = 0; m < 6; m++) {
         const ax = m >> 1, size = ax === 0 ? W : ax === 1 ? D : Hh
@@ -589,9 +605,9 @@ export class Place implements RtKernel {
       L[i] = l; R[i] = r
     }
   }
-  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed, hl: [...this.hl], hr: [...this.hr], fb: Array.from(this.fb), fw: [...this.fw] } }
-  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed; this.hl = [...(s.hl ?? [0, 0])]; this.hr = [...(s.hr ?? [0, 0])]; if (s.fb?.length === this.fb.length) { this.fb.set(s.fb); this.fw = [...s.fw] } } }
-  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.hl = [0, 0]; this.hr = [0, 0]; this.fb.fill(0); this.fw = [0, 0, 0, 0, 0, 0, 0, 0]; this.w = 0; this.primed = 0 }
+  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed, hl: [...this.hl], hr: [...this.hr], pn: [...this.pn], fb: Array.from(this.fb), fw: [...this.fw] } }
+  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed; this.hl = [...(s.hl ?? [0, 0])]; this.hr = [...(s.hr ?? [0, 0])]; this.pn = s.pn?.length === 10 ? [...s.pn] : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; if (s.fb?.length === this.fb.length) { this.fb.set(s.fb); this.fw = [...s.fw] } } }
+  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.hl = [0, 0]; this.hr = [0, 0]; this.pn = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; this.fb.fill(0); this.fw = [0, 0, 0, 0, 0, 0, 0, 0]; this.w = 0; this.primed = 0 }
 }
 
 /**

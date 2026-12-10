@@ -501,7 +501,7 @@ impl Kernel for Pan {
 
 /// A sound at a point in 3D (listener at the origin facing +y, z up): direction, arrival and level all at the retarded
 /// time τ = d(t − τ)/c (three fixed-point steps on a distance history: Doppler f·c/(c+v)), level 1/d, position gliding in two one-pole stages.
-pub struct Place { x: f64, y: f64, z: f64, room: [f64; 3], absorb: f64, head: f64, speed: f64, pub hl: [f64; 2], pub hr: [f64; 2], tail: f64, pub fb: Vec<f64>, pub fw: [usize; 8], flen: [usize; 8], glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
+pub struct Place { x: f64, y: f64, z: f64, room: [f64; 3], absorb: f64, head: f64, speed: f64, pub hl: [f64; 2], pub hr: [f64; 2], pinna: f64, pub pn: [f64; 10], tail: f64, pub fb: Vec<f64>, pub fw: [usize; 8], flen: [usize; 8], glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
 impl Place {
     /// `version`: an archived pin's ("0.1.0".."0.1.4": the travel line is max_dist_m long), "" = current
     pub fn new(p: &Map<String, Value>, rate: f64, version: &str) -> Self {
@@ -522,7 +522,7 @@ impl Place {
         let len = f64::max(4.0, ((p_num(p, "max_dist_m") + room_sum) / speed * rate).ceil() + 4.0) as usize;
         // 0.1.1 room (absent in 0.1.0 pins: NaN = no walls)
         let z0 = |k: &str| { let v = p_num(p, k); if v.is_nan() { 0.0 } else { v } };
-        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), head: z0("head"), speed, hl: [0.0; 2], hr: [0.0; 2], tail: z0("tail"), fb: vec![], fw: [0; 8], flen: [0; 8], glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
+        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), head: z0("head"), speed, hl: [0.0; 2], hr: [0.0; 2], pinna: z0("pinna"), pn: [0.0; 10], tail: z0("tail"), fb: vec![], fw: [0; 8], flen: [0; 8], glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
     }
 }
 fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
@@ -536,10 +536,10 @@ fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
 impl Kernel for Place {
     fn as_any(&self) -> &dyn Any { self }
     fn copy_state(&mut self, from: &dyn Kernel) {
-        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh); self.w = o.w } self.hl = o.hl; self.hr = o.hr; if o.fb.len() == self.fb.len() { self.fb.copy_from_slice(&o.fb); self.fw = o.fw } self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
+        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh); self.w = o.w } self.hl = o.hl; self.hr = o.hr; self.pn = o.pn; if o.fb.len() == self.fb.len() { self.fb.copy_from_slice(&o.fb); self.fw = o.fw } self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
     }
     fn set(&mut self, id: &str, v: &Value) { match id { "x" => self.x = num(v), "y" => self.y = num(v), "z" => self.z = num(v), "glide_s" => self.glide_s = num(v),
-        "head" => self.head = num(v), "tail" => self.tail = num(v), "room_w" => self.room[0] = num(v), "room_d" => self.room[1] = num(v), "room_h" => self.room[2] = num(v), "absorb" => self.absorb = num(v), _ => {} } }
+        "head" => self.head = num(v), "pinna" => self.pinna = num(v), "tail" => self.tail = num(v), "room_w" => self.room[0] = num(v), "room_d" => self.room[1] = num(v), "room_h" => self.room[2] = num(v), "absorb" => self.absorb = num(v), _ => {} } }
     fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
         let (x, xi, yi, zi) = (ins.first().copied().flatten(), ins.get(1).copied().flatten(), ins.get(2).copied().flatten(), ins.get(3).copied().flatten());
         let (l, r) = outs.split_at_mut(1);
@@ -586,6 +586,21 @@ impl Kernel for Place {
                     if e == 1 { ro = y } else { lo = y }
                 }
             }
+            if self.pinna > 0.0 {
+                // the outer ear (0.1.6): a notch rising with the height, and a duller sound from behind, on the direct sound
+                let el = libm::atan2(pz, h); let f = js_min(0.45 * self.rate, 8000.0 + 2800.0 * libm::sin(el)); let w0 = (2.0 * std::f64::consts::PI * f) / self.rate;
+                let cw = libm::cos(w0); let al = libm::sin(w0) / 4.0; let a0 = 1.0 + al; let amt = self.pinna;
+                let back = if d > 0.0 { js_max(0.0, -py / d) * amt } else { 0.0 }; let cl = libm::exp((-2.0 * std::f64::consts::PI * 4000.0) / self.rate);
+                for e in 0..2usize {
+                    let o = e * 4; let xv = if e == 1 { ro } else { lo }; let pn = &mut self.pn;
+                    let y = (xv - 2.0 * cw * pn[o] + pn[o + 1] + 2.0 * cw * pn[o + 2] - (1.0 - al) * pn[o + 3]) / a0;
+                    pn[o + 1] = pn[o]; pn[o] = xv; pn[o + 3] = pn[o + 2]; pn[o + 2] = y;
+                    let v = xv + amt * (y - xv);
+                    pn[8 + e] = (1.0 - cl) * v + cl * pn[8 + e];
+                    let out = v + back * (pn[8 + e] - v);
+                    if e == 1 { ro = out } else { lo = out }
+                }
+            }
             let keep = 1.0 - self.absorb;
             if self.room.iter().any(|&s| s > 0.0) {
                 for m in 0..6usize {
@@ -616,13 +631,14 @@ impl Kernel for Place {
             l[i] = lo; r[i] = ro;
         }
     }
-    fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed, "hl": self.hl, "hr": self.hr, "fb": self.fb, "fw": self.fw })) }
+    fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed, "hl": self.hl, "hr": self.hr, "pn": self.pn, "fb": self.fb, "fw": self.fw })) }
     fn set_fields(&mut self, s: &Map<String, Value>) {
         let fill = |dst: &mut Vec<f64>, k: &str| if let Some(b) = s.get(k).and_then(|v| v.as_array()) { if b.len() == dst.len() { for (d, v) in dst.iter_mut().zip(b) { *d = num(v) } } };
         fill(&mut self.buf, "buf"); fill(&mut self.dh, "dh"); fill(&mut self.qh, "qh");
         self.w = f(s, "w") as usize; self.sx = f(s, "sx"); self.sy = f(s, "sy"); self.sz = f(s, "sz"); self.ux = f(s, "ux"); self.uy = f(s, "uy"); self.uz = f(s, "uz"); self.primed = f(s, "primed");
         let pair = |k: &str| s.get(k).and_then(|v| v.as_array()).map(|a| [a.first().map(num).unwrap_or(0.0), a.get(1).map(num).unwrap_or(0.0)]).unwrap_or([0.0; 2]);
         self.hl = pair("hl"); self.hr = pair("hr");
+        self.pn = s.get("pn").and_then(|v| v.as_array()).filter(|a| a.len() == 10).map(|a| std::array::from_fn(|j| num(&a[j]))).unwrap_or([0.0; 10]);
         if let Some(b) = s.get("fb").and_then(|v| v.as_array()) { if b.len() == self.fb.len() { for (d, v) in self.fb.iter_mut().zip(b) { *d = num(v) } if let Some(w) = s.get("fw").and_then(|v| v.as_array()) { for (j, x) in w.iter().take(8).enumerate() { self.fw[j] = num(x) as usize } } } }
     }
     fn restore(&mut self, s: &Value) {

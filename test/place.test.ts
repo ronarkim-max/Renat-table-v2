@@ -145,3 +145,48 @@ test('place 0.1.5: a large room\'s far reflection arrives at its distance even w
   assert.ok(Math.abs(at(42) - Math.SQRT1_2 / 42) < 1e-9, `the wall behind (y = −20): image 42 m away (${at(42)})`)
   assert.ok(Math.abs(at(38) - Math.SQRT1_2 / 38) < 1e-9, 'the wall ahead (y = 20): 38 m')
 })
+
+test('place 0.1.6 pinna: a notch that rises with the height, a duller sound from behind; pinna 0 = 0.1.5 bit for bit', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const { ARCHIVE } = await import('../src/core/primitives-archive/index.ts')
+  const v015 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.place' && a.manifest.module.version === '0.1.5')!
+  const R0 = 48000, N = 1 << 15
+  const base = { glide_s: 0, speed_ms: 343, max_dist_m: 30, room_w: 0, room_d: 0, room_h: 0, absorb: 0, head: 1, tail: 0 }
+  // pinna 0: the same as the pin before it, moving source and all
+  {
+    const mk = (C: any, p: object) => { const k = new C(); k.init({ ...base, x: 1, y: 2, z: 0.3, glide_s: 0.005, ...p }, 0, R0, 128); return k }
+    const a = mk(v015.kernel, {}), b = mk(KERNELS['Place']!, { pinna: 0 })
+    const x = Float64Array.from({ length: 128 }, (_, i) => Math.sin(i / 3)), xm = Float64Array.from({ length: 128 }, (_, i) => Math.sin(i / 300))
+    for (let blk = 0; blk < 100; blk++) {
+      const [La, Ra, Lb, Rb] = [0, 0, 0, 0].map(() => new Float64Array(128))
+      a.process([x, xm, null, null], [128, 128, 0, 0], [La, Ra], 128); b.process([x, xm, null, null], [128, 128, 0, 0], [Lb, Rb], 128)
+      assert.deepEqual([...Lb!, ...Rb!], [...La!, ...Ra!], `block ${blk}`)
+    }
+  }
+  // white noise from a direction: the left ear's level in a band (a 4096-point DFT, Hann, averaged)
+  let seed = 3
+  const noise = Float64Array.from({ length: N }, () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2147483648 - 1 })
+  const band = (p: object, f0: number, f1: number) => {
+    const k = new KERNELS['Place']!(); k.init({ ...base, pinna: 1, ...p }, 0, R0, N)
+    const L = new Float64Array(N), R = new Float64Array(N)
+    k.process([noise, null, null, null], [N, 0, 0, 0], [L, R], N)
+    const M = 4096, b0 = Math.round((f0 * M) / R0), b1 = Math.round((f1 * M) / R0)
+    let e = 0
+    for (let s = 4096; s + M <= N; s += M) for (let b = b0; b <= b1; b++) {
+      let re = 0, im = 0
+      for (let i = 0; i < M; i++) { const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / M), v = L[s + i]! * w; re += v * Math.cos((2 * Math.PI * b * i) / M); im -= v * Math.sin((2 * Math.PI * b * i) / M) }
+      e += re * re + im * im
+    }
+    return e
+  }
+  // a source 45° up has its notch near 10 kHz, 45° down near 6 kHz: each band is quieter where its notch is
+  const up = { x: 0, y: 1, z: 1 }, down = { x: 0, y: 1, z: -1 }
+  const hiBand = (p: object) => band(p, 9800, 10000), loBand = (p: object) => band(p, 5950, 6150)
+  const dbUp = 10 * Math.log10(hiBand(up) / hiBand(down)), dbDown = 10 * Math.log10(loBand(down) / loBand(up))
+  assert.ok(dbUp < -6, `9.8–10 kHz: from above ${dbUp.toFixed(1)} dB against below`)
+  assert.ok(dbDown < -6, `5.95–6.15 kHz: from below ${dbDown.toFixed(1)} dB against above`)
+  // from behind duller: 8–12 kHz against 0.5–1 kHz, behind minus in front (same distance, straight ahead/behind)
+  const tilt = (p: object) => 10 * Math.log10(band(p, 11000, 12000) / band(p, 500, 1000))
+  const dark = tilt({ x: 0, y: -2, z: 0 }) - tilt({ x: 0, y: 2, z: 0 })
+  assert.ok(dark < -4, `from behind ${dark.toFixed(1)} dB less treble`)
+})

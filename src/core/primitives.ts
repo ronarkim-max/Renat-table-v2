@@ -326,7 +326,7 @@ const DEFS: Def[] = [
   {
     // space in 3D: the same point a mesh view draws at; direction, distance level and arrival time (Doppler)
     name: 'place', title: 'Place (3D position)', kernel: 'Place', capabilities: ['signal.space', 'signal.pan', POLY], stateful: true,
-    state_schema: { w: 'write index of the travel line', buf: 'the travel line (sound on its way)', dh: 'distance history (for the time the sound left)', qh: 'direction history', sx: 'gliding x', sy: 'gliding y', sz: 'gliding z', ux: 'first glide stage x', uy: 'first glide stage y', uz: 'first glide stage z', hl: 'left head filter (x1, y1)', hr: 'right head filter (x1, y1)', fb: 'the tail lines', fw: 'their write positions', primed: '1 after the first sample' },
+    state_schema: { w: 'write index of the travel line', buf: 'the travel line (sound on its way)', dh: 'distance history (for the time the sound left)', qh: 'direction history', sx: 'gliding x', sy: 'gliding y', sz: 'gliding z', ux: 'first glide stage x', uy: 'first glide stage y', uz: 'first glide stage z', hl: 'left head filter (x1, y1)', hr: 'right head filter (x1, y1)', pn: 'the ear filters (left notch x1, x2, y1, y2; right the same; left and right low-pass)', fb: 'the tail lines', fw: 'their write positions', primed: '1 after the first sample' },
     ports: [sig('in', 'in', '1', { optional: true }), sig('x', 'in', 'm', { optional: true }), sig('y', 'in', 'm', { optional: true }), sig('z', 'in', 'm', { optional: true }), sig('left', 'out'), sig('right', 'out')],
     parameters: [num('x', 0, [-1000, 1000], 'm'), num('y', 1, [-1000, 1000], 'm'), num('z', 0, [-1000, 1000], 'm'),
       num('glide_s', 0.005, [0, 10], 's'), num('speed_ms', 343, [1, 1e6], 'm/s', 'rebuild'), num('max_dist_m', 100, [0, 10000], 'm', 'rebuild'),
@@ -335,7 +335,10 @@ const DEFS: Def[] = [
       // 0.1.2: 1 = a head between the ears (shadow and time around it; for headphones) instead of the pan
       { id: 'head', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.3: the room's diffuse tail at this level (0 = none; needs all three room sizes; dies in Sabine's time)
-      num('tail', 0, [0, 4])],
+      num('tail', 0, [0, 4]),
+      // 0.1.6: the outer ear's cues on the direct sound, this much (0 = none): a notch that rises with the source's
+      // height (about 6 kHz below, 8 kHz level, 10.8 kHz above) and a duller sound from behind
+      { id: 'pinna', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
   {
     // sensor: a recorded take (microphone today); the data lives beside the work, the node holds its hash

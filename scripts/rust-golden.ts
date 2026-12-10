@@ -74,7 +74,7 @@ let n = 0
 // each stateful primitive that is not in the fuzz graphs, on the speakers: TypeScript's state halfway, Rust continues
 let nsp = 0
 {
-  for (const [prim, variant] of [['place', { x: 1, y: 2, z: 0.5, room_w: 6, room_d: 9, room_h: 3, absorb: 0.4 }], ['place', { x: -2, y: 1 }], ['place', { x: 2, y: -1, head: 1 }], ['place', { x: 1, y: 2, room_w: 5, room_d: 7, room_h: 3, absorb: 0.5, tail: 1, max_dist_m: 30 }]] as const) {
+  for (const [prim, variant] of [['place', { x: 1, y: 2, z: 0.5, room_w: 6, room_d: 9, room_h: 3, absorb: 0.4 }], ['place', { x: -2, y: 1 }], ['place', { x: 2, y: -1, head: 1 }], ['place', { x: 1, y: 2, room_w: 5, room_d: 7, room_h: 3, absorb: 0.5, tail: 1, max_dist_m: 30 }], ['place', { x: 1, y: -2, z: 1, head: 1, pinna: 0.8 }]] as const) {
     const s = store(`sp${nsp}`), H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
     const ops: Op[] = [...[prim, 'oscillator', 'audio_out'].map(x => ({ op: 'pinModule', pin: s.registry.pinOf(H(x)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 48000 } as Op,
       { op: 'addNode', node: { id: 'src', module: H('oscillator'), label: 'src', params: { freq: 330, amp: 0.5 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },

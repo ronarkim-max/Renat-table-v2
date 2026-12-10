@@ -68,8 +68,8 @@
   "sha256": "c3d7f30d49a1da579a156c869edaa41cf43952a8332c3745ea009c3e8f0016bb"
  },
  "place": {
-  "version": "0.1.5",
-  "sha256": "197b0f377470217011deea49315096c3bcfcf92cafb4ce32f6d3798c50e41b3d"
+  "version": "0.1.6",
+  "sha256": "c999604ab9fbe0a1f9b3dd6f870dfd75e89f745a2c42235ac5f7bba89112e544"
  },
  "take": {
   "version": "0.1.1",
