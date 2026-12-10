@@ -52,6 +52,8 @@ export interface RtPlan {
   taps?: RtTap[]
   /** externals that a live input replaces while one is given (a take marked live: the audience, the room) */
   live_inputs?: { node: string; port: string; gain: number }[]
+  /** motions a live take moves: stepped on the host while the live input is on (src/core/rtplan.ts) */
+  live_motion?: { node: string; hz: number; outs: string[] }[]
 }
 
 export interface RtTap { view: string; input: string; node: string; port: string; domain: 'audio' | 'control'; ext?: boolean }
@@ -100,6 +102,12 @@ export function tapsAt(buf: Float64Array, n: number, at: number, out: Float64Arr
 }
 
 interface Ring { buf: Float64Array; w: number }
+/**
+ * A motion's output computed live on the host (plan.live_motion) while the live input is on: control samples by
+ * their absolute index, kept in a ring. Collisions are 0 where none has come; the centre holds the rendered one.
+ */
+interface LiveExt { buf: Float64Array; from: number; to: number; hold: boolean }
+const LIVE_EXT = 4096
 
 /**
  * The fields that make up each stateful kernel's running state: exactly what its snapshot()/restore()
@@ -139,7 +147,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; hist?: Ring; histOf?: string; internal?: boolean; ahead?: boolean }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; hist?: Ring; histOf?: string; lx?: LiveExt; internal?: boolean; ahead?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -222,7 +230,8 @@ export class RtGraph {
           const live = ext.domain === 'audio' ? plan.live_inputs?.find(l => l.node === ext.node && l.port === ext.port) : undefined
           // a live take behind a delayed edge keeps what it played (live or recording) so the delay holds for the live input too
           const hist = live && e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : undefined
-          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}) }
+          const lx = ext.domain === 'control' && plan.live_motion?.some(l => l.node === ext.node && l.outs.includes(ext.port)) ? this.liveExtOf(ext.node, ext.port) : undefined
+          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}), ...(lx ? { lx } : {}) }
         }
         const si = this.index.get(e.from)
         if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
@@ -579,6 +588,31 @@ export class RtGraph {
   private liveOn = false
   private liveOff = 0
   private liveLen = 0
+  private liveExts = new Map<string, LiveExt>()
+  private liveExtOf(node: string, port: string): LiveExt {
+    const k = `${node}\u0000${port}`
+    let x = this.liveExts.get(k)
+    if (!x) { x = { buf: new Float64Array(LIVE_EXT), from: 0, to: 0, hold: port.startsWith('centre') }; this.liveExts.set(k, x) }
+    return x
+  }
+  /**
+   * A live motion's next control samples (from the host, Session.liveMotion): played from now on, after those not
+   * played yet; at most a quarter second ahead (a burst after a stall does not pile up delay). No allocation.
+   */
+  pushLiveExt(node: string, port: string, values: ArrayLike<number>): boolean {
+    const x = this.liveExts.get(`${node}\u0000${port}`)
+    if (!x) return false
+    const now = Math.ceil((this.t * this.plan.control_hz) / this.plan.audio_hz - 1e-9), ahead = Math.ceil(this.plan.control_hz / 4)
+    let at = Math.max(x.to, now)
+    if (at - now > ahead) at = now + ahead
+    if (at > x.to || at < x.from) x.from = at
+    const n = Math.min(values.length, LIVE_EXT)
+    for (let i = 0; i < n; i++) x.buf[(at + i) % LIVE_EXT] = values[i]!
+    x.to = at + n
+    if (x.to - x.from > LIVE_EXT) x.from = x.to - LIVE_EXT
+    return true
+  }
+
   /** The next `process` call's live input (its frames), or null. Copies into a fixed buffer (no allocation). */
   setLiveInput(x: Float32Array | null): void {
     if (!x) { this.liveOn = false; return }
@@ -741,6 +775,12 @@ export class RtGraph {
       h.w = (h.w + len) % L
       if (live) return
     } else if (live) { for (let i = 0; i < len; i++) f.scratch[i] = f.live! * (this.liveBuf[this.liveOff + i] ?? 0); return }
+    const x = f.lx
+    if (x && this.liveOn) {
+      // a motion the audience moves: what the host computed, where it has come; else no collision / the rendered centre
+      for (let i = 0; i < len; i++) { const j = start + i; f.scratch[i] = j >= x.from && j < x.to ? x.buf[j % LIVE_EXT]! : x.hold && j - f.delay >= 0 && j - f.delay < ext.length ? ext[j - f.delay]! : 0 }
+      return
+    }
     for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < ext.length ? ext[j]! : 0 }
   }
 

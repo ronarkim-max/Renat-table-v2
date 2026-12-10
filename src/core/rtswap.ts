@@ -169,6 +169,8 @@ export class LiveGraph {
 
   /** Render one callback; returns the swap if one happened in it (at: timeline sample of the swap). */
   /** This callback's live input for the playing graph (and one waiting to take over); a jump's silent run gets none. */
+  /** A live motion's next control samples (RtGraph.pushLiveExt), to the graph playing and the one coming. */
+  pushLiveExt(node: string, port: string, values: ArrayLike<number>): void { this.g?.pushLiveExt(node, port, values); this.pending?.next.pushLiveExt(node, port, values) }
   setLiveInput(x: Float32Array | null): void { this.g?.setLiveInput(x); this.pending?.next.setLiveInput(x); this.xfade?.from.setLiveInput(x) }
   process(out: Float32Array[], frames: number, clock?: number, sr = 48000): { nodes: number; rings: number; at: number; sought?: boolean } | null {
     const x = this.xfade

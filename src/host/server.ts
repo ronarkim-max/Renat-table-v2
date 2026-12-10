@@ -255,6 +255,15 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = await session.seekState(plan, at, b.id)
         return r ? json(200, { ...r, engine: 'rust' }) : json(503, { error: 'no Rust engine' })
       }
+      if (req.method === 'POST' && p === '/api/live-motion') {
+        // a view's motion moved live (a take marked live drives it): the steps from `from` with the signals the
+        // workspace sends (4 per step), answered with the collisions and centre of those steps (Session.liveMotion).
+        // Nothing is kept in the work: the live run lives in the engine while the person plays.
+        const b = await body(req)
+        if (typeof b?.node !== 'string' || !Number.isSafeInteger(b.from) || !Array.isArray(b.sig) || !b.sig.every((x: unknown) => typeof x === 'number' && Number.isFinite(x))) return json(400, { error: 'node, from (a step) and sig (4 numbers per step) required' })
+        const r = await session.liveMotion(b.node, b.from, b.sig)
+        return r ? json(200, r) : json(404, { error: 'no live motion for that node here (no Rust engine, no motion, or bad steps)' })
+      }
       if (req.method === 'GET' && p === '/api/realtime-plan') {
         // only what the audio thread cannot run is rendered first: the sound follows an edit without waiting for a full render
         const r = await session.renderForRealtime()

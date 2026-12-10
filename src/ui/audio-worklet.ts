@@ -122,6 +122,7 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
       } else if (m.type === 'param') this.live.setParam(m.node, m.id, m.value)
       else if (m.type === 'run') this.on = m.on
       else if (m.type === 'live-input') this.liveIn = Boolean(m.on)
+      else if (m.type === 'live-ext') this.live.pushLiveExt(String(m.node), String(m.port), m.values as Float64Array)
     }
   }
   /** a live input (microphone) is connected and takes marked live play it */

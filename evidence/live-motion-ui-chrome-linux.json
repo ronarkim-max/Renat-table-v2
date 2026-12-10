@@ -1,0 +1,52 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the plan names the motion the audience moves",
+   "passed": true,
+   "detail": [
+    {
+     "node": "pts",
+     "hz": 240,
+     "outs": [
+      "hits"
+     ]
+    }
+   ]
+  },
+  {
+   "step": "sound on, no live input: no live steps",
+   "passed": true
+  },
+  {
+   "step": "live input on: the motion is stepped on the host as the level comes",
+   "passed": true,
+   "detail": {
+    "calls_in_4s": 237
+   }
+  },
+  {
+   "step": "the collisions go to the audio thread, about one control sample each 5 ms",
+   "passed": true,
+   "detail": {
+    "control_samples_in_4s": 789
+   }
+  },
+  {
+   "step": "the beeps lift the points: they collide again",
+   "passed": true,
+   "detail": {
+    "hits_in_4s": 961
+   }
+  },
+  {
+   "step": "live input off: no more live steps",
+   "passed": true
+  },
+  {
+   "step": "no error shown",
+   "passed": true,
+   "detail": "\uc2e4\uc2dc\uac04 \uc785\ub825: '\uc2e4\uc2dc\uac04'\uc73c\ub85c \ud45c\uc2dc\ud55c \ub179\uc74c 1\uac1c \ub300\uc2e0 \ub9c8\uc774\ud06c\uac00 \ub4e4\ub9bd\ub2c8\ub2e4"
+  }
+ ]
+}

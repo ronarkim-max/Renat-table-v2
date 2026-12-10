@@ -1,6 +1,6 @@
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
-import { paramSpec, effectiveManifest } from '../core/contract.ts'
+import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, normalize, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
-import { Engine, type RenderResult } from '../core/engine.ts'
+import { Engine, motionRequest, motionSignals, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
@@ -434,6 +434,46 @@ export class Session extends EventEmitter {
     return { state: r.state, ms: r.ms, from_s }
   }
   private seekPoints = new Map<string, Map<number, unknown>>()
+  /**
+   * A view's motion moved live (the audience: a take marked live drives its s1..s4): the steps from `from` with
+   * the signals the workspace sends (4 per step), answered with motion_probe's outputs for those steps (new
+   * contacts, their speed into the surface, the points' centre). The run continues between calls; one that does
+   * not continue where the last ended (a jump, a new edit) starts again from rest and runs the rendered signals up
+   * to `from` first, so a live run picks up where the piece is. Null without the Rust engine or a motion.
+   */
+  async liveMotion(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; at: number; hz: number } | null> {
+    const rust = this.rustEngine()
+    if (!rust || !Number.isSafeInteger(from) || from < 0 || sig.length % 4 || sig.length > 4 * 10_000) return null
+    const r = await this.render(), { head, content } = this.store.current
+    const node = content.nodes[nodeId], e = node ? this.store.registry.get(node.module) : undefined
+    if (!node || !e || !e.manifest.capabilities.includes('motion.collisions')) return null
+    const man = effectiveManifest(e.manifest, node)
+    const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
+    const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
+    const req = motionRequest(man, node, mesh)
+    if (!req) return null
+    const key = `${head.hash}\u0000${nodeId}`
+    let run = this.liveRuns.get(nodeId)
+    if (!run || run.key !== key || run.at !== from) {
+      if (run) await rust.request({ cmd: 'motion_live_close', live: run.id }).catch(() => undefined)
+      const { hz, ...open } = req
+      const id = (await rust.request({ cmd: 'motion_live_open', ...open })).live as number
+      run = { key, id, at: 0, hz }
+      this.liveRuns.set(nodeId, run)
+      if (from > 0) {
+        // where the piece is: the rendered signals of the steps before `from`
+        const out = r.nodes[nodeId]?.outputs ?? {}, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
+        const before = Array.from(motionSignals(out, n, rate, hz, motionFlagsOf(man).moving)).slice(0, from * 4)
+        while (before.length < from * 4) before.push(...(before.length >= 4 ? before.slice(-4) : [0, 0, 0, 0]))
+        await rust.request({ cmd: 'motion_live_step', live: id, sig: before })
+        run.at = from
+      }
+    }
+    const a = await rust.request({ cmd: 'motion_live_step', live: run.id, sig })
+    run.at = a.at as number
+    return { hits: a.hits, impact: a.impact, centre: a.centre, at: run.at, hz: run.hz }
+  }
+  private liveRuns = new Map<string, { key: string; id: number; at: number; hz: number }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
   /**

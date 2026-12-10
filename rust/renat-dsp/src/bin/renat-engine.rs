@@ -17,6 +17,9 @@
 //!   {"id":7,"cmd":"motion_run","src":…,"positions":[…] | "state":[…8 per point…] + "rest":[…],"dt":…,"damp":…,"from":0,"sig":[4 per step…]}
 //!       → {"state":[…]}   (the CPU reference of the GPU kernel)
 //!   {"id":…,"cmd":"motion_probe", same as motion_run with "solid"} → {"hits":[per step],"impact":[per step]}  (collisions as signals)
+//!   {"id":…,"cmd":"motion_live_open", motion_probe's fields without "sig"} → {"live": run id};
+//!       {"cmd":"motion_live_step","live":id,"sig":[s1..s4 per step]} → {"hits","impact","centre","at"} (motion_probe's answers for
+//!       those steps, continuing the run); {"cmd":"motion_live_close","live":id}
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
 //!   {"id":9,"cmd":"apply","content":{…work…},"ops":[…],"origin":"human"|"ai:…","registry":{hash:{manifest,native}}}
 //!       → {"hash": next content's hash, "changed": [keys]} or {"error": {code, message, at}}   (= applyOps)
@@ -224,6 +227,44 @@ fn handle(req: &Value) -> Result<Value, String> {
             }
             renat_ir::motion::run_in(&e, solid.as_ref(), &mut state, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
             Ok(json!({ "state": state }))
+        }
+        "motion_live_open" | "motion_live_step" | "motion_live_close" => {
+            // a live run of a view's motion (the audience moves it): opened with what motion_probe takes (no "sig"),
+            // then stepped piece by piece with the signals as they come; the answers are motion_probe's for the
+            // same steps (renat_ir::motion::Observer). A few runs are kept; opening another drops the oldest.
+            struct Live { e: renat_ir::Expr, solid_e: Option<renat_ir::Expr>, bounce: f32, moving: bool, friction: f32, spacing: f32, rev: u8, rest: Vec<f32>, nb: Option<(Vec<u32>, Vec<u32>)>, dt: f32, damp: f32, run: renat_ir::motion::Observer }
+            thread_local! { static RUNS: std::cell::RefCell<Vec<(u64, Live)>> = const { std::cell::RefCell::new(Vec::new()) }; static NEXT_RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(1) }; }
+            if cmd == "motion_live_close" { let id = req["live"].as_u64().unwrap_or(0); RUNS.with(|r| r.borrow_mut().retain(|x| x.0 != id)); return Ok(json!({})) }
+            if cmd == "motion_live_step" {
+                let id = req["live"].as_u64().unwrap_or(0);
+                let sig: Vec<[f32; 4]> = req["sig"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect::<Vec<_>>()).unwrap_or_default().chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+                if sig.len() > 100_000 { return Err("too many steps at once".into()) }
+                return RUNS.with(|r| {
+                    let mut r = r.borrow_mut();
+                    let Some((_, l)) = r.iter_mut().find(|x| x.0 == id) else { return Err("no such live run".into()) };
+                    let solid = if l.solid_e.is_some() || l.spacing > 0.0 { Some(renat_ir::motion::Solid { e: l.solid_e.as_ref(), bounce: l.bounce, moving: l.moving, prev: [0.0; 4], friction: l.friction, spacing: l.spacing, rev: l.rev }) } else { None };
+                    let (hits, impact, centre) = l.run.step(&l.e, solid.as_ref(), &l.rest, l.nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), l.dt, l.damp, &sig);
+                    Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "at": l.run.at }))
+                });
+            }
+            let e = match renat_ir::compile_motion(req["src"].as_str().unwrap_or("")) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
+            let solid_src = req["solid"].as_str().unwrap_or("").trim().to_string();
+            let solid_e = if solid_src.is_empty() { None } else { match renat_ir::compile(&solid_src, renat_ir::Ty::F) { Ok(x) => Some(x), Err(e) => return Err(format!("solid at {}: {}", e.at, e.message)) } };
+            let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
+            let rest = f("positions");
+            if rest.is_empty() || rest.len() % 3 != 0 { return Err("positions: 3 numbers per point".into()) }
+            let spacing = (req["spacing"].as_f64().unwrap_or(0.0) as f32).max(0.0);
+            if spacing > 0.0 && rest.len() / 3 > renat_ir::motion::CROWD_MAX { return Err(format!("spacing works on up to {} points (this form has {})", renat_ir::motion::CROWD_MAX, rest.len() / 3)) }
+            let pv = f("prev");
+            let prev = [0, 1, 2, 3].map(|k| pv.get(k).copied().unwrap_or(0.0));
+            let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
+            let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
+            let live = Live { bounce: (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), moving: req["moving"].as_bool() == Some(true), friction: (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0),
+                rev: req["rev"].as_u64().unwrap_or(0).min(1) as u8, spacing, run: renat_ir::motion::Observer::new(&rest, prev), rest, nb, e, solid_e,
+                dt: req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32, damp: req["damp"].as_f64().unwrap_or(1.0) as f32 };
+            let id = NEXT_RUN.with(|n| { let v = n.get(); n.set(v + 1); v });
+            RUNS.with(|r| { let mut r = r.borrow_mut(); r.push((id, live)); while r.len() > 8 { r.remove(0); } });
+            Ok(json!({ "live": id }))
         }
         "field" | "field_eval" => {
             let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };

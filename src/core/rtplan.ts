@@ -90,7 +90,8 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
   plan.taps = []
   for (const n of Object.values(c.nodes)) {
     const e = reg.get(n.module)
-    if (!e || e.manifest.module.id !== 'renat.prim.mesh_view') continue
+    // a view, and a motion without a view (its s1..s4 are read live when the audience moves it)
+    if (!e || (e.manifest.module.id !== 'renat.prim.mesh_view' && !e.manifest.capabilities.includes('motion.collisions'))) continue
     for (const ed of Object.values(c.edges)) {
       if (ed.to.node !== n.id || ed.to.port === 'mesh') continue
       const src = c.nodes[ed.from.node], m = src ? reg.get(src.module) : undefined
@@ -103,6 +104,30 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
         if (!plan.externals.some(x => x.node === ed.from.node && x.port === ed.from.port)) plan.externals.push({ node: ed.from.node, port: ed.from.port, domain: dom, data: out })
         plan.taps.push({ view: n.id, input: ed.to.port, node: ed.from.node, port: ed.from.port, domain: dom, ext: true })
       }
+    }
+  }
+  // motions the audience moves: a motion whose s1..s4 come (through any nodes) from a take marked live, and whose
+  // collisions or centre the realtime graph reads. While the live input is on, the workspace steps them on the
+  // host as the signals come and sends the answers in place of the rendered ones (RtGraph.pushLiveExt).
+  if (live.length) {
+    const liveIds = new Set(live.map(n => n.id)), fromLive = new Map<string, boolean>()
+    const reaches = (id: string, seen = new Set<string>()): boolean => {
+      if (liveIds.has(id)) return true
+      if (fromLive.has(id)) return fromLive.get(id)!
+      if (seen.has(id)) return false
+      seen.add(id)
+      const r = Object.values(c.edges).some(e => e.to.node === id && reaches(e.from.node, seen))
+      fromLive.set(id, r); return r
+    }
+    for (const n of Object.values(c.nodes)) {
+      const e = reg.get(n.module)
+      if (!e || !e.manifest.capabilities.includes('motion.collisions')) continue
+      const sIn = Object.values(c.edges).filter(x => x.to.node === n.id && /^s[1-4]$/.test(x.to.port))
+      if (!sIn.some(x => reaches(x.from.node))) continue
+      const outs = plan.externals.filter(x => x.node === n.id && x.domain === 'control').map(x => x.port).filter(p => /^(hits|impact|centre_[xyz])$/.test(p))
+      if (!outs.length) continue
+      const hz = Math.max(1, Math.round(Number(nodeParams(effectiveManifest(e.manifest, n), n)['motion_hz'] ?? 60)))
+      ;(plan.live_motion ??= []).push({ node: n.id, hz, outs })
     }
   }
   return plan

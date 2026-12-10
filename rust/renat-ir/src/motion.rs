@@ -551,38 +551,58 @@ pub fn probe(e: &Expr, solid: &Solid, rest: &[f32], nb: Option<(&[u32], &[u32])>
 /// where the motion has the form: a sound placed there follows what is drawn).
 #[allow(clippy::too_many_arguments)]
 pub fn observe(e: &Expr, solid: Option<&Solid>, rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, sig: &[[f32; 4]]) -> (Vec<u32>, Vec<f32>, Vec<[f32; 3]>) {
-    let n = rest.len() / 3;
-    let mut state = start(rest);
-    let (mut hits, mut impact) = (vec![0u32; sig.len()], vec![0f32; sig.len()]);
-    let mut sum = vec![[0f64; 3]; sig.len()];
-    let mut touching = vec![false; n];
-    let crowd = solid.is_some_and(|s| s.spacing > 0.0);
-    let coupled = (uses_neighbours(e) && nb.is_some()) || crowd;
-    let moving = solid.is_some_and(|s| s.moving);
-    if !coupled {
-        for i in 0..n {
-            let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [0f32; 3]);
-            let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
-            for (k, s) in sig.iter().enumerate() {
-                let t = k as f32 * dt;
-                let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
-                for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-                if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } } touching[i] = c.is_some() }
-                for c in 0..3 { sum[k][c] += p[c] as f64 }
+    let mut o = Observer::new(rest, solid.map_or([0.0; 4], |s| s.prev));
+    o.step(e, solid, rest, nb, dt, damp, sig)
+}
+
+/// Where a run is between [`Observer::step`] calls: the points (position, speed), which were touching the
+/// solid, the next step's index and the signals of the step before it. Stepping a run in pieces gives the same
+/// answers as [`observe`] of the whole run (a live run: the steps come as the audience plays).
+pub struct Observer { pub state: Vec<f32>, touching: Vec<bool>, pub at: u32, prev: [f32; 4] }
+impl Observer {
+    /// At rest at `rest`, before step 0 (`prev`: the signals before step 0, the solid's).
+    pub fn new(rest: &[f32], prev: [f32; 4]) -> Observer { Observer { state: start(rest), touching: vec![false; rest.len() / 3], at: 0, prev } }
+    /// The next `sig.len()` steps: per step the new contacts, their speed into the surface, the points' centre.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, e: &Expr, solid: Option<&Solid>, rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, sig: &[[f32; 4]]) -> (Vec<u32>, Vec<f32>, Vec<[f32; 3]>) {
+        let n = rest.len() / 3;
+        let (mut hits, mut impact) = (vec![0u32; sig.len()], vec![0f32; sig.len()]);
+        let mut sum = vec![[0f64; 3]; sig.len()];
+        // the solid as it was the step before this piece
+        let sd_here = solid.map(|s| Solid { prev: self.prev, ..*s });
+        let solid = sd_here.as_ref();
+        let crowd = solid.is_some_and(|s| s.spacing > 0.0);
+        let coupled = (uses_neighbours(e) && nb.is_some()) || crowd;
+        let moving = solid.is_some_and(|s| s.moving);
+        let (state, touching, from) = (&mut self.state, &mut self.touching, self.at);
+        if !coupled {
+            for i in 0..n {
+                let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
+                let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
+                for (k, s) in sig.iter().enumerate() {
+                    let t = (from + k as u32) as f32 * dt;
+                    let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
+                    for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
+                    if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } } touching[i] = c.is_some() }
+                    for c in 0..3 { sum[k][c] += p[c] as f64 }
+                }
+                state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
             }
+        } else {
+            // coupled (neighbours or the crowd): step by step over all points, the same path as run_in
+            let empty = vec![0u32; n + 1];
+            let (off, nbr): (&[u32], &[u32]) = if uses_neighbours(e) { nb.unwrap_or((&empty, &[])) } else { (&empty, &[]) };
+            run_coupled_rec(e, solid, state, rest, off, nbr, dt, damp, from, sig, &mut |k, i, c, p| {
+                if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } }
+                touching[i] = c.is_some();
+                for x in 0..3 { sum[k][x] += p[x] as f64 }
+            });
         }
-    } else {
-        // coupled (neighbours or the crowd): step by step over all points, the same path as run_in
-        let empty = vec![0u32; n + 1];
-        let (off, nbr): (&[u32], &[u32]) = if uses_neighbours(e) { nb.unwrap_or((&empty, &[])) } else { (&empty, &[]) };
-        run_coupled_rec(e, solid, &mut state, rest, off, nbr, dt, damp, 0, sig, &mut |k, i, c, p| {
-            if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } }
-            touching[i] = c.is_some();
-            for x in 0..3 { sum[k][x] += p[x] as f64 }
-        });
+        self.at += sig.len() as u32;
+        if let Some(last) = sig.last() { self.prev = *last }
+        let centre = sum.iter().map(|m| [(m[0] / n.max(1) as f64) as f32, (m[1] / n.max(1) as f64) as f32, (m[2] / n.max(1) as f64) as f32]).collect();
+        (hits, impact, centre)
     }
-    let centre = sum.iter().map(|m| [(m[0] / n.max(1) as f64) as f32, (m[1] / n.max(1) as f64) as f32, (m[2] / n.max(1) as f64) as f32]).collect();
-    (hits, impact, centre)
 }
 
 /// The compute shader: `@compute fn motion` over `st` (2 vec4f per point) with the signal values per step
@@ -905,6 +925,30 @@ mod tests {
             let g = time(true, 20);
             let a = if n <= 4096 { time(false, 5) } else { f64::NAN };
             println!("n {n}: grid {g:.3} ms/step, all pairs {a:.3} ms/step");
+        }
+    }
+
+    #[test]
+    fn a_run_stepped_in_pieces_observes_what_the_whole_run_does() {
+        // a live run (the steps come as the audience plays) = the batch probe of the same steps, bit for bit
+        let rest = tube(30, 8);
+        let sig: Vec<[f32; 4]> = (0..300).map(|k| [((k as f32) * 0.05).sin(), 0.0, 0.0, 0.0]).collect();
+        let g = crate::compile("p.z + 0.4 + 0.1 * s1 + 0.05 * sin(t * 3.0)", crate::Ty::F).unwrap();
+        let free = compile_motion("vec3(s1, 0.0, -9.8)").unwrap();
+        let coupled = compile_motion("vec3(s1, 0.0, -9.8) + l * 4.0").unwrap();
+        let faces: Vec<u32> = (0..rest.len() as u32 / 3 - 9).flat_map(|i| [i, i + 1, i + 8]).collect();
+        let nbs = neighbours(rest.len() / 3, &faces);
+        for (name, e, spacing, nb) in [("free", &free, 0.0f32, false), ("neighbours", &coupled, 0.0, true), ("crowd", &free, 0.15, false)] {
+            let sd = Solid { e: Some(&g), bounce: 0.3, moving: true, prev: [0.0; 4], friction: 0.1, spacing, rev: 1 };
+            let nbr = if nb { Some((nbs.0.as_slice(), nbs.1.as_slice())) } else { None };
+            let whole = observe(e, Some(&sd), &rest, nbr, 1.0 / 240.0, 0.999, &sig);
+            let mut o = Observer::new(&rest, sd.prev);
+            let (mut h, mut im, mut c) = (vec![], vec![], vec![]);
+            for piece in sig.chunks(37) { let (a, b, d) = o.step(e, Some(&sd), &rest, nbr, 1.0 / 240.0, 0.999, piece); h.extend(a); im.extend(b); c.extend(d) }
+            assert_eq!(whole.0, h, "{name} hits");
+            assert_eq!(whole.1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), im.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} impact");
+            assert_eq!(whole.2.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>(), c.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} centre");
+            assert!(whole.0.iter().sum::<u32>() > 0, "{name}: the run has contacts");
         }
     }
 

@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { Session } from '../src/host/session.ts'
 import { RustEngine } from '../src/host/rust-engine.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
-import { motionSignals } from '../src/core/engine.ts'
+import { motionRequest, motionSignals } from '../src/core/engine.ts'
 import { startServer } from '../src/host/server.ts'
 import type { Op } from '../src/core/types.ts'
 import { tmp } from './helpers.ts'
@@ -90,4 +90,54 @@ test('points_motion: mesh_view\'s physics without a view — the same hits, impa
   const hits = r.nodes['pts']!.outputs['hits'] as Float64Array
   assert.ok(hits.reduce((a, b) => a + b, 0) > 10, 'the points hit the bowl')
   for (const p of ['hits', 'impact', 'centre_x', 'centre_y', 'centre_z']) assert.deepEqual(Array.from(r.nodes['pts']!.outputs[p] as Float64Array), Array.from(r.nodes['view']!.outputs[p] as Float64Array), p)
+})
+
+test('live motion: stepped as the signals come (a live take moving the form), the host answers what the batch run gives for the same steps', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const s = Session.create(join(tmp(t), 'w'), 'lm', 'Live motion'); t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = s.store.current.head
+  const phys = { motion: 'vec3(s1, 0.0, -9.8)', solid: 'p.z + 0.6 - 0.6 * (p.x * p.x + p.y * p.y) - s2 * 0.2', bounce: 0.4, friction: 0.1, spacing: 0.12, damping: 0.4, motion_hz: 240 }
+  const node = (id: string, m: string, params: object): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  const e = (id: string, a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+  assert.ok(s.commit({ commandId: 'lm', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'live', ops: [
+    ...['sweep_tube', 'points_motion', 'oscillator'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 200, duration_s: 2 } as Op,
+    node('form', 'sweep_tube', { segments: 12, sides: 8, radius: 0.6, turns: 1, height: 0.8, tube: 0.15, depth: 0 }), node('lfo', 'oscillator', { freq: 0.7, amp: 0.5 }), node('pts', 'points_motion', phys),
+    e('a', 'form', 'mesh', 'pts', 'mesh'), e('c', 'lfo', 'out', 'pts', 's1'), e('f', 'lfo', 'out', 'pts', 's2')] }).ok)
+  const r = await s.render(), out = r.nodes['pts']!.outputs
+  // the batch run's steps and their signals (what the live run is fed here, piece by piece as frames would)
+  const sig = Array.from(motionSignals(out, 400, 200, 240, true)), steps = sig.length / 4
+  const eng = RustEngine.find()!; t.after(() => eng.close())
+  const man = s.store.registry.get(H('points_motion'))!.manifest, mesh = r.nodes['form']!.outputs['mesh'] as any
+  const whole = await eng.request({ cmd: 'motion_probe', ...motionRequest(man, s.store.current.content.nodes['pts']!, mesh)!, from: 0, sig })
+  const got: { hits: number[]; impact: number[]; centre: number[] } = { hits: [], impact: [], centre: [] }
+  for (let k = 0; k < steps; k += 4) { const a = (await s.liveMotion('pts', k, sig.slice(k * 4, Math.min(steps, k + 4) * 4)))!; got.hits.push(...a.hits); got.impact.push(...a.impact); got.centre.push(...a.centre) }
+  assert.ok(whole.hits.reduce((x: number, y: number) => x + y, 0) > 10, 'the points hit the bowl')
+  assert.deepEqual(got.hits, whole.hits); assert.deepEqual(got.impact, whole.impact); assert.deepEqual(got.centre, whole.centre)
+  // a run that does not continue (a jump to step 300): started again, through the rendered signals to there
+  const late = (await s.liveMotion('pts', 300, sig.slice(300 * 4, 320 * 4)))!
+  assert.equal(late.at, 320)
+  assert.deepEqual(late.hits, whole.hits.slice(300, 320)); assert.deepEqual(late.centre, whole.centre.slice(300 * 3, 320 * 3))
+  // different live signals: a different motion (the audience moves it)
+  const pushed = (await s.liveMotion('pts', 320, sig.slice(320 * 4, 360 * 4).map((v, i) => (i % 4 === 0 ? v + 3 : v))))!
+  assert.notDeepEqual(pushed.centre, whole.centre.slice(320 * 3, 360 * 3))
+})
+
+test('live motion in the audio thread: pushed collisions replace the rendered ones while the live input is on', async () => {
+  const { RtGraph, TAP_HEADER, tapBufferSize } = await import('../src/core/rtgraph.ts')
+  const rendered = Float64Array.from({ length: 100 }, (_, i) => (i % 10 === 0 ? 9 : 0)), centre = Float64Array.from({ length: 100 }, (_, i) => -i / 100)
+  const plan: any = { audio_hz: 8000, control_hz: 100, duration_s: 1, loop: false,
+    nodes: ['h', 'c'].map(id => ({ id, kernel: 'MapRange', params: { in_min: -100, in_max: 100, out_min: -100, out_max: 100, curve: 1, clamp: false }, seed: 0, state: null, domain: 'control', ins: ['in'], outs: ['out'], live: [] })),
+    edges: [{ from: 'pts', fromPort: 'hits', to: 'h', toPort: 'in', delay: 0 }, { from: 'pts', fromPort: 'centre_z', to: 'c', toPort: 'in', delay: 0 }],
+    externals: [{ node: 'pts', port: 'hits', domain: 'control', data: rendered }, { node: 'pts', port: 'centre_z', domain: 'control', data: centre }], outputs: [],
+    live_motion: [{ node: 'pts', hz: 240, outs: ['hits', 'centre_z'] }],
+    taps: [{ view: 'v', input: 'a', node: 'h', port: 'out', domain: 'control' }, { view: 'v', input: 'b', node: 'c', port: 'out', domain: 'control' }] }
+  const g = new RtGraph(plan, 128), tb = new Float64Array(tapBufferSize(2)), L = new Float32Array(80), R = new Float32Array(80), mic = new Float32Array(80)
+  g.setTapBuffer(tb)
+  const step = (live: boolean) => { g.setLiveInput(live ? mic : null); g.process([L, R], 80); return [+tb[TAP_HEADER]!.toFixed(6), +tb[TAP_HEADER + 1]!.toFixed(6)] }
+  assert.deepEqual(step(false), [9, 0], 'no live input: the rendered collisions')
+  assert.ok(g.pushLiveExt('pts', 'hits', [2, 0, 3]) && g.pushLiveExt('pts', 'centre_z', [0.5, 0.6, 0.7]))
+  assert.equal(g.pushLiveExt('pts', 'other', [1]), false, 'only a live motion\'s outputs')
+  assert.deepEqual([step(true), step(true), step(true)], [[2, 0.5], [0, 0.6], [3, 0.7]], 'pushed values, one control sample each, from now')
+  assert.deepEqual(step(true), [0, -0.04], 'none pushed: no collision, the rendered centre')
+  assert.deepEqual(step(false), [0, -0.05], 'live input off: the rendered values again')
 })

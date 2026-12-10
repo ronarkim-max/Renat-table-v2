@@ -5,7 +5,7 @@
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
-import { tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
+import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
@@ -1114,7 +1114,54 @@ function liveFrame() {
     const d = view.content.clock.duration_s
     if (Number.isFinite(pos)) setTime((pos % d) / d)
   }
+  if (liveIn) void stepLiveMotion()
   live.frame = requestAnimationFrame(liveFrame)
+}
+
+/**
+ * Motions the audience moves (plan.live_motion): while the live input is on, each frame the steps up to where the
+ * audio thread is, with s1..s4 as the live view reads them now, are stepped on the host (/api/live-motion) and
+ * the collisions and centre sent to the audio thread in place of the rendered ones. A control sample goes out
+ * once all its steps are in (the steps of one control sample can come in two frames).
+ */
+const lm = { busy: false, at: new Map<string, number>(), carry: new Map<string, { c: number; v: Record<string, number> }>() }
+async function stepLiveMotion() {
+  const plan = playingPlan, vals = live.values
+  if (!liveIn || !audio || !plan?.live_motion?.length || lm.busy || !vals) return
+  lm.busy = true
+  try {
+    const pos = vals[1]!, rate = plan.control_hz
+    for (const m of plan.live_motion as { node: string; hz: number; outs: string[] }[]) {
+      const want = Math.floor(pos * m.hz + 1e-9)
+      let from = lm.at.get(m.node)
+      // first, or after a jump or a stall: start where the piece is (the host runs the rendered steps up to it)
+      if (from === undefined || want < from || want - from > m.hz) { from = Math.max(0, want - 1); lm.carry.delete(m.node) }
+      if (want <= from) continue
+      const s = [1, 2, 3, 4].map(k => { const i = live.taps.findIndex(t => t.view === m.node && t.input === `s${k}`); return i >= 0 ? vals[TAP_HEADER + i]! : 0 })
+      const sig: number[] = []
+      for (let k = from; k < want; k++) sig.push(...s)
+      const r = await api('/api/live-motion', { node: m.node, from, sig })
+      if (!liveIn || !Array.isArray(r?.hits)) { lm.at.delete(m.node); continue }
+      lm.at.set(m.node, r.at)
+      const out: Record<string, number[]> = Object.fromEntries(m.outs.map(p => [p, []]))
+      let carry = lm.carry.get(m.node)
+      const emit = (c: { c: number; v: Record<string, number> }) => { for (const p of m.outs) out[p]!.push(c.v[p] ?? 0) }
+      for (let j = 0; j < r.hits.length; j++) {
+        const k = from + j, c = Math.floor((k * rate) / m.hz + 1e-9)
+        const v = { hits: r.hits[j], impact: r.impact[j], centre_x: r.centre[j * 3], centre_y: r.centre[j * 3 + 1], centre_z: r.centre[j * 3 + 2] }
+        if (carry && carry.c !== c) {
+          emit(carry)
+          // control samples with no step of their own: no new collision, the same centre
+          for (let q = carry.c + 1; q < c; q++) emit({ c: q, v: { ...carry.v, hits: 0, impact: 0 } })
+          carry = undefined
+        }
+        if (!carry) carry = { c, v }
+        else carry = { c, v: { ...v, hits: carry.v.hits! + v.hits, impact: carry.v.impact! + v.impact } }
+      }
+      if (carry) lm.carry.set(m.node, carry)
+      for (const p of m.outs) if (out[p]!.length) audio.node.port.postMessage({ type: 'live-ext', node: m.node, port: p, values: Float64Array.from(out[p]!) })
+    }
+  } finally { lm.busy = false }
 }
 
 async function loadPlan() {
@@ -2492,6 +2539,7 @@ async function setLiveInput(on: boolean) {
     audio?.node.port.postMessage({ type: 'live-input', on: false })
     liveIn.src.disconnect(); for (const t of liveIn.stream.getTracks()) t.stop()
     liveIn = null
+    lm.at.clear(); lm.carry.clear()
   }
   $('live-in').setAttribute('aria-pressed', String(!!liveIn))
 }
