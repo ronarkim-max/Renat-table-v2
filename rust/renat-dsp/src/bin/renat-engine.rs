@@ -164,7 +164,9 @@ fn handle(req: &Value) -> Result<Value, String> {
             let half = req["half"].as_f64().unwrap_or(1.5) as f32;
             let res = req["res"].as_u64().unwrap_or(32).clamp(2, 128) as usize;
             if !(half > 0.0 && half.is_finite()) { return Err("half must be > 0".into()) }
-            let (v, f) = renat_ir::polygon::polygonize(&e, half, res);
+            let sv: Vec<f32> = req["s"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
+            let s4 = [sv.first().copied().unwrap_or(0.0), sv.get(1).copied().unwrap_or(0.0), sv.get(2).copied().unwrap_or(0.0), sv.get(3).copied().unwrap_or(0.0)];
+            let (v, f) = renat_ir::polygon::polygonize_with(&e, half, res, s4);
             Ok(json!({ "vertices": v, "faces": f }))
         }
         "motion" | "motion_run" | "motion_probe" => {

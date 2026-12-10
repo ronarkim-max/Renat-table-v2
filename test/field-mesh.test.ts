@@ -29,6 +29,11 @@ test('field_mesh: a mesh whose topology the expression decides', { skip: RustEng
   assert.equal(euler(await mesh()), 4, 'apart: two pieces')
   assert.ok(commit([{ op: 'setParam', node: 'f', param: 'field', value: 'min(length(p - vec3(0.3, 0, 0)) - 0.6, length(p + vec3(0.3, 0, 0)) - 0.6)' }]).ok)
   assert.equal(euler(await mesh()), 2, 'together: one')
+  // 0.1.1: a value the field reads (s1) morphs the form by hand: apart at s1 = 1, one at s1 = 0.3
+  assert.ok(commit([{ op: 'setParam', node: 'f', param: 'field', value: 'min(length(p - vec3(s1, 0, 0)) - 0.6, length(p + vec3(s1, 0, 0)) - 0.6)' }, { op: 'setParam', node: 'f', param: 's1', value: 1 }]).ok)
+  assert.equal(euler(await mesh()), 4, 's1 = 1: two')
+  assert.ok(commit([{ op: 'setParam', node: 'f', param: 's1', value: 0.3 }]).ok)
+  assert.equal(euler(await mesh()), 2, 's1 = 0.3: one')
   // an agent's broken field is refused before it lands; a person's lands and fails the node with the position
   assert.equal((await s.badShapes([{ op: 'setParam', node: 'f', param: 'field', value: 'length(p) -' }]))[0]?.param, 'field')
   assert.ok(commit([{ op: 'setParam', node: 'f', param: 'field', value: 'length(p) -' }]).ok)

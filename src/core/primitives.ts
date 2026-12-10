@@ -290,6 +290,8 @@ const DEFS: Def[] = [
     parameters: [
       { id: 'field', type: 'string', default: 'length(p) - 1', update: 'rebuild', modulatable: false },
       num('size', 1.5, [0.001, 1000], 'm', 'rebuild'), { id: 'res', type: 'integer', default: 32, range: [2, 128], update: 'rebuild', modulatable: false },
+      // 0.1.1: s1..s4 the field reads (values to turn by hand: the form, and its topology, follow)
+      ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null], '1', 'rebuild')),
     ],
   },
   {

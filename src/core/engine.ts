@@ -225,7 +225,7 @@ export class Engine {
     if (man.capabilities.includes('geometry.field')) {
       // the surface of a field (the Rust engine polygonizes it): vertices and triangles as a mesh
       if (!this.motionProbe) throw new Error('a shape from a field needs the Rust engine')
-      const r = this.motionProbe({ cmd: 'field_mesh', src: String(p['field'] ?? ''), half: Number(p['size'] ?? 1.5), res: Number(p['res'] ?? 32) }) as unknown as { vertices: number[]; faces: number[] }
+      const r = this.motionProbe({ cmd: 'field_mesh', src: String(p['field'] ?? ''), half: Number(p['size'] ?? 1.5), res: Number(p['res'] ?? 32), s: [1, 2, 3, 4].map(k => Number(p[`s${k}`] ?? 0)) }) as unknown as { vertices: number[]; faces: number[] }
       const vertices: number[][] = [], faces: number[][] = []
       for (let i = 0; i < r.vertices.length; i += 3) vertices.push([r.vertices[i]!, r.vertices[i + 1]!, r.vertices[i + 2]!])
       for (let i = 0; i < r.faces.length; i += 3) faces.push([r.faces[i]!, r.faces[i + 1]!, r.faces[i + 2]!])

@@ -12,14 +12,16 @@ use crate::{Expr, Inputs};
 use std::collections::HashMap;
 
 /// The surface f(p) = 0 inside the cube [-half, half]³ sampled on res³ cells: (x, y, z per vertex, 3 indices per triangle).
-pub fn polygonize(e: &Expr, half: f32, res: usize) -> (Vec<f32>, Vec<u32>) {
+pub fn polygonize(e: &Expr, half: f32, res: usize) -> (Vec<f32>, Vec<u32>) { polygonize_with(e, half, res, [0.0; 4]) }
+/// [`polygonize`] with s1..s4 (the node's own values: sliders, so a person can morph the form and its topology).
+pub fn polygonize_with(e: &Expr, half: f32, res: usize, s: [f32; 4]) -> (Vec<f32>, Vec<u32>) {
     let n = res + 1;
     let step = 2.0 * half / res as f32;
     let pos = |i: usize, j: usize, k: usize| [-half + i as f32 * step, -half + j as f32 * step, -half + k as f32 * step];
     let mut val = vec![0f32; n * n * n];
     let id = |i: usize, j: usize, k: usize| (i * n + j) * n + k;
     for i in 0..n { for j in 0..n { for k in 0..n {
-        val[id(i, j, k)] = e.eval(&Inputs { p: pos(i, j, k), n: [0.0; 3], t: 0.0, s: [0.0; 4], r: [0.0; 3], l: [0.0; 3] }).as_f();
+        val[id(i, j, k)] = e.eval(&Inputs { p: pos(i, j, k), n: [0.0; 3], t: 0.0, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
     } } }
     let (mut verts, mut faces) = (Vec::new(), Vec::new());
     let mut on_edge: HashMap<(usize, usize), u32> = HashMap::new();
