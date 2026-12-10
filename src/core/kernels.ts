@@ -503,7 +503,10 @@ export class Place implements RtKernel {
   fg = new Float64Array(8) // each line's loss per pass, for this block (the room's values do not change inside one)
   init(p: any, _s: number, rate: number) {
     this.p = { ...p }; this.rate = rate
-    const B = Math.max(4, Math.ceil((p.max_dist_m / p.speed_ms) * rate) + 4)
+    // 0.1.5: the travel line also reaches the farthest first reflection (a mirror image is up to a room size
+    // beyond the source on each axis); before, a large room's reflections were cut to max_dist_m
+    const room = (p.room_w > 0 ? p.room_w : 0) + (p.room_d > 0 ? p.room_d : 0) + (p.room_h > 0 ? p.room_h : 0)
+    const B = Math.max(4, Math.ceil(((p.max_dist_m + room) / p.speed_ms) * rate) + 4)
     this.buf = new Float64Array(B); this.dh = new Float64Array(B); this.qh = new Float64Array(B); this.w = 0; this.primed = 0
     const W = p.room_w, D = p.room_d, Hh = p.room_h
     if (W > 0 && D > 0 && Hh > 0) {

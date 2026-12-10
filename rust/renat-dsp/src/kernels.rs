@@ -503,8 +503,9 @@ impl Kernel for Pan {
 /// time τ = d(t − τ)/c (three fixed-point steps on a distance history: Doppler f·c/(c+v)), level 1/d, position gliding in two one-pole stages.
 pub struct Place { x: f64, y: f64, z: f64, room: [f64; 3], absorb: f64, head: f64, speed: f64, pub hl: [f64; 2], pub hr: [f64; 2], tail: f64, pub fb: Vec<f64>, pub fw: [usize; 8], flen: [usize; 8], glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
 impl Place {
-    pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
-        let mut k = Self::base(p, rate);
+    /// `version`: an archived pin's ("0.1.0".."0.1.4": the travel line is max_dist_m long), "" = current
+    pub fn new(p: &Map<String, Value>, rate: f64, version: &str) -> Self {
+        let mut k = Self::base(p, rate, !matches!(version, "0.1.0" | "0.1.1" | "0.1.2" | "0.1.3" | "0.1.4"));
         // 0.1.3 tail: 8 lines from the room's mean free path (all three sizes needed)
         let [w, d, h] = k.room;
         if w > 0.0 && d > 0.0 && h > 0.0 {
@@ -514,9 +515,11 @@ impl Place {
         }
         k
     }
-    fn base(p: &Map<String, Value>, rate: f64) -> Self {
+    fn base(p: &Map<String, Value>, rate: f64, reach_room: bool) -> Self {
         let speed = p_num(p, "speed_ms");
-        let len = f64::max(4.0, (p_num(p, "max_dist_m") / speed * rate).ceil() + 4.0) as usize;
+        // 0.1.5: up to the farthest first reflection (a mirror image is up to a room size beyond the source per axis)
+        let room_sum = if reach_room { ["room_w", "room_d", "room_h"].iter().map(|k| { let v = p_num(p, k); if v > 0.0 { v } else { 0.0 } }).sum::<f64>() } else { 0.0 };
+        let len = f64::max(4.0, ((p_num(p, "max_dist_m") + room_sum) / speed * rate).ceil() + 4.0) as usize;
         // 0.1.1 room (absent in 0.1.0 pins: NaN = no walls)
         let z0 = |k: &str| { let v = p_num(p, k); if v.is_nan() { 0.0 } else { v } };
         Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), head: z0("head"), speed, hl: [0.0; 2], hr: [0.0; 2], tail: z0("tail"), fb: vec![], fw: [0; 8], flen: [0; 8], glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
@@ -702,7 +705,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Steps" => Box::new(Steps::new(p, version)),
         "Mix" => Box::new(Mix::new(p)),
         "Pan" => Box::new(Pan::new(p)),
-        "Place" => Box::new(Place::new(p, rate)),
+        "Place" => Box::new(Place::new(p, rate, version)),
         "Chance" => Box::new(Chance::new(p, seed, rate)),
         _ => return None,
     })

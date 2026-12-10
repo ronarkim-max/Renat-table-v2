@@ -116,16 +116,32 @@ test('place 0.1.3 tail: the room\'s diffuse tail dies in Sabine\'s time (T20 of 
   }
 })
 
-test('place 0.1.4 (tail losses once per block) sounds bit for bit as 0.1.3', async () => {
+test('place 0.1.4 (tail losses once per block) sounds bit for bit as 0.1.3; 0.1.5 (a line long enough for the room) the same to rounding', async () => {
   const { KERNELS } = await import('../src/core/kernels.ts')
   const { ARCHIVE } = await import('../src/core/primitives-archive/index.ts')
   const old = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.place' && a.manifest.module.version === '0.1.3')!
+  const v014 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.place' && a.manifest.module.version === '0.1.4')!
   const mk = (C: any) => { const k = new C(); k.init({ x: 1, y: 2, z: 0.3, glide_s: 0.005, speed_ms: 343, max_dist_m: 20, room_w: 5, room_d: 7, room_h: 3, absorb: 0.4, head: 1, tail: 0.5 }, 0, 48000, 128); return k }
-  const a = mk(KERNELS['Place']!), b = mk(old.kernel)
+  const a = mk(v014.kernel), b = mk(old.kernel), cur = mk(KERNELS['Place']!) // 0.1.5: a longer line, the same sound (to rounding)
   const x = Float64Array.from({ length: 128 }, (_, i) => Math.sin(i / 3)), xm = Float64Array.from({ length: 128 }, (_, i) => Math.sin(i / 300))
   for (let blk = 0; blk < 200; blk++) {
     const [La, Ra, Lb, Rb] = [0, 0, 0, 0].map(() => new Float64Array(128))
     a.process([x, xm, null, null], [128, 128, 0, 0], [La, Ra], 128); b.process([x, xm, null, null], [128, 128, 0, 0], [Lb, Rb], 128)
     assert.deepEqual([...La!, ...Ra!], [...Lb!, ...Rb!], `block ${blk}`)
+    const [Lc, Rc] = [new Float64Array(128), new Float64Array(128)]
+    cur.process([x, xm, null, null], [128, 128, 0, 0], [Lc, Rc], 128)
+    for (let i = 0; i < 128; i++) assert.ok(Math.abs(Lc[i]! - La![i]!) < 1e-11 && Math.abs(Rc[i]! - Ra![i]!) < 1e-11, `0.1.5 = 0.1.4 to rounding at ${blk}:${i}`)
   }
+})
+
+test('place 0.1.5: a large room\'s far reflection arrives at its distance even when max_dist_m is smaller', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const N = 8000
+  const k = new KERNELS['Place']!(); k.init({ x: 0, y: 2, z: 0, glide_s: 0, speed_ms: 343, max_dist_m: 5, room_w: 0, room_d: 40, room_h: 0, absorb: 0, head: 0, tail: 0 }, 0, 48000, N)
+  const x = new Float64Array(N); x[0] = 1
+  const L = new Float64Array(N), R = new Float64Array(N)
+  k.process([x, null, null, null], [N, 0, 0, 0], [L, R], N)
+  const at = (d: number) => { const c = (d / 343) * 48000; let s = 0; for (let i = Math.floor(c) - 1; i <= Math.ceil(c) + 1; i++) s += L[i]!; return s }
+  assert.ok(Math.abs(at(42) - Math.SQRT1_2 / 42) < 1e-9, `the wall behind (y = −20): image 42 m away (${at(42)})`)
+  assert.ok(Math.abs(at(38) - Math.SQRT1_2 / 38) < 1e-9, 'the wall ahead (y = 20): 38 m')
 })
