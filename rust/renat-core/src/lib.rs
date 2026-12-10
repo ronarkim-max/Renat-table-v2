@@ -6,6 +6,8 @@
 
 use sha2::{Digest, Sha256};
 
+pub mod document;
+
 /// A JSON value as JCS sees it: every number is an IEEE double; objects keep their names in input order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json { Null, Bool(bool), Num(f64), Str(String), Arr(Vec<Json>), Obj(Vec<(String, Json)>) }

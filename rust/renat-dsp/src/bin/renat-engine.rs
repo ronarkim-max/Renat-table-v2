@@ -17,6 +17,8 @@
 //!   {"id":7,"cmd":"motion_run","src":…,"positions":[…] | "state":[…8 per point…] + "rest":[…],"dt":…,"damp":…,"from":0,"sig":[4 per step…]}
 //!       → {"state":[…]}   (the CPU reference of the GPU kernel)
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
+//!   {"id":9,"cmd":"apply","content":{…work…},"ops":[…],"origin":"human"|"ai:…","registry":{hash:{manifest,native}}}
+//!       → {"hash": next content's hash, "changed": [keys]} or {"error": {code, message, at}}   (= applyOps)
 //! Errors: {"id":…,"ok":false,"error":"…"}.
 
 use renat_dsp::{Graph, RtPlan};
@@ -72,6 +74,21 @@ fn handle(req: &Value) -> Result<Value, String> {
             let ms = t0.elapsed().as_secs_f64() * 1e3;
             let peak = left.iter().chain(right.iter()).fold(0f32, |a, x| a.max(x.abs()));
             Ok(json!({ "frames": frames, "ms": ms, "peak": peak, "left": b64(&f32s(&left)), "right": b64(&f32s(&right)) }))
+        }
+        "apply" | "apply_many" => {
+            // the work core's applyOps (renat-core document.rs): {content, ops, origin, registry: {hash: {manifest, native}}};
+            // apply_many: {registry, cases: [{content, ops, origin}]} → {results: […]}
+            let mut reg = renat_core::document::Registry::new();
+            if let Some(r) = req["registry"].as_object() { for (h, e) in r { reg.insert(h.clone(), renat_core::document::Entry { manifest: e["manifest"].clone(), native: e["native"].as_bool().unwrap_or(false) }); } }
+            let one = |c: &Value| -> Value {
+                let ops = c["ops"].as_array().cloned().unwrap_or_default();
+                match renat_core::document::apply_ops(&c["content"], &ops, &reg, c["origin"].as_str().unwrap_or("")) {
+                    Ok((next, changed)) => json!({ "hash": renat_core::document::content_hash(&next), "changed": changed, "next": if c["want_next"].as_bool() == Some(true) { next } else { Value::Null } }),
+                    Err(e) => json!({ "error": { "code": e.code, "message": e.message, "at": e.at } }),
+                }
+            };
+            if cmd == "apply" { return Ok(one(req)) }
+            Ok(json!({ "results": req["cases"].as_array().map(|cs| cs.iter().map(one).collect::<Vec<_>>()).unwrap_or_default() }))
         }
         "jcs" => {
             // RFC 8785 canonical form and SHA-256 of each text (renat-core): the store's and the contract's hash encoding

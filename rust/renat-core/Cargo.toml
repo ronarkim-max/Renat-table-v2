@@ -6,3 +6,4 @@ description = "Table's work core in Rust: RFC 8785 canonical JSON (the shared co
 
 [dependencies]
 sha2 = "0.10"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
