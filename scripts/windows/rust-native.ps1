@@ -15,7 +15,7 @@ function Step($name, [scriptblock]$b) {
   "== $name"
   $t = [Diagnostics.Stopwatch]::StartNew()
   & $b 2>&1 | ForEach-Object { "$_" }
-  "== $name: exit $LASTEXITCODE, $([math]::Round($t.Elapsed.TotalSeconds, 1)) s"
+  "== ${name}: exit $LASTEXITCODE, $([math]::Round($t.Elapsed.TotalSeconds, 1)) s"
 }
 & {
   git -C $repo fetch --quiet origin $branch 2>&1; git -C $repo checkout --quiet -B $branch FETCH_HEAD 2>&1
