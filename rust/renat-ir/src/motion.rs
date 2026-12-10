@@ -398,11 +398,19 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
     let spacing = solid.map_or(0.0, |s| s.spacing);
     let rev = solid.map_or(0, |s| s.rev);
     let mut prev = state.to_vec();
-    let (mut grid, mut cand) = (None::<Grid>, Vec::new());
+    let mut grid = None::<Grid>;
+    // the points of a step are independent (each reads the step before): split over threads, each point's sums
+    // in the same order as one thread, so the result does not depend on the number of threads
+    let threads = match THREADS.with(|t| t.get()) { 0 => if n * sig.len().min(64) >= 1 << 16 { std::thread::available_parallelism().map_or(1, |x| x.get()).min(16) } else { 1 }, f => f };
+    let per = n.div_ceil(threads.max(1)).max(1);
+    let mut hits: Vec<(Option<f32>, [f32; 3])> = vec![(None, [0.0; 3]); n];
     for (k, s) in sig.iter().enumerate() {
         let t = (from + k as u32) as f32 * dt;
         if spacing > 0.0 { grid = if use_grid { Grid::build(&prev, n, spacing, grid.take()) } else { None } }
-        for i in 0..n {
+        let sp_prev = if k == 0 { solid.map_or([0.0; 4], |sd| sd.prev) } else { sig[k - 1] };
+        let (prev_r, grid_r) = (&prev, &grid);
+        let step = |i: usize, cand: &mut Vec<usize>, out: &mut [f32]| -> (Option<f32>, [f32; 3]) {
+            let prev = prev_r;
             let p = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
             let mut v = [prev[i * STRIDE + 4], prev[i * STRIDE + 5], prev[i * STRIDE + 6]];
             let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
@@ -417,13 +425,13 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l }).as_v3();
             let mut p2 = p;
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p2[c] += v[c] * dt }
-            let hit = if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt) } else { None };
+            let hit = if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s, sp_prev, dt) } else { None };
             if spacing > 0.0 {
                 // the crowd: away from where the others were a step ago, not closer than at rest
                 let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
                 let mut cnt = 0u32;
                 let all: Vec<usize>;
-                let near: &[usize] = match &grid { Some(g) => { g.near(&p2, &mut cand); &cand } None => { all = (0..n).collect(); &all } };
+                let near: &[usize] = match grid_r { Some(g) => { g.near(&p2, cand); cand } None => { all = (0..n).collect(); &all } };
                 for &q in near {
                     if q == i { continue }
                     let dvec = [p2[0] - prev[q * STRIDE], p2[1] - prev[q * STRIDE + 1], p2[2] - prev[q * STRIDE + 2]];
@@ -441,12 +449,30 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
                 if rev >= 1 && cnt as f32 > CROWD_SHARE { let k = CROWD_SHARE / cnt as f32; for c in 0..3 { push[c] *= k; dv[c] *= k } }
                 for c in 0..3 { p2[c] += push[c]; v[c] += dv[c] }
             }
-            rec(k, i, hit, p2);
-            state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p2); state[i * STRIDE + 3] = 1.0;
-            state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v); state[i * STRIDE + 7] = 0.0;
+            out[0..3].copy_from_slice(&p2); out[3] = 1.0;
+            out[4..7].copy_from_slice(&v); out[7] = 0.0;
+            (hit, p2)
+        };
+        if threads <= 1 {
+            let mut cand = Vec::new();
+            for (i, out) in state.chunks_exact_mut(STRIDE).enumerate() { hits[i] = step(i, &mut cand, out) }
+        } else {
+            std::thread::scope(|sc| {
+                for (ci, (outs, hs)) in state.chunks_mut(per * STRIDE).zip(hits.chunks_mut(per)).enumerate() {
+                    let step = &step;
+                    sc.spawn(move || { let mut cand = Vec::new(); for (j, (out, h)) in outs.chunks_exact_mut(STRIDE).zip(hs.iter_mut()).enumerate() { *h = step(ci * per + j, &mut cand, out) } });
+                }
+            });
         }
+        // the record in point order, as one thread would give it
+        for (i, h) in hits.iter().enumerate() { rec(k, i, h.0, h.1) }
         prev.copy_from_slice(state);
     }
+}
+
+thread_local! {
+    /// Tests: the number of threads a coupled run on this thread uses (0 = by size and cores).
+    static THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The crowd's candidates without comparing all pairs: the points of the step before binned in cells a bit
@@ -897,6 +923,28 @@ mod tests {
         let (t0, t1) = (top(0), top(1));
         assert!(t0 > 3.0, "rev 0 blows apart (top {t0})");
         assert!(t1 < 0.6 && t1 > -0.4, "rev 1 settles on the floor (top {t1})");
+    }
+
+    #[test]
+    fn a_coupled_run_is_the_same_on_any_number_of_threads() {
+        // a crowd on a solid with the neighbour term, recorded (hits, centre) — 1, 3 and 8 threads
+        let rest = tube(40, 12);
+        let e = compile_motion("vec3(s1, 0.0, -9.8) + l * 20.0").unwrap();
+        let g = crate::compile("p.z + 0.4", crate::Ty::F).unwrap();
+        let (off, nbr) = { let n = rest.len() / 3; let mut tris = vec![]; for i in 0..39u32 { for j in 0..12u32 { let a = i * 12 + j; let b = i * 12 + (j + 1) % 12; tris.extend([a, a + 12, b, b, a + 12, b + 12]) } } neighbours(n, &tris) };
+        let sig: Vec<[f32; 4]> = (0..120).map(|i| [(i as f32 / 20.0).sin(), 0.0, 0.0, 0.0]).collect();
+        let run = |threads: usize| {
+            THREADS.with(|t| t.set(threads));
+            let sd = Solid { e: Some(&g), bounce: 0.2, moving: true, prev: [0.0; 4], friction: 0.1, spacing: 0.1, rev: 1 };
+            let mut st = start(&rest);
+            let mut log = vec![];
+            run_coupled_with(&e, Some(&sd), &mut st, &rest, &off, &nbr, 1.0 / 240.0, 0.999, 0, &sig, &mut |k, i, h, p| log.push((k, i, h.map(f32::to_bits), p.map(f32::to_bits))), true);
+            THREADS.with(|t| t.set(0));
+            (st.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), log)
+        };
+        let one = run(1);
+        assert_eq!(run(3), one, "3 threads");
+        assert_eq!(run(8), one, "8 threads");
     }
 
 }
