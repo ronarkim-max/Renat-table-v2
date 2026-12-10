@@ -32,7 +32,10 @@ function Step($name, [scriptblock]$b) {
   Set-Location $repo
   if (-not (Test-Path node_modules)) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
   $plan = Join-Path $env:TEMP 'renat-native-plan.json'
-  Step 'plan' { node scripts/export-plan.ts 4 $plan }
+  $play = Join-Path $repo 'rust\target\release\renat-play.exe'
+  $rate = if (Test-Path $play) { (& $play --device-rate) } else { 48000 }
+  "device rate: $rate"
+  Step 'plan' { node scripts/export-plan.ts 4 $plan $rate }
   Step 'bench (no device)' { & (Join-Path $repo 'rust\target\release\renat-bench.exe') $plan 4 }
   Step 'native playback (5 s, gain 0.1)' { & (Join-Path $repo 'rust\target\release\renat-play.exe') $plan 5 0.1 }
   Remove-Item $plan -ErrorAction SilentlyContinue

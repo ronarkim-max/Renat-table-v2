@@ -28,7 +28,7 @@ const RECORDING = new URL('./fixtures/gpu-bench-rust.json.gz', import.meta.url)
  * the default size) and the loudness of the mix (to_control RMS) swells it. Returns the realtime plan
  * (with taps) and the mesh from the batch run.
  */
-export async function loadPlan(voices: number, view = false) {
+export async function loadPlan(voices: number, view = false, audioHz = 48000) {
   const tmp = mkdtempSync(join(tmpdir(), 'renat-bench-'))
   try {
     const s = WorkStore.create(join(tmp, 'w'), 'bench', 'bench load')
@@ -36,7 +36,7 @@ export async function loadPlan(voices: number, view = false) {
     const osc = P('oscillator'), filt = P('filter'), shp = P('shaper'), math = P('math'), toA = P('to_audio'), outp = P('audio_out')
     const toC = P('to_control'), tube = P('sweep_tube'), mview = P('mesh_view')
     const ops: Op[] = [osc, filt, shp, math, toA, outp, toC, tube, mview].map(e => ({ op: 'pinModule', pin: s.registry.pinOf(e.manifest.module.hash) }) as Op)
-    ops.push({ op: 'setClock', rate_hz: 100, duration_s: 8, audio_hz: 48000 })
+    ops.push({ op: 'setClock', rate_hz: 100, duration_s: 8, audio_hz: audioHz })
     const node = (id: string, e: typeof osc, params: Record<string, ParamValue>, domain?: 'audio'): Op => ({ op: 'addNode', node: { id, module: e.manifest.module.hash, label: id, params, seed: 7, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
     let k = 0
     const edge = (a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id: `e${k++}`, from: { node: a, port: ap }, to: { node: b, port: bp } } })
