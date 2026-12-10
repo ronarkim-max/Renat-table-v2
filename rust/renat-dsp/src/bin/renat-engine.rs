@@ -88,6 +88,11 @@ fn handle(req: &Value) -> Result<Value, String> {
                 }
             };
             if cmd == "apply" { return Ok(one(req)) }
+            if req["validate"].as_bool() == Some(true) {
+                // validate each case's content instead (= validate in document.ts)
+                let iss = |v: Vec<renat_core::document::Issue>| v.into_iter().map(|i| json!({ "code": i.code, "message": i.message, "at": i.at })).collect::<Vec<_>>();
+                return Ok(json!({ "results": req["cases"].as_array().map(|cs| cs.iter().map(|c| { let (e, w) = renat_core::document::validate(&c["content"], &reg); json!({ "errors": iss(e), "warnings": iss(w) }) }).collect::<Vec<_>>()).unwrap_or_default() }))
+            }
             Ok(json!({ "results": req["cases"].as_array().map(|cs| cs.iter().map(one).collect::<Vec<_>>()).unwrap_or_default() }))
         }
         "jcs" => {

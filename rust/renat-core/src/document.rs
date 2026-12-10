@@ -174,29 +174,7 @@ const UNITS: &[(&str, &str, f64)] = &[("1", "none", 1.0), ("ratio", "none", 1.0)
 fn unit(u: &str) -> Option<(&'static str, f64)> { UNITS.iter().find(|x| x.0 == u).map(|x| (x.1, x.2)) }
 
 /// portCompatibility's first error (code, message), if any.
-fn port_error(from: &Value, to: &Value) -> Option<(String, String)> {
-    let mut errors: Vec<(String, String)> = vec![];
-    if from["direction"] != "out" || to["direction"] != "in" { errors.push(("port-direction".into(), "connections run from an output to an input".into())) }
-    if from["type"] != to["type"] { errors.push(("port-type".into(), format!("type {} cannot feed {}; insert an explicit converter", js_str(from.get("type")), js_str(to.get("type"))))) }
-    let static_in = to["time_domain"] == "static";
-    if from["time_domain"] != to["time_domain"] && from["time_domain"] != "static" && !(static_in && to["buffering"] == "whole") {
-        errors.push(("time-domain".into(), format!("time domain {} cannot feed {} without an explicit resampler", js_str(from.get("time_domain")), js_str(to.get("time_domain")))))
-    }
-    let (fu, tu) = (from.get("unit").and_then(|u| u.as_str()), to.get("unit").and_then(|u| u.as_str()));
-    if let (Some(fu), Some(tu)) = (fu, tu) {
-        if fu != tu {
-            if let (Some((da, fa)), Some((db, fb))) = (unit(fu), unit(tu)) {
-                if da != db {
-                    if !(da == "none" || db == "none") { errors.push(("unit-mismatch".into(), format!("unit {fu} ({da}) cannot feed {tu} ({db})"))) }
-                } else {
-                    let f = fa / fb;
-                    errors.push(("unit-convert-required".into(), format!("unit {fu} → {tu} needs an explicit ×{} conversion node", to_precision6(f))))
-                }
-            }
-        }
-    }
-    errors.into_iter().next()
-}
+fn port_error(from: &Value, to: &Value) -> Option<(String, String)> { port_issues(from, to).0.into_iter().next() }
 /// Number(x.toPrecision(6)) printed as ECMAScript does
 fn to_precision6(x: f64) -> String {
     let s = format!("{:.5e}", x);
@@ -665,4 +643,76 @@ pub fn constraint_holds(c: &Value, k: &Value, reg: &Registry) -> bool {
 pub fn content_hash(c: &Value) -> String {
     let j = crate::parse_strict(&serde_json::to_string(c).unwrap()).expect("serde JSON is strict JSON");
     crate::hash(&j)
+}
+
+/// One finding of [`validate`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Issue { pub code: String, pub message: String, pub at: Option<String> }
+
+/// Whole-document validation (= validate in document.ts): errors and warnings, in the same order.
+pub fn validate(c: &Value, reg: &Registry) -> (Vec<Issue>, Vec<Issue>) {
+    let (mut errors, mut warnings) = (vec![], vec![]);
+    let issue = |code: &str, message: String, at: Option<String>| Issue { code: code.into(), message, at };
+    if let Some(ks) = c.get("constraints").and_then(|k| k.as_object()) {
+        for k in ks.values() {
+            if !constraint_holds(c, k, reg) {
+                warnings.push(issue("constraint-broken", format!("pinned relation {} does not hold now ({}.{} {}{} {}.{})", js_str(k.get("id")), js_str(k.pointer("/a/node")), js_str(k.pointer("/a/param")), js_str(k.get("rel")),
+                    k.get("value").map(|v| format!(" {}", js_str(Some(v)))).unwrap_or_default(), js_str(k.pointer("/b/node")), js_str(k.pointer("/b/param"))), Some(js_str(k.get("id")))));
+            }
+        }
+    }
+    if c["schema"] != "renat.work/0.1" { errors.push(issue("schema", format!("unsupported work schema {}", js_str(c.get("schema"))), None)) }
+    if let Some(ns) = c["nodes"].as_object() {
+        for n in ns.values() {
+            let (id, h) = (js_str(n.get("id")), js_str(n.get("module")));
+            if !c["modules"].get(&h).is_some_and(|m| truthy(Some(m))) { errors.push(issue("module-not-pinned", format!("node {id} uses unpinned module"), Some(id.clone()))) }
+            let Some(e) = reg.get(&h) else {
+                let short: String = h.encode_utf16().take(12).collect::<Vec<_>>().iter().map(|u| char::from_u32(*u as u32).unwrap_or('?')).collect();
+                errors.push(issue("module-missing", format!("node {id}: module {short} missing from registry"), Some(id))); continue
+            };
+            if let Err((_, m)) = resolve_params(&e.manifest, &n["params"]) { errors.push(issue("param-invalid", format!("{id}: {m}"), Some(id))) }
+        }
+    }
+    if let Some(es) = c["edges"].as_object() {
+        for e in es.values() {
+            let eid = js_str(e.get("id"));
+            let side = |k: &str| -> Option<Value> { let n = c["nodes"].get(js_str(e.pointer(&format!("/{k}/node"))))?; let en = reg.get(&js_str(n.get("module")))?; Some(effective_manifest(&en.manifest, n)) };
+            let (Some(ma), Some(mb)) = (side("from"), side("to")) else { errors.push(issue("edge-dangling", format!("edge {eid} endpoint missing"), Some(eid))); continue };
+            let (pa, pb) = (port_spec(&ma, &js_str(e.pointer("/from/port")), "out"), port_spec(&mb, &js_str(e.pointer("/to/port")), "in"));
+            let (Some(pa), Some(pb)) = (pa, pb) else { errors.push(issue("unknown-port", format!("edge {eid} port missing"), Some(eid))); continue };
+            let (es2, ws2) = port_issues(pa, pb);
+            errors.extend(es2.into_iter().map(|(code, message)| issue(&code, message, Some(eid.clone()))));
+            warnings.extend(ws2.into_iter().map(|(code, message)| issue(&code, message, Some(eid.clone()))));
+        }
+    }
+    if has_cycle(c) { errors.push(issue("cycle", "zero-delay cycle".into(), None)) }
+    (errors, warnings)
+}
+
+/// portCompatibility: all errors and warnings.
+fn port_issues(from: &Value, to: &Value) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let mut warnings = vec![];
+    let mut errors: Vec<(String, String)> = vec![];
+    if from["direction"] != "out" || to["direction"] != "in" { errors.push(("port-direction".into(), "connections run from an output to an input".into())) }
+    if from["type"] != to["type"] { errors.push(("port-type".into(), format!("type {} cannot feed {}; insert an explicit converter", js_str(from.get("type")), js_str(to.get("type"))))) }
+    if from["time_domain"] != to["time_domain"] && from["time_domain"] != "static" && !(to["time_domain"] == "static" && to["buffering"] == "whole") {
+        errors.push(("time-domain".into(), format!("time domain {} cannot feed {} without an explicit resampler", js_str(from.get("time_domain")), js_str(to.get("time_domain")))))
+    }
+    let (fu, tu) = (from.get("unit").and_then(|u| u.as_str()), to.get("unit").and_then(|u| u.as_str()));
+    match (fu, tu) {
+        (Some(fu), Some(tu)) if fu == tu => {}
+        (Some(fu), Some(tu)) => match (unit(fu), unit(tu)) {
+            (Some((da, fa)), Some((db, fb))) => {
+                if da != db {
+                    if da == "none" || db == "none" {
+                        let (which, other) = if da == "none" { ("output", tu) } else { ("input", fu) };
+                        warnings.push(("unit-assumed".into(), format!("dimensionless {which} connected to {other}: value passes unchanged")))
+                    } else { errors.push(("unit-mismatch".into(), format!("unit {fu} ({da}) cannot feed {tu} ({db})"))) }
+                } else { errors.push(("unit-convert-required".into(), format!("unit {fu} → {tu} needs an explicit ×{} conversion node", to_precision6(fa / fb)))) }
+            }
+            _ => warnings.push(("unit-unknown".into(), format!("unit relation {fu} → {tu} unknown: value passes unchanged"))),
+        },
+        _ => warnings.push(("unit-unknown".into(), format!("unit relation {} → {} unknown: value passes unchanged", js_str(from.get("unit")), js_str(to.get("unit"))))),
+    }
+    (errors, warnings)
 }

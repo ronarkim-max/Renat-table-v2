@@ -7,14 +7,14 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyOps, contentHash, emptyWork, OpError } from '../src/core/document.ts'
+import { applyOps, contentHash, emptyWork, OpError, validate } from '../src/core/document.ts'
 import { Registry } from '../src/core/registry.ts'
 import { RustEngine } from '../src/host/rust-engine.ts'
 import type { Op, WorkContent } from '../src/core/types.ts'
 
 function rng(seed: number) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
 
-test('Rust applyOps = TypeScript applyOps on random person/agent command sequences (valid and invalid)', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+test('Rust applyOps and validate = TypeScript on random person/agent command sequences (valid and invalid) and damaged works', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
   const eng = RustEngine.find()!
   t.after(() => eng.close())
   const reg = new Registry(null)
@@ -22,7 +22,7 @@ test('Rust applyOps = TypeScript applyOps on random person/agent command sequenc
   for (const e of reg.list()) registry[e.manifest.module.hash] = { manifest: e.manifest, native: e.kind === 'native' }
   const natives = reg.list().filter(e => e.kind === 'native')
   const SEEDS = Number(process.env.RUST_DOC_SEEDS ?? 24), STEPS = 120
-  const stats = { cases: 0, ok: 0, errors: new Map<string, number>() }
+  const stats = { cases: 0, ok: 0, errors: new Map<string, number>(), validated: 0, invalidWorks: 0 }
   for (let seed = 1; seed <= SEEDS; seed++) {
     const R = rng(seed)
     const pick = <T,>(xs: T[]): T => xs[Math.floor(R() * xs.length)]!
@@ -113,6 +113,25 @@ test('Rust applyOps = TypeScript applyOps on random person/agent command sequenc
       cases.push({ content: c, ops, origin, ts })
       if (ts.next) c = ts.next
     }
+    // validate: every work on the way, and damaged copies (what a hand-edited or old file may hold)
+    const works: WorkContent[] = []
+    for (const x of cases.filter((_, i) => i % 4 === 0)) {
+      works.push(x.content)
+      const d: any = structuredClone(x.content), r2 = R()
+      if (r2 < 0.2 && Object.keys(d.modules).length) delete d.modules[pick(Object.keys(d.modules))]
+      else if (r2 < 0.4 && Object.keys(d.nodes).length) delete d.nodes[pick(Object.keys(d.nodes))]
+      else if (r2 < 0.55 && Object.keys(d.nodes).length) { const n = d.nodes[pick(Object.keys(d.nodes))]; n.params = { ...n.params, [pick(['freq', 'zzz', 'q'])]: pick([-5, 'x', 1e9]) } }
+      else if (r2 < 0.65) d.schema = 'renat.work/9'
+      else if (r2 < 0.8 && Object.keys(d.nodes).length) d.nodes[pick(Object.keys(d.nodes))].module = 'f'.repeat(64)
+      else if (r2 < 0.9 && Object.keys(d.edges).length) { const e = d.edges[pick(Object.keys(d.edges))]; e.delay = 0 }
+      works.push(d)
+    }
+    const vres = (await eng.request({ cmd: 'apply_many', validate: true, registry, cases: works.map(content => ({ content })) })).results as any[]
+    works.forEach((w, i) => {
+      const v = validate(w, reg), norm = (xs: any[]) => xs.map(x => ({ code: x.code, message: x.message, at: x.at ?? null }))
+      assert.deepEqual({ errors: norm(vres[i].errors), warnings: norm(vres[i].warnings) }, { errors: norm(v.errors), warnings: norm(v.warnings) }, `seed ${seed} validate ${i}`)
+      stats.validated++; if (v.errors.length) stats.invalidWorks++
+    })
     const res = (await eng.request({ cmd: 'apply_many', registry, cases: cases.map(x => ({ content: x.content, ops: x.ops, origin: x.origin })) })).results as any[]
     cases.forEach((x, i) => {
       const r = res[i]
@@ -130,6 +149,6 @@ test('Rust applyOps = TypeScript applyOps on random person/agent command sequenc
       }
     })
   }
-  t.diagnostic(`cases ${stats.cases}, applied ${stats.ok}, refused by code: ${JSON.stringify(Object.fromEntries(stats.errors))}`)
+  t.diagnostic(`cases ${stats.cases}, applied ${stats.ok}, refused by code: ${JSON.stringify(Object.fromEntries(stats.errors))}; validated ${stats.validated} works (${stats.invalidWorks} with errors)`)
   assert.ok(stats.ok > 500 && stats.errors.size >= 15, 'a broad spread of outcomes')
 })
