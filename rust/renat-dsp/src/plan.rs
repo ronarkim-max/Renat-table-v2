@@ -54,6 +54,10 @@ pub struct RtPlan {
     #[serde(default)] pub taps: Option<Vec<Tap>>,
     /// externals that a live input replaces while one is given (a take marked live: the audience, the room)
     #[serde(default)] pub live_inputs: Vec<LiveInput>,
+    /// motions a live take moves: stepped on the host while the live input is on (src/core/rtplan.ts)
+    #[serde(default)] pub live_motion: Vec<LiveMotion>,
 }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct LiveMotion { pub node: String, pub hz: f64, pub outs: Vec<String> }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LiveInput { pub node: String, pub port: String, pub gain: f64 }

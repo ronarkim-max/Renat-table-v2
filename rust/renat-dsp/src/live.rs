@@ -186,6 +186,11 @@ impl LiveGraph {
     }
 
     /// This callback's live input for the playing graph (and one waiting to take over); a jump's silent run gets none.
+    /// A live motion's next control samples (Graph::push_live_ext), to the graph playing and the one coming.
+    pub fn push_live_ext(&mut self, node: &str, port: &str, values: &[f64]) {
+        if let Some(g) = self.g.as_mut() { g.push_live_ext(node, port, values); }
+        if let Some(p) = self.pending.as_mut() { p.next.push_live_ext(node, port, values); }
+    }
     pub fn set_live_input(&mut self, x: Option<&[f32]>) {
         if let Some(g) = self.g.as_mut() { g.set_live_input(x) }
         if let Some(p) = self.pending.as_mut() { p.next.set_live_input(x) }

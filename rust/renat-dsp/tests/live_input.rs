@@ -94,3 +94,30 @@ fn a_split_callback_reads_on_in_the_live_input() {
     g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
     for i in 64..128 { assert_eq!(l[i], 0.0, "short input at {i}") }
 }
+
+/// A live motion's collisions pushed by the workspace replace the rendered ones while the live input is on
+/// (test/collisions.test.ts, same numbers).
+#[test]
+fn pushed_live_motion_replaces_the_rendered_collisions() {
+    let rendered: Vec<f64> = (0..100).map(|i| if i % 10 == 0 { 9.0 } else { 0.0 }).collect();
+    let centre: Vec<f64> = (0..100).map(|i| -(i as f64) / 100.0).collect();
+    let node = |id: &str| serde_json::json!({ "id": id, "kernel": "MapRange", "params": { "in_min": -100, "in_max": 100, "out_min": -100, "out_max": 100, "curve": 1, "clamp": false }, "seed": 0, "state": null, "domain": "control", "ins": ["in"], "outs": ["out"], "live": [] });
+    let plan: RtPlan = serde_json::from_value(serde_json::json!({ "audio_hz": 8000, "control_hz": 100, "duration_s": 1, "loop": false,
+        "nodes": [node("h"), node("c")],
+        "edges": [{ "from": "pts", "fromPort": "hits", "to": "h", "toPort": "in", "delay": 0 }, { "from": "pts", "fromPort": "centre_z", "to": "c", "toPort": "in", "delay": 0 }],
+        "externals": [{ "node": "pts", "port": "hits", "domain": "control", "data": rendered }, { "node": "pts", "port": "centre_z", "domain": "control", "data": centre }], "outputs": [],
+        "live_motion": [{ "node": "pts", "hz": 240, "outs": ["hits", "centre_z"] }],
+        "taps": [{ "view": "v", "input": "a", "node": "h", "port": "out", "domain": "control" }, { "view": "v", "input": "b", "node": "c", "port": "out", "domain": "control" }] })).unwrap();
+    let mut g = Graph::new(plan, 128).unwrap();
+    g.set_tap_buffer(Some(vec![0.0; renat_dsp::graph::tap_buffer_size(2)]), true);
+    let at = renat_dsp::graph::TAP_HEADER;
+    let (mut l, mut r) = (vec![0f32; 80], vec![0f32; 80]);
+    let mic = vec![0f32; 80];
+    let mut step = |g: &mut Graph, live: bool| { g.set_live_input(if live { Some(&mic[..]) } else { None }); g.process(&mut [&mut l[..], &mut r[..]], 80, None, 0); let t = g.tap_buffer().unwrap(); [(t[at] * 1e6).round() / 1e6, (t[at + 1] * 1e6).round() / 1e6] };
+    assert_eq!(step(&mut g, false), [9.0, 0.0], "no live input: the rendered collisions");
+    assert!(g.push_live_ext("pts", "hits", &[2.0, 0.0, 3.0]) && g.push_live_ext("pts", "centre_z", &[0.5, 0.6, 0.7]));
+    assert!(!g.push_live_ext("pts", "other", &[1.0]));
+    assert_eq!([step(&mut g, true), step(&mut g, true), step(&mut g, true)], [[2.0, 0.5], [0.0, 0.6], [3.0, 0.7]]);
+    assert_eq!(step(&mut g, true), [0.0, -0.04], "none pushed: no collision, the rendered centre");
+    assert_eq!(step(&mut g, false), [0.0, -0.05], "live input off: the rendered values again");
+}
