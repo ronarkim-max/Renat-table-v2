@@ -89,6 +89,9 @@ export interface Sweep {
   candidates: { value: number; value2?: number; ops: Op[]; features?: Omit<SignalFeatures, 'rms_db'> & { rms_db: number | null }; preview?: { lo: number[]; hi: number[]; from_s: number; to_s: number }; mesh?: MeshFeatures; meshPreview?: { points: [number, number][] }; port?: string; error?: string }[]
 }
 
+/** Pieces at least this long get their jump checkpoints filled in the background (Session.warmSeek). */
+export const WARM_MIN_S = 30
+
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
   readonly engine: Engine
@@ -287,6 +290,7 @@ export class Session extends EventEmitter {
     return e
   }
   close(): void {
+    this.closed = true; this.warmGen++
     this.rust?.close(); this.rust = null
     this.probeSync?.close(); this.probeSync = null
     this.engine.dispose()
@@ -422,12 +426,34 @@ export class Session extends EventEmitter {
     const r = await rust.seekState(plan, at_s, from, cp ? EVERY : undefined)
     if (cp && planId) {
       for (const c of r.checkpoints) cp.set(c.at_s, c.state)
+      // a jump that lands on a checkpoint time is one too (the background filling ends each stretch there)
+      if (Math.abs(at_s / EVERY - Math.round(at_s / EVERY)) < 1e-9 && at_s > 0) cp.set(Math.round(at_s / EVERY) * EVERY, r.state)
       this.seekPoints.delete(planId); this.seekPoints.set(planId, cp)
       while (this.seekPoints.size > 4) this.seekPoints.delete(this.seekPoints.keys().next().value!)
     }
     return { state: r.state, ms: r.ms, from_s }
   }
   private seekPoints = new Map<string, Map<number, unknown>>()
+  /** The times (s) a plan's jump checkpoints are kept at. */
+  checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
+  /**
+   * Fill a long plan's jump checkpoints in the background (every 5 s to its end), one 5-second stretch per
+   * engine request, so a jump the person makes meanwhile waits for at most one stretch and the first far jump
+   * starts near its target instead of from the beginning. One plan at a time: a newer plan (an edit) stops the
+   * older one's filling. Short pieces need none.
+   */
+  warmSeek(plan: RtPlan, planId: string): void {
+    if (plan.duration_s < WARM_MIN_S || !this.rustEngine()) return
+    const gen = ++this.warmGen
+    void (async () => {
+      for (let t = 5; t < plan.duration_s && gen === this.warmGen && !this.closed; t += 5) {
+        try { await this.seekState(plan, t, planId) } catch { return }
+        await new Promise(r => setImmediate(r)) // let a request waiting on the engine go first
+      }
+    })()
+  }
+  private warmGen = 0
+  private closed = false
   private rustEngine(): RustEngine | null {
     if (this.rust || this.rustFailed || process.env.RENAT_RUST === '0') return this.rust
     try { this.rust = RustEngine.find() } catch (e) { this.rustFailed = (e as Error).message }

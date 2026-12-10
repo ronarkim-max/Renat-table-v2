@@ -109,7 +109,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   const servePlan = (plan: RtPlan) => {
     const wire = { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }
     const id = createHash('sha256').update(JSON.stringify(wire)).digest('hex').slice(0, 32)
+    const fresh = !served.has(id)
     served.delete(id); served.set(id, plan)
+    if (fresh) session.warmSeek(plan, id) // long pieces: jump checkpoints filled in the background
     while (served.size > 6) served.delete(served.keys().next().value!)
     return { ...wire, sig: planSignature(plan), id }
   }

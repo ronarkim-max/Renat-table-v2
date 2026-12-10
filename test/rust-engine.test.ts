@@ -105,3 +105,24 @@ test('Rust engine: a jump through a stateful primitive outside the fuzz graphs (
   for (let i = 0; i < 8; i++) { ts.process(o, 128); for (let j = 0; j < 128; j++) d = Math.max(d, Math.abs(o[0]![j]! - L[at + i * 128 + j]!), Math.abs(o[1]![j]! - R[at + i * 128 + j]!)) }
   assert.ok(d < 1e-6, `continues as the uninterrupted TypeScript graph (${d})`)
 })
+
+test('a long piece gets its jump checkpoints in the background: the first far jump starts near its target', { skip: !built && 'renat-engine not built' }, async t => {
+  const { Session, WARM_MIN_S } = await import('../src/host/session.ts')
+  const s = Session.create(tmp(t), 'warm', 'Warm'); t.after(() => s.close())
+  const H = (id: string) => s.store.registry.native(`renat.prim.${id}`).manifest.module.hash
+  const h = s.store.current.head
+  assert.ok((s.commit({ commandId: 'w1', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'w', ops: [
+    ...['oscillator', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 40, audio_hz: 8000 } as Op,
+    { op: 'addNode', node: { id: 'o', module: H('oscillator'), label: 'o', params: { freq: 220, amp: 0.3 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+    { op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'e', from: { node: 'o', port: 'out' }, to: { node: 'spk', port: 'left' } } }] }) as any).ok)
+  assert.ok(40 >= WARM_MIN_S)
+  const plan = buildRtPlan(s.store.current.content, s.store.registry, await s.renderForRealtime(), true)
+  s.warmSeek(plan, 'p1')
+  // a short piece gets none
+  s.warmSeek({ ...plan, duration_s: 10 }, 'p2')
+  for (let i = 0; i < 400 && !s.checkpointsOf('p1').includes(35); i++) await new Promise(r => setTimeout(r, 50))
+  assert.deepEqual(s.checkpointsOf('p1'), [5, 10, 15, 20, 25, 30, 35])
+  assert.deepEqual(s.checkpointsOf('p2'), [])
+  assert.equal((await s.seekState(plan, 37, 'p1'))!.from_s, 35)
+})
