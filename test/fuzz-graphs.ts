@@ -11,7 +11,7 @@ export function rng(seed: number) { let x = seed >>> 0 || 1; return () => ((x ^=
 export function fuzzOps(seed: number, s: WorkStore): { ops: Op[]; r: () => number } {
   const r = rng(seed * 7919)
   const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
-  const ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'mix', 'audio_out', 'to_audio', 'delay', 'slew', 'place'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op)
+  const ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'mix', 'audio_out', 'to_audio', 'delay', 'slew', 'place', 'pan', 'shaper', 'integrator', 'envelope'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op)
   ops.push({ op: 'setClock', rate_hz: [100, 441, 1000][Math.floor(r() * 3)]!, duration_s: 0.25, audio_hz: 8000 })
   const node = (id: string, m: string, params: Record<string, unknown>, audio = true): Op =>
     ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed, protected: [], state: null, at: { x: 0, y: 0 }, ...(audio ? { domain: 'audio' } : {}) } })
@@ -39,6 +39,10 @@ export function fuzzOps(seed: number, s: WorkStore): { ops: Op[]; r: () => numbe
       const room = r() < 0.5 ? { room_w: 4 + r() * 4, room_d: 5 + r() * 4, room_h: 3, absorb: 0.3 + r() * 0.4, tail: r() < 0.5 ? 0.5 : 0, head: r() < 0.5 ? 1 : 0 } : {}
       ops.push(node(id, 'place', { x: r() * 4 - 2, y: 0.5 + r() * 3, z: 0, max_dist_m: 20, ...room })); ports[id] = ['in', 'x']; outPort[id] = r() < 0.5 ? 'left' : 'right'
     }
+    else if (kind < 0.935) { ops.push(node(id, 'pan', { pos: r() * 2 - 1, dist: 1 + r() * 3 })); ports[id] = ['in', 'pos']; outPort[id] = r() < 0.5 ? 'left' : 'right' }
+    else if (kind < 0.95) { ops.push(node(id, 'shaper', { mode: ['soft', 'hard', 'fold'][Math.floor(r() * 3)], drive: 0.5 + r() * 4, level: 0.5 })); ports[id] = ['in', null] }
+    else if (kind < 0.965) { ops.push(node(id, 'integrator', { gain: 50 + r() * 200, leak: 20 + r() * 200 })); ports[id] = ['in', null] }
+    else if (kind < 0.98) { ops.push(node(id, 'envelope', { attack_s: 0.001 + r() * 0.01, decay_s: 0.01 + r() * 0.05, sustain: r(), release_s: 0.01 + r() * 0.05 })); ports[id] = ['gate', null] }
     else { ops.push(node(id, 'slew', { time_s: 0.001 + r() * 0.02, fall_s: r() < 0.5 ? 0 : 0.0005 + r() * 0.005 })); ports[id] = ['in', null] }
   }
   for (let i = 0; i < N; i++) {

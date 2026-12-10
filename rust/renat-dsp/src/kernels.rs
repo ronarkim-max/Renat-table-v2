@@ -271,7 +271,8 @@ impl Delay {
 }
 impl Kernel for Delay {
     fn as_any(&self) -> &dyn Any { self }
-    fn copy_state(&mut self, from: &dyn Kernel) { if let Some(o) = from.as_any().downcast_ref::<Delay>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf) } self.w = o.w; } }
+    // the write position only with its line (a line of another length keeps its own start: no index past the end)
+    fn copy_state(&mut self, from: &dyn Kernel) { if let Some(o) = from.as_any().downcast_ref::<Delay>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.w = o.w } } }
     fn set(&mut self, id: &str, v: &Value) { match id { "delay_s" => self.delay_s = num(v), "feedback" => self.feedback = num(v), "mix" => self.mix = num(v), _ => {} } }
     fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
         let x = ins.first().copied().flatten(); let tm = ins.get(1).copied().flatten(); let out = &mut *outs[0];
@@ -532,7 +533,7 @@ fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
 impl Kernel for Place {
     fn as_any(&self) -> &dyn Any { self }
     fn copy_state(&mut self, from: &dyn Kernel) {
-        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh) } self.w = o.w; self.hl = o.hl; self.hr = o.hr; if o.fb.len() == self.fb.len() { self.fb.copy_from_slice(&o.fb); self.fw = o.fw } self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
+        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh); self.w = o.w } self.hl = o.hl; self.hr = o.hr; if o.fb.len() == self.fb.len() { self.fb.copy_from_slice(&o.fb); self.fw = o.fw } self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
     }
     fn set(&mut self, id: &str, v: &Value) { match id { "x" => self.x = num(v), "y" => self.y = num(v), "z" => self.z = num(v), "glide_s" => self.glide_s = num(v),
         "head" => self.head = num(v), "tail" => self.tail = num(v), "room_w" => self.room[0] = num(v), "room_d" => self.room[1] = num(v), "room_h" => self.room[2] = num(v), "absorb" => self.absorb = num(v), _ => {} } }

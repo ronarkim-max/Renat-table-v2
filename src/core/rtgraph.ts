@@ -109,6 +109,12 @@ export const STATE_FIELDS: Record<string, string[]> = {
   Steps: ['idx', 'prev', 'prevR'], Chance: ['k', 'since', 'left', 'prev', 'val'], Place: ['w', 'buf', 'dh', 'qh', 'sx', 'sy', 'sz', 'ux', 'uy', 'uz', 'primed', 'hl', 'hr', 'fb', 'fw'],
 }
 
+/**
+ * A position that belongs to a buffer: carried over only with that buffer (same length). A plan whose delay
+ * line or room changed size keeps the new kernel's own start position instead of an index past its end.
+ */
+export const STATE_PAIRS: Record<string, [string, string][]> = { Delay: [['w', 'buf']], Place: [['w', 'buf'], ['fw', 'fb']] }
+
 /** RtGraph.exportState(): plain values, so it can cross threads (postMessage). */
 export interface GraphState {
   plan_nodes: number
@@ -119,7 +125,7 @@ export interface GraphState {
 
 export interface AdoptPlan {
   prev: RtGraph
-  copies: { to: Record<string, any>; from: Record<string, any>; fields: string[] }[]
+  copies: { to: Record<string, any>; from: Record<string, any>; fields: string[]; pairs?: [string, string][] }[]
   rings: { to: Ring; from: Ring; delay: number }[]
   result: { nodes: number; rings: number }
 }
@@ -377,7 +383,7 @@ export class RtGraph {
       const old = prev.n[j]!
       if (old.plan.kernel !== node.plan.kernel || old.plan.domain !== node.plan.domain) continue
       const fields = STATE_FIELDS[node.plan.kernel] ?? STATE_FIELDS[node.plan.kernel.split('@')[0]!]
-      if (fields) copies.push({ to: node.k as any, from: old.k as any, fields })
+      if (fields) copies.push({ to: node.k as any, from: old.k as any, fields, pairs: STATE_PAIRS[node.plan.kernel.split('@')[0]!] })
       node.feeds.forEach((f, k) => {
         if (!f.ring) return
         const ok = old.plan.ins.indexOf(node.plan.ins[k]!)
@@ -400,6 +406,8 @@ export class RtGraph {
       const c = a.copies[i]!
       for (let j = 0; j < c.fields.length; j++) {
         const f = c.fields[j]!, v = c.from[f]
+        const pair = c.pairs?.find(x => x[0] === f)
+        if (pair && c.from[pair[1]]?.length !== c.to[pair[1]]?.length) continue // its buffer changed size: keep our own position
         if (v instanceof Float64Array) { const d = c.to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v) }
         // a plain array (place's head filters, tail positions): copied into the new kernel's own, never shared
         // (shared, the old graph and the new one would write the same memory); no allocation on the audio thread

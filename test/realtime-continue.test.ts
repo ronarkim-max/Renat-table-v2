@@ -129,3 +129,18 @@ test('a swap prepared earlier and applied later at a boundary inside a callback:
   assert.equal(before, 0, 'until the boundary the old plan plays unchanged (state kept moving after prepare)')
   assert.ok(after < 1e-6, `from the boundary sample: the uninterrupted sound × 0.5 (diff ${after})`)
 })
+
+test('a plan whose delay line changed size: the write position is not carried past the new end (no NaN)', () => {
+  const plan = (max: number) => ({ audio_hz: 8000, control_hz: 100, duration_s: 1, loop: false, externals: [], outputs: [{ node: 'o', port: 'out_left', channel: 0, gain: 1 }],
+    edges: [{ from: 's', fromPort: 'out', to: 'd', toPort: 'in', delay: 0 }, { from: 'd', fromPort: 'out', to: 'o', toPort: 'left', delay: 0 }],
+    nodes: [{ id: 's', kernel: 'Oscillator', params: { freq: 200, amp: 1, offset: 0, phase: 0, shape: 'sine', bandlimit: false }, seed: 0, state: null, domain: 'audio', ins: ['freq_mod', 'phase_mod'], outs: ['out'], live: [] },
+      { id: 'd', kernel: 'Delay', params: { delay_s: 0.004, max_delay_s: max, feedback: 0.3, mix: 0.5 }, seed: 0, state: null, domain: 'audio', ins: ['in', 'time'], outs: ['out'], live: [] },
+      { id: 'o', kernel: 'AudioOut', params: { gain: 1, mute: false }, seed: 0, state: null, domain: 'audio', ins: ['left', 'right'], outs: ['out_left', 'out_right'], live: [] }] } as any)
+  const g = new RtGraph(plan(0.05), 128), o = [new Float32Array(128), new Float32Array(128)]
+  for (let i = 0; i < 20; i++) g.process(o, 128)
+  const g2 = new RtGraph(plan(0.005), 128); g2.adopt(g)
+  let bad = 0
+  for (let i = 0; i < 20; i++) { g2.process(o, 128); for (const x of o[0]!) if (!Number.isFinite(x)) bad++ }
+  assert.equal(bad, 0)
+  assert.ok((g2 as any).n[1].k.w < (g2 as any).n[1].k.buf.length)
+})

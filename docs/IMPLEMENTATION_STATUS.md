@@ -19,6 +19,7 @@
 
 | 능력 | 증거 | 등급 |
 |---|---|---|
+| **재생 중 계획 넘김에서 지연선 길이가 바뀌면 생기던 결함(TS NaN, Rust 범위 밖 접근)**: 무작위 그래프에 `pan`·`shaper`·`integrator`·`envelope`를 더하고 Rust와 재생 중 동작 시퀀스를 비교하다 3경우가 달랐다. 원인: 넘김이 버퍼(지연선, 잔향 줄)는 길이가 같을 때만 옮기면서 쓰기 위치는 늘 옮겼다. 지연 최대 길이를 줄인 계획으로 넘어가면 TS는 버퍼 끝 너머에 써서 NaN을 냈고(직접 확인: 1표본), Rust는 같은 자리에서 범위 밖 접근(멈춤)을 할 수 있었다. 이제 위치는 그 버퍼와 함께만 옮긴다(`STATE_PAIRS`, Rust `copy_state`). 시험 추가, 동등성 전체 통과 | `test/realtime-continue.test.ts`, `test/fuzz-graphs.ts`, `src/core/rtgraph.ts`, `rust/renat-dsp/src/kernels.rs` | 시험 |
 | **무작위 되먹임 그래프에 `place`(방·머리·잔향)를 넣자 드러난 결함**: 재생 중 계획 넘김(`adopt`)과 구간 반복이 보통 배열 상태(머리 필터 기억, 잔향 줄 위치)를 참조로 넘겨, 옛 그래프와 새 그래프가 같은 메모리에 썼다. 구간 반복이 매번 달라졌다(30개 중 여러 seed). 같은 길이면 원소를 제자리에 복사하도록 고쳤다(오디오 스레드에서 할당 없음). 무작위 그래프 30 seed의 실시간 = 배치·건너뛰기·구간 반복 정확, Rust 동등성 전체 통과 | `test/fuzz-graphs.ts`(place 추가), `test/rt-cluster-fuzz.test.ts`, `src/core/rtgraph.ts` | 시험 |
 | **사전 렌더 출력 듣기의 Rust 동등성과 TS 결함**: Rust 실시간 그래프에 외부 출력(녹음 등) 듣기를 넣었다. 재생 중 동작 동등성 시퀀스(42경우)에 아무도 읽지 않는 외부 출력 듣기를 섞자 10경우가 달랐다: TS가 외부 출력에서 다른 것으로 섞어 바꾸는 동안 멈춘 버퍼를 되풀이했다. 고친 뒤 42경우 모두 같음 | `scripts/rust-golden.ts`(외부 `xt` 듣기), `rust/renat-dsp/src/graph.rs`, `src/core/rtgraph.ts` | 시험 |
 | **봉인된 모듈 확인의 Rust 전환(동등성)**: `verifyStored`를 `rust/renat-core`로. 고정 모듈 4개에 손댄 경우 12가지(소스 변경, 옆에 심은 `.pyc`, 봉인 뒤 매니페스트 변경, 중복 포트·파라미터, 잘못된 기본값, 폴더 밖 경로, 깨진 JSON, 중복 키, init 없음, id 없음) 48경우 모두 TS와 같은 답(매니페스트 또는 같은 거절 코드·문구). 제품 경로는 아직 TS | `test/rust-module.test.ts`, 엔진 명령 `verify_module` | 시험 |
