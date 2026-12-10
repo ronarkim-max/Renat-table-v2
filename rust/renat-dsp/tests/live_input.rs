@@ -43,3 +43,19 @@ fn live_input_behind_a_delayed_edge_is_delayed() {
     g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
     for i in 0..128 { assert!((l[i] as f64 - rd(256 + i as isize - d as isize)).abs() < 1e-6, "delayed recording again at {i}") }
 }
+
+/// Listening to the live take alone hears the live input while one is given, else its recording.
+#[test]
+fn listening_to_a_live_take_hears_the_live_input() {
+    let plan: RtPlan = serde_json::from_str(include_str!("fixtures/live-plan.json")).unwrap();
+    let rec = plan.externals[0].data.clone();
+    let mut g = Graph::new(plan, 128).unwrap();
+    assert!(g.monitor(Some("mic"), None));
+    let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 { assert!((r[i] as f64 - rec[i]).abs() < 1e-6, "listening: recording at {i}") }
+    let mic: Vec<f32> = (0..128).map(|i| (0.8 * (i as f64 / 5.0).cos()) as f32).collect();
+    g.set_live_input(Some(&mic));
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 { assert!((r[i] - 0.5 * mic[i]).abs() < 1e-6, "listening: live at {i}") }
+}

@@ -141,6 +141,12 @@ test('take 0.1.2 live: while playing, a live input in place of the recording (TS
   for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - (i < D ? rd(128 + i - D) : 0.5 * mic[i - D]!)) < 1e-6, `delayed live at ${i}`)
   gd.setLiveInput(null); gd.process([L, R], 128)
   for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - rd(256 + i - D)) < 1e-6, `delayed recording again at ${i}`)
+  // listening to the live take alone hears the live input while one is given, else its recording
+  const gm = new RtGraph(plan, 128); assert.ok(gm.monitor('mic'))
+  gm.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(R[i]! - batch[i]!) < 1e-6, `listening: recording at ${i}`)
+  gm.setLiveInput(mic); gm.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(R[i]! - 0.5 * mic[i]!) < 1e-6, `listening: live at ${i}`)
   // the same plan in the Rust graph (when built): written for rust/renat-dsp tests/live_input.rs
   if (process.env.RENAT_LIVE_PLAN) writeFileSync(process.env.RENAT_LIVE_PLAN, JSON.stringify({ ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }))
 })

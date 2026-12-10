@@ -1,0 +1,77 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "a take was recorded",
+   "passed": true,
+   "detail": [
+    "take"
+   ]
+  },
+  {
+   "step": "the person marks the take live (one command)",
+   "passed": true,
+   "detail": {
+    "ok": true,
+    "head": {
+     "workId": "drone",
+     "branch": "main",
+     "revision": 5,
+     "hash": "ff7f2ef3866c72639e5a5d335688763a9b130b64a3fc95a3b9327d009af7c3d5"
+    },
+    "changed": [
+     "node:take#live",
+     "node:take#offset_s"
+    ]
+   }
+  },
+  {
+   "step": "listening to the take alone",
+   "passed": true,
+   "detail": [
+    {
+     "type": "monitor",
+     "ok": true,
+     "node": "take",
+     "asked": "take"
+    }
+   ]
+  },
+  {
+   "step": "without a live input: the recording, out of the piece: silence",
+   "passed": true,
+   "detail": {
+    "peak": 0,
+    "reports": 11
+   }
+  },
+  {
+   "step": "the live input shows it is on",
+   "passed": true
+  },
+  {
+   "step": "with the live input: the microphone's tone comes out of the take",
+   "passed": true,
+   "detail": {
+    "peak": 1.1298022270202637,
+    "reports": 12
+   }
+  },
+  {
+   "step": "the live input shows it is off",
+   "passed": true
+  },
+  {
+   "step": "off again: silence",
+   "passed": true,
+   "detail": {
+    "peak": 0
+   }
+  },
+  {
+   "step": "no error shown",
+   "passed": true,
+   "detail": "\ucd9c\ub825\uc774 \u00b11\uc744 \ub118\uc5b4(\ucd5c\ub300 1.13) \uc2a4\ud53c\ucee4\ub85c \uac00\ub294 \uc18c\ub9ac\ub294 \uc798\ub9bd\ub2c8\ub2e4. WAV\uc640 \ub80c\ub354\ub294 \uadf8\ub300\ub85c\uc785\ub2c8\ub2e4."
+  }
+ ]
+}

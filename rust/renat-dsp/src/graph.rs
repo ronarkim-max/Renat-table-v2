@@ -73,6 +73,8 @@ pub struct Graph {
     /// pre-rendered audio outputs one can listen to (a recorded take, a batch node): node, port, data; a monitor
     /// on one of them is (EXT, index)
     ext_audio: Vec<(String, String, Vec<f64>)>,
+    /// the live input's gain for each of those a live input replaces (listening to a live take hears it)
+    ext_live: Vec<Option<f64>>,
     mon_from: Option<(usize, usize)>,
     mon_left: usize,
     mon_total: usize,
@@ -165,9 +167,10 @@ impl Graph {
             n[i].feeds = feeds;
         }
         let ext_audio: Vec<(String, String, Vec<f64>)> = plan.externals.iter().filter(|x| x.domain == "audio").map(|x| (x.node.clone(), x.port.clone(), x.data.clone())).collect();
+        let ext_live: Vec<Option<f64>> = ext_audio.iter().map(|(n, p, _)| plan.live_inputs.iter().find(|l| &l.node == n && &l.port == p).map(|l| l.gain)).collect();
         let mut g = Graph {
             plan, n, sub: max_block, order: vec![], clusters: vec![], cluster_of: vec![], outputs: vec![], t: 0.0, max_block, splits, split_at: 0, c_start: 0.0,
-            ext_audio,
+            ext_audio, ext_live,
             monitor_fade: 0, mon: None, mon_from: None, mon_left: 0, mon_total: 1, watch_node: -1, watch_out: 0, watch_prev: f64::NAN, edge_seen: false,
             taps_paused: false, tap_buf: None, tap_src: vec![], record: None,
             live_buf: vec![0.0; LIVE_MAX], live_on: false, live_off: 0,
@@ -343,7 +346,9 @@ impl Graph {
                 let wt = |i: usize, left: usize| if i < left { w0 + dw * i as f64 } else if side == 0 { 1.0 } else { 0.0 };
                 if let Some((EXT, j)) = src {
                     let data = &self.ext_audio[j].2; let t0 = self.t as usize;
-                    for ch in out.iter_mut() { for i in 0..m { let w = wt(i, self.mon_left); let x = data.get(t0 + i).copied().unwrap_or(0.0); ch[offset + done + i] = (ch[offset + done + i] as f64 + x * w) as f32 } }
+                    // a live take while a live input is given: that input, at the take's gain
+                    let live = if self.live_on { self.ext_live[j] } else { None };
+                    for ch in out.iter_mut() { for i in 0..m { let w = wt(i, self.mon_left); let x = match live { Some(g) => g * self.live_buf.get(done + i).copied().unwrap_or(0.0), None => data.get(t0 + i).copied().unwrap_or(0.0) }; ch[offset + done + i] = (ch[offset + done + i] as f64 + x * w) as f32 } }
                 } else if let Some((ni, k)) = src {
                     let buf = &self.n[ni].outs[k];
                     for ch in out.iter_mut() { for i in 0..m { let w = wt(i, self.mon_left); ch[offset + done + i] = (ch[offset + done + i] as f64 + buf[i] * w) as f32 } }

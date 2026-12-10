@@ -176,7 +176,11 @@ export class RtGraph {
     this.maxBlock = maxBlock
     this.sub = maxBlock // decided after the feeds are known (planSchedule)
     this.monBuf = new Float64Array(maxBlock); this.monFromBuf = new Float64Array(maxBlock)
-    for (const x of plan.externals) if (x.domain === 'audio') this.extAudio.set(`${x.node}\u0000${x.port}`, Float64Array.from(x.data))
+    for (const x of plan.externals) if (x.domain === 'audio') {
+      const d = Float64Array.from(x.data), l = plan.live_inputs?.find(v => v.node === x.node && v.port === x.port)
+      this.extAudio.set(`${x.node}\u0000${x.port}`, d)
+      if (l) this.extLive.set(d, l.gain)
+    }
     const ratio = plan.control_hz / plan.audio_hz
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
     this.ctlTmp = new Float64Array(ctlMax)
@@ -237,6 +241,10 @@ export class RtGraph {
   private monFromExt: Float64Array | null = null
   private monFromBuf: Float64Array = new Float64Array(0)
   private extAudio = new Map<string, Float64Array>()
+  /** the live input's gain for an external a live input replaces (listening to a live take hears the live input) */
+  private extLive = new Map<Float64Array, number>()
+  private monLive: number | undefined
+  private monFromLive: number | undefined
   /**
    * Listen to one audio-rate output instead of the work's speakers (both channels, unity gain), or back
    * to the speakers with null. A monitoring choice of the person at the device: the work is not changed.
@@ -265,10 +273,11 @@ export class RtGraph {
     }
     if ((next !== this.mon || ext !== this.monExt) && this.monitorFade > 0 && this.t > 0) {
       // fading from a pre-rendered output: keep reading it (into its own buffer) while it fades
-      if (this.mon === this.monBuf && this.monExt) { this.monFromExt = this.monExt; this.monFrom = this.monFromBuf } else { this.monFromExt = null; this.monFrom = this.mon }
+      if (this.mon === this.monBuf && this.monExt) { this.monFromExt = this.monExt; this.monFromLive = this.monLive; this.monFrom = this.monFromBuf } else { this.monFromExt = null; this.monFrom = this.mon }
       this.monLeft = this.monTotal = this.monitorFade
     }
     this.monExt = ext
+    this.monLive = ext ? this.extLive.get(ext) : undefined
     this.mon = next
     return true
   }
@@ -581,8 +590,8 @@ export class RtGraph {
       this.liveOff = done
       this.step(m)
       const me = this.monExt, mf = this.monLeft > 0 ? this.monFromExt : null
-      if (me) for (let i = 0; i < m; i++) { const q = this.t + i; this.monBuf[i] = q < me.length ? me[q]! : 0 }
-      if (mf) for (let i = 0; i < m; i++) { const q = this.t + i; this.monFromBuf[i] = q < mf.length ? mf[q]! : 0 }
+      if (me) this.readMonitored(this.monBuf, me, this.monLive, m, done)
+      if (mf) this.readMonitored(this.monFromBuf, mf, this.monFromLive, m, done)
       // what reaches the device: one node (monitor) or the work's speakers; while switching, both, cross-faded
       const fading = this.monLeft > 0, f0 = this.monTotal - this.monLeft
       for (let side = 0; side < (fading ? 2 : 1); side++) {
@@ -616,6 +625,12 @@ export class RtGraph {
       tb[1] = tEnd
       tb[0] = tb[0]! + 1
     }
+  }
+
+  /** A pre-rendered output being listened to, this block: its data, or the live input that replaces it. */
+  private readMonitored(buf: Float64Array, d: Float64Array, live: number | undefined, m: number, off: number): void {
+    if (live !== undefined && this.liveOn) { for (let i = 0; i < m; i++) buf[i] = live * (this.liveBuf[off + i] ?? 0); return }
+    for (let i = 0; i < m; i++) { const q = this.t + i; buf[i] = q < d.length ? d[q]! : 0 }
   }
 
   /** Advance the whole graph by m audio samples (and the matching control samples). */
