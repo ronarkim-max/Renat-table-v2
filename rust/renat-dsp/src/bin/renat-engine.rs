@@ -158,6 +158,13 @@ fn handle(req: &Value) -> Result<Value, String> {
                 Err(e) => json!({ "error": e.message, "at": e.at }),
             }).collect::<Vec<_>>() }))
         }
+        "verify_module" => {
+            // a sealed module directory (renat-core module.rs = verifyStored): {"dir"} → {"manifest"} or {"refused":{code,message}}
+            match renat_core::module::verify_stored(std::path::Path::new(req["dir"].as_str().unwrap_or(""))) {
+                Ok(m) => Ok(json!({ "manifest": m })),
+                Err((code, message)) => Ok(json!({ "refused": { "code": code, "message": message } })),
+            }
+        }
         "field_mesh" => {
             // the surface where a number field is zero (renat-ir polygon.rs): {"src","half","res"} → {"vertices","faces"}
             let e = match renat_ir::compile(req["src"].as_str().unwrap_or(""), renat_ir::Ty::F) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };

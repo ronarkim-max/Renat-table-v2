@@ -19,6 +19,7 @@
 
 | 능력 | 증거 | 등급 |
 |---|---|---|
+| **봉인된 모듈 확인의 Rust 전환(동등성)**: `verifyStored`를 `rust/renat-core`로. 고정 모듈 4개에 손댄 경우 12가지(소스 변경, 옆에 심은 `.pyc`, 봉인 뒤 매니페스트 변경, 중복 포트·파라미터, 잘못된 기본값, 폴더 밖 경로, 깨진 JSON, 중복 키, init 없음, id 없음) 48경우 모두 TS와 같은 답(매니페스트 또는 같은 거절 코드·문구). 제품 경로는 아직 TS | `test/rust-module.test.ts`, 엔진 명령 `verify_module` | 시험 |
 | **위상이 바뀌는 형상(`field_mesh`)**: 거리 식이 0인 곳을 Rust가 메시로(사면체 행진, 정점 공유, 사면체 부피로 면 방향). 공: 정점이 반지름 1에서 2 % 안, 닫힘, 부피 4π/3. 떨어진 공 둘 → 붙이면 하나, 도넛(오일러 4 → 2, 0). 메시 뷰에 바로 잇는다. 검사기 식 편집기, AI 틀린 식 거절. 0.1.1: 식이 읽는 s1..s4가 노드 값(손으로 돌리면 둘 → 하나로 붙음). 0.1.2: t를 읽는 식은 뷰가 재생 위치의 시간으로 그린다(실제 Chrome·GPU: 0초 정점 326 = 하나, 4초 680 = 둘, 호스트와 같은 수, 0초로 돌아가면 다시 하나) |  `rust/renat-ir/src/polygon.rs`(시험 2), `test/field-mesh.test.ts`, `scripts/verify-field-time-ui.py`(5/5), [V2-IMPL-12](DECISIONS.md) | 시험 + 실행 |
 | **방의 확산 잔향(`place` 0.1.3 `tail`)**: 방 크기에서 나오는 되먹임 지연망(8줄, 평균 자유 경로, Householder). 시험: 6×9×3 m 방의 임펄스 응답 T20이 Sabine 시간과 15 % 안(흡수 0.3, 0.6). TS = Rust(동등성 434경우, 상태 넘김 63경우). 0.1.2 보관 | `test/place.test.ts`, `test/sweep-cases.ts`, `scripts/rust-golden.ts` | 시험 |
 | **머리 모델(`place` 0.1.2 `head`)**: 패닝 대신 공 모양 머리(Brown & Duda 그늘 필터 + 머리 둘레 시간). 오른쪽 2 m의 소리: 먼 귀가 0.656 ms 늦고(식 그대로), 6 kHz는 먼 귀가 8 dB 넘게 작고 200 Hz는 2 dB 안. TS = Rust(동등성 420경우, 상태 넘김 포함). 함께 고침: TS `exportState`가 보통 배열 상태를 참조로 내보내던 것. 0.1.1 보관 | `test/place.test.ts`, `scripts/rust-golden.ts`, `test/sweep-cases.ts` | 시험 |
