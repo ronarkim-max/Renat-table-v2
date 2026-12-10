@@ -31,7 +31,7 @@ test('R2: an extra `node` on an agent setClock does not hide the pinned node it 
   const plain = { op: 'setClock', rate_hz: 250, duration_s: 5 }, sneaky = { ...plain, node: 'q' }
   for (const op of [plain, sneaky]) assert.throws(() => applyOps(c, [op as any], reg, 'ai:x'), (e: any) => e.code === 'pinned', JSON.stringify(op))
   if (!RustEngine.locate()) return
-  const rust = RustEngine.find(), registry: any = {}
+  const rust = RustEngine.find()!, registry: any = {}
   for (const e of reg.list()) registry[e.manifest.module.hash] = { manifest: e.manifest, native: e.kind === 'native' }
   try {
     const res = (await rust.request({ cmd: 'apply_many', registry, cases: [plain, sneaky].map(op => ({ content: c, ops: [op], origin: 'ai:x', return_content: true })) })).results as any[]
