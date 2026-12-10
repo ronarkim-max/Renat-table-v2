@@ -74,3 +74,23 @@ test('place 0.1.1 room: each wall\'s first reflection arrives at its mirror imag
   const { ARCHIVE } = await import('../src/core/primitives-archive/index.ts')
   assert.ok(ARCHIVE.some(a => a.manifest.module.id === 'renat.prim.place' && a.manifest.module.version === '0.1.0' && !a.manifest.parameters.some(p => p.id === 'room_w')), '0.1.0 kept as it was')
 })
+
+test('place 0.1.2 head: a source on the right — the far ear hears it later by the way around the head and duller; low notes stay near equal', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const N = 9600, R0 = 48000
+  const run = (x: Float64Array) => {
+    const k = new KERNELS['Place']!(); k.init({ x: 2, y: 0, z: 0, glide_s: 0, speed_ms: 343, max_dist_m: 30, room_w: 0, room_d: 0, room_h: 0, absorb: 0, head: 1 }, 0, R0, N)
+    const L = new Float64Array(N), R = new Float64Array(N)
+    k.process([x, null, null, null], [N, 0, 0, 0], [L, R], N)
+    return { L, R }
+  }
+  const tone = (f: number) => { const { L, R } = run(Float64Array.from({ length: N }, (_, i) => Math.sin((2 * Math.PI * f * i) / R0))); const rms = (a: Float64Array) => Math.sqrt(a.slice(N / 2).reduce((s, v) => s + v * v, 0) / (N / 2)); return 20 * Math.log10(rms(R) / rms(L)) }
+  const lo = tone(200), hi = tone(6000)
+  assert.ok(lo > 0 && lo < 2, `200 Hz: near ear louder by ${lo.toFixed(2)} dB`)
+  assert.ok(hi > 8, `6 kHz: the head shadows the far ear by ${hi.toFixed(1)} dB`)
+  const click = new Float64Array(N); click[0] = 1
+  const { L, R } = run(click)
+  const peak = (a: Float64Array) => a.reduce((b, v, i) => (Math.abs(v) > Math.abs(a[b]!) ? i : b), 0)
+  const lag = (peak(L) - peak(R)) / R0, want = (0.0875 / 343) * (1 + Math.PI / 2)
+  assert.ok(Math.abs(lag - want) < 3e-5, `the far ear ${(lag * 1e3).toFixed(3)} ms later (way around the head ${(want * 1e3).toFixed(3)} ms)`)
+})

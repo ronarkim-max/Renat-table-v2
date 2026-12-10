@@ -473,6 +473,9 @@ export class Pan implements RtKernel {
  * 0.1.1: a room — walls at x = ±room_w/2, y = ±room_d/2, z = ±room_h/2 around the listener (0 = no walls on
  * that axis). Each wall adds the source's mirror image (first reflections), heard from its own direction at its
  * own distance and time, scaled by 1 − absorb. Reflections use the distance now (the travel line is shared).
+ * 0.1.2: `head` 1 = a head between the ears instead of the pan (Brown & Duda's spherical head: per ear a one-pole
+ * one-zero shadow filter whose treble follows the angle to that ear, and the time around the head, Woodworth),
+ * for headphones. Radius 8.75 cm. The ear direction is the source's direction now; reflections keep the pan.
  */
 export class Place implements RtKernel {
   p: any = {}
@@ -488,6 +491,8 @@ export class Place implements RtKernel {
   uy = 0
   uz = 0
   primed = 0
+  hl = [0, 0] // the head filters' memory, left: x1, y1
+  hr = [0, 0]
   init(p: any, _s: number, rate: number) {
     this.p = { ...p }; this.rate = rate
     const B = Math.max(4, Math.ceil((p.max_dist_m / p.speed_ms) * rate) + 4)
@@ -522,6 +527,18 @@ export class Place implements RtKernel {
       for (let it = 0; it < 3; it++) tau = Math.min(maxD, this.at(this.dh, tau) * k0)
       const g = this.at(this.buf, tau) / Math.max(1, tau / k0), th = (this.at(this.qh, tau) + 1) * (Math.PI / 4)
       let l = g * Math.cos(th), r = g * Math.sin(th)
+      if (this.p.head > 0) {
+        const cx = d > 0 ? px / d : 0, A = 0.0875, beta = (2 * this.p.speed_ms) / A, K = 2 * this.rate, att = 1 / Math.max(1, tau / k0)
+        for (let e = 0; e < 2; e++) {
+          const c = Math.min(1, Math.max(-1, e ? cx : -cx)), th2 = Math.acos(c)
+          const itd = (A / this.p.speed_ms) * (th2 < Math.PI / 2 ? 1 - c : 1 + th2 - Math.PI / 2)
+          const xe = att * this.at(this.buf, Math.min(maxD, tau + itd * this.rate)), al = 1.05 + 0.95 * Math.cos(1.2 * th2)
+          const den = 1 + K / beta, b0 = (1 + (al * K) / beta) / den, b1 = (1 - (al * K) / beta) / den, a1 = (1 - K / beta) / den
+          const m = e ? this.hr : this.hl, y = b0 * xe + b1 * m[0]! - a1 * m[1]!
+          m[0] = xe; m[1] = y
+          if (e) r = y; else l = y
+        }
+      }
       const W = this.p.room_w, D = this.p.room_d, Hh = this.p.room_h, keep = 1 - this.p.absorb
       if (W > 0 || D > 0 || Hh > 0) for (let m = 0; m < 6; m++) {
         const ax = m >> 1, size = ax === 0 ? W : ax === 1 ? D : Hh
@@ -535,9 +552,9 @@ export class Place implements RtKernel {
       L[i] = l; R[i] = r
     }
   }
-  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed } }
-  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed } }
-  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.w = 0; this.primed = 0 }
+  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed, hl: [...this.hl], hr: [...this.hr] } }
+  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed; this.hl = [...(s.hl ?? [0, 0])]; this.hr = [...(s.hr ?? [0, 0])] } }
+  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.hl = [0, 0]; this.hr = [0, 0]; this.w = 0; this.primed = 0 }
 }
 
 /**

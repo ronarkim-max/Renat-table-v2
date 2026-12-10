@@ -106,7 +106,7 @@ interface Ring { buf: Float64Array; w: number }
 export const STATE_FIELDS: Record<string, string[]> = {
   Oscillator: ['phase'], Noise: ['t', 'k'], Integrator: ['y'], Biquad: ['x1', 'x2', 'y1', 'y2'], Delay: ['w', 'buf'],
   Adsr: ['v', 'stage', 'gate'], Slew: ['y'], ToAudio: ['ai', 'cBase', 'last', 'before'], ToControl: ['k', 'ai', 'acc', 'peak', 'cnt', 'held'],
-  Steps: ['idx', 'prev', 'prevR'], Chance: ['k', 'since', 'left', 'prev', 'val'], Place: ['w', 'buf', 'dh', 'qh', 'sx', 'sy', 'sz', 'ux', 'uy', 'uz', 'primed'],
+  Steps: ['idx', 'prev', 'prevR'], Chance: ['k', 'since', 'left', 'prev', 'val'], Place: ['w', 'buf', 'dh', 'qh', 'sx', 'sy', 'sz', 'ux', 'uy', 'uz', 'primed', 'hl', 'hr'],
 }
 
 /** RtGraph.exportState(): plain values, so it can cross threads (postMessage). */
@@ -423,7 +423,7 @@ export class RtGraph {
       const fields = STATE_FIELDS[node.plan.kernel] ?? STATE_FIELDS[node.plan.kernel.split('@')[0]!]
       if (fields) {
         const v: Record<string, unknown> = {}
-        for (const f of fields) { const x = (node.k as any)[f]; v[f] = x instanceof Float64Array ? x.slice() : x }
+        for (const f of fields) { const x = (node.k as any)[f]; v[f] = x instanceof Float64Array ? x.slice() : Array.isArray(x) ? x.slice() : x }
         kernels.push({ node: i, id: node.plan.id, v })
       }
       node.feeds.forEach((f, k) => { if (f.ring) rings.push({ node: i, feed: k, buf: f.ring.buf.slice(), w: f.ring.w }) })
