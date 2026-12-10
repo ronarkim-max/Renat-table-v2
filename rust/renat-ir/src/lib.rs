@@ -310,6 +310,10 @@ fn rn_noise(q: vec3f) -> f32 {
 
 pub mod motion;
 
+/// The expression language's version: shapes, colours and motions written in it mean the same in every
+/// runtime that declares it (the host refuses an engine with another).
+pub const LANGUAGE: &str = "renat-ir/0.1";
+
 #[cfg(test)]
 mod tests {
     use super::*;

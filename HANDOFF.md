@@ -28,7 +28,7 @@
    - 부분 렌더(`realtimeBatchNodes`).
    - 독립 검토 없이 검토 완료라고 쓰지 않는다. 완료 기준: 발견 결함의 회귀 시험과 수정.
 2. **R2 로컬 추론 동시 부하 (사용자 승인 대기)**. 이미 설치된 일반 로컬 모델(Ollama)로 라이브 뷰 + 오디오와 동시에 생성한다. "RENAT AI 모델이 아닌 대리 부하"로 기록한다.
-3. **RENAT AI 쪽 계약 정렬 (RENAT AI 담당)**. 계약 사본 갱신, 409 `conflict-pending` 처리. 그리고 공유 도구 `lce_conformance.py score`가 잘못된 단계 번호의 fixture에서 IndexError로 죽는 것(시험 5). `UPSTREAM.json` 해시로 묶여 있어 양쪽이 함께 고친다.
+3. **RENAT AI 쪽 계약 정렬 (RENAT AI 담당)**. Table 쪽 버전 목록은 `src/core/versions.ts`, 계약 파일 해시는 `contracts/lce-01/SHA256SUMS`(`npm run versions`)이다. RENAT AI의 `UPSTREAM.json`과 이 목록을 비교하면 어긋난 파일이 드러난다. 계약 사본 갱신, 409 `conflict-pending` 처리. 그리고 공유 도구 `lce_conformance.py score`가 잘못된 단계 번호의 fixture에서 IndexError로 죽는 것(시험 5). `UPSTREAM.json` 해시로 묶여 있어 양쪽이 함께 고친다.
 4. **P2 남은 것**:
    - 시각 폭: 형상 식(`mesh_view` `shape`, Rust 컴파일 → GPU, [V2-IMPL-08](docs/DECISIONS.md))이 들어왔다. GPU 픽셀 = CPU 평가 픽셀은 컨테이너에서 확인(덮임 차이 3~12픽셀). 시험 11(숨 쉬는 조각): 형상이 킥을 따름(상관 0.99987), 보호된 형상에 AI 변경은 대기 후보, 틀린 식은 AI·도구 명령에서 호스트가 거절. 색 식(`mesh_view` 0.1.2 `colour`)도 들어왔다(GPU = CPU). 움직임 식(`mesh_view` 0.1.3 `motion`, 힘의 장으로 정점을 GPU에서 움직임, GPU = CPU)도 들어왔다. 시험 12(터졌다가 모이는 형상)에서 쉬는 자리 `r`이 필요해 더했다. 변형된 표면의 법선도 GPU에서 다시 계산한다. 검사기에 식 편집 칸(쓰는 동안 확인, 틀린 곳 표시)이 있다. 이웃 항 `l`로 표면이 함께 움직인다(걸음당 GPU 한 번 계산). 다음: 충돌·자기 교차, PC GPU에서 움직임 실측(Rust 빌드 승인 대기).
    - 인간 파일럿 E3/R3(ACS-001·AQB)은 사람이 필요하다.

@@ -18,6 +18,7 @@ import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { RustWorkStore } from './rust-store.ts'
+import { VERSIONS } from '../core/versions.ts'
 
 /** `RENAT_STORE=rust`: the work store runs in the Rust engine (same files, same rules; rust/renat-core store.rs). */
 const rustStore = () => process.env.RENAT_STORE === 'rust' && RustWorkStore.available()
@@ -402,6 +403,11 @@ export class Session extends EventEmitter {
     try { this.rust = RustEngine.find() } catch (e) { this.rustFailed = (e as Error).message }
     return this.rust
   }
+  /** The versions this host speaks and whether the Rust engine fits them (GET /api/about). */
+  about() {
+    const path = RustEngine.locate()
+    return { versions: VERSIONS, rust_engine: path ? { path, ok: true } : { ok: false, why: RustEngine.whyNot }, store: this.store instanceof WorkStore ? 'typescript' : 'rust' }
+  }
   /** Which engine computed the last sound output (WAV, captures): 'rust' or 'ts', and why not Rust. */
   lastAudioEngine: { engine: 'rust' | 'ts'; reason?: string } = { engine: 'ts' }
 
@@ -433,7 +439,7 @@ export class Session extends EventEmitter {
   /** A motion (mesh_view `motion`, a force field of p, v, t, s1..s4) compiled by the Rust engine to its compute kernel. */
   async compileMotion(src: string): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
     const rust = this.rustEngine()
-    if (!rust) return { ok: false, error: 'the Rust engine is not built here: motions need it (cd rust && cargo build --release)' }
+    if (!rust) return { ok: false, error: `motions need the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
     try { const r = await rust.request({ cmd: 'motion', src }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
     catch (e) { const m = /at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[1]), error: m[2]! } : { ok: false, error: (e as Error).message } }
   }
@@ -448,7 +454,7 @@ export class Session extends EventEmitter {
   /** A field expression (mesh_view `shape`, rust/renat-ir) compiled to WGSL by the Rust engine. */
   async compileField(src: string, type: 'v3' | 'f' = 'v3', name: 'field' | 'colour' = 'field'): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
     const rust = this.rustEngine()
-    if (!rust) return { ok: false, error: 'the Rust engine is not built here: shapes need it (cd rust && cargo build --release)' }
+    if (!rust) return { ok: false, error: `shapes need the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
     try { const r = await rust.request({ cmd: 'field', src, type, name }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
     catch (e) { const m = /at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[1]), error: m[2]! } : { ok: false, error: (e as Error).message } }
   }
@@ -475,7 +481,7 @@ export class Session extends EventEmitter {
         this.lastAudioEngine = { engine: 'rust' }
         return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash }
       } catch (e) { this.lastAudioEngine = { engine: 'ts', reason: (e as Error).message } }
-    } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : 'no Rust engine built') }
+    } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : RustEngine.whyNot ?? 'no Rust engine') }
     const r = hash && hash !== head.hash ? await this.engine.render(content) : await this.render()
     const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
     const left = new Float64Array(n), right = new Float64Array(n)

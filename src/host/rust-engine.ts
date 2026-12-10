@@ -4,8 +4,9 @@
  * refused cleanly and the TypeScript path stays available. Found at RENAT_ENGINE, else the workspace's
  * release build; absent → `RustEngine.find()` returns null.
  */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import { engineMismatch } from '../core/versions.ts'
 import { fileURLToPath } from 'node:url'
 import type { RtPlan } from '../core/rtgraph.ts'
 
@@ -19,11 +20,26 @@ export class RustEngine {
   private dead: Error | null = null
   readonly path: string
 
+  /** Why the last locate() found no usable engine (absent, or a version mismatch), if it did not. */
+  static whyNot: string | null = null
+  private static checked = new Map<string, string | null>()
   static locate(): string | null {
     const env = process.env.RENAT_ENGINE
-    if (env) return existsSync(env) ? env : null
-    const p = fileURLToPath(new URL(`../../rust/target/release/${exe}`, import.meta.url))
-    return existsSync(p) ? p : null
+    const p = env ?? fileURLToPath(new URL(`../../rust/target/release/${exe}`, import.meta.url))
+    if (!existsSync(p)) { RustEngine.whyNot = env ? `RENAT_ENGINE ${env} does not exist` : 'the Rust engine is not built (cd rust && cargo build --release)'; return null }
+    // handshake once per binary (path + modification time): protocol, expression language, work schema
+    const key = `${p}@${statSync(p).mtimeMs}`
+    if (!RustEngine.checked.has(key)) {
+      let why: string | null
+      try {
+        const out = spawnSync(p, [], { input: '{"id":1,"cmd":"version"}\n', encoding: 'utf8', timeout: 10_000 })
+        const v = JSON.parse(String(out.stdout).split('\n')[0] ?? '')
+        why = engineMismatch(v)
+      } catch (e) { why = `the engine did not answer its version (${(e as Error).message})` }
+      RustEngine.checked.set(key, why)
+    }
+    RustEngine.whyNot = RustEngine.checked.get(key)!
+    return RustEngine.whyNot ? null : p
   }
   static find(): RustEngine | null { const p = RustEngine.locate(); return p ? new RustEngine(p) : null }
 

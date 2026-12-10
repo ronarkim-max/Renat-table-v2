@@ -22,6 +22,9 @@
 //! Errors: {"id":…,"ok":false,"error":"…"}.
 
 use renat_dsp::{Graph, RtPlan};
+
+/// The JSON-lines protocol's version (src/core/versions.ts ENGINE_PROTOCOL): commands and answers above.
+const PROTOCOL: &str = "renat-engine/1";
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
@@ -41,7 +44,8 @@ fn f32s(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect()
 fn handle(req: &Value) -> Result<Value, String> {
     let cmd = req["cmd"].as_str().unwrap_or("");
     match cmd {
-        "version" => Ok(json!({ "engine": "renat-dsp", "version": env!("CARGO_PKG_VERSION") })),
+        // the handshake: the host uses this engine only when protocol, expression language and work schema match its own
+        "version" => Ok(json!({ "engine": "renat-dsp", "version": env!("CARGO_PKG_VERSION"), "protocol": PROTOCOL, "ir": renat_ir::LANGUAGE, "work_schema": "renat.work/0.1", "native_abi": "renat-native/0" })),
         "render" | "seek" => {
             let plan: RtPlan = serde_json::from_value(req["plan"].clone()).map_err(|e| format!("plan: {e}"))?;
             let rate = plan.audio_hz;

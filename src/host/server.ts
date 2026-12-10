@@ -157,6 +157,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
       }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
+      if (req.method === 'GET' && p === '/api/about') return json(200, session.about())
       if (req.method === 'GET' && p === '/api/pitch') {
         // the pitch of one signal output around a time (autocorrelation): tuning a feedback loop by number
         const q = url.searchParams, r = await session.render()
