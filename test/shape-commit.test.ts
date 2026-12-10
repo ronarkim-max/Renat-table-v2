@@ -60,6 +60,12 @@ test('agent shapes: a broken one is refused with its position, a good one applie
   const slide = (friction: number) => s.runMotion('vec3(0, 0, -9.8)', { state: new Float32Array([0, 0, -1, 1, 2, 0, 0, 0]), rest: new Float32Array([0, 0, -1]) }, 1 / 240, 1, 0, new Float32Array(480 * 4), undefined, { src: 'p.z + 1', bounce: 0, moving: true, friction })
   assert.ok(Math.abs((await slide(0))[4]! - 2) < 1e-3 && Math.abs((await slide(0.05))[4]!) < 1e-3, 'friction stops the slide')
   assert.ok((await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z + 1', bounce: 0.3, friction: 0.1 })).ok)
+  // 0.1.11 spacing: a crowd kernel (one dispatch per step) even without a solid surface; the CPU keeps them apart
+  const crowdK = await s.compileMotion('vec3(0, 0, -9.8)', { src: '', bounce: 0, spacing: 0.1 })
+  assert.ok(crowdK.ok && crowdK.wgsl.includes('fn motion_step') && crowdK.wgsl.includes('push'), 'the crowd kernel')
+  const column = new Float32Array([0, 0, 0, 0, 0, 0.05])
+  const pair = await s.runMotion('vec3(0, 0, 0)', { positions: column }, 1 / 240, 1, 0, new Float32Array(10 * 4), undefined, { src: '', bounce: 0, spacing: 0.1 })
+  assert.ok(Math.abs(pair[2]! - pair[10]!) <= 0.05 + 1e-6, 'closer than spacing at rest: kept at their rest distance, not pushed apart')
   const kernel = await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z + 1', bounce: 0.3 })
   assert.ok(kernel.ok && kernel.wgsl.includes('fn solid(') && kernel.wgsl.includes('0.3'), 'the kernel carries the solid and its bounce')
   const badSolid = await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z +', bounce: 0.3 })

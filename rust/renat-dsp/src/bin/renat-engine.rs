@@ -183,11 +183,14 @@ fn handle(req: &Value) -> Result<Value, String> {
             let prev = [pv.first().copied().unwrap_or(0.0), pv.get(1).copied().unwrap_or(0.0), pv.get(2).copied().unwrap_or(0.0), pv.get(3).copied().unwrap_or(0.0)];
             // "friction" (mesh_view ≥ 0.1.9): share of the sliding speed taken away per step while touching
             let friction = (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0);
-            let solid = solid_e.as_ref().map(|x| renat_ir::motion::Solid { e: x, bounce, moving, prev, friction });
+            // "spacing" (mesh_view ≥ 0.1.11): the points keep apart (n², small forms); a crowd needs no solid surface
+            let spacing = (req["spacing"].as_f64().unwrap_or(0.0) as f32).max(0.0);
+            let solid = if solid_e.is_some() || spacing > 0.0 { Some(renat_ir::motion::Solid { e: solid_e.as_ref(), bounce, moving, prev, friction, spacing }) } else { None };
             let mut signals: Vec<u8> = e.signals.iter().chain(solid_e.iter().flat_map(|x| x.signals.iter())).map(|k| k + 1).collect();
             signals.sort_unstable(); signals.dedup();
             let uses_time = e.uses_time || solid_e.as_ref().is_some_and(|x| x.uses_time);
-            if cmd == "motion" { return Ok(json!({ "wgsl": if renat_ir::uses_neighbours(&e) { renat_ir::motion::wgsl_coupled_in(&e, solid.as_ref()) } else { renat_ir::motion::wgsl_in(&e, solid.as_ref()) }, "coupled": renat_ir::uses_neighbours(&e), "signals": signals, "uses_time": uses_time })) }
+            let coupled = renat_ir::uses_neighbours(&e) || spacing > 0.0;
+            if cmd == "motion" { return Ok(json!({ "wgsl": if coupled { renat_ir::motion::wgsl_coupled_in(&e, solid.as_ref()) } else { renat_ir::motion::wgsl_in(&e, solid.as_ref()) }, "coupled": coupled, "signals": signals, "uses_time": uses_time })) }
             let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
             // "positions": the rest positions (the start, at rest); with "state", give them as "rest"
             let rest = if req["rest"].is_array() { f("rest") } else { f("positions") };

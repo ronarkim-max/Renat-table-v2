@@ -399,7 +399,10 @@ const DEFS: Def[] = [
       { id: 'solid', type: 'string', default: '', update: 'live', modulatable: false },
       { id: 'bounce', type: 'number', default: 0.5, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.9: while touching the solid, this share of the sliding speed goes each step (0 = slides freely)
-      { id: 'friction', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'friction', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.11: the moving points keep this far apart (not closer than at rest): a crowd piles instead of passing
+      // through itself. All pairs each step: for small forms (a few thousand points). 0 = none
+      { id: 'spacing', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

@@ -28,7 +28,11 @@ use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOI
 /// new contact: below it a point rests on the solid (it would otherwise pop off a rising floor in tiny hops).
 /// `friction` (mesh_view ≥ 0.1.9; 0 = none): while touching, this share of the velocity along the surface is
 /// taken away each step (a point sliding on a floor slows and stops; the surface itself is taken as not sliding).
-pub struct Solid<'a> { pub e: &'a Expr, pub bounce: f32, pub moving: bool, pub prev: [f32; 4], pub friction: f32 }
+/// `spacing` (mesh_view ≥ 0.1.11; 0 = none): the points keep this far from each other (not closer than they
+/// were at rest), each pushed half the overlap away from where the others were the step before and their
+/// approach removed — a crowd that piles instead of passing through itself. All pairs (n²): small forms only.
+/// `e` None: no solid surface, only the spacing.
+pub struct Solid<'a> { pub e: Option<&'a Expr>, pub bounce: f32, pub moving: bool, pub prev: [f32; 4], pub friction: f32, pub spacing: f32 }
 /// The resting speed (m/s) of mesh_view ≥ 0.1.8 solids.
 pub const STILL: f32 = 0.1;
 
@@ -36,10 +40,11 @@ pub const STILL: f32 = 0.1;
 const H: f32 = 1e-3;
 /// Returns the speed into the surface when the point was inside (0 if it was moving out), else None.
 fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4], sp: [f32; 4], dt: f32) -> Option<f32> {
-    let f = |q: [f32; 3]| sd.e.eval(&Inputs { p: q, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
+    let Some(se) = sd.e else { return None };
+    let f = |q: [f32; 3]| se.eval(&Inputs { p: q, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
     let d = f(*p);
     if !(d < 0.0) { return None }
-    let d0 = if sd.moving { sd.e.eval(&Inputs { p: *p, n: [0.0; 3], t: t - dt, s: sp, r: [0.0; 3], l: [0.0; 3] }).as_f() } else { d };
+    let d0 = if sd.moving { se.eval(&Inputs { p: *p, n: [0.0; 3], t: t - dt, s: sp, r: [0.0; 3], l: [0.0; 3] }).as_f() } else { d };
     let mut g = [0f32; 3];
     for c in 0..3 { let (mut a, mut b) = (*p, *p); a[c] += H; b[c] -= H; g[c] = (f(a) - f(b)) / (2.0 * H) }
     let gl = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
@@ -83,8 +88,31 @@ fn collide_wgsl(bounce: f32, moving: bool, friction: f32) -> String {
     }}
 "#)
 }
+/// The crowd in WGSL (the coupled kernel: `q` the new position, `v`, `r`; `src` the step before), as [`run_coupled`].
+fn crowd_wgsl(spacing: f32) -> String {
+    let sp = { let s = format!("{spacing:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } };
+    format!(r#"  {{
+    var push = vec3f(0.0); var dv = vec3f(0.0);
+    for (var j = 0u; j < mu.n; j++) {{
+      if (j == i) {{ continue; }}
+      let dvec = q - src[2u * j].xyz;
+      let d = sqrt(dvec.x * dvec.x + dvec.y * dvec.y + dvec.z * dvec.z);
+      let rq = r - vec3f(rest[3u * j], rest[3u * j + 1u], rest[3u * j + 2u]);
+      let goal = min({sp}, sqrt(rq.x * rq.x + rq.y * rq.y + rq.z * rq.z));
+      if (d < goal && d > 1e-6) {{
+        let nn = dvec / d;
+        push = push + nn * ((goal - d) * 0.5);
+        let w = v - src[2u * j + 1u].xyz;
+        let vr = w.x * nn.x + w.y * nn.y + w.z * nn.z;
+        if (vr < 0.0) {{ dv = dv - nn * (vr * 0.5); }}
+      }}
+    }}
+    q = q + push; v = v + dv;
+  }}
+"#)
+}
 /// The noise helper once, whether the force, the solid or both use it.
-fn noise_for(e: &Expr, solid: Option<&Solid>) -> &'static str { if uses_noise(e) || solid.is_some_and(|s| uses_noise(s.e)) { NOISE_WGSL } else { "" } }
+fn noise_for(e: &Expr, solid: Option<&Solid>) -> &'static str { if uses_noise(e) || solid.is_some_and(|s| s.e.is_some_and(uses_noise)) { NOISE_WGSL } else { "" } }
 
 /// State layout: 8 floats per point (p.xyz, 1, v.xyz, 0) — two vec4f on the GPU.
 pub const STRIDE: usize = 8;
@@ -122,8 +150,9 @@ pub fn run(e: &Expr, state: &mut [f32], rest: &[f32], nb: Option<(&[u32], &[u32]
 /// [`run`] with a solid the points collide with (after each step).
 #[allow(clippy::too_many_arguments)]
 pub fn run_in(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, from: u32, sig: &[[f32; 4]]) {
-    if uses_neighbours(e) {
+    if uses_neighbours(e) || solid.is_some_and(|s| s.spacing > 0.0) {
         if let Some((off, nbr)) = nb { return run_coupled(e, solid, state, rest, off, nbr, dt, damp, from, sig) }
+        if solid.is_some_and(|s| s.spacing > 0.0) { let off = vec![0u32; state.len() / STRIDE + 1]; return run_coupled(e, solid, state, rest, &off, &[], dt, damp, from, sig) }
     }
     for (i, pt) in state.chunks_exact_mut(STRIDE).enumerate() {
         let (mut p, mut v) = ([pt[0], pt[1], pt[2]], [pt[4], pt[5], pt[6]]);
@@ -141,7 +170,13 @@ pub fn run_in(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], 
 /// Every point reads its neighbours' positions of the step before (Jacobi), as the GPU's one dispatch per step.
 #[allow(clippy::too_many_arguments)]
 fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u32], dt: f32, damp: f32, from: u32, sig: &[[f32; 4]]) {
+    run_coupled_rec(e, solid, state, rest, off, nbr, dt, damp, from, sig, &mut |_, _, _, _| {})
+}
+/// [`run_coupled`] telling `rec` (step, point, the solid collision's answer, the point's final position) each step.
+#[allow(clippy::too_many_arguments)]
+fn run_coupled_rec(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u32], dt: f32, damp: f32, from: u32, sig: &[[f32; 4]], rec: &mut dyn FnMut(usize, usize, Option<f32>, [f32; 3])) {
     let n = state.len() / STRIDE;
+    let spacing = solid.map_or(0.0, |s| s.spacing);
     let mut prev = state.to_vec();
     for (k, s) in sig.iter().enumerate() {
         let t = (from + k as u32) as f32 * dt;
@@ -160,7 +195,26 @@ fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32],
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l }).as_v3();
             let mut p2 = p;
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p2[c] += v[c] * dt }
-            if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); }
+            let hit = if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt) } else { None };
+            if spacing > 0.0 {
+                // the crowd: away from where the others were a step ago, not closer than at rest
+                let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
+                for q in 0..n {
+                    if q == i { continue }
+                    let dvec = [p2[0] - prev[q * STRIDE], p2[1] - prev[q * STRIDE + 1], p2[2] - prev[q * STRIDE + 2]];
+                    let d = (dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2]).sqrt();
+                    let rq = [r[0] - rest[q * 3], r[1] - rest[q * 3 + 1], r[2] - rest[q * 3 + 2]];
+                    let goal = f32::min(spacing, (rq[0] * rq[0] + rq[1] * rq[1] + rq[2] * rq[2]).sqrt());
+                    if d < goal && d > 1e-6 {
+                        let nn = [dvec[0] / d, dvec[1] / d, dvec[2] / d];
+                        for c in 0..3 { push[c] += nn[c] * (goal - d) * 0.5 }
+                        let vr = (v[0] - prev[q * STRIDE + 4]) * nn[0] + (v[1] - prev[q * STRIDE + 5]) * nn[1] + (v[2] - prev[q * STRIDE + 6]) * nn[2];
+                        if vr < 0.0 { for c in 0..3 { dv[c] -= nn[c] * vr * 0.5 } }
+                    }
+                }
+                for c in 0..3 { p2[c] += push[c]; v[c] += dv[c] }
+            }
+            rec(k, i, hit, p2);
             state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p2); state[i * STRIDE + 3] = 1.0;
             state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v); state[i * STRIDE + 7] = 0.0;
         }
@@ -187,11 +241,9 @@ pub fn observe(e: &Expr, solid: Option<&Solid>, rest: &[f32], nb: Option<(&[u32]
     let (mut hits, mut impact) = (vec![0u32; sig.len()], vec![0f32; sig.len()]);
     let mut sum = vec![[0f64; 3]; sig.len()];
     let mut touching = vec![false; n];
-    let coupled = uses_neighbours(e) && nb.is_some();
-    let mut hit = |k: usize, i: usize, c: Option<f32>, touching: &mut Vec<bool>, moving: bool| {
-        if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } }
-        touching[i] = c.is_some();
-    };
+    let crowd = solid.is_some_and(|s| s.spacing > 0.0);
+    let coupled = (uses_neighbours(e) && nb.is_some()) || crowd;
+    let moving = solid.is_some_and(|s| s.moving);
     if !coupled {
         for i in 0..n {
             let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [0f32; 3]);
@@ -200,23 +252,19 @@ pub fn observe(e: &Expr, solid: Option<&Solid>, rest: &[f32], nb: Option<(&[u32]
                 let t = k as f32 * dt;
                 let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
                 for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-                if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); hit(k, i, c, &mut touching, sd.moving) }
+                if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } } touching[i] = c.is_some() }
                 for c in 0..3 { sum[k][c] += p[c] as f64 }
             }
         }
     } else {
-        // coupled: step by step over all points (each reads the step before)
-        let (off, nbr) = nb.unwrap();
-        for (k, s) in sig.iter().enumerate() {
-            run_coupled(e, None, &mut state, rest, off, nbr, dt, damp, k as u32, std::slice::from_ref(s));
-            let t = k as f32 * dt;
-            for i in 0..n {
-                let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
-                if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); hit(k, i, c, &mut touching, sd.moving) }
-                state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
-                for c in 0..3 { sum[k][c] += p[c] as f64 }
-            }
-        }
+        // coupled (neighbours or the crowd): step by step over all points, the same path as run_in
+        let empty = vec![0u32; n + 1];
+        let (off, nbr): (&[u32], &[u32]) = if uses_neighbours(e) { nb.unwrap_or((&empty, &[])) } else { (&empty, &[]) };
+        run_coupled_rec(e, solid, &mut state, rest, off, nbr, dt, damp, 0, sig, &mut |k, i, c, p| {
+            if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } }
+            touching[i] = c.is_some();
+            for x in 0..3 { sum[k][x] += p[x] as f64 }
+        });
     }
     let centre = sum.iter().map(|m| [(m[0] / n.max(1) as f64) as f32, (m[1] / n.max(1) as f64) as f32, (m[2] / n.max(1) as f64) as f32]).collect();
     (hits, impact, centre)
@@ -249,7 +297,7 @@ pub fn wgsl_in(e: &Expr, solid: Option<&Solid>) -> String {
   st[2u * i] = vec4f(p, 1.0);
   st[2u * i + 1u] = vec4f(v, 0.0);
 }}
-"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce, s.moving, s.friction)).unwrap_or_default())
+"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.and_then(|s| s.e).map(|x| wgsl_fn(x, "solid")).unwrap_or_default(), solid.filter(|s| s.e.is_some()).map(|s| collide_wgsl(s.bounce, s.moving, s.friction)).unwrap_or_default())
 }
 
 /// The kernel for a force that uses `l`: one step per dispatch, reading the state of the step before
@@ -290,10 +338,11 @@ pub fn wgsl_coupled_in(e: &Expr, solid: Option<&Solid>) -> String {
     var p = q;
 {}    q = p;
   }}
-  dst[2u * i] = vec4f(q, 1.0);
+{}  dst[2u * i] = vec4f(q, 1.0);
   dst[2u * i + 1u] = vec4f(v, 0.0);
 }}
-"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce, s.moving, s.friction)).unwrap_or_default())
+"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.and_then(|s| s.e).map(|x| wgsl_fn(x, "solid")).unwrap_or_default(), solid.filter(|s| s.e.is_some()).map(|s| collide_wgsl(s.bounce, s.moving, s.friction)).unwrap_or_default(),
+    solid.filter(|s| s.spacing > 0.0).map(|s| crowd_wgsl(s.spacing)).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -377,7 +426,7 @@ mod tests {
         // last step's overshoot that the collision removes), loses height each bounce, and settles
         let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
         let g = crate::compile("p.z", crate::Ty::F).unwrap();
-        let sd = Solid { e: &g, bounce: 0.5, moving: false, prev: [0.0; 4], friction: 0.0 };
+        let sd = Solid { e: Some(&g), bounce: 0.5, moving: false, prev: [0.0; 4], friction: 0.0, spacing: 0.0 };
         let x0 = [0.0, 0.0, 1.0];
         let mut a = start(&x0);
         let dt = 1.0f32 / 240.0;
@@ -400,7 +449,7 @@ mod tests {
     fn a_ball_keeps_points_out_and_elastic_keeps_speed() {
         let e = compile_motion("vec3(0, 0, 0)").unwrap();
         let ball = crate::compile("length(p) - 0.5", crate::Ty::F).unwrap();
-        let sd = Solid { e: &ball, bounce: 1.0, moving: false, prev: [0.0; 4], friction: 0.0 };
+        let sd = Solid { e: Some(&ball), bounce: 1.0, moving: false, prev: [0.0; 4], friction: 0.0, spacing: 0.0 };
         let x0 = [-1.0, 0.0, 0.0];
         let mut a = start(&x0);
         a[4] = 2.0; // moving +x toward the ball
@@ -413,7 +462,7 @@ mod tests {
     fn probe_counts_each_bounce_once_and_not_the_resting_contact() {
         let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
         let g = crate::compile("p.z", crate::Ty::F).unwrap();
-        let sd = Solid { e: &g, bounce: 0.5, moving: false, prev: [0.0; 4], friction: 0.0 };
+        let sd = Solid { e: Some(&g), bounce: 0.5, moving: false, prev: [0.0; 4], friction: 0.0, spacing: 0.0 };
         // two points: one dropped from 1 m, one from 0.25 m
         let x0 = [0.0, 0.0, 1.0, 1.0, 0.0, 0.25];
         let (hits, impact) = probe(&e, &sd, &x0, None, 1.0 / 240.0, 1.0, &vec![[0f32; 4]; 2400]);
@@ -435,12 +484,12 @@ mod tests {
         let g = crate::compile("p.z + 1 + s1 * 0.2", crate::Ty::F).unwrap();
         let x0 = [0.0, 0.0, 0.0];
         let sig: Vec<[f32; 4]> = (0..2400).map(|k| [k as f32 / 240.0, 0.0, 0.0, 0.0]).collect();
-        let count = |moving: bool| { let sd = Solid { e: &g, bounce: 0.5, moving, prev: sig[0], friction: 0.0 }; probe(&e, &sd, &x0, None, 1.0 / 240.0, 1.0, &sig).0.iter().sum::<u32>() };
+        let count = |moving: bool| { let sd = Solid { e: Some(&g), bounce: 0.5, moving, prev: sig[0], friction: 0.0, spacing: 0.0 }; probe(&e, &sd, &x0, None, 1.0 / 240.0, 1.0, &sig).0.iter().sum::<u32>() };
         let (still, moving) = (count(false), count(true));
         assert!(still > 50, "a still-surface rule chatters: {still}");
         assert!(moving < 12, "with the surface's speed: the landing and its bounces only: {moving}");
         // and it ends up riding down with the floor (at its speed)
-        let sd = Solid { e: &g, bounce: 0.5, moving: true, prev: sig[0], friction: 0.0 };
+        let sd = Solid { e: Some(&g), bounce: 0.5, moving: true, prev: sig[0], friction: 0.0, spacing: 0.0 };
         let mut a = start(&x0);
         run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 240.0, 1.0, 0, &sig);
         let floor = -1.0 - 0.2 * (2399.0 / 240.0);
@@ -452,11 +501,31 @@ mod tests {
         let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
         let g = crate::compile("p.z", crate::Ty::F).unwrap();
         let x0 = [0.0, 0.0, 0.0];
-        let slide = |friction: f32| { let sd = Solid { e: &g, bounce: 0.0, moving: true, prev: [0.0; 4], friction }; let mut a = start(&x0); a[4] = 2.0; run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 240.0, 1.0, 0, &vec![[0f32; 4]; 480]); (a[0], a[4]) };
+        let slide = |friction: f32| { let sd = Solid { e: Some(&g), bounce: 0.0, moving: true, prev: [0.0; 4], friction, spacing: 0.0 }; let mut a = start(&x0); a[4] = 2.0; run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 240.0, 1.0, 0, &vec![[0f32; 4]; 480]); (a[0], a[4]) };
         let (x_free, v_free) = slide(0.0);
         let (x_fr, v_fr) = slide(0.05);
         assert!((v_free - 2.0).abs() < 1e-3 && (x_free - 4.0).abs() < 0.02, "no friction: slides on at 2 m/s ({x_free}, {v_free})");
         assert!(v_fr.abs() < 1e-3 && x_fr < 0.2, "with friction it stops soon: x {x_fr} v {v_fr}");
+    }
+
+    #[test]
+    fn a_crowd_piles_instead_of_passing_through_itself() {
+        // a column of 10 points 0.2 m apart falls onto the floor: without spacing they all end on one spot
+        let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
+        let g = crate::compile("p.z + 1", crate::Ty::F).unwrap();
+        let x0: Vec<f32> = (0..10).flat_map(|k| [0.0, 0.0, k as f32 * 0.2]).collect();
+        let settle = |spacing: f32| { let sd = Solid { e: Some(&g), bounce: 0.0, moving: true, prev: [0.0; 4], friction: 0.5, spacing }; let mut a = start(&x0); run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 240.0, 1.0, 0, &vec![[0f32; 4]; 960]); a };
+        let closest = |a: &[f32]| { let mut m = f32::MAX; for i in 0..10 { for j in i + 1..10 { let d = ((a[i * 8] - a[j * 8]).powi(2) + (a[i * 8 + 1] - a[j * 8 + 1]).powi(2) + (a[i * 8 + 2] - a[j * 8 + 2]).powi(2)).sqrt(); m = m.min(d) } } m };
+        assert!(closest(&settle(0.0)) < 1e-3, "no spacing: they pass through each other");
+        let piled = settle(0.1);
+        assert!(closest(&piled) > 0.08, "spacing 0.1: they keep apart ({})", closest(&piled));
+        let top = (0..10).map(|k| piled[k * 8 + 2]).fold(f32::MIN, f32::max);
+        assert!(top > -1.0 + 0.5, "they pile up (top at {top})");
+        // the probe follows the same steps: the centre equals the run's mean
+        let sd = Solid { e: Some(&g), bounce: 0.0, moving: true, prev: [0.0; 4], friction: 0.5, spacing: 0.1 };
+        let (_, _, c) = observe(&e, Some(&sd), &x0, None, 1.0 / 240.0, 1.0, &vec![[0f32; 4]; 960]);
+        let mz = (0..10).map(|k| piled[k * 8 + 2]).sum::<f32>() / 10.0;
+        assert!((c[959][2] - mz).abs() < 1e-5, "observe = run_in: {} vs {mz}", c[959][2]);
     }
 
 }

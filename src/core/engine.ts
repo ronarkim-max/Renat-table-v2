@@ -197,13 +197,14 @@ export class Engine {
     const restCentre = [0, 1, 2].map(j => (mesh?.vertices?.length ? mesh.vertices.reduce((a, v) => a + v[j]!, 0) / mesh.vertices.length : 0))
     cx.fill(restCentre[0]!); cy.fill(restCentre[1]!); cz.fill(restCentre[2]!)
     const centre: Record<string, Float64Array> = wantCentre ? { centre_x: cx, centre_y: cy, centre_z: cz } : {}
+    const spacing = Number(p['spacing'] ?? 0)
     if (!motion || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre }
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
     const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz))
     const sig = Array.from(motionSignals(out, n, rate, hz, movingSolid(man.module.version)))
     const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
-    const r = this.motionProbe({ cmd: 'motion_probe', src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), moving: movingSolid(man.module.version), positions: mesh.vertices.flat(), faces, dt, damp, from: 0, sig })
+    const r = this.motionProbe({ cmd: 'motion_probe', src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: movingSolid(man.module.version), positions: mesh.vertices.flat(), faces, dt, damp, from: 0, sig })
     for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); hits[c]! += r.hits[k] ?? 0; impact[c]! += r.impact[k] ?? 0 }
     if (wantCentre) {
       // each control sample: the centre after the last step in it (held until the next step)
