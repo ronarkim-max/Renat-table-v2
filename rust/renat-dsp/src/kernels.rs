@@ -500,14 +500,25 @@ impl Kernel for Pan {
 
 /// A sound at a point in 3D (listener at the origin facing +y, z up): direction, arrival and level all at the retarded
 /// time τ = d(t − τ)/c (three fixed-point steps on a distance history: Doppler f·c/(c+v)), level 1/d, position gliding in two one-pole stages.
-pub struct Place { x: f64, y: f64, z: f64, room: [f64; 3], absorb: f64, head: f64, speed: f64, pub hl: [f64; 2], pub hr: [f64; 2], glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
+pub struct Place { x: f64, y: f64, z: f64, room: [f64; 3], absorb: f64, head: f64, speed: f64, pub hl: [f64; 2], pub hr: [f64; 2], tail: f64, pub fb: Vec<f64>, pub fw: [usize; 8], flen: [usize; 8], glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
 impl Place {
     pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
+        let mut k = Self::base(p, rate);
+        // 0.1.3 tail: 8 lines from the room's mean free path (all three sizes needed)
+        let [w, d, h] = k.room;
+        if w > 0.0 && d > 0.0 && h > 0.0 {
+            let mfp = (4.0 * w * d * h) / (2.0 * (w * d + w * h + d * h));
+            for (j, f) in [0.73, 0.81, 0.89, 0.97, 1.03, 1.11, 1.19, 1.27].iter().enumerate() { k.flen[j] = f64::max(2.0, js_round((mfp * f * rate) / k.speed)) as usize }
+            k.fb = vec![0.0; k.flen.iter().sum()];
+        }
+        k
+    }
+    fn base(p: &Map<String, Value>, rate: f64) -> Self {
         let speed = p_num(p, "speed_ms");
         let len = f64::max(4.0, (p_num(p, "max_dist_m") / speed * rate).ceil() + 4.0) as usize;
         // 0.1.1 room (absent in 0.1.0 pins: NaN = no walls)
         let z0 = |k: &str| { let v = p_num(p, k); if v.is_nan() { 0.0 } else { v } };
-        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), head: z0("head"), speed, hl: [0.0; 2], hr: [0.0; 2], glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
+        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), head: z0("head"), speed, hl: [0.0; 2], hr: [0.0; 2], tail: z0("tail"), fb: vec![], fw: [0; 8], flen: [0; 8], glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
     }
 }
 fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
@@ -521,10 +532,10 @@ fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
 impl Kernel for Place {
     fn as_any(&self) -> &dyn Any { self }
     fn copy_state(&mut self, from: &dyn Kernel) {
-        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh) } self.w = o.w; self.hl = o.hl; self.hr = o.hr; self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
+        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh) } self.w = o.w; self.hl = o.hl; self.hr = o.hr; if o.fb.len() == self.fb.len() { self.fb.copy_from_slice(&o.fb); self.fw = o.fw } self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
     }
     fn set(&mut self, id: &str, v: &Value) { match id { "x" => self.x = num(v), "y" => self.y = num(v), "z" => self.z = num(v), "glide_s" => self.glide_s = num(v),
-        "head" => self.head = num(v), "room_w" => self.room[0] = num(v), "room_d" => self.room[1] = num(v), "room_h" => self.room[2] = num(v), "absorb" => self.absorb = num(v), _ => {} } }
+        "head" => self.head = num(v), "tail" => self.tail = num(v), "room_w" => self.room[0] = num(v), "room_d" => self.room[1] = num(v), "room_h" => self.room[2] = num(v), "absorb" => self.absorb = num(v), _ => {} } }
     fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
         let (x, xi, yi, zi) = (ins.first().copied().flatten(), ins.get(1).copied().flatten(), ins.get(2).copied().flatten(), ins.get(3).copied().flatten());
         let (l, r) = outs.split_at_mut(1);
@@ -577,17 +588,33 @@ impl Kernel for Place {
                     lo += gm * libm::cos(tm); ro += gm * libm::sin(tm);
                 }
             }
+            if self.tail > 0.0 && !self.fb.is_empty() {
+                let [w, dd, hh] = self.room;
+                let vol = w * dd * hh; let surf = 2.0 * (w * dd + w * hh + dd * hh); let rt = (0.161 * vol) / (surf * js_max(0.01, self.absorb));
+                let mut v = [0.0f64; 8]; let mut sum = 0.0; let mut off = 0;
+                for j in 0..8 { let n = self.flen[j]; v[j] = self.fb[off + self.fw[j]] * libm::pow(10.0, (-3.0 * n as f64) / (self.rate * rt)); sum += v[j]; off += n }
+                let inp = self.tail * line_at(&self.buf, self.w, tau) / js_max(1.0, tau / k0);
+                let (mut tl, mut tr) = (0.0, 0.0); off = 0;
+                for j in 0..8 {
+                    let n = self.flen[j]; let y = v[j] - sum / 4.0;
+                    if j & 1 == 1 { tr += v[j] } else { tl += v[j] }
+                    self.fb[off + self.fw[j]] = y + inp;
+                    self.fw[j] = (self.fw[j] + 1) % n; off += n;
+                }
+                lo += tl * 0.25; ro += tr * 0.25;
+            }
             self.w = (self.w + 1) % bl;
             l[i] = lo; r[i] = ro;
         }
     }
-    fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed, "hl": self.hl, "hr": self.hr })) }
+    fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed, "hl": self.hl, "hr": self.hr, "fb": self.fb, "fw": self.fw })) }
     fn set_fields(&mut self, s: &Map<String, Value>) {
         let fill = |dst: &mut Vec<f64>, k: &str| if let Some(b) = s.get(k).and_then(|v| v.as_array()) { if b.len() == dst.len() { for (d, v) in dst.iter_mut().zip(b) { *d = num(v) } } };
         fill(&mut self.buf, "buf"); fill(&mut self.dh, "dh"); fill(&mut self.qh, "qh");
         self.w = f(s, "w") as usize; self.sx = f(s, "sx"); self.sy = f(s, "sy"); self.sz = f(s, "sz"); self.ux = f(s, "ux"); self.uy = f(s, "uy"); self.uz = f(s, "uz"); self.primed = f(s, "primed");
         let pair = |k: &str| s.get(k).and_then(|v| v.as_array()).map(|a| [a.first().map(num).unwrap_or(0.0), a.get(1).map(num).unwrap_or(0.0)]).unwrap_or([0.0; 2]);
         self.hl = pair("hl"); self.hr = pair("hr");
+        if let Some(b) = s.get("fb").and_then(|v| v.as_array()) { if b.len() == self.fb.len() { for (d, v) in self.fb.iter_mut().zip(b) { *d = num(v) } if let Some(w) = s.get("fw").and_then(|v| v.as_array()) { for (j, x) in w.iter().take(8).enumerate() { self.fw[j] = num(x) as usize } } } }
     }
     fn restore(&mut self, s: &Value) {
         if let Some(m) = s.as_object() { if m.get("buf").and_then(|v| v.as_array()).map(|b| b.len()) == Some(self.buf.len()) { self.set_fields(m) } }

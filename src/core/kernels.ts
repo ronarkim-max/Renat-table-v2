@@ -476,6 +476,9 @@ export class Pan implements RtKernel {
  * 0.1.2: `head` 1 = a head between the ears instead of the pan (Brown & Duda's spherical head: per ear a one-pole
  * one-zero shadow filter whose treble follows the angle to that ear, and the time around the head, Woodworth),
  * for headphones. Radius 8.75 cm. The ear direction is the source's direction now; reflections keep the pan.
+ * 0.1.3: `tail` > 0 = the room's diffuse tail at that level: 8 delay lines (lengths from the room's mean free
+ * path 4V/S, fixed at start) in a Householder feedback network, each line losing what the room's walls absorb
+ * so the tail dies in Sabine's time RT60 = 0.161 V / (S · absorb). Needs all three room sizes.
  */
 export class Place implements RtKernel {
   p: any = {}
@@ -493,10 +496,20 @@ export class Place implements RtKernel {
   primed = 0
   hl = [0, 0] // the head filters' memory, left: x1, y1
   hr = [0, 0]
+  fb = new Float64Array(0) // the tail's 8 lines, one after another
+  fw = [0, 0, 0, 0, 0, 0, 0, 0] // their write positions
+  flen = [0, 0, 0, 0, 0, 0, 0, 0]
+  fv = new Float64Array(8)
   init(p: any, _s: number, rate: number) {
     this.p = { ...p }; this.rate = rate
     const B = Math.max(4, Math.ceil((p.max_dist_m / p.speed_ms) * rate) + 4)
     this.buf = new Float64Array(B); this.dh = new Float64Array(B); this.qh = new Float64Array(B); this.w = 0; this.primed = 0
+    const W = p.room_w, D = p.room_d, Hh = p.room_h
+    if (W > 0 && D > 0 && Hh > 0) {
+      const mfp = (4 * W * D * Hh) / (2 * (W * D + W * Hh + D * Hh)), F = [0.73, 0.81, 0.89, 0.97, 1.03, 1.11, 1.19, 1.27]
+      this.flen = F.map(f => Math.max(2, Math.round((mfp * f * rate) / p.speed_ms)))
+      this.fb = new Float64Array(this.flen.reduce((a, b) => a + b, 0)); this.fw = [0, 0, 0, 0, 0, 0, 0, 0]
+    }
   }
   set(id: string, v: any) { if (id !== 'max_dist_m' && id !== 'speed_ms') this.p[id] = v }
   /** a line read `tau` samples before the sample just written (linear) */
@@ -548,13 +561,29 @@ export class Place implements RtKernel {
         const gm = keep * this.at(this.buf, Math.min(maxD, id * k0)) / Math.max(1, id), tm = ((ih > 0 ? ix / ih : 0) + 1) * (Math.PI / 4)
         l += gm * Math.cos(tm); r += gm * Math.sin(tm)
       }
+      if (this.p.tail > 0 && this.fb.length) {
+        // the diffuse tail: read each line's end, mix (Householder), feed back with the walls' loss plus the sound now
+        const V = W * D * Hh, S = 2 * (W * D + W * Hh + D * Hh), rt = (0.161 * V) / (S * Math.max(0.01, this.p.absorb)), v = this.fv
+        let sum = 0, off = 0
+        for (let j = 0; j < 8; j++) { const n = this.flen[j]!; v[j] = this.fb[off + this.fw[j]!]! * Math.pow(10, (-3 * n) / (this.rate * rt)); sum += v[j]!; off += n }
+        const inp = this.p.tail * this.at(this.buf, tau) / Math.max(1, tau / k0)
+        let tl = 0, tr = 0
+        off = 0
+        for (let j = 0; j < 8; j++) {
+          const n = this.flen[j]!, y = v[j]! - sum / 4
+          if (j & 1) tr += v[j]!; else tl += v[j]!
+          this.fb[off + this.fw[j]!] = y + inp
+          this.fw[j] = (this.fw[j]! + 1) % n; off += n
+        }
+        l += tl * 0.25; r += tr * 0.25
+      }
       this.w = (this.w + 1) % B
       L[i] = l; R[i] = r
     }
   }
-  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed, hl: [...this.hl], hr: [...this.hr] } }
-  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed; this.hl = [...(s.hl ?? [0, 0])]; this.hr = [...(s.hr ?? [0, 0])] } }
-  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.hl = [0, 0]; this.hr = [0, 0]; this.w = 0; this.primed = 0 }
+  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed, hl: [...this.hl], hr: [...this.hr], fb: Array.from(this.fb), fw: [...this.fw] } }
+  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed; this.hl = [...(s.hl ?? [0, 0])]; this.hr = [...(s.hr ?? [0, 0])]; if (s.fb?.length === this.fb.length) { this.fb.set(s.fb); this.fw = [...s.fw] } } }
+  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.hl = [0, 0]; this.hr = [0, 0]; this.fb.fill(0); this.fw = [0, 0, 0, 0, 0, 0, 0, 0]; this.w = 0; this.primed = 0 }
 }
 
 /**

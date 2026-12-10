@@ -94,3 +94,24 @@ test('place 0.1.2 head: a source on the right — the far ear hears it later by 
   const lag = (peak(L) - peak(R)) / R0, want = (0.0875 / 343) * (1 + Math.PI / 2)
   assert.ok(Math.abs(lag - want) < 3e-5, `the far ear ${(lag * 1e3).toFixed(3)} ms later (way around the head ${(want * 1e3).toFixed(3)} ms)`)
 })
+
+test('place 0.1.3 tail: the room\'s diffuse tail dies in Sabine\'s time (T20 of the impulse response)', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const R0 = 48000, N = R0 * 2
+  const rt = (absorb: number) => {
+    const k = new KERNELS['Place']!(); k.init({ x: 0, y: 1, z: 0, glide_s: 0, speed_ms: 343, max_dist_m: 30, room_w: 6, room_d: 9, room_h: 3, absorb, head: 0, tail: 1 }, 0, R0, N)
+    const x = new Float64Array(N); x[0] = 1
+    const L = new Float64Array(N), R = new Float64Array(N)
+    k.process([x, null, null, null], [N, 0, 0, 0], [L, R], N)
+    // Schroeder backward integral of the energy, the −5 → −25 dB slope, ×3
+    const e = new Float64Array(N); let acc = 0
+    for (let i = N - 1; i >= 0; i--) { acc += L[i]! ** 2 + R[i]! ** 2; e[i] = acc }
+    const db = (i: number) => 10 * Math.log10(e[i]! / e[0]!)
+    const t5 = e.findIndex((_, i) => db(i) < -5), t25 = e.findIndex((_, i) => db(i) < -25)
+    return (3 * (t25 - t5)) / R0
+  }
+  for (const a of [0.3, 0.6]) {
+    const V = 6 * 9 * 3, S = 2 * (54 + 18 + 27), sabine = (0.161 * V) / (S * a), got = rt(a)
+    assert.ok(Math.abs(got / sabine - 1) < 0.15, `absorb ${a}: T20 ${got.toFixed(3)} s, Sabine ${sabine.toFixed(3)} s`)
+  }
+})
