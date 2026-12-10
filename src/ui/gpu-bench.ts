@@ -292,11 +292,13 @@ async function run() {
           ['vec3(0.0, 0.0, -9.8) + vec3(s1, 0.0, 0.0) * 3.0', 0.2, 'p.z + 0.6 - s2 * 0.3', 0.4], ['(r - p) * 6.0 - normalize(r) * s1 * 30.0 + l * 40.0', 1.0, '0.35 - length(p)', 0.0],
           // 0.1.11 a crowd: the form falls onto a floor and piles instead of flattening through itself
           ['vec3(0.0, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.06],
-          // a wider spacing: many points per cell, the 27 cells overlap on the hash slots
-          ['vec3(s1, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.25]] as const) {
+          // 0.1.12 (rev 1): a wider spacing, pushed sideways by s1 — a dense pile (many points per cell, the 27 cells
+          // overlap on hash slots) that blew apart before rev 1
+          ['vec3(s1, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.25, 1]] as const) {
           const [src, damping] = row, solid = (row as readonly unknown[])[2] as string | undefined, bounce = (row as readonly unknown[])[3] as number | undefined
           const spacing = (row as readonly unknown[])[4] as number | undefined
-          const sx = solid ? { solid, bounce, moving: true, friction: 0.08, ...(spacing ? { spacing } : {}) } : {}
+          const rev = (row as readonly unknown[])[5] as number | undefined
+          const sx = solid ? { solid, bounce, moving: true, friction: 0.08, ...(spacing ? { spacing } : {}), ...(rev ? { rev } : {}) } : {}
           const code = src.replace('n3', 'vec3(0.0, 0.0, 0.0)'), damp = Math.fround(Math.exp(-damping / hz))
           const k = await rust({ cmd: 'motion', src: code, ...sx })
           const sig = new Float32Array(240 * 4)

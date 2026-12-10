@@ -6,7 +6,7 @@
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
-import { applyOverride, movingSolid } from '../core/contract.ts'
+import { applyOverride, motionRev, movingSolid } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -772,13 +772,13 @@ function lightOf(node: string): string | null {
   return v || null
 }
 /** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
-function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number; moving: boolean; friction: number; spacing: number } | null {
+function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number; moving: boolean; friction: number; spacing: number; rev: number } | null {
   const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
   const v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
   const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && movingSolid(mod.version), friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)) } : null
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && movingSolid(mod.version), friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionRev(mod.version) : 0 } : null
 }
 /** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
 function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
@@ -981,7 +981,7 @@ function paintLane(el: HTMLElement) {
         const c = viewControls(w.node)
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
-        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', (mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}${mo.friction > 0 ? `&friction=${mo.friction}` : ''}` : '') + (mo.spacing > 0 ? `&spacing=${mo.spacing}${mo.moving && !mo.solid ? '&moving=1' : ''}` : '')) : null
+        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', (mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}${mo.friction > 0 ? `&friction=${mo.friction}` : ''}` : '') + (mo.spacing > 0 ? `&spacing=${mo.spacing}${mo.moving && !mo.solid ? '&moving=1' : ''}` : '') + (mo.rev ? '&rev=1' : '')) : null
         const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
         const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
         // a crowd's size bound (rust/renat-ir motion.rs CROWD_MAX): larger forms do not move

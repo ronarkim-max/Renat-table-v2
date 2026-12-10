@@ -80,8 +80,8 @@ fn motion_kernel_with_a_solid_validates() {
     for (force, solid) in [("vec3(0, 0, -9.8)", "p.z + 1"), ("vec3(noise(p), 0, -9.8)", "length(p) - 0.5 + noise(p * 3) * 0.1"), ("l * 40 - v", "p.z - s1 * 0.2 + 1")] {
         let e = renat_ir::compile_motion(force).unwrap();
         let s = renat_ir::compile(solid, renat_ir::Ty::F).unwrap();
-        for moving in [false, true] {
-        let sd = renat_ir::motion::Solid { e: Some(&s), bounce: 0.6, moving, prev: [0.0; 4], friction: if moving { 0.2 } else { 0.0 }, spacing: if moving { 0.1 } else { 0.0 } };
+        for (moving, rev) in [(false, 0), (true, 0), (true, 1)] {
+        let sd = renat_ir::motion::Solid { e: Some(&s), bounce: 0.6, moving, prev: [0.0; 4], friction: if moving { 0.2 } else { 0.0 }, spacing: if moving { 0.1 } else { 0.0 }, rev };
         for shader in [renat_ir::motion::wgsl_in(&e, Some(&sd)), renat_ir::motion::wgsl_coupled_in(&e, Some(&sd))] {
             let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{force} / {solid}: {e:?}\n{shader}"));

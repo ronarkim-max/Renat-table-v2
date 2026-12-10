@@ -221,6 +221,11 @@ export function checkManifestShape(man: Manifest): void {
 }
 
 /** mesh_view ≥ 0.1.8: a moving solid's own speed counts in its collisions (older pins: the still-surface rule). */
+/** mesh_view ≥ 0.1.12: the motion revision 1 (rust/renat-ir motion.rs `Solid::rev`: a dense crowd shares its push out). */
+export function motionRev(version: string): number {
+  const [a, b, c] = version.split('.').map(Number)
+  return a! > 0 || b! > 1 || (b === 1 && c! >= 12) ? 1 : 0
+}
 export function movingSolid(version: string): boolean {
   const [a, b, c] = version.split('.').map(Number)
   return a! > 0 || b! > 1 || (b === 1 && c! >= 8)

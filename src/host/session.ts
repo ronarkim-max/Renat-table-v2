@@ -480,17 +480,17 @@ export class Session extends EventEmitter {
   }
 
   /** A motion (mesh_view `motion`, a force field of p, v, t, s1..s4) compiled by the Rust engine to its compute kernel. */
-  async compileMotion(src: string, solid?: { src: string; bounce: number; moving?: boolean; friction?: number; spacing?: number }): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number; in?: 'solid' }> {
+  async compileMotion(src: string, solid?: { src: string; bounce: number; moving?: boolean; friction?: number; spacing?: number; rev?: number }): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number; in?: 'solid' }> {
     const rust = this.rustEngine()
     if (!rust) return { ok: false, error: `motions need the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
-    try { const r = await rust.request({ cmd: 'motion', src, ...(solid?.src.trim() ? { solid: solid.src, bounce: solid.bounce, moving: !!solid.moving, friction: solid.friction ?? 0 } : {}), ...(solid?.spacing ? { spacing: solid.spacing } : {}) }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
+    try { const r = await rust.request({ cmd: 'motion', src, ...(solid?.src.trim() ? { solid: solid.src, bounce: solid.bounce, moving: !!solid.moving, friction: solid.friction ?? 0 } : {}), ...(solid?.spacing ? { spacing: solid.spacing } : {}), ...(solid?.rev ? { rev: solid.rev } : {}) }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
     catch (e) { const m = /(solid )?at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[2]), error: m[3]!, ...(m[1] ? { in: 'solid' as const } : {}) } : { ok: false, error: (e as Error).message } }
   }
   /** The CPU reference of a motion: the state (8 numbers per point) after sig.length/4 steps from `from`; `positions` = the rest positions (start at rest); `faces` (triangles) for a force that uses `l`. */
-  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array; rest: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array, faces?: Uint32Array, solid?: { src: string; bounce: number; moving?: boolean; prev?: number[]; friction?: number; spacing?: number }): Promise<Float32Array> {
+  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array; rest: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array, faces?: Uint32Array, solid?: { src: string; bounce: number; moving?: boolean; prev?: number[]; friction?: number; spacing?: number; rev?: number }): Promise<Float32Array> {
     const rust = this.rustEngine()
     if (!rust) throw new Error('no Rust engine')
-    const r = await rust.request({ cmd: 'motion_run', src, ...(solid?.src.trim() ? { solid: solid.src, bounce: solid.bounce, moving: !!solid.moving, friction: solid.friction ?? 0, ...(solid.prev ? { prev: solid.prev } : {}) } : {}), ...(solid?.spacing ? { spacing: solid.spacing, ...(solid.prev ? { prev: solid.prev } : {}) } : {}), ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state), rest: Array.from(start.rest) }), ...(faces ? { faces: Array.from(faces) } : {}), dt, damp, from, sig: Array.from(sig) })
+    const r = await rust.request({ cmd: 'motion_run', src, ...(solid?.src.trim() ? { solid: solid.src, bounce: solid.bounce, moving: !!solid.moving, friction: solid.friction ?? 0, ...(solid.prev ? { prev: solid.prev } : {}) } : {}), ...(solid?.spacing ? { spacing: solid.spacing, ...(solid.prev ? { prev: solid.prev } : {}) } : {}), ...(solid?.rev ? { rev: solid.rev } : {}), ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state), rest: Array.from(start.rest) }), ...(faces ? { faces: Array.from(faces) } : {}), dt, damp, from, sig: Array.from(sig) })
     return Float32Array.from(r.state)
   }
 

@@ -401,7 +401,9 @@ const DEFS: Def[] = [
       // 0.1.9: while touching the solid, this share of the sliding speed goes each step (0 = slides freely)
       { id: 'friction', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.11: the moving points keep this far apart (not closer than at rest): a crowd piles instead of passing
-      // through itself. All pairs each step: for small forms (a few thousand points). 0 = none
+      // through itself. 0 = none. Up to 32768 points (the close pairs are found in a grid).
+      // 0.1.12: a point pushed by more than 3 others takes 3 / count of their push (a dense crowd blew apart),
+      // and the solid's gradient is multiplied by 1 / 2h (the GPU matched the CPU only then)
       { id: 'spacing', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
