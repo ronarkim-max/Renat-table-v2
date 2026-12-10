@@ -118,9 +118,10 @@ test('a long piece gets its jump checkpoints in the background: the first far ju
     { op: 'connect', edge: { id: 'e', from: { node: 'o', port: 'out' }, to: { node: 'spk', port: 'left' } } }] }) as any).ok)
   assert.ok(40 >= WARM_MIN_S)
   const plan = buildRtPlan(s.store.current.content, s.store.registry, await s.renderForRealtime(), true)
-  s.warmSeek(plan, 'p1')
   // a short piece gets none
   s.warmSeek({ ...plan, duration_s: 10 }, 'p2')
+  // (a plan served after another stops the older one's filling: the long one last)
+  s.warmSeek(plan, 'p1')
   for (let i = 0; i < 400 && !s.checkpointsOf('p1').includes(35); i++) await new Promise(r => setTimeout(r, 50))
   assert.deepEqual(s.checkpointsOf('p1'), [5, 10, 15, 20, 25, 30, 35])
   assert.deepEqual(s.checkpointsOf('p2'), [])
