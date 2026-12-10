@@ -115,32 +115,32 @@ fn crowd_wgsl(spacing: f32, rev: u8) -> String {
     format!(r#"  {{
     var push = vec3f(0.0); var dv = vec3f(0.0); var cnt = 0u;
     let cc = crowd_cell(q);
-    var cur: array<u32, 28>; var end: array<u32, 28>;
+    // the non-empty runs (cells) with each run's next index held here, so the merge reads each index once
+    var cur: array<u32, 28>; var end: array<u32, 28>; var head: array<u32, 28>; var nr = 0u;
     let m = arrayLength(&cbeg) - 2u;
     if (cc.w == 0) {{
-      var r = 0u;
       for (var dz = -1; dz <= 1; dz++) {{ for (var dy = -1; dy <= 1; dy++) {{ for (var dx = -1; dx <= 1; dx++) {{
         let h = crowd_hash(cc.xyz + vec3i(dx, dy, dz), m);
-        cur[r] = cbeg[h]; end[r] = cbeg[h + 1u]; r++;
+        let a = cbeg[h]; let b = cbeg[h + 1u];
+        if (a < b) {{ cur[nr] = a; end[nr] = b; head[nr] = citems[a]; nr++; }}
       }} }} }}
-      cur[27] = cbeg[m]; end[27] = cbeg[m + 1u];
-    }} else if (cc.w == 1) {{
-      // far out: every point, in order (the far list's slot holds nothing special here)
-      for (var r = 0u; r < 28u; r++) {{ cur[r] = 0u; end[r] = 0u; }}
-    }} else {{
-      for (var r = 0u; r < 28u; r++) {{ cur[r] = 0u; end[r] = 0u; }}
+      let a = cbeg[m]; let b = cbeg[m + 1u];
+      if (a < b) {{ cur[nr] = a; end[nr] = b; head[nr] = citems[a]; nr++; }}
     }}
     var jall = 0u;
     loop {{
       var j = 0xffffffffu;
       if (cc.w == 1) {{
+        // far out: every point, in order
         if (jall >= mu.n) {{ break; }}
         j = jall; jall++;
       }} else {{
-        for (var r = 0u; r < 28u; r++) {{ if (cur[r] < end[r]) {{ j = min(j, citems[cur[r]]); }} }}
+        for (var r = 0u; r < nr; r++) {{ j = min(j, head[r]); }}
         if (j == 0xffffffffu) {{ break; }}
         // the same cell can appear twice (two neighbours on one hash slot): step past it everywhere
-        for (var r = 0u; r < 28u; r++) {{ if (cur[r] < end[r] && citems[cur[r]] == j) {{ cur[r]++; }} }}
+        for (var r = 0u; r < nr; r++) {{
+          if (head[r] == j) {{ cur[r]++; head[r] = select(0xffffffffu, citems[min(cur[r], end[r] - 1u)], cur[r] < end[r]); }}
+        }}
       }}
       if (j == i) {{ continue; }}
       let dvec = q - src[2u * j].xyz;
