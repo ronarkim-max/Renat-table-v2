@@ -13,7 +13,7 @@
 //!       ("name":"colour" names the function; "fn" alone + "noise" once per shader when several fields share one)
 //!   {"id":5,"cmd":"field_eval","src":…,"vertices":[x,y,z,…],"normals":[…],"t":0.5,"s":[a,b,c,d]}
 //!       → {"id":5,"ok":true,"vertices":[…]}   (the CPU reference of the GPU deformation)
-//!   {"id":6,"cmd":"motion","src":"-p * 4 - v"}  → {"wgsl": the compute kernel (renat-ir motion.rs), …}
+//!   {"id":6,"cmd":"motion","src":"-p * 4 - v","solid":"p.z + 1","bounce":0.5}  → {"wgsl": the compute kernel (renat-ir motion.rs), …}
 //!   {"id":7,"cmd":"motion_run","src":…,"positions":[…] | "state":[…8 per point…] + "rest":[…],"dt":…,"damp":…,"from":0,"sig":[4 per step…]}
 //!       → {"state":[…]}   (the CPU reference of the GPU kernel)
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
@@ -160,7 +160,15 @@ fn handle(req: &Value) -> Result<Value, String> {
         "motion" | "motion_run" => {
             // a force field (mesh_view `motion`): the GPU kernel, or the CPU reference of `steps` steps
             let e = match renat_ir::compile_motion(req["src"].as_str().unwrap_or("")) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
-            if cmd == "motion" { return Ok(json!({ "wgsl": if renat_ir::uses_neighbours(&e) { renat_ir::motion::wgsl_coupled(&e) } else { renat_ir::motion::wgsl(&e) }, "coupled": renat_ir::uses_neighbours(&e), "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time })) }
+            // "solid": a signed distance field (a number of p, t, s; < 0 inside) the points collide with, "bounce" 0..1
+            let solid_src = req["solid"].as_str().unwrap_or("").trim().to_string();
+            let solid_e = if solid_src.is_empty() { None } else { match renat_ir::compile(&solid_src, renat_ir::Ty::F) { Ok(x) => Some(x), Err(e) => return Err(format!("solid at {}: {}", e.at, e.message)) } };
+            let bounce = (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0);
+            let solid = solid_e.as_ref().map(|x| renat_ir::motion::Solid { e: x, bounce });
+            let mut signals: Vec<u8> = e.signals.iter().chain(solid_e.iter().flat_map(|x| x.signals.iter())).map(|k| k + 1).collect();
+            signals.sort_unstable(); signals.dedup();
+            let uses_time = e.uses_time || solid_e.as_ref().is_some_and(|x| x.uses_time);
+            if cmd == "motion" { return Ok(json!({ "wgsl": if renat_ir::uses_neighbours(&e) { renat_ir::motion::wgsl_coupled_in(&e, solid.as_ref()) } else { renat_ir::motion::wgsl_in(&e, solid.as_ref()) }, "coupled": renat_ir::uses_neighbours(&e), "signals": signals, "uses_time": uses_time })) }
             let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
             // "positions": the rest positions (the start, at rest); with "state", give them as "rest"
             let rest = if req["rest"].is_array() { f("rest") } else { f("positions") };
@@ -173,7 +181,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             // "faces": triangles (3 indices each) for the neighbour lists when the force uses l
             let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
             let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
-            renat_ir::motion::run(&e, &mut state, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
+            renat_ir::motion::run_in(&e, solid.as_ref(), &mut state, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
             Ok(json!({ "state": state }))
         }
         "field" | "field_eval" => {

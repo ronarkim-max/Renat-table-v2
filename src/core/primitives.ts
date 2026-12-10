@@ -349,7 +349,12 @@ const DEFS: Def[] = [
       num('damping', 0.5, [0, 100]), { id: 'motion_hz', type: 'integer', default: 60, range: [1, 1000], update: 'live', modulatable: false },
       // 0.1.5: the light each vertex gets, a vector toward the light (its length = intensity) of p (where the vertex
       // is drawn), n (the drawn surface's normal), t and s1..s4; "" = the fixed light
-      { id: 'light', type: 'string', default: '', update: 'live', modulatable: false }],
+      { id: 'light', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.6: a solid the moving points cannot enter, a signed distance of p, t, s1..s4 (< 0 inside: "p.z + 1" is
+      // the ground at z = −1); a point inside is moved out and its velocity into the surface reflected, keeping
+      // `bounce` of it (0 stops, 1 elastic). "" = none. Only with a motion
+      { id: 'solid', type: 'string', default: '', update: 'live', modulatable: false },
+      { id: 'bounce', type: 'number', default: 0.5, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

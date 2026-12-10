@@ -716,10 +716,12 @@ function lightOf(node: string): string | null {
   return v || null
 }
 /** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
-function motionOf(node: string): { src: string; hz: number; damping: number } | null {
+function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number } | null {
   const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
   const v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)) } : null
+  // 0.1.6: a solid the points collide with (older pins have none)
+  const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))) } : null
 }
 /** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
 function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
@@ -753,12 +755,12 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
 }
 /** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
-function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' | 'light' = 'field'): { wgsl: string } | { error: string } | null {
-  const key = `${name}\n${src}`, have = fields.get(key)
+function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' | 'light' = 'field', extra = ''): { wgsl: string } | { error: string } | null {
+  const key = `${name}\n${src}\n${extra}`, have = fields.get(key)
   if (have === 'pending') return null
   if (have) return have
   fields.set(key, 'pending')
-  api(`/api/field?src=${encodeURIComponent(src)}${name !== 'field' ? `&name=${name}` : ''}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.at + 1}번째 글자: ${r.error}` : r.error }); ready() },
+  api(`/api/field?src=${encodeURIComponent(src)}${name !== 'field' ? `&name=${name}` : ''}${extra}`).then((r: any) => { fields.set(key, r.ok ? { wgsl: r.wgsl } : { error: r.at !== undefined ? `${r.in === 'solid' ? '고체 식 ' : ''}${r.at + 1}번째 글자: ${r.error}` : r.error }); ready() },
     () => { fields.set(key, { error: '호스트에 닿지 않음' }); ready() })
   return null
 }
@@ -865,7 +867,7 @@ function paintLane(el: HTMLElement) {
         const c = viewControls(w.node)
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
-        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion') : null
+        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}` : '') : null
         const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
         const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
         if (mo && mw) stepLaneMotion(el, st, w.node, mw, mo, m)
@@ -1184,13 +1186,13 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   ta.setAttribute('aria-label', c.label)
   const note = document.createElement('div')
   note.className = 'expr-note'
-  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
-  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'light' ? '비우면 고정된 빛' : '비우면 멈춤'
+  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
+  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'light' ? '비우면 고정된 빛' : c.id === 'solid' ? '비우면 부딪칠 것 없음(움직임 식과 함께 씀)' : '비우면 멈춤'
   let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
   const check = () => {
     const src = ta.value.trim(), my = ++seq
     if (!src || (c.id === 'shape' && src === 'p')) { note.textContent = `${empty} · ${names}`; note.classList.remove('bad'); return }
-    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : `&name=${c.id}`}`).then((r: any) => {
+    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' ? '&type=f' : `&name=${c.id}`}`).then((r: any) => {
       if (my !== seq) return
       if (r.ok) { note.textContent = `식 맞음${r.signals?.length ? ` · 신호 s${r.signals.join(', s')}` : ''}${r.uses_time ? ' · 시간' : ''} · ${names}`; note.classList.remove('bad') }
       else {
@@ -1361,7 +1363,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     row.append(label, sel, lock)
     return row
   }
-  if (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light')) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  if (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid')) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
   if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room

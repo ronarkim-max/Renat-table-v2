@@ -441,12 +441,12 @@ export class Session extends EventEmitter {
     for (const o of ops) {
       let node: string | null = null
       const fields: [string, unknown][] = []
-      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light')) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
-      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light']) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
+      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light' || o.param === 'solid')) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
+      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light', 'solid']) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
       if (node === null) continue
       for (const [param, src] of fields) {
         if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
-        const c = param === 'motion' ? await this.compileMotion(src) : await this.compileField(src, 'v3')
+        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }
@@ -454,17 +454,17 @@ export class Session extends EventEmitter {
   }
 
   /** A motion (mesh_view `motion`, a force field of p, v, t, s1..s4) compiled by the Rust engine to its compute kernel. */
-  async compileMotion(src: string): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
+  async compileMotion(src: string, solid?: { src: string; bounce: number }): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number; in?: 'solid' }> {
     const rust = this.rustEngine()
     if (!rust) return { ok: false, error: `motions need the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
-    try { const r = await rust.request({ cmd: 'motion', src }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
-    catch (e) { const m = /at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[1]), error: m[2]! } : { ok: false, error: (e as Error).message } }
+    try { const r = await rust.request({ cmd: 'motion', src, ...(solid?.src.trim() ? { solid: solid.src, bounce: solid.bounce } : {}) }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }
+    catch (e) { const m = /(solid )?at (\d+): (.*)$/.exec((e as Error).message.replace(/^rust engine: /, '')); return m ? { ok: false, at: Number(m[2]), error: m[3]!, ...(m[1] ? { in: 'solid' as const } : {}) } : { ok: false, error: (e as Error).message } }
   }
   /** The CPU reference of a motion: the state (8 numbers per point) after sig.length/4 steps from `from`; `positions` = the rest positions (start at rest); `faces` (triangles) for a force that uses `l`. */
-  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array; rest: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array, faces?: Uint32Array): Promise<Float32Array> {
+  async runMotion(src: string, start: { positions: Float32Array } | { state: Float32Array; rest: Float32Array }, dt: number, damp: number, from: number, sig: Float32Array, faces?: Uint32Array, solid?: { src: string; bounce: number }): Promise<Float32Array> {
     const rust = this.rustEngine()
     if (!rust) throw new Error('no Rust engine')
-    const r = await rust.request({ cmd: 'motion_run', src, ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state), rest: Array.from(start.rest) }), ...(faces ? { faces: Array.from(faces) } : {}), dt, damp, from, sig: Array.from(sig) })
+    const r = await rust.request({ cmd: 'motion_run', src, ...(solid?.src.trim() ? { solid: solid.src, bounce: solid.bounce } : {}), ...('positions' in start ? { positions: Array.from(start.positions) } : { state: Array.from(start.state), rest: Array.from(start.rest) }), ...(faces ? { faces: Array.from(faces) } : {}), dt, damp, from, sig: Array.from(sig) })
     return Float32Array.from(r.state)
   }
 

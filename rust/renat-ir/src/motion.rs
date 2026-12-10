@@ -13,7 +13,53 @@
 //! function of the work (the mesh, the expression, the signal values per step): the same from the start
 //! or continued in pieces. [`run`] is the CPU reference; [`wgsl`] is the GPU kernel for the same steps.
 
-use crate::{noise_wgsl_if, uses_neighbours, wgsl_fn_sig, Expr, Inputs};
+use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOISE_WGSL};
+
+/// A solid the points cannot enter: a signed distance field written in the same language (a number of
+/// p, t, s1..s4; negative inside), e.g. `p.z + 1` (the ground at z = −1) or `length(p) - 0.5` (a ball).
+/// After each step a point inside is moved out along the field's gradient (one Newton step, d / |∇f|) and its
+/// velocity into the surface is reflected: v −= (1 + bounce)(v·n)n. `bounce` 0 = it stops there, 1 = elastic.
+pub struct Solid<'a> { pub e: &'a Expr, pub bounce: f32 }
+
+/// Central differences for the gradient (the same h, order and f32 arithmetic as the GPU kernel).
+const H: f32 = 1e-3;
+fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4]) {
+    let f = |q: [f32; 3]| sd.e.eval(&Inputs { p: q, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
+    let d = f(*p);
+    if !(d < 0.0) { return }
+    let mut g = [0f32; 3];
+    for c in 0..3 { let (mut a, mut b) = (*p, *p); a[c] += H; b[c] -= H; g[c] = (f(a) - f(b)) / (2.0 * H) }
+    let gl = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+    if !(gl > 0.0) { return }
+    let nn = [g[0] / gl, g[1] / gl, g[2] / gl];
+    let k = d / gl;
+    for c in 0..3 { p[c] -= nn[c] * k }
+    let vn = v[0] * nn[0] + v[1] * nn[1] + v[2] * nn[2];
+    if vn < 0.0 { let j = (1.0 + sd.bounce) * vn; for c in 0..3 { v[c] -= nn[c] * j } }
+}
+/// The same in WGSL, for a kernel that has `p`, `v`, `t` and the step's `sg` in scope.
+fn collide_wgsl(bounce: f32) -> String {
+    let b = { let s = format!("{bounce:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } };
+    format!(r#"    {{
+      let d = solid(p, vec3f(0.0), t, sg);
+      if (d < 0.0) {{
+        let h = 1e-3;
+        let g = vec3f(solid(p + vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg),
+                      solid(p + vec3f(0.0, h, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, h, 0.0), vec3f(0.0), t, sg),
+                      solid(p + vec3f(0.0, 0.0, h), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, 0.0, h), vec3f(0.0), t, sg)) / (2.0 * h);
+        let gl = sqrt(g.x * g.x + g.y * g.y + g.z * g.z);
+        if (gl > 0.0) {{
+          let nn = g / gl;
+          p = p - nn * (d / gl);
+          let vn = v.x * nn.x + v.y * nn.y + v.z * nn.z;
+          if (vn < 0.0) {{ v = v - nn * ((1.0 + {b}) * vn); }}
+        }}
+      }}
+    }}
+"#)
+}
+/// The noise helper once, whether the force, the solid or both use it.
+fn noise_for(e: &Expr, solid: Option<&Solid>) -> &'static str { if uses_noise(e) || solid.is_some_and(|s| uses_noise(s.e)) { NOISE_WGSL } else { "" } }
 
 /// State layout: 8 floats per point (p.xyz, 1, v.xyz, 0) — two vec4f on the GPU.
 pub const STRIDE: usize = 8;
@@ -45,8 +91,14 @@ pub fn neighbours(n: usize, tris: &[u32]) -> (Vec<u32>, Vec<u32>) {
 /// `rest`: the rest positions (x, y, z per point; the mesh's vertices). `nb`: the neighbour lists, needed
 /// when the force uses `l` (each step then reads every point of the step before; without lists `l` = 0).
 pub fn run(e: &Expr, state: &mut [f32], rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, from: u32, sig: &[[f32; 4]]) {
+    run_in(e, None, state, rest, nb, dt, damp, from, sig)
+}
+
+/// [`run`] with a solid the points collide with (after each step).
+#[allow(clippy::too_many_arguments)]
+pub fn run_in(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, from: u32, sig: &[[f32; 4]]) {
     if uses_neighbours(e) {
-        if let Some((off, nbr)) = nb { return run_coupled(e, state, rest, off, nbr, dt, damp, from, sig) }
+        if let Some((off, nbr)) = nb { return run_coupled(e, solid, state, rest, off, nbr, dt, damp, from, sig) }
     }
     for (i, pt) in state.chunks_exact_mut(STRIDE).enumerate() {
         let (mut p, mut v) = ([pt[0], pt[1], pt[2]], [pt[4], pt[5], pt[6]]);
@@ -55,6 +107,7 @@ pub fn run(e: &Expr, state: &mut [f32], rest: &[f32], nb: Option<(&[u32], &[u32]
             let t = (from + k as u32) as f32 * dt;
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
+            if let Some(sd) = solid { collide(sd, &mut p, &mut v, t, *s) }
         }
         pt[0..3].copy_from_slice(&p); pt[4..7].copy_from_slice(&v);
     }
@@ -62,7 +115,7 @@ pub fn run(e: &Expr, state: &mut [f32], rest: &[f32], nb: Option<(&[u32], &[u32]
 
 /// Every point reads its neighbours' positions of the step before (Jacobi), as the GPU's one dispatch per step.
 #[allow(clippy::too_many_arguments)]
-fn run_coupled(e: &Expr, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u32], dt: f32, damp: f32, from: u32, sig: &[[f32; 4]]) {
+fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u32], dt: f32, damp: f32, from: u32, sig: &[[f32; 4]]) {
     let n = state.len() / STRIDE;
     let mut prev = state.to_vec();
     for (k, s) in sig.iter().enumerate() {
@@ -82,6 +135,7 @@ fn run_coupled(e: &Expr, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u3
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l }).as_v3();
             let mut p2 = p;
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p2[c] += v[c] * dt }
+            if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s) }
             state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p2); state[i * STRIDE + 3] = 1.0;
             state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v); state[i * STRIDE + 7] = 0.0;
         }
@@ -91,8 +145,10 @@ fn run_coupled(e: &Expr, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u3
 
 /// The compute shader: `@compute fn motion` over `st` (2 vec4f per point) with the signal values per step
 /// in `sig` and `mu = { dt, damp, n, start, steps }`.
-pub fn wgsl(e: &Expr) -> String {
-    format!(r#"{}{}struct M {{ dt: f32, damp: f32, n: u32, start: u32, steps: u32 }}
+pub fn wgsl(e: &Expr) -> String { wgsl_in(e, None) }
+/// [`wgsl`] with a solid (its function `solid` and the collision after each step; bounce is a constant).
+pub fn wgsl_in(e: &Expr, solid: Option<&Solid>) -> String {
+    format!(r#"{}{}{}struct M {{ dt: f32, damp: f32, n: u32, start: u32, steps: u32 }}
 @group(0) @binding(0) var<uniform> mu: M;
 @group(0) @binding(1) var<storage, read_write> st: array<vec4f>;
 @group(0) @binding(2) var<storage, read> sig: array<vec4f>;
@@ -105,21 +161,24 @@ pub fn wgsl(e: &Expr) -> String {
   let r = vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u]);
   for (var k = 0u; k < mu.steps; k++) {{
     let t = f32(mu.start + k) * mu.dt;
-    let a = force(p, v, t, sig[k], r, vec3f(0.0));
+    let sg = sig[k];
+    let a = force(p, v, t, sg, r, vec3f(0.0));
     v = (v + a * mu.dt) * mu.damp;
     p = p + v * mu.dt;
-  }}
+{}  }}
   st[2u * i] = vec4f(p, 1.0);
   st[2u * i + 1u] = vec4f(v, 0.0);
 }}
-"#, noise_wgsl_if(e), wgsl_fn_sig(e, "force", true))
+"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce)).unwrap_or_default())
 }
 
 /// The kernel for a force that uses `l`: one step per dispatch, reading the state of the step before
 /// (`src`) and writing the next (`dst`), the two buffers swapped between steps. `mu` (a dynamic offset per
 /// step) = { dt, damp, n, step (absolute), k (index into `sig`) }; `off`/`nbr` the lists of [`neighbours`].
-pub fn wgsl_coupled(e: &Expr) -> String {
-    format!(r#"{}{}struct M {{ dt: f32, damp: f32, n: u32, step: u32, k: u32 }}
+pub fn wgsl_coupled(e: &Expr) -> String { wgsl_coupled_in(e, None) }
+/// [`wgsl_coupled`] with a solid.
+pub fn wgsl_coupled_in(e: &Expr, solid: Option<&Solid>) -> String {
+    format!(r#"{}{}{}struct M {{ dt: f32, damp: f32, n: u32, step: u32, k: u32 }}
 @group(0) @binding(0) var<uniform> mu: M;
 @group(0) @binding(1) var<storage, read> src: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> dst: array<vec4f>;
@@ -142,12 +201,18 @@ pub fn wgsl_coupled(e: &Expr) -> String {
     l = (sp / c - p) - (sr / c - r);
   }}
   let t = f32(mu.step) * mu.dt;
-  let a = force(p, v, t, sig[mu.k], r, l);
+  let sg = sig[mu.k];
+  let a = force(p, v, t, sg, r, l);
   v = (v + a * mu.dt) * mu.damp;
-  dst[2u * i] = vec4f(p + v * mu.dt, 1.0);
+  var q = p + v * mu.dt;
+  {{
+    var p = q;
+{}    q = p;
+  }}
+  dst[2u * i] = vec4f(q, 1.0);
   dst[2u * i + 1u] = vec4f(v, 0.0);
 }}
-"#, noise_wgsl_if(e), wgsl_fn_sig(e, "force", true))
+"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce)).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -224,4 +289,43 @@ mod tests {
         run(&e, &mut c, &x0, Some((&off, &nbr)), 1.0 / 60.0, 0.98, 0, &sig[..11]); run(&e, &mut c, &x0, Some((&off, &nbr)), 1.0 / 60.0, 0.98, 11, &sig[11..]);
         assert_eq!(a, c);
     }
+
+    #[test]
+    fn a_dropped_ball_bounces_on_the_ground_and_comes_to_rest() {
+        // gravity, the ground at z = 0: a point dropped from 1 m never goes below the ground (beyond the
+        // last step's overshoot that the collision removes), loses height each bounce, and settles
+        let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
+        let g = crate::compile("p.z", crate::Ty::F).unwrap();
+        let sd = Solid { e: &g, bounce: 0.5 };
+        let x0 = [0.0, 0.0, 1.0];
+        let mut a = start(&x0);
+        let dt = 1.0f32 / 240.0;
+        let (mut lowest, mut peaks, mut last_v, mut rising) = (f32::MAX, vec![], 0f32, false);
+        for k in 0..2400u32 {
+            run_in(&e, Some(&sd), &mut a, &x0, None, dt, 1.0, k, &[[0.0; 4]]);
+            lowest = lowest.min(a[2]);
+            let vz = a[6];
+            if rising && vz <= 0.0 && last_v > 0.0 { peaks.push(a[2]) }
+            rising = vz > 0.0; last_v = vz;
+        }
+        assert!(lowest >= -1e-6, "never below the ground: {lowest}");
+        assert!(peaks.len() >= 3, "bounces: {peaks:?}");
+        // each bounce: v·0.5 → height·0.25
+        for w in peaks.windows(2).take(2) { assert!((w[1] / w[0] - 0.25).abs() < 0.05, "height ratio {} ({peaks:?})", w[1] / w[0]) }
+        assert!(a[2].abs() < 1e-3 && a[6].abs() < 0.05, "at rest on the ground: z {} vz {}", a[2], a[6]);
+    }
+
+    #[test]
+    fn a_ball_keeps_points_out_and_elastic_keeps_speed() {
+        let e = compile_motion("vec3(0, 0, 0)").unwrap();
+        let ball = crate::compile("length(p) - 0.5", crate::Ty::F).unwrap();
+        let sd = Solid { e: &ball, bounce: 1.0 };
+        let x0 = [-1.0, 0.0, 0.0];
+        let mut a = start(&x0);
+        a[4] = 2.0; // moving +x toward the ball
+        run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 600.0, 1.0, 0, &vec![[0f32; 4]; 600]);
+        assert!(a[4] < -1.99 && a[4] > -2.01, "reflected at the same speed: {}", a[4]);
+        assert!(a[0] < -0.5, "outside the ball: {}", a[0]);
+    }
+
 }

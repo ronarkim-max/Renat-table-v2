@@ -230,7 +230,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // a field expression (mesh_view shape) compiled by the Rust engine: WGSL for the GPU, or where it is wrong
         // name=colour: the WGSL function is called `colour` (mesh_view `colour`)
         // name=motion: a force field, compiled to its compute kernel
-        const q = url.searchParams, r = q.get('name') === 'motion' ? await session.compileMotion(q.get('src') ?? '')
+        // (with solid=… and bounce=…: the points collide with that solid; the kernel carries it)
+        const q = url.searchParams, r = q.get('name') === 'motion' ? await session.compileMotion(q.get('src') ?? '', q.get('solid') ? { src: q.get('solid')!, bounce: Math.min(1, Math.max(0, Number(q.get('bounce') ?? 0.5))) } : undefined)
           : await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3', q.get('name') === 'colour' ? 'colour' : q.get('name') === 'light' ? 'light' : 'field')
         return json(r.ok ? 200 : 422, r)
       }
