@@ -45,7 +45,7 @@ test('Rust work store = TypeScript work store: commands, undo/redo, candidates, 
     const both = async (what: string, tsCall: () => unknown, call: string, args: unknown) => { const a = tsCall(); const b = await rs(call, args); same(`seed ${seed} ${what}`, a, b); return a as any }
     const cmdOf = (ops: Op[], origin: string, extra: Record<string, unknown> = {}) => { const h = ts.current.head; return { commandId: `c${seed}-${cid++}`, expectedRevision: h.revision, expectedHash: h.hash, origin, label: 'fuzz', ops, ...extra } }
     { const c = cmdOf(MODS.map(m => ({ op: 'pinModule', pin: ts.registry.pinOf(H(m)) }) as Op), 'human'); await both('pin', () => ts.commitOrQuarantine(c), 'commitOrQuarantine', { cmd: c }) }
-    const counts: Record<string, number> = { ok: 0, pending: 0, refused: 0, undo: 0, redo: 0, adopt: 0, reject: 0 }
+    const counts = { ok: 0, pending: 0, refused: 0, undo: 0, redo: 0, adopt: 0, reject: 0, revert: 0, offer: 0 }
     let justUndid = false
     for (let step = 0; step < 160; step++) {
       const c = ts.current.content, ids = Object.keys(c.nodes)
@@ -72,14 +72,14 @@ test('Rust work store = TypeScript work store: commands, undo/redo, candidates, 
         if (commits.length) {
           const e = pick(commits), h = ts.current.head, inc = R() < 0.5, by = R() < 0.9 ? 'human' : 'ai:fuzz'
           const x = await both(`revert ${step} r${e.seq}${inc ? '+later' : ''}`, () => ts.revertStep(e.seq, by as any, { revision: h.revision, hash: h.hash }, inc), 'revert', { seq: e.seq, by, expected: { revision: h.revision, hash: h.hash }, includeLater: inc })
-          if (x.ok) counts.revert = (counts.revert ?? 0) + 1
+          if (x.ok) counts.revert++
         }
         continue
       }
       if (r < 0.27 && ts.versions().length) {
         const v = pick(ts.versions()), by = pick(['human', 'ai:fuzz'])
         const x = await both(`offer ${step} ${v.id}`, () => ts.offerVersion(v.id, by as any), 'offerVersion', { id: v.id, by })
-        if (x.code === 'conflict-pending' && !x.duplicate) counts.offer = (counts.offer ?? 0) + 1
+        if (x.code === 'conflict-pending' && !x.duplicate) counts.offer++
         continue
       }
       let ops: Op[]
