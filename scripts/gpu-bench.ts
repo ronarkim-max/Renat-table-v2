@@ -5,7 +5,9 @@
  * load graph: N × (saw → biquad with LFO cutoff → soft clip) summed into audio_out. Native primitives only,
  * so no Python worker is involved. It is a load fixture, not a product feature. Nothing is sent anywhere else.
  */
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +21,7 @@ const args = process.argv.slice(2)
 const out = args.includes('--out') ? args[args.indexOf('--out') + 1]! : 'gpu-bench.json'
 const port = args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : 4891
 const dir = new URL('../dist/ui/', import.meta.url)
+const RECORDING = new URL('./fixtures/gpu-bench-rust.json.gz', import.meta.url)
 
 /**
  * With `view`: the same load graph plus a live mesh view — an LFO turns a swept tube (1M triangles at
@@ -89,13 +92,23 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       return
     }
     if (req.method === 'POST' && url.pathname === '/rust') {
-      // shape fields for the pixel check: compile (WGSL) and evaluate (CPU reference) with the Rust engine
+      // shape fields, colours, lights and motions for the pixel check: compiled (WGSL) and evaluated (the CPU
+      // reference) by the Rust engine. A machine without it (the PC has no Rust build) answers from the
+      // answers recorded where it ran: scripts/fixtures/gpu-bench-rust.json.gz (`--record` writes it).
       let b = ''
       req.on('data', c => (b += c)).on('end', () => {
+        const key = createHash('sha256').update(b).digest('hex')
         const eng = (globalThis as any).__rust ??= RustEngine.find()
-        if (!eng) { res.writeHead(503); return res.end('no Rust engine') }
-        eng.request(JSON.parse(b)).then((r: any) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(r)) },
-          (e: any) => { res.writeHead(422); res.end(String(e)) })
+        if (!eng) {
+          const rec = (globalThis as any).__rec ??= (() => { try { return JSON.parse(gunzipSync(readFileSync(RECORDING)).toString('utf8')) } catch { return {} } })()
+          const hit = rec[key]
+          if (!hit) { res.writeHead(503); return res.end(`no Rust engine here and no recorded answer (${RustEngine.whyNot ?? ''})`) }
+          res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ...hit, recorded: true }))
+        }
+        eng.request(JSON.parse(b)).then((r: any) => {
+          if (process.argv.includes('--record')) { const rec = (globalThis as any).__recOut ??= {}; const { id: _i, ...keep } = r; void _i; rec[key] = keep; writeFileSync(RECORDING, gzipSync(JSON.stringify(rec))) }
+          res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(r))
+        }, (e: any) => { res.writeHead(422); res.end(String(e)) })
       })
       return
     }
