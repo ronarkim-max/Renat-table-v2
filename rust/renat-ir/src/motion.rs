@@ -174,11 +174,24 @@ fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32],
 /// steps as [`run_in`] (a sound made from them follows what the view shows).
 #[allow(clippy::too_many_arguments)]
 pub fn probe(e: &Expr, solid: &Solid, rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, sig: &[[f32; 4]]) -> (Vec<u32>, Vec<f32>) {
+    let (h, i, _) = observe(e, Some(solid), rest, nb, dt, damp, sig);
+    (h, i)
+}
+
+/// [`probe`] for any motion (a solid or none), with also the points' centre after each step (mean position,
+/// where the motion has the form: a sound placed there follows what is drawn).
+#[allow(clippy::too_many_arguments)]
+pub fn observe(e: &Expr, solid: Option<&Solid>, rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, sig: &[[f32; 4]]) -> (Vec<u32>, Vec<f32>, Vec<[f32; 3]>) {
     let n = rest.len() / 3;
     let mut state = start(rest);
     let (mut hits, mut impact) = (vec![0u32; sig.len()], vec![0f32; sig.len()]);
+    let mut sum = vec![[0f64; 3]; sig.len()];
     let mut touching = vec![false; n];
     let coupled = uses_neighbours(e) && nb.is_some();
+    let mut hit = |k: usize, i: usize, c: Option<f32>, touching: &mut Vec<bool>, moving: bool| {
+        if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } }
+        touching[i] = c.is_some();
+    };
     if !coupled {
         for i in 0..n {
             let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [0f32; 3]);
@@ -187,27 +200,26 @@ pub fn probe(e: &Expr, solid: &Solid, rest: &[f32], nb: Option<(&[u32], &[u32])>
                 let t = k as f32 * dt;
                 let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
                 for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-                let c = collide(solid, &mut p, &mut v, t, *s, if k == 0 { solid.prev } else { sig[k - 1] }, dt);
-                if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !solid.moving) { hits[k] += 1; impact[k] += sp } }
-                touching[i] = c.is_some();
+                if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); hit(k, i, c, &mut touching, sd.moving) }
+                for c in 0..3 { sum[k][c] += p[c] as f64 }
             }
         }
-        return (hits, impact)
-    }
-    // coupled: step by step over all points (each reads the step before)
-    let (off, nbr) = nb.unwrap();
-    for (k, s) in sig.iter().enumerate() {
-        run_coupled(e, None, &mut state, rest, off, nbr, dt, damp, k as u32, std::slice::from_ref(s));
-        let t = k as f32 * dt;
-        for i in 0..n {
-            let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
-            let c = collide(solid, &mut p, &mut v, t, *s, if k == 0 { solid.prev } else { sig[k - 1] }, dt);
-            if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !solid.moving) { hits[k] += 1; impact[k] += sp } }
-            touching[i] = c.is_some();
-            state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
+    } else {
+        // coupled: step by step over all points (each reads the step before)
+        let (off, nbr) = nb.unwrap();
+        for (k, s) in sig.iter().enumerate() {
+            run_coupled(e, None, &mut state, rest, off, nbr, dt, damp, k as u32, std::slice::from_ref(s));
+            let t = k as f32 * dt;
+            for i in 0..n {
+                let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
+                if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); hit(k, i, c, &mut touching, sd.moving) }
+                state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
+                for c in 0..3 { sum[k][c] += p[c] as f64 }
+            }
         }
     }
-    (hits, impact)
+    let centre = sum.iter().map(|m| [(m[0] / n.max(1) as f64) as f32, (m[1] / n.max(1) as f64) as f32, (m[2] / n.max(1) as f64) as f32]).collect();
+    (hits, impact, centre)
 }
 
 /// The compute shader: `@compute fn motion` over `st` (2 vec4f per point) with the signal values per step

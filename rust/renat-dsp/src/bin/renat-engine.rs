@@ -200,9 +200,9 @@ fn handle(req: &Value) -> Result<Value, String> {
             let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
             if cmd == "motion_probe" {
                 // the collisions of the whole run from rest, per step: new contacts and their speed into the surface
-                let Some(sd) = solid.as_ref() else { return Err("motion_probe needs a solid".into()) };
-                let (hits, impact) = renat_ir::motion::probe(&e, sd, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, &sig);
-                return Ok(json!({ "hits": hits, "impact": impact }))
+                // with or without a solid: the collisions (none without) and the points' centre after each step
+                let (hits, impact, centre) = renat_ir::motion::observe(&e, solid.as_ref(), &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, &sig);
+                return Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>() }))
             }
             renat_ir::motion::run_in(&e, solid.as_ref(), &mut state, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
             Ok(json!({ "state": state }))

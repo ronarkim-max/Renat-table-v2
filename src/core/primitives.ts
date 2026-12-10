@@ -366,6 +366,9 @@ const DEFS: Def[] = [
       // (a point resting on the solid counts once) and the sum of their speeds into the surface (m/s). The same
       // steps as the view draws (Rust CPU reference of the GPU kernel), from rest at the start of the piece
       sig('hits', 'out'), sig('impact', 'out', 'm/s'),
+      // 0.1.10: where the moving points are, their centre (m, before the shape field), per control sample:
+      // a sound placed there follows what is drawn. Without a motion: the mesh's centre
+      sig('centre_x', 'out', 'm'), sig('centre_y', 'out', 'm'), sig('centre_z', 'out', 'm'),
     ],
     parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),

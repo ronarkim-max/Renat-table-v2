@@ -45,6 +45,11 @@ test('mesh_view hits and impact: collisions of the drawn motion, as signals', { 
   const strengths = contacts.map(k => impact[k]! / hits[k]!)
   assert.ok(contacts.length >= 4 && strengths.slice(1, 4).every((x, i) => x < strengths[i]!), `bounces get weaker: ${strengths.map(x => x.toFixed(2))}`)
   assert.equal(hits.slice(3.5 * 200).reduce((a, b) => a + b, 0), 0, 'resting on the floor: no new contacts')
+  // 0.1.10: the centre follows the falling form (z 0 → the floor at −1), and is still while it rests; control
+  // sample 60 holds the centre after its last step (step 73, 74 steps of semi-implicit Euler: g·dt²·m(m+1)/2)
+  const cz = r.nodes['show']!.outputs['centre_z'] as Float64Array
+  assert.ok(Math.abs(cz[0]!) < 0.01 && Math.abs(cz[60]! + (9.8 / 240 ** 2) * 74 * 75 / 2) < 1e-4, `falling: ${cz[0]} → ${cz[Math.round(0.3 * 200)]} at 0.3 s`)
+  assert.ok(Math.abs(cz[799]! + 1) < 1e-3, `at rest on the floor: ${cz[799]}`)
   // the envelope follows the contacts
   const env = r.nodes['env']!.outputs['out'] as Float64Array
   assert.ok(env[first]! > 0.5 && env[first - 1]! === 0, `the sound starts at the first contact (${env[first - 1]}, ${env[first]})`)
@@ -63,4 +68,5 @@ test('mesh_view hits and impact: collisions of the drawn motion, as signals', { 
   assert.ok(s.commit({ commandId: 'c2', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'no solid', ops: [{ op: 'setParam', node: 'show', param: 'solid', value: '' }] }).ok)
   const r2 = await s.render()
   assert.ok((r2.nodes['show']!.outputs['hits'] as Float64Array).every(x => x === 0))
+  assert.ok(Math.abs((r2.nodes['show']!.outputs['centre_z'] as Float64Array)[799]! + 9.8 * 8) < 1, 'no solid: it keeps falling, and the centre says so')
 })

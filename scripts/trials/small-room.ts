@@ -2,7 +2,8 @@
  * Trial 16 (a test case, not a product feature): a small room, everything at once. A shape from a field (two
  * blobs, field_mesh) falls onto a floor (mesh_view motion + solid); each new contact strikes a noise burst; the
  * burst sounds from where the shape is, in a room, through a head (place: room, head, tail). One work, today's
- * pieces together. Asks:
+ * pieces together. The sound's position is the view's motion centre (mesh_view 0.1.10), so it follows the shape.
+ * Asks:
  *   1. Cost: commands and nodes.
  *   2. Does it all run: batch render (time), the realtime plan (which nodes run live, which come from the batch
  *      side), a jump computed by the host's Rust engine continuing exactly in the TypeScript graph.
@@ -28,16 +29,18 @@ const commit = (ops: Op[], label: string) => { const h = s.store.current.head; c
 const ops: Op[] = [...['field_mesh', 'mesh_view', 'envelope', 'to_audio', 'noise', 'math', 'place', 'oscillator', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op),
   { op: 'setClock', rate_hz: CR, duration_s: DUR, audio_hz: AR } as Op,
   // the shape: two blobs, 1.5 m to the right
-  node('blob', 'field_mesh', { field: 'min(length(p - vec3(0.35, 0.0, 0.0)) - 0.3, length(p + vec3(0.35, 0.0, 0.0)) - 0.25)', size: 0.8, res: 20 }),
-  node('show', 'mesh_view', { shape: 'p + vec3(1.5, 0.0, 0.0)', motion: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.2', bounce: 0.5, friction: 0.1, damping: 0, motion_hz: 240 }),
+  node('blob', 'field_mesh', { field: 'min(length(p - vec3(1.85, 0.0, 0.0)) - 0.3, length(p - vec3(1.15, 0.0, 0.0)) - 0.25)', size: 2.4, res: 60 }),
+  node('show', 'mesh_view', { motion: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.2', bounce: 0.5, friction: 0.1, damping: 0, motion_hz: 240 }),
   edge('blob', 'mesh', 'show', 'mesh'),
   // each new contact: a burst
   node('env', 'envelope', { attack_s: 0.001, decay_s: 0.03, sustain: 0, release_s: 0.01 }), edge('show', 'hits', 'env', 'gate'),
   node('envA', 'to_audio'), edge('env', 'out', 'envA', 'in'), node('nz', 'noise', { kind: 'white' }, 'audio'),
   node('burst', 'math', { op: 'mul' }, 'audio'), edge('nz', 'out', 'burst', 'a'), edge('envA', 'out', 'burst', 'b'),
   // from the shape's side, in a 5 × 7 × 3 m room, through a head
-  node('at', 'place', { x: 1.5, y: 1, z: -1, glide_s: 0, room_w: 5, room_d: 7, room_h: 3, absorb: 0.35, head: 1, tail: 0.6, max_dist_m: 30 }, 'audio'),
-  edge('burst', 'out', 'at', 'in'),
+  // where the shape is (mesh_view 0.1.10 centre): the sound follows the picture
+  node('cxA', 'to_audio'), node('czA', 'to_audio'), edge('show', 'centre_x', 'cxA', 'in'), edge('show', 'centre_z', 'czA', 'in'),
+  node('at', 'place', { x: 0, y: 1, z: 0, glide_s: 0.005, room_w: 5, room_d: 7, room_h: 3, absorb: 0.35, head: 1, tail: 0.6, max_dist_m: 30 }, 'audio'),
+  edge('burst', 'out', 'at', 'in'), edge('cxA', 'out', 'at', 'x'), edge('czA', 'out', 'at', 'z'),
   node('spk', 'audio_out', { gain: 0.5 }), edge('at', 'left', 'spk', 'left'), edge('at', 'right', 'spk', 'right')]
 const nOps = commit(ops, 'small room')
 
@@ -68,10 +71,12 @@ const hits = r.nodes['show']!.outputs['hits'] as Float64Array
 const lastHit = (() => { for (let i = hits.length - 1; i >= 0; i--) if (hits[i]! > 0) return i / CR; return -1 })()
 const rms = (a: Float32Array, t0: number, t1: number) => { let e = 0; const i0 = Math.round(t0 * AR), i1 = Math.round(t1 * AR); for (let i = i0; i < i1; i++) e += a[i]! ** 2; return Math.sqrt(e / Math.max(1, i1 - i0)) }
 const verts = (r.nodes['blob']!.outputs['mesh'] as { vertices: unknown[] }).vertices.length
+const czv = r.nodes['show']!.outputs['centre_z'] as Float64Array, cxv = r.nodes['show']!.outputs['centre_x'] as Float64Array
 console.log(JSON.stringify({
   cost: { ops: nOps, nodes: Object.keys(c.nodes).length, commands: 1 },
   run: { render_ms: Math.round(renderMs), shape_vertices: verts, batch_side: batch, live, jump },
   sound: { first_contact_s: hits.findIndex(x => x > 0) / CR, last_contact_s: lastHit, new_contacts: hits.reduce((a, b) => a + b, 0),
+    centre_at_0_and_3s: { x: [+cxv[0]!.toFixed(3), +cxv[3 * CR]!.toFixed(3)], z: [+czv[0]!.toFixed(3), +czv[3 * CR]!.toFixed(3)] },
     rms_during: { left: +rms(L, 0.4, 1.5).toFixed(5), right: +rms(R, 0.4, 1.5).toFixed(5) },
     tail_after_last_contact: { left_0_100ms: +rms(L, lastHit + 0.05, lastHit + 0.15).toFixed(6), left_400_500ms: +rms(L, lastHit + 0.4, lastHit + 0.5).toFixed(6) } },
 }, null, 1))
