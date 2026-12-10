@@ -29,6 +29,7 @@ fn plan() -> RtPlan {
             { "id": "fb", "kernel": "MathOp", "params": { "op": "mul", "scale_a": 1.0, "b": 0.5 }, "seed": 0, "state": null, "domain": "audio", "ins": ["a", "b"], "outs": ["out"] },
             { "id": "dl", "kernel": "Delay", "params": { "delay_s": 0.01, "max_delay_s": 0.05, "feedback": 0.3, "mix": 0.5 }, "seed": 0, "state": null, "domain": "audio", "ins": ["in", "time_mod"], "outs": ["out"] },
             { "id": "lvl", "kernel": "ToControl", "params": { "mode": "rms" }, "seed": 0, "state": null, "domain": "control", "ins": ["in"], "outs": ["out"] },
+            { "id": "pl", "kernel": "Place", "params": { "x": 1.0, "y": 2.0, "z": 0.0, "glide_s": 0.005, "speed_ms": 343.0, "max_dist_m": 20.0, "room_w": 5.0, "room_d": 7.0, "room_h": 3.0, "absorb": 0.4, "head": 1.0, "tail": 0.5 }, "seed": 0, "state": null, "domain": "audio", "ins": ["in", "x", "y", "z"], "outs": ["left", "right"] },
             { "id": "spk", "kernel": "AudioOut", "params": { "gain": 1.0, "mute": false }, "seed": 0, "state": null, "domain": "audio", "ins": ["left", "right"], "outs": ["out_left", "out_right"] }
         ],
         "edges": [
@@ -41,9 +42,12 @@ fn plan() -> RtPlan {
             { "from": "envA", "fromPort": "out", "to": "fb", "toPort": "b", "delay": 0 },
             { "from": "lp", "fromPort": "out", "to": "dl", "toPort": "in", "delay": 300 },
             { "from": "dl", "fromPort": "out", "to": "lvl", "toPort": "in", "delay": 0 },
-            { "from": "dl", "fromPort": "out", "to": "spk", "toPort": "left", "delay": 0 }
+            { "from": "dl", "fromPort": "out", "to": "spk", "toPort": "left", "delay": 0 },
+            { "from": "lp", "fromPort": "out", "to": "pl", "toPort": "in", "delay": 0 },
+            { "from": "envA", "fromPort": "out", "to": "pl", "toPort": "x", "delay": 0 },
+            { "from": "pl", "fromPort": "right", "to": "spk", "toPort": "right", "delay": 0 }
         ],
-        "externals": [], "outputs": [{ "node": "spk", "port": "out_left", "channel": 0, "gain": 1.0 }, { "node": "spk", "port": "out_right", "channel": 1, "gain": 1.0 }]
+        "externals": [{ "node": "xt", "port": "out", "domain": "audio", "data": [0.1, 0.2, 0.3, 0.2, 0.1, 0.0, -0.1, -0.2] }], "outputs": [{ "node": "spk", "port": "out_left", "channel": 0, "gain": 1.0 }, { "node": "spk", "port": "out_right", "channel": 1, "gain": 1.0 }]
     })).unwrap()
 }
 
@@ -60,7 +64,8 @@ fn steady_state_allocates_nothing() {
     let before = ALLOCS.load(Ordering::SeqCst);
     for i in 0..400 {
         if i == 100 { assert!(g.monitor(Some("lp"), None)) }
-        if i == 200 { assert!(g.monitor(None, None)) }
+        if i == 200 { assert!(g.monitor(Some("xt"), None)) } // a pre-rendered output
+        if i == 260 { assert!(g.monitor(None, None)) }
         g.process(&mut [&mut l[..], &mut r[..]], if i % 3 == 0 { 37 } else { 128 }, Some(i as f64), 0);
     }
     let after = ALLOCS.load(Ordering::SeqCst);
