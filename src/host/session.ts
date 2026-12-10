@@ -466,6 +466,19 @@ export class Session extends EventEmitter {
     return out
   }
 
+  /** A field_mesh node's form at time t (field_mesh ≥ 0.1.2, for a view that draws it over the piece). */
+  async fieldMeshAt(node: string, t: number): Promise<{ ok: true; vertices: number[]; faces: number[]; uses_time: boolean } | { ok: false; error: string }> {
+    const rust = this.rustEngine(), n = this.store.current.content.nodes[node]
+    if (!rust) return { ok: false, error: 'needs the Rust engine' }
+    const e = n ? this.store.registry.get(n.module) : undefined
+    if (!n || !e || e.manifest.module.id !== 'renat.prim.field_mesh') return { ok: false, error: 'not a field_mesh node' }
+    const p = resolveParams(e.manifest, n.params) as Record<string, unknown>
+    try {
+      const r = await rust.request({ cmd: 'field_mesh', src: String(p['field'] ?? ''), half: Number(p['size'] ?? 1.5), res: Number(p['res'] ?? 32), s: [1, 2, 3, 4].map(k => Number(p[`s${k}`] ?? 0)), t })
+      return { ok: true, vertices: r.vertices, faces: r.faces, uses_time: r.uses_time }
+    } catch (x) { return { ok: false, error: (x as Error).message } }
+  }
+
   /** A motion (mesh_view `motion`, a force field of p, v, t, s1..s4) compiled by the Rust engine to its compute kernel. */
   async compileMotion(src: string, solid?: { src: string; bounce: number; moving?: boolean; friction?: number }): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number; in?: 'solid' }> {
     const rust = this.rustEngine()

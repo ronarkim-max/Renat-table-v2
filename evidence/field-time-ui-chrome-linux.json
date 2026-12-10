@@ -1,0 +1,36 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the view draws on the GPU (WebGPU, SwiftShader)",
+   "passed": true,
+   "detail": "326 \uc815\uc810 \u00b7 GPU \u00b7 \uc7ac\uc0dd \uc704\uce58 \uae30\uc900 \u00b7 \ud68c\uc804 0.00 \u00b7 \ud06c\uae30 1.00 \u00b7 \ubd80\ud480\ub9bc 0.00"
+  },
+  {
+   "step": "at 0 s the view draws the joined form (the host's form at t = 0)",
+   "passed": true,
+   "detail": {
+    "view": 326,
+    "host": 326
+   }
+  },
+  {
+   "step": "at 4 s the two pieces (the host's form at t = 4)",
+   "passed": true,
+   "detail": {
+    "view": 680,
+    "host": 680
+   }
+  },
+  {
+   "step": "back at 0 s: the joined form again",
+   "passed": true,
+   "detail": 326
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

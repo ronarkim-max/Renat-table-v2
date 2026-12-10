@@ -185,6 +185,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!pr) return json(200, { hz: null, reason: 'silent or too short' })
         return json(200, { hz: pr.hz, ...noteOf(pr.hz), clarity: pr.clarity, rate, at, len })
       }
+      if (req.method === 'GET' && p === '/api/field-mesh') {
+        // a field_mesh node's form at time t (a view drawing a field whose topology changes over the piece)
+        const q = url.searchParams, r = await session.fieldMeshAt(q.get('node') ?? '', Math.max(0, Number(q.get('t') ?? 0)))
+        return json(r.ok ? 200 : 422, r)
+      }
       if (req.method === 'GET' && p === '/api/motion-signals') {
         // a view's s1..s4 per motion step, exactly as the engine's collisions step with (f32 LE, 4 per step):
         // the workspace's drawn motion then takes the same steps as the sound made from it

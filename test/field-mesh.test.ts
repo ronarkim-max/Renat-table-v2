@@ -34,6 +34,11 @@ test('field_mesh: a mesh whose topology the expression decides', { skip: RustEng
   assert.equal(euler(await mesh()), 4, 's1 = 1: two')
   assert.ok(commit([{ op: 'setParam', node: 'f', param: 's1', value: 0.3 }]).ok)
   assert.equal(euler(await mesh()), 2, 's1 = 0.3: one')
+  // 0.1.2: the form at a time (a view draws a field that reads t over the piece); the batch output stays t = 0
+  assert.ok(commit([{ op: 'setParam', node: 'f', param: 'field', value: 'min(length(p - vec3(t * 0.3, 0, 0)) - 0.4, length(p + vec3(t * 0.3, 0, 0)) - 0.4)' }]).ok)
+  const at = async (t: number) => { const r = await s.fieldMeshAt('f', t); assert.ok(r.ok && r.uses_time); return euler({ vertices: Array.from({ length: r.vertices.length / 3 }, (_, i) => r.vertices.slice(i * 3, i * 3 + 3)), faces: Array.from({ length: r.faces.length / 3 }, (_, i) => r.faces.slice(i * 3, i * 3 + 3)) }) }
+  assert.equal(await at(0), 2, 't = 0: one'); assert.equal(await at(4), 4, 't = 4: apart')
+  assert.equal(euler(await mesh()), 2, 'the batch output is the form at t = 0')
   // an agent's broken field is refused before it lands; a person's lands and fails the node with the position
   assert.equal((await s.badShapes([{ op: 'setParam', node: 'f', param: 'field', value: 'length(p) -' }]))[0]?.param, 'field')
   assert.ok(commit([{ op: 'setParam', node: 'f', param: 'field', value: 'length(p) -' }]).ok)

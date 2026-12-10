@@ -823,6 +823,36 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
     .then(() => { if (ms.key === key && ms.mesh === meshRef) ms.step = from + n }, () => {})
     .finally(() => { ms.busy = false; paintLane(el) })
 }
+/** field_mesh forms by time (/api/field-mesh), per render; fields that do not read t are remembered as still */
+const timedMeshes = new Map<string, MeshOut | 'pending'>(), stillFields = new Set<string>()
+function timedFieldMesh(viewNode: string, ready: () => void): MeshOut | null {
+  if (!view || !render) return null
+  const e = Object.values(view.content.edges).find(x => x.to.node === viewNode && x.to.port === 'mesh')
+  const src = e ? view.content.nodes[e.from.node] : undefined, mod = src ? view.content.modules[src.module] : undefined
+  if (!e || !mod || mod.id !== 'renat.prim.field_mesh') return null
+  const [a, b, c] = mod.version.split('.').map(Number)
+  if (!(a! > 0 || b! > 1 || (b === 1 && c! >= 2))) return null
+  const still = `${render.hash}\n${e.from.node}`
+  if (stillFields.has(still)) return null
+  const tq = Math.round(viewTime() * 24) / 24, key = `${still}\n${tq}`, have = timedMeshes.get(key)
+  if (have && have !== 'pending') return have
+  // until it arrives: the nearest form already here
+  let near: MeshOut | null = null, best = Infinity
+  for (const [k, v] of timedMeshes) if (v !== 'pending' && k.startsWith(still + '\n')) { const d = Math.abs(Number(k.slice(still.length + 1)) - tq); if (d < best) { best = d; near = v } }
+  if (!have) {
+    timedMeshes.set(key, 'pending')
+    if (timedMeshes.size > 96) timedMeshes.delete(timedMeshes.keys().next().value!)
+    api(`/api/field-mesh?node=${encodeURIComponent(e.from.node)}&t=${tq}`).then((r: any) => {
+      if (!r.ok) { timedMeshes.delete(key); return }
+      if (!r.uses_time) { stillFields.add(still); timedMeshes.delete(key); return }
+      const vertices: number[][] = [], faces: number[][] = []
+      for (let i = 0; i < r.vertices.length; i += 3) vertices.push([r.vertices[i], r.vertices[i + 1], r.vertices[i + 2]])
+      for (let i = 0; i < r.faces.length; i += 3) faces.push([r.faces[i], r.faces[i + 1], r.faces[i + 2]])
+      timedMeshes.set(key, { kind: 'mesh', vertices, faces } as unknown as MeshOut); ready()
+    }, () => timedMeshes.delete(key))
+  }
+  return near
+}
 /** a view's exact s1..s4 per motion step, per render (/api/motion-signals) */
 const exactSig = new Map<string, Float32Array | 'pending'>()
 function exactSignals(node: string, hz: number): Float32Array | null {
@@ -943,7 +973,8 @@ function paintLane(el: HTMLElement) {
     }
     if (st === 'pending') return
     if (st) {
-      const m = out as MeshOut
+      // a field_mesh (≥ 0.1.2) whose field reads t, drawn without a motion: its form at the playhead's time
+      const m = (isMeshView(w.node) && !motionOf(w.node) ? timedFieldMesh(w.node, () => paintLane(el)) : null) ?? out as MeshOut
       if ((el as any).__meshRef !== m) { st.setMesh(m.vertices, m.faces); (el as any).__meshRef = m }
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
       if (isMeshView(w.node)) {
