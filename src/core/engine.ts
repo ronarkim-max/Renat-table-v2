@@ -165,6 +165,28 @@ export class Engine {
 
   /** where the work's recorded takes are (<work>/assets): `take` nodes read their data from here */
   assetDir: string | null = null
+  /**
+   * The collisions of a view's motion with its solid, step by step (the Rust engine's `motion_probe`, called
+   * synchronously). Set by the host; without it a view whose motion has a solid fails (it needs Rust anyway).
+   */
+  motionProbe: ((req: Record<string, unknown>) => { hits: number[]; impact: number[] }) | null = null
+
+  /** mesh_view ≥ 0.1.7 (motion.collisions): hits and impact from the same steps the view draws. */
+  private collisions(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, out: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
+    const hits = new Float64Array(n), impact = new Float64Array(n), p = nodeParams(man, node)
+    const motion = String(p['motion'] ?? '').trim(), solid = String(p['solid'] ?? '').trim()
+    const mesh = inputs['mesh'] as { vertices?: number[][]; faces?: number[][] } | undefined
+    if (!motion || !solid || !mesh?.vertices?.length || n === 0) return { hits, impact }
+    if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
+    const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
+    const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz))
+    const s = [1, 2, 3, 4].map(k => out[`s${k}_now`] as Float64Array | undefined), sig: number[] = new Array(steps * 4)
+    for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); for (let j = 0; j < 4; j++) sig[k * 4 + j] = s[j]?.[c] ?? 0 }
+    const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
+    const r = this.motionProbe({ cmd: 'motion_probe', src: motion, solid, bounce: Number(p['bounce'] ?? 0.5), positions: mesh.vertices.flat(), faces, dt, damp, from: 0, sig })
+    for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); hits[c]! += r.hits[k] ?? 0; impact[c]! += r.impact[k] ?? 0 }
+    return { hits, impact }
+  }
 
   constructor(registry: Registry) {
     this.registry = registry
@@ -442,7 +464,10 @@ export class Engine {
 
   private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }, ctlRate = rate) {
     inst.init(this.initParams(man, node), node.seed)
-    if (node.regions) return { outputs: regionalStep(inst, man, node, inputs, rate, n, 0, n, ctlRate), isolation: 'in-process' as const }
+    if (node.regions) {
+      const outputs = regionalStep(inst, man, node, inputs, rate, n, 0, n, ctlRate)
+      return { outputs: man.capabilities.includes('motion.collisions') ? { ...outputs, ...this.collisions(man, node, inputs, outputs, rate, n) } : outputs, isolation: 'in-process' as const }
+    }
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
       inst.restore(structuredClone(node.state.value))
@@ -457,7 +482,8 @@ export class Engine {
       const b = inst.step(slice(k, n), n - k, rate)
       return { outputs: concatOutputs(man, a, b, k, n), isolation: 'in-process', captured: { at_s: k / rate, value } }
     }
-    return { outputs: inst.step(ins, n, rate), isolation: 'in-process' }
+    const outputs = inst.step(ins, n, rate)
+    return { outputs: man.capabilities.includes('motion.collisions') ? { ...outputs, ...this.collisions(man, node, inputs, outputs, rate, n) } : outputs, isolation: 'in-process' }
   }
 
   private async worker(id: string, dir: string, man: Manifest): Promise<PythonWorker> {

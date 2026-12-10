@@ -1,0 +1,57 @@
+/**
+ * A view's physics as sound: mesh_view 0.1.7 `hits` / `impact` come from the same steps the view draws
+ * (the Rust CPU reference of the GPU kernel), so a sound made from them follows what is seen. A point dropped
+ * from 1 m onto the floor: its first contact at √(2h/g), at √(2gh) into the floor; later bounces weaker; no
+ * contact counted while it rests; the realtime plan gets them as the batch side's outputs. Without a solid:
+ * silence. An old pin (0.1.6) has no such outputs.
+ */
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Session } from '../src/host/session.ts'
+import { RustEngine } from '../src/host/rust-engine.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import type { Op } from '../src/core/types.ts'
+import { tmp } from './helpers.ts'
+
+test('mesh_view hits and impact: collisions of the drawn motion, as signals', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const s = Session.create(join(tmp(t), 'w'), 'col', 'Collisions'); t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = s.store.current.head
+  // a tube of 1 segment (two rings of 3) lifted so its lowest point is 1 m above the floor at z = 0
+  const ops: Op[] = [...['sweep_tube', 'mesh_view', 'envelope'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 200, duration_s: 4 } as Op,
+    { op: 'addNode', node: { id: 'form', module: H('sweep_tube'), label: 'form', params: { segments: 2, sides: 3, radius: 0, turns: 0, height: 0, tube: 0.1, depth: 0 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'show', module: H('mesh_view'), label: 'show', params: { motion: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0.5, damping: 0, motion_hz: 240 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'm', from: { node: 'form', port: 'mesh' }, to: { node: 'show', port: 'mesh' } } },
+    { op: 'addNode', node: { id: 'env', module: H('envelope'), label: 'env', params: { attack_s: 0.001, decay_s: 0.05, sustain: 0, release_s: 0.01 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'g', from: { node: 'show', port: 'hits' }, to: { node: 'env', port: 'gate' } } }]
+  const r0 = s.commit({ commandId: 'c1', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'drop', ops })
+  assert.ok(r0.ok, JSON.stringify(r0))
+  const r = await s.render()
+  for (const [id, n] of Object.entries(r.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+  const hits = r.nodes['show']!.outputs['hits'] as Float64Array, impact = r.nodes['show']!.outputs['impact'] as Float64Array
+  const verts = (r.nodes['form']!.outputs['mesh'] as { vertices: number[][] }).vertices, N = verts.length
+  const zs = verts.map(v => v[2]!)
+  // the points sit at z = 0 (the floor is at −1): all fall 1 m and land together
+  assert.ok(zs.every(z => Math.abs(z) < 1e-6), `the tube lies flat at z = 0: ${zs}`)
+  const first = hits.findIndex(x => x > 0)
+  assert.ok(Math.abs(first / 200 - Math.sqrt(2 / 9.8)) < 0.01, `first contact at ${first / 200} s (physics ${Math.sqrt(2 / 9.8).toFixed(3)})`)
+  assert.equal(hits[first], N, 'every point lands at once')
+  assert.ok(Math.abs(impact[first]! / N - Math.sqrt(2 * 9.8)) < 0.1, `into the floor at ${(impact[first]! / N).toFixed(2)} m/s (physics ${Math.sqrt(2 * 9.8).toFixed(2)})`)
+  const contacts = [...hits.keys()].filter(k => hits[k]! > 0)
+  const strengths = contacts.map(k => impact[k]! / hits[k]!)
+  assert.ok(contacts.length >= 4 && strengths.slice(1, 4).every((x, i) => x < strengths[i]!), `bounces get weaker: ${strengths.map(x => x.toFixed(2))}`)
+  assert.equal(hits.slice(3.5 * 200).reduce((a, b) => a + b, 0), 0, 'resting on the floor: no new contacts')
+  // the envelope follows the contacts
+  const env = r.nodes['env']!.outputs['out'] as Float64Array
+  assert.ok(env[first]! > 0.5 && env[first - 1]! === 0, `the sound starts at the first contact (${env[first - 1]}, ${env[first]})`)
+  // realtime: the batch side's outputs reach the audio thread as externals
+  const plan = buildRtPlan(s.store.current.content, s.store.registry, r, false)
+  assert.ok(plan.externals.some(x => x.node === 'show' && x.port === 'hits'), 'hits reach the realtime graph')
+  // no solid: silence (and no Rust call needed)
+  const h2 = s.store.current.head
+  assert.ok(s.commit({ commandId: 'c2', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'no solid', ops: [{ op: 'setParam', node: 'show', param: 'solid', value: '' }] }).ok)
+  const r2 = await s.render()
+  assert.ok((r2.nodes['show']!.outputs['hits'] as Float64Array).every(x => x === 0))
+})

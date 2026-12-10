@@ -328,7 +328,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view'], stateful: false,
+    name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
       sig('turn', 'in', 'turn', { optional: true }), sig('scale', 'in', '1', { optional: true }), sig('swell', 'in', '1', { optional: true }), sig('hue', 'in', '1', { optional: true }),
@@ -336,6 +336,10 @@ const DEFS: Def[] = [
       { id: 'shown', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' },
       sig('turn_now', 'out', 'turn'), sig('scale_now', 'out'), sig('swell_now', 'out'), sig('hue_now', 'out'),
       ...[1, 2, 3, 4].map(k => sig(`s${k}_now`, 'out')),
+      // 0.1.7: what the moving points' collisions with the solid sound like, per control sample: new contacts
+      // (a point resting on the solid counts once) and the sum of their speeds into the surface (m/s). The same
+      // steps as the view draws (Rust CPU reference of the GPU kernel), from rest at the start of the piece
+      sig('hits', 'out'), sig('impact', 'out', 'm/s'),
     ],
     parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),

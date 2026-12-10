@@ -25,6 +25,7 @@ const rustStore = () => process.env.RENAT_STORE === 'rust' && RustWorkStore.avai
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'
+import { RustSync } from './rust-sync.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps } from '../core/document.ts'
@@ -98,8 +99,7 @@ export class Session extends EventEmitter {
   private constructor(store: WorkStore | RustWorkStore) {
     super()
     this.store = store
-    this.engine = new Engine(store.registry)
-    this.engine.assetDir = join(store.dir, 'assets')
+    this.engine = this.makeEngine()
     this.library = new FragmentLibrary(process.env.RENAT_TABLE_LIBRARY ?? join(homedir(), '.renat-table', 'library'))
   }
 
@@ -274,8 +274,17 @@ export class Session extends EventEmitter {
     return new Session(rustStore() ? RustWorkStore.create(dir, workId, title) : WorkStore.create(dir, workId, title))
   }
 
+  private probeSync: RustSync | null = null
+  /** An engine for this work: its recorded takes (assets) and a view's collisions (the Rust engine's CPU steps, synchronously). */
+  private makeEngine(): Engine {
+    const e = new Engine(this.store.registry)
+    e.assetDir = join(this.store.dir, 'assets')
+    if (RustEngine.locate()) e.motionProbe = req => (this.probeSync ??= new RustSync(RustEngine.locate()!)).call(req)
+    return e
+  }
   close(): void {
     this.rust?.close(); this.rust = null
+    this.probeSync?.close(); this.probeSync = null
     this.engine.dispose()
     this.sweepEngine?.dispose()
     this.store.close()
@@ -569,7 +578,7 @@ export class Session extends EventEmitter {
       if (values2.length < 2 || values.length * values2.length > 36) return { ok: false, code: 'invalid-command', message: 'a grid takes 2+ values each and at most 36 pairs' }
     }
     const out = spec.output ?? { node: spec.node, port: '' }
-    this.sweepEngine ??= new Engine(this.store.registry)
+    this.sweepEngine ??= this.makeEngine()
     const d = content.clock.duration_s
     const from = Math.max(0, Math.min(d, spec.from_s ?? 0)), to = Math.max(from, Math.min(d, spec.to_s ?? d))
     const candidates: Sweep['candidates'] = []
@@ -610,7 +619,7 @@ export class Session extends EventEmitter {
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
     const e = this.store.registry.get(n.module)!
     const man = effectiveManifest(e.manifest, n)
-    this.sweepEngine ??= new Engine(this.store.registry)
+    this.sweepEngine ??= this.makeEngine()
     const out = spec.output ?? { node: spec.node, port: '' }
     const d = content.clock.duration_s, from = Math.max(0, spec.from_s ?? 0), to = Math.min(d, spec.to_s ?? d)
     const measure = async (c: typeof content) => {
@@ -691,7 +700,7 @@ export class Session extends EventEmitter {
     const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
     let next
     try { next = applyOps(content, [...unprotect, ...ops], this.store.registry, 'human').next } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
-    this.sweepEngine ??= new Engine(this.store.registry)
+    this.sweepEngine ??= this.makeEngine()
     const d = content.clock.duration_s
     const feat = async (c2: typeof content) => {
       const r: RenderResult = await this.sweepEngine!.render(c2, { only: upstreamOf(c2, out.node) })

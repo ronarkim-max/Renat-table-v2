@@ -16,6 +16,7 @@
 //!   {"id":6,"cmd":"motion","src":"-p * 4 - v","solid":"p.z + 1","bounce":0.5}  → {"wgsl": the compute kernel (renat-ir motion.rs), …}
 //!   {"id":7,"cmd":"motion_run","src":…,"positions":[…] | "state":[…8 per point…] + "rest":[…],"dt":…,"damp":…,"from":0,"sig":[4 per step…]}
 //!       → {"state":[…]}   (the CPU reference of the GPU kernel)
+//!   {"id":…,"cmd":"motion_probe", same as motion_run with "solid"} → {"hits":[per step],"impact":[per step]}  (collisions as signals)
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
 //!   {"id":9,"cmd":"apply","content":{…work…},"ops":[…],"origin":"human"|"ai:…","registry":{hash:{manifest,native}}}
 //!       → {"hash": next content's hash, "changed": [keys]} or {"error": {code, message, at}}   (= applyOps)
@@ -157,7 +158,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 Err(e) => json!({ "error": e.message, "at": e.at }),
             }).collect::<Vec<_>>() }))
         }
-        "motion" | "motion_run" => {
+        "motion" | "motion_run" | "motion_probe" => {
             // a force field (mesh_view `motion`): the GPU kernel, or the CPU reference of `steps` steps
             let e = match renat_ir::compile_motion(req["src"].as_str().unwrap_or("")) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
             // "solid": a signed distance field (a number of p, t, s; < 0 inside) the points collide with, "bounce" 0..1
@@ -181,6 +182,12 @@ fn handle(req: &Value) -> Result<Value, String> {
             // "faces": triangles (3 indices each) for the neighbour lists when the force uses l
             let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
             let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
+            if cmd == "motion_probe" {
+                // the collisions of the whole run from rest, per step: new contacts and their speed into the surface
+                let Some(sd) = solid.as_ref() else { return Err("motion_probe needs a solid".into()) };
+                let (hits, impact) = renat_ir::motion::probe(&e, sd, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, &sig);
+                return Ok(json!({ "hits": hits, "impact": impact }))
+            }
             renat_ir::motion::run_in(&e, solid.as_ref(), &mut state, &rest, nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), dt, damp, req["from"].as_u64().unwrap_or(0) as u32, &sig);
             Ok(json!({ "state": state }))
         }

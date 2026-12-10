@@ -23,19 +23,21 @@ pub struct Solid<'a> { pub e: &'a Expr, pub bounce: f32 }
 
 /// Central differences for the gradient (the same h, order and f32 arithmetic as the GPU kernel).
 const H: f32 = 1e-3;
-fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4]) {
+/// Returns the speed into the surface when the point was inside (0 if it was moving out), else None.
+fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4]) -> Option<f32> {
     let f = |q: [f32; 3]| sd.e.eval(&Inputs { p: q, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
     let d = f(*p);
-    if !(d < 0.0) { return }
+    if !(d < 0.0) { return None }
     let mut g = [0f32; 3];
     for c in 0..3 { let (mut a, mut b) = (*p, *p); a[c] += H; b[c] -= H; g[c] = (f(a) - f(b)) / (2.0 * H) }
     let gl = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
-    if !(gl > 0.0) { return }
+    if !(gl > 0.0) { return Some(0.0) }
     let nn = [g[0] / gl, g[1] / gl, g[2] / gl];
     let k = d / gl;
     for c in 0..3 { p[c] -= nn[c] * k }
     let vn = v[0] * nn[0] + v[1] * nn[1] + v[2] * nn[2];
     if vn < 0.0 { let j = (1.0 + sd.bounce) * vn; for c in 0..3 { v[c] -= nn[c] * j } }
+    Some(f32::max(0.0, -vn))
 }
 /// The same in WGSL, for a kernel that has `p`, `v`, `t` and the step's `sg` in scope.
 fn collide_wgsl(bounce: f32) -> String {
@@ -107,7 +109,7 @@ pub fn run_in(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], 
             let t = (from + k as u32) as f32 * dt;
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-            if let Some(sd) = solid { collide(sd, &mut p, &mut v, t, *s) }
+            if let Some(sd) = solid { collide(sd, &mut p, &mut v, t, *s); }
         }
         pt[0..3].copy_from_slice(&p); pt[4..7].copy_from_slice(&v);
     }
@@ -135,12 +137,54 @@ fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32],
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l }).as_v3();
             let mut p2 = p;
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p2[c] += v[c] * dt }
-            if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s) }
+            if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s); }
             state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p2); state[i * STRIDE + 3] = 1.0;
             state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v); state[i * STRIDE + 7] = 0.0;
         }
         prev.copy_from_slice(state);
     }
+}
+
+/// What the points' collisions with the solid sound like, step by step, from rest at the mesh: per step the
+/// number of points that touched the solid after being clear of it the step before (a new contact: a point
+/// resting on a floor counts once, not every step) and the sum of their speeds into the surface. The same
+/// steps as [`run_in`] (a sound made from them follows what the view shows).
+#[allow(clippy::too_many_arguments)]
+pub fn probe(e: &Expr, solid: &Solid, rest: &[f32], nb: Option<(&[u32], &[u32])>, dt: f32, damp: f32, sig: &[[f32; 4]]) -> (Vec<u32>, Vec<f32>) {
+    let n = rest.len() / 3;
+    let mut state = start(rest);
+    let (mut hits, mut impact) = (vec![0u32; sig.len()], vec![0f32; sig.len()]);
+    let mut touching = vec![false; n];
+    let coupled = uses_neighbours(e) && nb.is_some();
+    if !coupled {
+        for i in 0..n {
+            let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [0f32; 3]);
+            let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
+            for (k, s) in sig.iter().enumerate() {
+                let t = k as f32 * dt;
+                let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
+                for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
+                let c = collide(solid, &mut p, &mut v, t, *s);
+                if let Some(sp) = c { if !touching[i] { hits[k] += 1; impact[k] += sp } }
+                touching[i] = c.is_some();
+            }
+        }
+        return (hits, impact)
+    }
+    // coupled: step by step over all points (each reads the step before)
+    let (off, nbr) = nb.unwrap();
+    for (k, s) in sig.iter().enumerate() {
+        run_coupled(e, None, &mut state, rest, off, nbr, dt, damp, k as u32, std::slice::from_ref(s));
+        let t = k as f32 * dt;
+        for i in 0..n {
+            let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
+            let c = collide(solid, &mut p, &mut v, t, *s);
+            if let Some(sp) = c { if !touching[i] { hits[k] += 1; impact[k] += sp } }
+            touching[i] = c.is_some();
+            state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
+        }
+    }
+    (hits, impact)
 }
 
 /// The compute shader: `@compute fn motion` over `st` (2 vec4f per point) with the signal values per step
@@ -326,6 +370,25 @@ mod tests {
         run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 600.0, 1.0, 0, &vec![[0f32; 4]; 600]);
         assert!(a[4] < -1.99 && a[4] > -2.01, "reflected at the same speed: {}", a[4]);
         assert!(a[0] < -0.5, "outside the ball: {}", a[0]);
+    }
+
+    #[test]
+    fn probe_counts_each_bounce_once_and_not_the_resting_contact() {
+        let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
+        let g = crate::compile("p.z", crate::Ty::F).unwrap();
+        let sd = Solid { e: &g, bounce: 0.5 };
+        // two points: one dropped from 1 m, one from 0.25 m
+        let x0 = [0.0, 0.0, 1.0, 1.0, 0.0, 0.25];
+        let (hits, impact) = probe(&e, &sd, &x0, None, 1.0 / 240.0, 1.0, &vec![[0f32; 4]; 2400]);
+        let first: Vec<usize> = hits.iter().enumerate().filter(|(_, h)| **h > 0).map(|(k, _)| k).collect();
+        // the higher one lands at sqrt(2/9.8) = 0.452 s, the lower at 0.226 s, at about √(2gh)
+        assert!((first[0] as f32 / 240.0 - 0.226).abs() < 0.01, "first contact {}", first[0] as f32 / 240.0);
+        let k1 = first.iter().copied().find(|k| (*k as f32 / 240.0 - 0.452).abs() < 0.01).expect("the 1 m drop lands");
+        assert!((impact[k1] - (2.0f32 * 9.8).sqrt()).abs() < 0.1, "impact {} vs {}", impact[k1], (2.0f32 * 9.8).sqrt());
+        // bounces get closer and weaker; the last second (at rest) has no new contacts
+        let late: u32 = hits[2160..].iter().sum();
+        assert_eq!(late, 0, "resting on the floor is not a hit");
+        assert!(first.len() >= 6, "several bounces each: {first:?}");
     }
 
 }
