@@ -1,0 +1,48 @@
+# 에이전트가 Table을 쓰는 방법 (HTTP, 2026-12-11 코드 기준)
+
+RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이다. 소리·화면·물리·공간·센서 계산은 Table이 하고, 에이전트는 이 API로 그 능력을 쓴다. 같은 엔진을 따로 만들지 않는다. 계약 파일과 버전은 `contracts/lce-01`과 `GET /api/about`이 정본이다. 이 문서는 그 위의 호스트 API 사용 안내다(코드: `src/host/server.ts`).
+
+## 접속과 주체
+
+- 호스트: `node src/host/server.ts <작품 폴더>`. 기본 주소는 `127.0.0.1`뿐이다.
+- 에이전트는 작품 폴더의 `.table-session.json` 안 `token`을 `x-renat-token` 헤더로 보낸다. 사람은 실행 링크로 연 화면만 쓴다(일회용 링크, 하루 미사용 시 만료).
+- 에이전트의 모든 쓰기는 `origin`에 `ai:<이름>` 또는 `tool:<이름>`을 적는다. 사람(`human`)으로 쓸 수는 없다(403).
+
+## 찾기
+
+| 요청 | 주는 것 |
+|---|---|
+| `GET /api/about` | 이 호스트가 말하는 버전(작품 형식, LCE-01 계약, 엔진 프로토콜), Rust 엔진 사용 여부, 저장소 종류 |
+| `GET /api/work` | 머리(revision·hash), 작품 내용, 노드별 조작 표면, 쓸 수 있는 모듈 목록(`palette`: hash·id·version·capabilities), 문제, 기록, 대기 후보 |
+| `GET /api/module/<hash>` | 모듈 매니페스트 전체(포트·값·단위·범위·갱신 방식)와 소스 |
+
+모듈은 능력(`capabilities`)으로 찾는다. 예: `signal.space`(`place`, 3D 위치·방·머리), `signal.asset`(`take`, 녹음·실시간 입력), `motion.collisions`·`motion.rev1`(`points_motion`, 뷰 없는 움직임·충돌·관측; `mesh_view`는 `view.mesh`로 화면과 함께), `signal.filter`, `signal.envelope`.
+
+## 실행하고 관측하기 (작품을 바꾸지 않음)
+
+| 요청 | 하는 일 |
+|---|---|
+| `GET /api/render` | 지금 머리의 배치 렌더(노드별 출력 요약, 실패 위치) |
+| `GET /api/lane?node=&port=&points=` | 한 출력의 시간선(최소·최대) |
+| `GET /api/pitch`, `GET /api/motion-signals`, `GET /api/field`, `GET /api/field-mesh` | 음높이 분석, 움직임 입력 신호, 형상 식의 컴파일(틀린 곳), 거리 식에서 만든 메시 |
+| `POST /api/preview` | 명령을 적용하면 무엇이 바뀌는지(커밋하지 않음) |
+| `POST /api/sweep`, `POST /api/sensitivity` | 값 하나(또는 둘의 격자)를 바꿔 가며 렌더하고 특징을 잰다(커밋하지 않음) |
+| `GET /api/export.wav` | 스피커 출력 WAV |
+
+## 고치기
+
+- `POST /api/commit` `{ commandId, expectedRevision, expectedHash, origin, label, ops }`. 같은 `commandId`의 재전송은 한 번만 적용된다. 호스트가 쓰는 접두어(`adopt- revert- frag- tool- layout- capture- apply- version-`)는 쓸 수 없다(400). 형상 식이 컴파일되지 않으면 422.
+- 사람의 결정과 부딪치는 명령은 거절되지 않고 **대기 후보**가 된다(409 `conflict-pending`). 사람이 전부·일부를 채택하거나 거절한다(`/api/pending/<id>/adopt|reject`는 사람만). 부딪치는 경우:
+  - 보호된 값(`protected`), 사람이 붙잡고 보호한 상태(`@state`)를 지우게 되는 명령(씨앗·모듈 교체·영역·시계·rebuild 값·상태 지우기·다시 붙잡기);
+  - 고정된 노드(`pinned`)와 그 연결. 시계 변경은 상태를 가진 모든 노드를 건드리는 것으로 본다;
+  - 사람의 조작 표면에 올라간 노드의 삭제·교체, override·시간 구간이 있는 노드의 모듈 교체.
+- 에이전트가 할 수 없는 것(403 또는 `forbidden`): 보호 켜고 끄기, 사람의 조작 표면 바꾸기, 녹음(`/api/assets`), 선택적 되돌리기(`/api/revert`; 자기 마지막 단계의 undo는 됨), 제안 모듈의 적용·거절, 실행 링크.
+- 그 밖의 쓰기: `/api/undo`·`/api/redo`, `/api/capture`(재생 중 상태 붙잡기), `/api/versions`(버전 저장)·`/api/versions/<id>/offer`(버전을 후보로 제안), `/api/fragments`(조각 저장·넣기; 보호된 상태가 든 조각은 사람만 넣는다), `/api/tools`(기록에서 도구 만들기·실행).
+
+## 실시간 입력과 재현
+
+`take`의 `live` 1은 "재생 중에는 녹음 대신 마이크"다. 배치 렌더·WAV·에이전트가 보는 모든 결과는 녹음을 쓴다. 그래서 에이전트의 실험은 재현된다. 관객의 실시간 소리는 화면의 재생에만 들어가고 호스트로 보내지지 않는다. 실시간 입력은 실시간 그래프의 노드와 뷰에 닿는다. 배치에서 미리 계산하는 노드(충돌 `hits`, `field_mesh`, python 모듈)는 녹음을 본다.
+
+## 바뀌면 함께 고칠 것
+
+이 표면이 바뀌면 이 문서와 `src/core/versions.ts`의 버전을 함께 바꾼다. 계약 파일이 바뀌면 `contracts/lce-01/SHA256SUMS`(`npm run versions`)가 바뀌고, RENAT AI의 `UPSTREAM.json`과 비교해 어긋남을 찾는다(LCE-01 변경은 RENAT AI와 함께 정한다).
