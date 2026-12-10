@@ -1,0 +1,162 @@
+commit:
+e35dd49
+cpu:
+12th Gen Intel(R) Core(TM) i5-12400F
+logical cores: 12
+== toolchain
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+stable-x86_64-pc-windows-msvc (default)
+== toolchain: exit 0, 0.1 s
+== build release
+warning: unused dependency `serde_json`
+  --> renat-ir\Cargo.toml:10:1
+   |
+10 | serde_json = { version = "1", features = ["float_roundtrip"] }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde_json`
+== build release: exit 0, 0.3 s
+== rust tests
+warning: unused dependency `serde_json`
+  --> renat-ir\Cargo.toml:10:1
+   |
+10 | serde_json = { version = "1", features = ["float_roundtrip"] }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde_json`
+
+running 3 tests
+...
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+..
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 22 tests
+i.....................
+test result: ok. 21 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+
+running 5 tests
+.....
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== rust tests: exit 0, 1.6 s
+== wasm32 target
+info: component rust-std for target wasm32-unknown-unknown is up to date
+== wasm32 target: exit 0, 0.1 s
+== wasm32 build (DSP core)
+librenat_dsp.rlib 1496 KB
+== wasm32 build (DSP core): exit 0, 0.2 s
+== native player build
+== native player build: exit 0, 6.2 s
+device rate: 44100
+== plan
+C:\Users\User\AppData\Local\Temp\renat-native-plan.json: 24 nodes, 44100 Hz
+== plan: exit 0, 0.2 s
+== bench (no device)
+{"nodes":24,"audio_s":4.0,"render_ms":63.267100000000006,"load_pct_of_realtime":1.5816775,"slowest_callback_ms":0.0901,"callback_period_ms":2.9024943310657596,"peak":1.5625065565109253}
+== bench (no device): exit 0, 0.1 s
+== native playback (5 s, gain 0.1)
+{"ok":true,"device":"?ㅽ뵾而?Focusrite USB Audio)","format":"F32","host":"WASAPI","rate_hz":44100.0,"channels":2,"nodes":24,"secs":5.0,"gain":0.10000000149011612,"callbacks":498,"frames":220147,"frames_per_callback":442.06224899598396,"mean_callback_ms":0.18553072289156625,"worst_callback_ms":0.3231,"callback_period_ms":10.024087278820499,"over_half_budget":0,"stream_errors":0,"guard_tripped":false,"peak_out":0.15625065565109253}
+== native playback (5 s, gain 0.1): exit 0, 5.2 s
+== parity TS = Rust (npm run check:rust)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+{"dir":"C:\\Users\\User\\AppData\\Local\\Temp\\renat-golden-U2zt5N","primitive_cases":448,"fuzz_cases":116,"state_cases":63,"live_cases":42}
+{
+  "cases": 669,
+  "seconds": 0.9653226,
+  "tolerance_node_rel": 1e-9,
+  "tolerance_device_abs": 0.00001,
+  "kinds": {
+    "device": {
+      "cases": 116,
+      "bit_identical": 116,
+      "worst": 0.0,
+      "worst_case": ""
+    },
+    "live": {
+      "cases": 42,
+      "bit_identical": 42,
+      "worst": 0.0,
+      "worst_case": ""
+    },
+    "node": {
+      "cases": 448,
+      "bit_identical": 215,
+      "worst": 3.286433625238061e-14,
+      "worst_case": "filter {\"type\":\"bandpass\",\"freq\":30,\"q\":3} audio 50/44100 block 128"
+    },
+    "state": {
+      "cases": 63,
+      "bit_identical": 63,
+      "worst": 0.0,
+      "worst_case": ""
+    }
+  },
+  "failures": [],
+  "failed": 0
+}
+== parity TS = Rust (npm run check:rust): exit 0, 16.5 s
+== TS tests with the Rust store (node --test)
+# pass 217
+# fail 0
+== TS tests with the Rust store (node --test): exit 0, 912 s
+== contract tools (pytest)
+C:\Users\User\AppData\Local\Programs\Python\Python312\python.exe: No module named pytest
+== contract tools (pytest): exit 1, 0 s

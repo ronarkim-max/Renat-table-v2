@@ -1,0 +1,1383 @@
+TAP version 13
+# Subtest: steady-state realtime paths do not grow the heap (clusters, ahead reads, repeat with fade, monitor, guard, a jump in progress)
+ok 1 - steady-state realtime paths do not grow the heap (clusters, ahead reads, repeat with fade, monitor, guard, a jump in progress)
+  ---
+  duration_ms: 2678.2169
+  type: 'test'
+  ...
+# Subtest: an old pin keeps its exact kernel in batch and realtime; palette shows only the current; upgrade by replaceModule
+ok 2 - an old pin keeps its exact kernel in batch and realtime; palette shows only the current; upgrade by replaceModule
+  ---
+  duration_ms: 132.5513
+  type: 'test'
+  ...
+# Subtest: oscillator ??0.1.1: same output whatever the block split (naive saw at exact integer phases); 0.1.0 kept for old pins
+ok 3 - oscillator ??0.1.1: same output whatever the block split (naive saw at exact integer phases); 0.1.0 kept for old pins
+  ---
+  duration_ms: 5.5314
+  type: 'test'
+  ...
+# Subtest: oscillator 0.1.2 adds phase_mod: without it, bit-identical to 0.1.1 (kept for old pins); with it, the waveform shifts and the pitch stays
+ok 4 - oscillator 0.1.2 adds phase_mod: without it, bit-identical to 0.1.1 (kept for old pins); with it, the waveform shifts and the pitch stays
+  ---
+  duration_ms: 9.404
+  type: 'test'
+  ...
+# Subtest: slew 0.1.1 adds fall_s: 0 (default) is bit-identical to 0.1.0 (kept for old pins); > 0 falls with its own time
+ok 5 - slew 0.1.1 adds fall_s: 0 (default) is bit-identical to 0.1.0 (kept for old pins); > 0 falls with its own time
+  ---
+  duration_ms: 1.4586
+  type: 'test'
+  ...
+# Subtest: mesh_view 0.1.1 adds shape and s1..s4 (0.1.2 colour): an old pin (0.1.0, batch-only Instance) keeps rendering; the new one passes the mesh and emits s*_now
+ok 6 - mesh_view 0.1.1 adds shape and s1..s4 (0.1.2 colour): an old pin (0.1.0, batch-only Instance) keeps rendering; the new one passes the mesh and emits s*_now
+  ---
+  duration_ms: 24.696
+  type: 'test'
+  ...
+# Subtest: unclocked: mean rate holds at any sample rate; gate length; values only from the list
+ok 7 - unclocked: mean rate holds at any sample rate; gate length; values only from the list
+  ---
+  duration_ms: 16.3134
+  type: 'test'
+  ...
+# Subtest: minimum gap: no two fires closer than min_gap_s; uniform range otherwise
+ok 8 - minimum gap: no two fires closer than min_gap_s; uniform range otherwise
+  ---
+  duration_ms: 3.0749
+  type: 'test'
+  ...
+# Subtest: clocked: every edge at probability 1, about half at 0.5, none at 0
+ok 9 - clocked: every edge at probability 1, about half at 0.5, none at 0
+  ---
+  duration_ms: 4.3954
+  type: 'test'
+  ...
+# Subtest: same seed ??same events at any block size; another seed ??different
+ok 10 - same seed ??same events at any block size; another seed ??different
+  ---
+  duration_ms: 5.5897
+  type: 'test'
+  ...
+# Subtest: in a work: realtime = batch, and a reload mid-playback continues the same events
+ok 11 - in a work: realtime = batch, and a reload mid-playback continues the same events
+  ---
+  duration_ms: 56.1078
+  type: 'test'
+  ...
+# Subtest: mesh_view hits and impact: collisions of the drawn motion, as signals
+ok 12 - mesh_view hits and impact: collisions of the drawn motion, as signals
+  ---
+  duration_ms: 179.6626
+  type: 'test'
+  ...
+# Subtest: points_motion: mesh_view's physics without a view ??the same hits, impact and centre as mesh_view 0.1.12
+ok 13 - points_motion: mesh_view's physics without a view ??the same hits, impact and centre as mesh_view 0.1.12
+  ---
+  duration_ms: 235.1898
+  type: 'test'
+  ...
+# Subtest: ratio / order relations hold against AI commands; human may break; values used include overrides
+ok 14 - ratio / order relations hold against AI commands; human may break; values used include overrides
+  ---
+  duration_ms: 77.8278
+  type: 'test'
+  ...
+# Subtest: JCS canonical bytes match the shared tool on random documents
+ok 15 - JCS canonical bytes match the shared tool on random documents
+  ---
+  duration_ms: 279.308
+  type: 'test'
+  ...
+# Subtest: module.hash of every shared fixture recomputes identically in TypeScript
+ok 16 - module.hash of every shared fixture recomputes identically in TypeScript
+  ---
+  duration_ms: 2.0835
+  type: 'test'
+  ...
+# Subtest: parameter resolution matches resolve_params, including rejections
+ok 17 - parameter resolution matches resolve_params, including rejections
+  ---
+  duration_ms: 279.4498
+  type: 'test'
+  ...
+# Subtest: native primitive pins: lock matches kernel text and manifests self-verify
+ok 18 - native primitive pins: lock matches kernel text and manifests self-verify
+  ---
+  duration_ms: 8.6537
+  type: 'test'
+  ...
+# Subtest: diffOps reproduces the target: params, protection, structure, modules, state, layout, clock, title, surfaces
+ok 19 - diffOps reproduces the target: params, protection, structure, modules, state, layout, clock, title, surfaces
+  ---
+  duration_ms: 42.9305
+  type: 'test'
+  ...
+# Subtest: light work: the rate grows, the seek takes far fewer callbacks than blocks, no overrun
+ok 20 - light work: the rate grows, the seek takes far fewer callbacks than blocks, no overrun
+  ---
+  duration_ms: 0.7774
+  type: 'test'
+  ...
+# Subtest: heavy work (play 40 % of the callback, a block as costly as playing): never overruns, still arrives
+ok 21 - heavy work (play 40 % of the callback, a block as costly as playing): never overruns, still arrives
+  ---
+  duration_ms: 1.6818
+  type: 'test'
+  ...
+# Subtest: a rate below 1 runs whole blocks on some callbacks only; credit carries over
+ok 22 - a rate below 1 runs whole blocks on some callbacks only; credit carries over
+  ---
+  duration_ms: 0.2273
+  type: 'test'
+  ...
+# Subtest: one overrun halves the rate at once; a new fast-forward starts from half the last rate
+ok 23 - one overrun halves the rate at once; a new fast-forward starts from half the last rate
+  ---
+  duration_ms: 0.1542
+  type: 'test'
+  ...
+# Subtest: field_mesh: a mesh whose topology the expression decides
+ok 24 - field_mesh: a mesh whose topology the expression decides
+  ---
+  duration_ms: 274.3402
+  type: 'test'
+  ...
+# Subtest: cut out: closure lists what was cut; the library keeps it once; the work is unchanged
+ok 25 - cut out: closure lists what was cut; the library keeps it once; the work is unchanged
+  ---
+  duration_ms: 112.6732
+  type: 'test'
+  ...
+# Subtest: put into another work: fresh ids, placed at a point, one undo step, and it sounds the same there
+ok 26 - put into another work: fresh ids, placed at a point, one undo step, and it sounds the same there
+  ---
+  duration_ms: 124448.2953
+  type: 'test'
+  ...
+# Subtest: bind a cut input to the target; agents go through the usual checks
+ok 27 - bind a cut input to the target; agents go through the usual checks
+  ---
+  duration_ms: 178.3928
+  type: 'test'
+  ...
+# Subtest: a stored (non-native) module travels with the fragment; only a person brings it into another work, through validation
+ok 28 - a stored (non-native) module travels with the fragment; only a person brings it into another work, through validation
+  ---
+  duration_ms: 1981.6033
+  type: 'test'
+  ...
+# Subtest: every random graph (seeds 1..40) is a valid work, and the kinds the generator offers all occur
+ok 29 - every random graph (seeds 1..40) is a valid work, and the kinds the generator offers all occur
+  ---
+  duration_ms: 791.72
+  type: 'test'
+  ...
+# Subtest: agent token: no route lets it act as a person; human-only decisions are refused
+ok 30 - agent token: no route lets it act as a person; human-only decisions are refused
+  ---
+  duration_ms: 168.4844
+  type: 'test'
+  ...
+# Subtest: (a) diffOps brings back any version exactly (TypeScript core; Rust core when built)
+ok 31 - (a) diffOps brings back any version exactly (TypeScript core; Rust core when built)
+  ---
+  duration_ms: 256.6994
+  type: 'test'
+  ...
+# Subtest: (b) no agent command changes what a person decided (every op kind, random works)
+ok 32 - (b) no agent command changes what a person decided (every op kind, random works)
+  ---
+  duration_ms: 406.2545
+  type: 'test'
+  ...
+# Subtest: official RFC 8785 vectors
+ok 33 - official RFC 8785 vectors
+  ---
+  duration_ms: 3.6958
+  type: 'test'
+  ...
+# Subtest: strict parse rejects duplicates, lone surrogates and non-finite numbers; matches JSON.parse otherwise
+ok 34 - strict parse rejects duplicates, lone surrogates and non-finite numbers; matches JSON.parse otherwise
+  ---
+  duration_ms: 1.5027
+  type: 'test'
+  ...
+# Subtest: ES6 number file (set RENAT_JCS_NUMBERS)
+ok 35 - ES6 number file (set RENAT_JCS_NUMBERS) # SKIP
+  ---
+  duration_ms: 0.0724
+  type: 'test'
+  ...
+# Subtest: whole work: zero-delay edges point right, nothing overlaps, feedback is fine, one undo
+ok 36 - whole work: zero-delay edges point right, nothing overlaps, feedback is fine, one undo
+  ---
+  duration_ms: 126.3903
+  type: 'test'
+  ...
+# Subtest: a part is arranged where it is and the rest stays; an agent cannot move a pinned node
+ok 37 - a part is arranged where it is and the rest stays; an agent cannot move a pinned node
+  ---
+  duration_ms: 100.5242
+  type: 'test'
+  ...
+# Subtest: mesh_view batch: mesh passes through, view controls = parameter + connected signal
+ok 38 - mesh_view batch: mesh passes through, view controls = parameter + connected signal
+  ---
+  duration_ms: 67.0278
+  type: 'test'
+  ...
+# Subtest: realtime taps: after every block the audio thread publishes the mesh_view inputs = batch values at that time
+ok 39 - realtime taps: after every block the audio thread publishes the mesh_view inputs = batch values at that time
+  ---
+  duration_ms: 32.4134
+  type: 'test'
+  ...
+# Subtest: host serves the workspace cross-origin isolated (needed to share the tap buffer with the audio thread)
+ok 40 - host serves the workspace cross-origin isolated (needed to share the tap buffer with the audio thread)
+  ---
+  duration_ms: 110.9481
+  type: 'test'
+  ...
+# Subtest: tap history is keyed by the device clock: the reader gets the values of the moment being heard
+ok 41 - tap history is keyed by the device clock: the reader gets the values of the moment being heard
+  ---
+  duration_ms: 1.4253
+  type: 'test'
+  ...
+# Subtest: mesh reference: a cube seen straight from the side is a centred square, symmetric, lit by one face only
+ok 42 - mesh reference: a cube seen straight from the side is a centred square, symmetric, lit by one face only
+  ---
+  duration_ms: 10.3912
+  type: 'test'
+  ...
+# Subtest: mesh reference: compare counts coverage and colour differences
+ok 43 - mesh reference: compare counts coverage and colour differences
+  ---
+  duration_ms: 4.6715
+  type: 'test'
+  ...
+# Subtest: kernel: per-input gains times master; unconnected inputs contribute nothing
+ok 44 - kernel: per-input gains times master; unconnected inputs contribute nothing
+  ---
+  duration_ms: 1.1096
+  type: 'test'
+  ...
+# Subtest: three voices into one mixer: batch matches the weighted sum, realtime = batch
+ok 45 - three voices into one mixer: batch matches the weighted sum, realtime = batch
+  ---
+  duration_ms: 47.1313
+  type: 'test'
+  ...
+# Subtest: monitor: a node's audio output on both channels at unity; back to the speakers with null; control or unknown outputs refused
+ok 46 - monitor: a node's audio output on both channels at unity; back to the speakers with null; control or unknown outputs refused
+  ---
+  duration_ms: 35.0101
+  type: 'test'
+  ...
+# Subtest: LiveGraph keeps listening across a plan swap while the node exists, and returns to the speakers when it is removed
+ok 47 - LiveGraph keeps listening across a plan swap while the node exists, and returns to the speakers when it is removed
+  ---
+  duration_ms: 26.2495
+  type: 'test'
+  ...
+# Subtest: switching to a node and back cross-fades over monitorFade samples (device output only)
+ok 48 - switching to a node and back cross-fades over monitorFade samples (device output only)
+  ---
+  duration_ms: 19.9641
+  type: 'test'
+  ...
+# Subtest: mesh_view: each version's motion sounds as recorded (hits, impact, centre)
+ok 49 - mesh_view: each version's motion sounds as recorded (hits, impact, centre)
+  ---
+  duration_ms: 328.2367
+  type: 'test'
+  ...
+# Subtest: guard: clips to 짹1, counts; quiet signals pass unchanged
+ok 50 - guard: clips to 짹1, counts; quiet signals pass unchanged
+  ---
+  duration_ms: 1.3915
+  type: 'test'
+  ...
+# Subtest: guard: a non-finite sample or a runaway level trips it; silent (all channels) until reset
+ok 51 - guard: a non-finite sample or a runaway level trips it; silent (all channels) until reset
+  ---
+  duration_ms: 1.0321
+  type: 'test'
+  ...
+# Subtest: a feedback loop with gain ??1 trips the guard within milliseconds; gain 0.5 never does
+ok 52 - a feedback loop with gain ??1 trips the guard within milliseconds; gain 0.5 never does
+  ---
+  duration_ms: 90.6695
+  type: 'test'
+  ...
+# Subtest: relative override: base 횞 amount survives base changes by an AI; only a human sets/clears it
+ok 53 - relative override: base 횞 amount survives base changes by an AI; only a human sets/clears it
+  ---
+  duration_ms: 79.5392
+  type: 'test'
+  ...
+# Subtest: regression: the engine cache sees override-only and domain-only changes (same engine instance)
+ok 54 - regression: the engine cache sees override-only and domain-only changes (same engine instance)
+  ---
+  duration_ms: 39.0207
+  type: 'test'
+  ...
+# Subtest: functional override map-linear/1: the value used is a pinned mapping of the base value
+ok 55 - functional override map-linear/1: the value used is a pinned mapping of the base value
+  ---
+  duration_ms: 44.8552
+  type: 'test'
+  ...
+# Subtest: pan: equal power across positions, distance level, a moving position
+ok 56 - pan: equal power across positions, distance level, a moving position
+  ---
+  duration_ms: 37.3543
+  type: 'test'
+  ...
+# Subtest: a conflicting AI command becomes a candidate: head, protection and human edits unchanged
+ok 57 - a conflicting AI command becomes a candidate: head, protection and human edits unchanged
+  ---
+  duration_ms: 58.8768
+  type: 'test'
+  ...
+# Subtest: only a human resolves; partial adopt; a failed adopt leaves it pending; provenance; undo; reopen
+ok 58 - only a human resolves; partial adopt; a failed adopt leaves it pending; provenance; undo; reopen
+  ---
+  duration_ms: 50.6246
+  type: 'test'
+  ...
+# Subtest: a torn last line of pending.jsonl is cut off on reopen; earlier candidates survive
+ok 59 - a torn last line of pending.jsonl is cut off on reopen; earlier candidates survive
+  ---
+  duration_ms: 33.6642
+  type: 'test'
+  ...
+# Subtest: host API: agent conflict ??409 conflict-pending; agent cannot resolve; human adopts
+ok 60 - host API: agent conflict ??409 conflict-pending; agent cannot resolve; human adopts
+  ---
+  duration_ms: 161.2843
+  type: 'test'
+  ...
+# Subtest: the same conflict proposed again is suppressed; candidates whose target was removed are marked
+ok 61 - the same conflict proposed again is suppressed; candidates whose target was removed are marked
+  ---
+  duration_ms: 56.5038
+  type: 'test'
+  ...
+# Subtest: partial adoption: an op that relies on another op of the candidate is refused with that op named (suggest only, V1 D6)
+ok 62 - partial adoption: an op that relies on another op of the candidate is refused with that op named (suggest only, V1 D6)
+  ---
+  duration_ms: 30.6927
+  type: 'test'
+  ...
+# Subtest: Structural Pin: an AI cannot change a pinned node or its connections; it becomes a candidate; a human can
+ok 63 - Structural Pin: an AI cannot change a pinned node or its connections; it becomes a candidate; a human can
+  ---
+  duration_ms: 105.7164
+  type: 'test'
+  ...
+# Subtest: undo/redo: an AI cannot redo a step a person undid, nor undo a step a person redid; its own moves stay its own; survives reopen
+ok 64 - undo/redo: an AI cannot redo a step a person undid, nor undo a step a person redid; its own moves stay its own; survives reopen
+  ---
+  duration_ms: 60.1474
+  type: 'test'
+  ...
+# Subtest: an AI cannot remove a node that carries a person's overrides or time ranges (found 2026-12-10: it could, and they were lost)
+ok 65 - an AI cannot remove a node that carries a person's overrides or time ranges (found 2026-12-10: it could, and they were lost)
+  ---
+  duration_ms: 42.7147
+  type: 'test'
+  ...
+# Subtest: place: arrival time and level, direction, Doppler of a moving source, realtime = batch
+ok 66 - place: arrival time and level, direction, Doppler of a moving source, realtime = batch
+  ---
+  duration_ms: 101.3048
+  type: 'test'
+  ...
+# doppler 944.904 Hz vs 944.904 Hz
+# worst period change 0.0301 samples; arrival error 5.551115123125783e-17
+# realtime vs batch 2.97854870767722e-8
+# Subtest: place 0.1.1 room: each wall's first reflection arrives at its mirror image's distance, at (1 ??absorb)/d; 0.1.0 has none
+ok 67 - place 0.1.1 room: each wall's first reflection arrives at its mirror image's distance, at (1 ??absorb)/d; 0.1.0 has none
+  ---
+  duration_ms: 4.089
+  type: 'test'
+  ...
+# Subtest: place 0.1.2 head: a source on the right ??the far ear hears it later by the way around the head and duller; low notes stay near equal
+ok 68 - place 0.1.2 head: a source on the right ??the far ear hears it later by the way around the head and duller; low notes stay near equal
+  ---
+  duration_ms: 19.6646
+  type: 'test'
+  ...
+# Subtest: place 0.1.3 tail: the room's diffuse tail dies in Sabine's time (T20 of the impulse response)
+ok 69 - place 0.1.3 tail: the room's diffuse tail dies in Sabine's time (T20 of the impulse response)
+  ---
+  duration_ms: 77.1326
+  type: 'test'
+  ...
+# Subtest: place 0.1.4 (tail losses once per block) sounds bit for bit as 0.1.3; 0.1.5 (a line long enough for the room) the same to rounding
+ok 70 - place 0.1.4 (tail losses once per block) sounds bit for bit as 0.1.3; 0.1.5 (a line long enough for the room) the same to rounding
+  ---
+  duration_ms: 69.0584
+  type: 'test'
+  ...
+# Subtest: place 0.1.5: a large room's far reflection arrives at its distance even when max_dist_m is smaller
+ok 71 - place 0.1.5: a large room's far reflection arrives at its distance even when max_dist_m is smaller
+  ---
+  duration_ms: 1.9562
+  type: 'test'
+  ...
+# Subtest: place 0.1.6 pinna: a notch that rises with the height, a duller sound from behind; pinna 0 = 0.1.5 bit for bit
+ok 72 - place 0.1.6 pinna: a notch that rises with the height, a duller sound from behind; pinna 0 = 0.1.5 bit for bit
+  ---
+  duration_ms: 421.6896
+  type: 'test'
+  ...
+# Subtest: reloading the same plan mid-playback continues bit-exactly (feedback history included)
+ok 73 - reloading the same plan mid-playback continues bit-exactly (feedback history included)
+  ---
+  duration_ms: 57.7031
+  type: 'test'
+  ...
+# Subtest: structural edits during playback: unrelated node added ??identical; gain stage inserted ??same sound 횞 gain
+ok 74 - structural edits during playback: unrelated node added ??identical; gain stage inserted ??same sound 횞 gain
+  ---
+  duration_ms: 67.3173
+  type: 'test'
+  ...
+# Subtest: STATE_FIELDS = exactly what each kernel snapshot()s (so a field copy at a boundary = snapshot/restore)
+ok 75 - STATE_FIELDS = exactly what each kernel snapshot()s (so a field copy at a boundary = snapshot/restore)
+  ---
+  duration_ms: 4.3855
+  type: 'test'
+  ...
+# Subtest: a swap prepared earlier and applied later at a boundary inside a callback: before = old plan, from it = continued new plan
+ok 76 - a swap prepared earlier and applied later at a boundary inside a callback: before = old plan, from it = continued new plan
+  ---
+  duration_ms: 42.6668
+  type: 'test'
+  ...
+# Subtest: a plan whose delay line changed size: the write position is not carried past the new end (no NaN)
+ok 77 - a plan whose delay line changed size: the write position is not carried past the new end (no NaN)
+  ---
+  duration_ms: 2.4166
+  type: 'test'
+  ...
+# Subtest: realtime graph (128-frame callbacks) == batch render; allocation-free steady state is fast
+ok 78 - realtime graph (128-frame callbacks) == batch render; allocation-free steady state is fast
+  ---
+  duration_ms: 875.105
+  type: 'test'
+  ...
+# rt: 9.8 ms for 2.0 s @16 kHz (load 0.49 %), max |rt-batch| 2.96e-8
+# Subtest: control ??audio conversion follows the clock rate in realtime (not only at 100 Hz)
+ok 79 - control ??audio conversion follows the clock rate in realtime (not only at 100 Hz)
+  ---
+  duration_ms: 80.2378
+  type: 'test'
+  ...
+# Subtest: realtime plan from a partial render (non-realtime nodes + upstream) equals the plan from a full render
+ok 80 - realtime plan from a partial render (non-realtime nodes + upstream) equals the plan from a full render
+  ---
+  duration_ms: 928.8374
+  type: 'test'
+  ...
+# Subtest: engine: an urgent render overtakes queued renders and a running one at its next node boundary
+ok 81 - engine: an urgent render overtakes queued renders and a running one at its next node boundary
+  ---
+  duration_ms: 177.9882
+  type: 'test'
+  ...
+# Subtest: plan signature: live values do not change it; rebuild params, time ranges and structure do
+ok 82 - plan signature: live values do not change it; rebuild params, time ranges and structure do
+  ---
+  duration_ms: 68.629
+  type: 'test'
+  ...
+# Subtest: the head snapshot is missing: refused by default; with recovery, open at the revision before, tail moved aside, editing goes on
+ok 83 - the head snapshot is missing: refused by default; with recovery, open at the revision before, tail moved aside, editing goes on
+  ---
+  duration_ms: 95.8016
+  type: 'test'
+  ...
+# Subtest: a corrupt snapshot in the middle: refused; with recovery, open before it, every later record moved aside
+ok 84 - a corrupt snapshot in the middle: refused; with recovery, open before it, every later record moved aside
+  ---
+  duration_ms: 55.4786
+  type: 'test'
+  ...
+# Subtest: a version pointing at a missing snapshot is set aside; nothing readable at all still refuses
+ok 85 - a version pointing at a missing snapshot is set aside; nothing readable at all still refuses
+  ---
+  duration_ms: 108.5957
+  type: 'test'
+  ...
+# Subtest: time-range overrides: piecewise values, realtime = batch at audio and control rate; human only; refused where unsupported
+ok 86 - time-range overrides: piecewise values, realtime = batch at audio and control rate; human only; refused where unsupported
+  ---
+  duration_ms: 97.5519
+  type: 'test'
+  ...
+# Subtest: regression: selective revert of a time-range step puts the regions back (own change key)
+ok 87 - regression: selective revert of a time-range step puts the regions back (own change key)
+  ---
+  duration_ms: 42.7566
+  type: 'test'
+  ...
+# Subtest: ramp regions (automation between two points): a straight line stepping at the control rate; realtime = batch; Rust = TypeScript
+ok 88 - ramp regions (automation between two points): a straight line stepping at the control rate; realtime = batch; Rust = TypeScript
+  ---
+  duration_ms: 77.4588
+  type: 'test'
+  ...
+# Subtest: ramp curves: exp (equal ratios in equal times), smooth (eases in and out); checked on commit
+ok 89 - ramp curves: exp (equal ratios in equal times), smooth (eases in and out); checked on commit
+  ---
+  duration_ms: 31.7061
+  type: 'test'
+  ...
+# Subtest: mesh view controls over the timeline (mesh_view ??0.1.4): s2 ramps in the batch view values; an older pin is refused
+ok 90 - mesh view controls over the timeline (mesh_view ??0.1.4): s2 ramps in the batch view values; an older pin is refused
+  ---
+  duration_ms: 30.4041
+  type: 'test'
+  ...
+# Subtest: revert one past step; later steps on other things stay; one undo removes the revert
+ok 91 - revert one past step; later steps on other things stay; one undo removes the revert
+  ---
+  duration_ms: 69.2343
+  type: 'test'
+  ...
+# Subtest: a later step that changed the same thing blocks the revert (listed); including it reverts both
+ok 92 - a later step that changed the same thing blocks the revert (listed); including it reverts both
+  ---
+  duration_ms: 46.1615
+  type: 'test'
+  ...
+# Subtest: structure: revert a node removal (node + its edges come back) or a connection; refusals
+ok 93 - structure: revert a node removal (node + its edges come back) or a connection; refusals
+  ---
+  duration_ms: 76.5761
+  type: 'test'
+  ...
+# Subtest: F3 + F9: reserved command ids; the launch link opens once; a fresh link only for the person
+ok 94 - F3 + F9: reserved command ids; the launch link opens once; a fresh link only for the person
+  ---
+  duration_ms: 153.4453
+  type: 'test'
+  ...
+# Subtest: F11 TypeScript: a stop before an adoption's "resolve" record ??reopened, the candidate is adopted
+ok 95 - F11 TypeScript: a stop before an adoption's "resolve" record ??reopened, the candidate is adopted
+  ---
+  duration_ms: 43.9536
+  type: 'test'
+  ...
+# Subtest: F11 Rust: a stop before an adoption's "resolve" record ??reopened, the candidate is adopted
+ok 96 - F11 Rust: a stop before an adoption's "resolve" record ??reopened, the candidate is adopted
+  ---
+  duration_ms: 140.2088
+  type: 'test'
+  ...
+# Subtest: \#1 torn journal tail is truncated: later commits survive further reopens
+ok 97 - \#1 torn journal tail is truncated: later commits survive further reopens
+  ---
+  duration_ms: 74.0942
+  type: 'test'
+  ...
+# Subtest: \#5 protected parameters cannot be changed by AI through replaceModule or removeNode
+ok 98 - \#5 protected parameters cannot be changed by AI through replaceModule or removeNode
+  ---
+  duration_ms: 27.3415
+  type: 'test'
+  ...
+# Subtest: \#9 a reused commandId with a different payload is rejected, not silently dropped
+ok 99 - \#9 a reused commandId with a different payload is rejected, not silently dropped
+  ---
+  duration_ms: 20.436
+  type: 'test'
+  ...
+# Subtest: \#12/\#13 corrupt non-head snapshots are refused on open; one work opens once per process
+ok 100 - \#12/\#13 corrupt non-head snapshots are refused on open; one work opens once per process
+  ---
+  duration_ms: 24.6545
+  type: 'test'
+  ...
+# Subtest: \#17 lone surrogates are rejected by both canonicalizers
+ok 101 - \#17 lone surrogates are rejected by both canonicalizers
+  ---
+  duration_ms: 267.2914
+  type: 'test'
+  ...
+# Subtest: \#2/\#6/\#8 sandboxed proposal code: no work dir, no home, read-only module, no network, own /proc; stdout noise tolerated
+ok 102 - \#2/\#6/\#8 sandboxed proposal code: no work dir, no home, read-only module, no network, own /proc; stdout noise tolerated
+  ---
+  duration_ms: 2342.0039
+  type: 'test'
+  ...
+# Subtest: \#6 bytecode beside a sealed module is not executed; unlisted files make verification fail
+ok 103 - \#6 bytecode beside a sealed module is not executed; unlisted files make verification fail
+  ---
+  duration_ms: 867.1548
+  type: 'test'
+  ...
+# Subtest: \#7 concurrent render and state capture do not interleave worker ops
+ok 104 - \#7 concurrent render and state capture do not interleave worker ops
+  ---
+  duration_ms: 1137.7794
+  type: 'test'
+  ...
+# Subtest: \#11 resource requests above Table limits are rejected at proposal time
+ok 105 - \#11 resource requests above Table limits are rejected at proposal time
+  ---
+  duration_ms: 1257.3358
+  type: 'test'
+  ...
+# Subtest: random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37); seek and repeat exact
+ok 106 - random feedback graphs: realtime = batch (30 seeds, callbacks 128 and 37); seek and repeat exact
+  ---
+  duration_ms: 916.489
+  type: 'test'
+  ...
+# Subtest: short loops as clusters: realtime = batch (1, 7, 55 samples, with a plain delayed connection), several callback sizes
+ok 107 - short loops as clusters: realtime = batch (1, 7, 55 samples, with a plain delayed connection), several callback sizes
+  ---
+  duration_ms: 198.3012
+  type: 'test'
+  ...
+# Subtest: a control-rate loop: its delay counts in control samples (1 at 441 Hz = 100 audio samples), not audio samples; still matches
+ok 108 - a control-rate loop: its delay counts in control samples (1 at 441 Hz = 100 audio samples), not audio samples; still matches
+  ---
+  duration_ms: 174.2295
+  type: 'test'
+  ...
+# Subtest: short delayed connections that are not loops no longer shrink anything (producer runs first), and still match
+ok 109 - short delayed connections that are not loops no longer shrink anything (producer runs first), and still match
+  ---
+  duration_ms: 93.4099
+  type: 'test'
+  ...
+# Subtest: reloading mid-playback continues bit-exactly through a 1-sample loop
+ok 110 - reloading mid-playback continues bit-exactly through a 1-sample loop
+  ---
+  duration_ms: 79.6783
+  type: 'test'
+  ...
+# Subtest: a 1-sample loop no longer makes the rest of the graph run in 1-sample blocks
+ok 111 - a 1-sample loop no longer makes the rest of the graph run in 1-sample blocks
+  ---
+  duration_ms: 283.0005
+  type: 'test'
+  ...
+# Subtest: a structural edit during playback (unrelated nodes added) continues a 1-sample loop identically
+ok 112 - a structural edit during playback (unrelated nodes added) continues a 1-sample loop identically
+  ---
+  duration_ms: 61.7218
+  type: 'test'
+  ...
+# rt-sweep: 448 cases
+# Subtest: every signal primitive: realtime = batch at several clock rates, audio rates, block sizes and domains
+ok 113 - every signal primitive: realtime = batch at several clock rates, audio rates, block sizes and domains
+  ---
+  duration_ms: 11908.1482
+  type: 'test'
+  ...
+# Subtest: edge swap at 16000/500: at the first control sample after the bar edge; the same at any callback size; sound continues
+ok 114 - edge swap at 16000/500: at the first control sample after the bar edge; the same at any callback size; sound continues
+  ---
+  duration_ms: 75.7844
+  type: 'test'
+  ...
+# Subtest: edge swap at 44100/200: at the first control sample after the bar edge; the same at any callback size; sound continues
+ok 115 - edge swap at 44100/200: at the first control sample after the bar edge; the same at any callback size; sound continues
+  ---
+  duration_ms: 67.5366
+  type: 'test'
+  ...
+# Subtest: edge swap follows the tempo: bars get shorter, the swap stays on a bar
+ok 116 - edge swap follows the tempo: bars get shorter, the swap stays on a bar
+  ---
+  duration_ms: 34.9292
+  type: 'test'
+  ...
+# Subtest: now / every behave as before; a newer plan replaces a waiting one; an unknown gate is refused
+ok 117 - now / every behave as before; a newer plan replaces a waiting one; an unknown gate is refused
+  ---
+  duration_ms: 34.513
+  type: 'test'
+  ...
+# Subtest: at a position: exact sample at any callback size; a passed position waits for the next pass of a loop
+ok 118 - at a position: exact sample at any callback size; a passed position waits for the next pass of a loop
+  ---
+  duration_ms: 39.7106
+  type: 'test'
+  ...
+# Subtest: hold: the old sound plays on until a person fires it; then now / at the next edge
+ok 119 - hold: the old sound plays on until a person fires it; then now / at the next edge
+  ---
+  duration_ms: 42.1493
+  type: 'test'
+  ...
+# Subtest: edge armed just before the loop wraps: swaps on the first bar of the next pass, same for any callback size
+ok 120 - edge armed just before the loop wraps: swaps on the first bar of the next pass, same for any callback size
+  ---
+  duration_ms: 36.7173
+  type: 'test'
+  ...
+# Subtest: a looping piece wraps exactly at its end for any block size
+ok 121 - a looping piece wraps exactly at its end for any block size
+  ---
+  duration_ms: 118.283
+  type: 'test'
+  ...
+# Subtest: Rust applyOps and validate = TypeScript on random person/agent command sequences (valid and invalid) and damaged works
+ok 122 - Rust applyOps and validate = TypeScript on random person/agent command sequences (valid and invalid) and damaged works
+  ---
+  duration_ms: 1408.9462
+  type: 'test'
+  ...
+# cases 2880, applied 1181, refused by code: {"unknown-surface":19,"invalid-clock":39,"unknown-node":279,"forbidden":295,"unknown-edge":168,"invalid-id":39,"module-not-pinned":87,"invalid-label":31,"invalid-op":108,"stateless":106,"cycle":45,"unknown-port":58,"param-invalid":78,"unknown-param":86,"protected":69,"time-domain":22,"unknown-op":6,"invalid-position":12,"invalid-delay":25,"pinned":26,"port-type":25,"input-occupied":8,"pin-mismatch":8,"invalid-title":5,"invalid-domain":20,"invalid-seed":19,"surface-binding":6,"unknown-constraint":6,"invalid-state":1,"state-module":1,"surface-catalog":2}; validated 1440 works (337 with errors)
+# Subtest: Rust engine: render = TypeScript realtime graph; Rust jump state continues exactly in TypeScript; errors are answers
+ok 123 - Rust engine: render = TypeScript realtime graph; Rust jump state continues exactly in TypeScript; errors are answers
+  ---
+  duration_ms: 279.6311
+  type: 'test'
+  ...
+# Subtest: session: WAV through Rust when built; a dead engine ??the TypeScript path, and it says why
+ok 124 - session: WAV through Rust when built; a dead engine ??the TypeScript path, and it says why
+  ---
+  duration_ms: 205.3152
+  type: 'test'
+  ...
+# Subtest: Rust engine: a jump through a stateful primitive outside the fuzz graphs (place, with a room) continues in TypeScript
+ok 125 - Rust engine: a jump through a stateful primitive outside the fuzz graphs (place, with a room) continues in TypeScript
+  ---
+  duration_ms: 74.1045
+  type: 'test'
+  ...
+# Subtest: Rust canonical JSON = TypeScript: numbers, strings, vectors, refusals, work hashes
+ok 126 - Rust canonical JSON = TypeScript: numbers, strings, vectors, refusals, work hashes
+  ---
+  duration_ms: 974.9614
+  type: 'test'
+  ...
+# Subtest: Rust module verification = TypeScript verifyStored, on sealed modules and tampered ones
+ok 127 - Rust module verification = TypeScript verifyStored, on sealed modules and tampered ones
+  ---
+  duration_ms: 627.7075
+  type: 'test'
+  ...
+# Subtest: Rust store: a stop after a durable write is answered once, nothing applied twice
+ok 128 - Rust store: a stop after a durable write is answered once, nothing applied twice # SKIP needs the Rust engine and python3
+  ---
+  duration_ms: 0.5083
+  type: 'test'
+  ...
+# Subtest: applyPatch: map edits in place, removals, appended keys, whole fallback
+ok 129 - applyPatch: map edits in place, removals, appended keys, whole fallback
+  ---
+  duration_ms: 1.0962
+  type: 'test'
+  ...
+# Subtest: Rust store through patches = TypeScript store, key order included
+ok 130 - Rust store through patches = TypeScript store, key order included
+  ---
+  duration_ms: 126547.824
+  type: 'test'
+  ...
+# Subtest: Rust store: the engine stops, a new one takes over on the same files
+ok 131 - Rust store: the engine stops, a new one takes over on the same files
+  ---
+  duration_ms: 1095.5266
+  type: 'test'
+  ...
+# Subtest: Rust work store = TypeScript work store: commands, undo/redo, candidates, versions, reopen across, torn journal, lost snapshot
+ok 132 - Rust work store = TypeScript work store: commands, undo/redo, candidates, versions, reopen across, torn journal, lost snapshot
+  ---
+  duration_ms: 10709.3354
+  type: 'test'
+  ...
+# seed 1: {"ok":88,"pending":21,"refused":9,"undo":5,"redo":1,"adopt":1,"reject":2,"revert":3,"offer":2}
+# seed 2: {"ok":82,"pending":22,"refused":14,"undo":7,"redo":2,"adopt":3,"reject":5,"revert":1,"offer":2}
+# seed 3: {"ok":87,"pending":18,"refused":15,"undo":3,"redo":0,"adopt":7,"reject":6,"revert":1,"offer":2}
+# seed 4: {"ok":73,"pending":13,"refused":30,"undo":6,"redo":1,"adopt":4,"reject":2,"revert":2,"offer":4}
+# seed 5: {"ok":72,"pending":21,"refused":29,"undo":3,"redo":1,"adopt":2,"reject":1,"revert":2,"offer":3}
+# seed 6: {"ok":71,"pending":21,"refused":16,"undo":6,"redo":0,"adopt":6,"reject":5,"revert":2,"offer":2}
+# lost-snapshot recoveries compared: 5
+# Subtest: seek: the old sound continues until the new position is ready, then exactly the uninterrupted sound from there
+ok 133 - seek: the old sound continues until the new position is ready, then exactly the uninterrupted sound from there
+  ---
+  duration_ms: 70.0584
+  type: 'test'
+  ...
+# Subtest: seek on a looping piece wraps targets past the end to its last sample; a plan arriving while seeking seeks again with it
+ok 134 - seek on a looping piece wraps targets past the end to its last sample; a plan arriving while seeking seeks again with it
+  ---
+  duration_ms: 27.8927
+  type: 'test'
+  ...
+# Subtest: repeat a section: every pass is exactly playback-from-the-start over [a, b), at any callback size; a new plan ends it
+ok 135 - repeat a section: every pass is exactly playback-from-the-start over [a, b), at any callback size; a new plan ends it
+  ---
+  duration_ms: 30.5477
+  type: 'test'
+  ...
+# Subtest: repeat with a fade: only the last and first F samples of the section are scaled (device output); the rest is exact
+ok 136 - repeat with a fade: only the last and first F samples of the section are scaled (device output); the rest is exact
+  ---
+  duration_ms: 24.9852
+  type: 'test'
+  ...
+# Subtest: seek with a cross-fade: the first F samples blend the old sound out and the new in; then exact
+ok 137 - seek with a cross-fade: the first F samples blend the old sound out and the new in; then exact
+  ---
+  duration_ms: 26.6818
+  type: 'test'
+  ...
+# Subtest: random sequences of live actions (plans now / at a boundary / at a bar edge / held + fire, jumps, repeats, listening to a node) never throw, never go silent-forever or non-finite, and a plain jump is always exact
+ok 138 - random sequences of live actions (plans now / at a boundary / at a bar edge / held + fire, jumps, repeats, listening to a node) never throw, never go silent-forever or non-finite, and a plain jump is always exact
+  ---
+  duration_ms: 792.3272
+  type: 'test'
+  ...
+# Subtest: fastForwarding covers a repeat approaching its start, not only a seek (the worklet budgets both)
+ok 139 - fastForwarding covers a repeat approaching its start, not only a seek (the worklet budgets both)
+  ---
+  duration_ms: 25.8233
+  type: 'test'
+  ...
+# Subtest: jump computed elsewhere (exported state): takes over at the next callback, exact; repeat start too; wrong plan refused
+ok 140 - jump computed elsewhere (exported state): takes over at the next callback, exact; repeat start too; wrong plan refused
+  ---
+  duration_ms: 102.1482
+  type: 'test'
+  ...
+# Subtest: seek cache: answers through checkpoints are exact; back and forth reuses them; a new plan starts over; a budget stops keeping
+ok 141 - seek cache: answers through checkpoints are exact; back and forth reuses them; a new plan starts over; a budget stops keeping
+  ---
+  duration_ms: 100.9574
+  type: 'test'
+  ...
+# Subtest: proposal ??isolated validation ??apply as one undoable step ??direct edit ??reopen
+ok 142 - proposal ??isolated validation ??apply as one undoable step ??direct edit ??reopen
+  ---
+  duration_ms: 3108.1031
+  type: 'test'
+  ...
+# Subtest: proposals without tests, failing their tests, asking for network, or tampered are rejected
+ok 143 - proposals without tests, failing their tests, asking for network, or tampered are rejected
+  ---
+  duration_ms: 3526.7116
+  type: 'test'
+  ...
+# Subtest: host API: two principals ??launch-link human vs token agent; agents cannot act as human
+ok 144 - host API: two principals ??launch-link human vs token agent; agents cannot act as human
+  ---
+  duration_ms: 152.594
+  type: 'test'
+  ...
+# Subtest: proposals survive a host restart: validated can still be applied, tampered or interrupted ones cannot
+ok 145 - proposals survive a host restart: validated can still be applied, tampered or interrupted ones cannot
+  ---
+  duration_ms: 4794.4943
+  type: 'test'
+  ...
+# Subtest: agent shapes: a broken one is refused with its position, a good one applies; a person is not blocked
+ok 146 - agent shapes: a broken one is refused with its position, a good one applies; a person is not blocked
+  ---
+  duration_ms: 160.6514
+  type: 'test'
+  ...
+# Subtest: WAV: 32-bit float round-trips exactly (as float32); 16-bit clips and counts what it clipped
+ok 147 - WAV: 32-bit float round-trips exactly (as float32); 16-bit clips and counts what it clipped
+  ---
+  duration_ms: 1.4338
+  type: 'test'
+  ...
+# Subtest: export = the speaker output (all audio_out nodes summed); a capture keeps its revision after edits and reopen
+ok 148 - export = the speaker output (all audio_out nodes summed); a capture keeps its revision after edits and reopen
+  ---
+  duration_ms: 203.7184
+  type: 'test'
+  ...
+# Subtest: TypeScript store: a protected captured state is never dropped by the way
+ok 149 - TypeScript store: a protected captured state is never dropped by the way
+  ---
+  duration_ms: 100.3141
+  type: 'test'
+  ...
+# Subtest: Rust store: a protected captured state is never dropped by the way
+ok 150 - Rust store: a protected captured state is never dropped by the way
+  ---
+  duration_ms: 137.593
+  type: 'test'
+  ...
+# Subtest: kernel: rising edges advance, rests hold the value with the gate off, reset goes back
+ok 151 - kernel: rising edges advance, rests hold the value with the gate off, reset goes back
+  ---
+  duration_ms: 1.7785
+  type: 'test'
+  ...
+# Subtest: batch: the sequence follows the clock; the work validates
+ok 152 - batch: the sequence follows the clock; the work validates
+  ---
+  duration_ms: 45.7172
+  type: 'test'
+  ...
+# Subtest: realtime equals batch, and a reload mid-playback keeps the step position
+ok 153 - realtime equals batch, and a reload mid-playback keeps the step position
+  ---
+  duration_ms: 41.1612
+  type: 'test'
+  ...
+# store-fuzz seed 1: {"ok":169,"refused":9,"pending":42,"adopted":8,"human":115,"agent":105}
+# store-fuzz seed 2: {"ok":174,"refused":8,"pending":38,"adopted":1,"human":125,"agent":95}
+# store-fuzz seed 3: {"ok":178,"refused":8,"pending":34,"adopted":3,"human":127,"agent":93}
+# store-fuzz seed 4: {"ok":160,"refused":8,"pending":52,"adopted":7,"human":111,"agent":109}
+# store-fuzz seed 5: {"ok":169,"refused":11,"pending":40,"adopted":1,"human":131,"agent":89}
+# store-fuzz seed 6: {"ok":174,"refused":7,"pending":39,"adopted":0,"human":119,"agent":101}
+# store-fuzz seed 7: {"ok":167,"refused":7,"pending":46,"adopted":2,"human":119,"agent":101}
+# store-fuzz seed 8: {"ok":185,"refused":6,"pending":29,"adopted":5,"human":114,"agent":106}
+# store-fuzz seed 9: {"ok":169,"refused":6,"pending":45,"adopted":2,"human":119,"agent":101}
+# store-fuzz seed 10: {"ok":175,"refused":5,"pending":40,"adopted":3,"human":138,"agent":82}
+# store-fuzz seed 11: {"ok":170,"refused":12,"pending":38,"adopted":2,"human":117,"agent":103}
+# store-fuzz seed 12: {"ok":175,"refused":9,"pending":36,"adopted":0,"human":139,"agent":81}
+# store-fuzz seed 13: {"ok":163,"refused":12,"pending":45,"adopted":6,"human":119,"agent":101}
+# store-fuzz seed 14: {"ok":173,"refused":7,"pending":40,"adopted":0,"human":117,"agent":103}
+# store-fuzz seed 15: {"ok":165,"refused":7,"pending":48,"adopted":7,"human":124,"agent":96}
+# store-fuzz seed 16: {"ok":168,"refused":8,"pending":44,"adopted":1,"human":118,"agent":102}
+# store-fuzz seed 17: {"ok":189,"refused":4,"pending":27,"adopted":1,"human":118,"agent":102}
+# store-fuzz seed 18: {"ok":178,"refused":6,"pending":36,"adopted":0,"human":122,"agent":98}
+# store-fuzz seed 19: {"ok":177,"refused":3,"pending":40,"adopted":0,"human":114,"agent":106}
+# store-fuzz seed 20: {"ok":168,"refused":9,"pending":43,"adopted":0,"human":124,"agent":96}
+# store-fuzz seed 21: {"ok":170,"refused":7,"pending":43,"adopted":2,"human":109,"agent":111}
+# store-fuzz seed 22: {"ok":173,"refused":0,"pending":47,"adopted":0,"human":112,"agent":108}
+# store-fuzz seed 23: {"ok":189,"refused":3,"pending":28,"adopted":2,"human":133,"agent":87}
+# store-fuzz seed 24: {"ok":178,"refused":6,"pending":36,"adopted":0,"human":127,"agent":93}
+# store-fuzz seed 25: {"ok":156,"refused":18,"pending":46,"adopted":2,"human":127,"agent":93}
+# store-fuzz seed 26: {"ok":170,"refused":8,"pending":42,"adopted":2,"human":121,"agent":99}
+# store-fuzz seed 27: {"ok":170,"refused":8,"pending":42,"adopted":0,"human":115,"agent":105}
+# store-fuzz seed 28: {"ok":175,"refused":7,"pending":38,"adopted":7,"human":137,"agent":83}
+# store-fuzz seed 29: {"ok":160,"refused":8,"pending":52,"adopted":7,"human":128,"agent":92}
+# store-fuzz seed 30: {"ok":175,"refused":7,"pending":38,"adopted":6,"human":126,"agent":94}
+# store-fuzz seed 31: {"ok":174,"refused":5,"pending":41,"adopted":15,"human":123,"agent":97}
+# store-fuzz seed 32: {"ok":164,"refused":5,"pending":51,"adopted":2,"human":121,"agent":99}
+# store-fuzz seed 33: {"ok":184,"refused":7,"pending":29,"adopted":1,"human":131,"agent":89}
+# store-fuzz seed 34: {"ok":175,"refused":10,"pending":35,"adopted":14,"human":121,"agent":99}
+# store-fuzz seed 35: {"ok":159,"refused":15,"pending":46,"adopted":4,"human":120,"agent":100}
+# store-fuzz seed 36: {"ok":163,"refused":15,"pending":42,"adopted":0,"human":131,"agent":89}
+# store-fuzz seed 37: {"ok":175,"refused":7,"pending":38,"adopted":2,"human":122,"agent":98}
+# store-fuzz seed 38: {"ok":190,"refused":2,"pending":28,"adopted":1,"human":118,"agent":102}
+# store-fuzz seed 39: {"ok":164,"refused":6,"pending":50,"adopted":1,"human":124,"agent":96}
+# store-fuzz seed 40: {"ok":176,"refused":9,"pending":35,"adopted":2,"human":113,"agent":107}
+# Subtest: store fuzz seed 1: agents never take what a person protected; undo/redo and reopen are exact
+ok 154 - store fuzz seed 1: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1936.048
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 2: agents never take what a person protected; undo/redo and reopen are exact
+ok 155 - store fuzz seed 2: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1767.8915
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 3: agents never take what a person protected; undo/redo and reopen are exact
+ok 156 - store fuzz seed 3: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1804.0927
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 4: agents never take what a person protected; undo/redo and reopen are exact
+ok 157 - store fuzz seed 4: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1836.0963
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 5: agents never take what a person protected; undo/redo and reopen are exact
+ok 158 - store fuzz seed 5: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1800.6127
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 6: agents never take what a person protected; undo/redo and reopen are exact
+ok 159 - store fuzz seed 6: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1801.7205
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 7: agents never take what a person protected; undo/redo and reopen are exact
+ok 160 - store fuzz seed 7: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1701.4819
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 8: agents never take what a person protected; undo/redo and reopen are exact
+ok 161 - store fuzz seed 8: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1862.222
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 9: agents never take what a person protected; undo/redo and reopen are exact
+ok 162 - store fuzz seed 9: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1923.6476
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 10: agents never take what a person protected; undo/redo and reopen are exact
+ok 163 - store fuzz seed 10: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1779.882
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 11: agents never take what a person protected; undo/redo and reopen are exact
+ok 164 - store fuzz seed 11: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1927.0774
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 12: agents never take what a person protected; undo/redo and reopen are exact
+ok 165 - store fuzz seed 12: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1748.3139
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 13: agents never take what a person protected; undo/redo and reopen are exact
+ok 166 - store fuzz seed 13: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1750.0236
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 14: agents never take what a person protected; undo/redo and reopen are exact
+ok 167 - store fuzz seed 14: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1725.3846
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 15: agents never take what a person protected; undo/redo and reopen are exact
+ok 168 - store fuzz seed 15: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1865.9219
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 16: agents never take what a person protected; undo/redo and reopen are exact
+ok 169 - store fuzz seed 16: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1659.9812
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 17: agents never take what a person protected; undo/redo and reopen are exact
+ok 170 - store fuzz seed 17: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1778.314
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 18: agents never take what a person protected; undo/redo and reopen are exact
+ok 171 - store fuzz seed 18: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1788.606
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 19: agents never take what a person protected; undo/redo and reopen are exact
+ok 172 - store fuzz seed 19: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1849.1997
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 20: agents never take what a person protected; undo/redo and reopen are exact
+ok 173 - store fuzz seed 20: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1648.2638
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 21: agents never take what a person protected; undo/redo and reopen are exact
+ok 174 - store fuzz seed 21: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1701.1174
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 22: agents never take what a person protected; undo/redo and reopen are exact
+ok 175 - store fuzz seed 22: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1890.3131
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 23: agents never take what a person protected; undo/redo and reopen are exact
+ok 176 - store fuzz seed 23: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1840.2352
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 24: agents never take what a person protected; undo/redo and reopen are exact
+ok 177 - store fuzz seed 24: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1811.0274
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 25: agents never take what a person protected; undo/redo and reopen are exact
+ok 178 - store fuzz seed 25: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1516.3856
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 26: agents never take what a person protected; undo/redo and reopen are exact
+ok 179 - store fuzz seed 26: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1721.5422
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 27: agents never take what a person protected; undo/redo and reopen are exact
+ok 180 - store fuzz seed 27: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1836.2774
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 28: agents never take what a person protected; undo/redo and reopen are exact
+ok 181 - store fuzz seed 28: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1893.8358
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 29: agents never take what a person protected; undo/redo and reopen are exact
+ok 182 - store fuzz seed 29: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1642.663
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 30: agents never take what a person protected; undo/redo and reopen are exact
+ok 183 - store fuzz seed 30: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1839.2882
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 31: agents never take what a person protected; undo/redo and reopen are exact
+ok 184 - store fuzz seed 31: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1953.3569
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 32: agents never take what a person protected; undo/redo and reopen are exact
+ok 185 - store fuzz seed 32: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1799.612
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 33: agents never take what a person protected; undo/redo and reopen are exact
+ok 186 - store fuzz seed 33: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1832.6955
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 34: agents never take what a person protected; undo/redo and reopen are exact
+ok 187 - store fuzz seed 34: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1905.6381
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 35: agents never take what a person protected; undo/redo and reopen are exact
+ok 188 - store fuzz seed 35: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1708.8277
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 36: agents never take what a person protected; undo/redo and reopen are exact
+ok 189 - store fuzz seed 36: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1858.1247
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 37: agents never take what a person protected; undo/redo and reopen are exact
+ok 190 - store fuzz seed 37: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1856.5696
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 38: agents never take what a person protected; undo/redo and reopen are exact
+ok 191 - store fuzz seed 38: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1916.7223
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 39: agents never take what a person protected; undo/redo and reopen are exact
+ok 192 - store fuzz seed 39: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1760.0465
+  type: 'test'
+  ...
+# Subtest: store fuzz seed 40: agents never take what a person protected; undo/redo and reopen are exact
+ok 193 - store fuzz seed 40: agents never take what a person protected; undo/redo and reopen are exact
+  ---
+  duration_ms: 1883.0241
+  type: 'test'
+  ...
+# Subtest: sweep: each candidate measured on the real engine; the work is unchanged; the run is recorded
+ok 194 - sweep: each candidate measured on the real engine; the work is unchanged; the run is recorded
+  ---
+  duration_ms: 154.5411
+  type: 'test'
+  ...
+# Subtest: sweep refuses what it cannot explore
+ok 195 - sweep refuses what it cannot explore
+  ---
+  duration_ms: 70.8604
+  type: 'test'
+  ...
+# Subtest: sensitivity: each numeric value nudged 짹5 %, the change in level and pitch measured; nothing committed
+ok 196 - sensitivity: each numeric value nudged 짹5 %, the change in level and pitch measured; nothing committed
+  ---
+  duration_ms: 93.9321
+  type: 'test'
+  ...
+# Subtest: a grid of two values: every pair rendered; the interaction is measurable (filter cutoff 횞 resonance)
+ok 197 - a grid of two values: every pair rendered; the interaction is measurable (filter cutoff 횞 resonance)
+  ---
+  duration_ms: 102.2362
+  type: 'test'
+  ...
+# Subtest: the visual side: a sweep measured on a mesh (counts, size, area, a small picture)
+ok 198 - the visual side: a sweep measured on a mesh (counts, size, area, a small picture)
+  ---
+  duration_ms: 105.2732
+  type: 'test'
+  ...
+# Subtest: sweep records survive reopening and a torn last record (the next record reads back)
+ok 199 - sweep records survive reopening and a torn last record (the next record reads back)
+  ---
+  duration_ms: 372789.8575
+  type: 'test'
+  ...
+# Subtest: take: resampled read-back, gain, offset, deterministic; missing or altered data is an error
+ok 200 - take: resampled read-back, gain, offset, deterministic; missing or altered data is an error
+  ---
+  duration_ms: 45.6938
+  type: 'test'
+  ...
+# Subtest: take: a piece cut anywhere continues where it stopped (snapshot / restore)
+ok 201 - take: a piece cut anywhere continues where it stopped (snapshot / restore)
+  ---
+  duration_ms: 0.8561
+  type: 'test'
+  ...
+# Subtest: take: realtime playback hears it alone (listen) and through the speakers, sample for sample
+ok 202 - take: realtime playback hears it alone (listen) and through the speakers, sample for sample
+  ---
+  duration_ms: 48.2981
+  type: 'test'
+  ...
+# Subtest: take 0.1.1 trim: start into the recording, a length of it; 0.1.0 unchanged
+ok 203 - take 0.1.1 trim: start into the recording, a length of it; 0.1.0 unchanged
+  ---
+  duration_ms: 0.3919
+  type: 'test'
+  ...
+# Subtest: take 0.1.2 live: while playing, a live input in place of the recording (TS and Rust graphs); without one, the recording
+ok 204 - take 0.1.2 live: while playing, a live input in place of the recording (TS and Rust graphs); without one, the recording
+  ---
+  duration_ms: 29.356
+  type: 'test'
+  ...
+# Subtest: feedback loop through a delayed edge equals the closed form, independent of block size
+ok 205 - feedback loop through a delayed edge equals the closed form, independent of block size
+  ---
+  duration_ms: 73.5792
+  type: 'test'
+  ...
+# Subtest: rates: control drives audio through an explicit converter; audio is analysed back to control
+ok 206 - rates: control drives audio through an explicit converter; audio is analysed back to control
+  ---
+  duration_ms: 33.0524
+  type: 'test'
+  ...
+# Subtest: DSP kernels: biquad response, delay echo, block-size invariance
+ok 207 - DSP kernels: biquad response, delay echo, block-size invariance
+  ---
+  duration_ms: 37.6305
+  type: 'test'
+  ...
+# Subtest: record "LFO into the filter cutoff + resonance" on one filter, run it on another; wrong kind refused; one undo
+ok 208 - record "LFO into the filter cutoff + resonance" on one filter, run it on another; wrong kind refused; one undo
+  ---
+  duration_ms: 135.1778
+  type: 'test'
+  ...
+# Subtest: a removed connection is generalised to "the input of the role"; tools survive reopen
+ok 209 - a removed connection is generalised to "the input of the role"; tools survive reopen
+  ---
+  duration_ms: 159.3944
+  type: 'test'
+  ...
+# Subtest: a relation pin made in the recording is rebound to the run?셲 nodes with a new id
+ok 210 - a relation pin made in the recording is rebound to the run?셲 nodes with a new id
+  ---
+  duration_ms: 110.6833
+  type: 'test'
+  ...
+# Subtest: a registered tool shared through the library runs in another work (pins what it needs); people decide
+ok 211 - a registered tool shared through the library runs in another work (pins what it needs); people decide
+  ---
+  duration_ms: 124470.9653
+  type: 'test'
+  ...
+# Subtest: every log of a work survives a torn last record at any byte; the next record after repair reads back
+ok 212 - every log of a work survives a torn last record at any byte; the next record after repair reads back
+  ---
+  duration_ms: 3256.658
+  type: 'test'
+  ...
+# Subtest: engine handshake: a matching engine is used; another protocol or language is refused with the reason
+ok 213 - engine handshake: a matching engine is used; another protocol or language is refused with the reason # SKIP shell script engine
+  ---
+  duration_ms: 0.4656
+  type: 'test'
+  ...
+# Subtest: direct edit, undo/redo and reopen reproduce the same outputs without AI
+ok 214 - direct edit, undo/redo and reopen reproduce the same outputs without AI
+  ---
+  duration_ms: 1213.216
+  type: 'test'
+  ...
+# Subtest: commands are validated: stale, protected, range, unknown, type, cycle, idempotent retry
+ok 215 - commands are validated: stale, protected, range, unknown, type, cycle, idempotent retry
+  ---
+  duration_ms: 430.0716
+  type: 'test'
+  ...
+# Subtest: knob drags coalesce into one undo step; journal survives a torn write
+ok 216 - knob drags coalesce into one undo step; journal survives a torn write
+  ---
+  duration_ms: 417.8794
+  type: 'test'
+  ...
+# Subtest: tampered snapshots and modules are refused on reopen
+ok 217 - tampered snapshots and modules are refused on reopen
+  ---
+  duration_ms: 381.328
+  type: 'test'
+  ...
+# Subtest: captured module state is stored in the work and restored on reopen (resume == uninterrupted)
+ok 218 - captured module state is stored in the work and restored on reopen (resume == uninterrupted)
+  ---
+  duration_ms: 849.122
+  type: 'test'
+  ...
+# Subtest: a crashing or hanging module is isolated; the rest keeps playing and recovers after a fix
+ok 219 - a crashing or hanging module is isolated; the rest keeps playing and recovers after a fix
+  ---
+  duration_ms: 4527.3856
+  type: 'test'
+  ...
+# Subtest: snapshot cache is bounded; old revisions still load and undo walks back past the cache
+ok 220 - snapshot cache is bounded; old revisions still load and undo walks back past the cache
+  ---
+  duration_ms: 4726.9769
+  type: 'test'
+  ...
+1..220
+# tests 220
+# suites 0
+# pass 217
+# fail 0
+# cancelled 0
+# skipped 3
+# todo 0
+# duration_ms 911972.018
