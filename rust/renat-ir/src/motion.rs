@@ -35,6 +35,8 @@ use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOI
 pub struct Solid<'a> { pub e: Option<&'a Expr>, pub bounce: f32, pub moving: bool, pub prev: [f32; 4], pub friction: f32, pub spacing: f32 }
 /// The resting speed (m/s) of mesh_view ≥ 0.1.8 solids.
 pub const STILL: f32 = 0.1;
+/// The most points a crowd (`spacing`) runs on: all pairs each step.
+pub const CROWD_MAX: usize = 4096;
 
 /// Central differences for the gradient (the same h, order and f32 arithmetic as the GPU kernel).
 const H: f32 = 1e-3;

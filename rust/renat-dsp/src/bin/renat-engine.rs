@@ -196,6 +196,8 @@ fn handle(req: &Value) -> Result<Value, String> {
             let rest = if req["rest"].is_array() { f("rest") } else { f("positions") };
             let mut state = if req["state"].is_array() { f("state") } else { renat_ir::motion::start(&rest) };
             if rest.len() / 3 != state.len() / renat_ir::motion::STRIDE { return Err("rest: 3 numbers per point".into()) }
+            // the crowd compares all pairs each step: a bound that keeps a step well under a frame's time
+            if spacing > 0.0 && rest.len() / 3 > renat_ir::motion::CROWD_MAX { return Err(format!("spacing works on up to {} points (this form has {})", renat_ir::motion::CROWD_MAX, rest.len() / 3)) }
             if state.len() % renat_ir::motion::STRIDE != 0 { return Err("state: 8 numbers per point".into()) }
             let sig: Vec<[f32; 4]> = f("sig").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
             if sig.len() > 1_000_000 { return Err("too many steps".into()) }
