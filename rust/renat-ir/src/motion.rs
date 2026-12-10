@@ -122,14 +122,15 @@ fn crowd_wgsl(spacing: f32, rev: u8) -> String {
       for (var dz = -1; dz <= 1; dz++) {{ for (var dy = -1; dy <= 1; dy++) {{ for (var dx = -1; dx <= 1; dx++) {{
         let h = crowd_hash(cc.xyz + vec3i(dx, dy, dz), m);
         let a = cbeg[h]; let b = cbeg[h + 1u];
-        if (a < b) {{ cur[nr] = a; end[nr] = b; head[nr] = citems[a]; nr++; }}
+        if (a < b) {{ cur[nr] = a; end[nr] = b; head[nr] = citem(a); nr++; }}
       }} }} }}
       let a = cbeg[m]; let b = cbeg[m + 1u];
-      if (a < b) {{ cur[nr] = a; end[nr] = b; head[nr] = citems[a]; nr++; }}
+      if (a < b) {{ cur[nr] = a; end[nr] = b; head[nr] = citem(a); nr++; }}
     }}
     var jall = 0u;
     loop {{
       var j = 0xffffffffu;
+      var jx = 0xffffffffu; // where j's copy is in the cell-sorted data (none: read the point itself)
       if (cc.w == 1) {{
         // far out: every point, in order
         if (jall >= mu.n) {{ break; }}
@@ -139,22 +140,25 @@ fn crowd_wgsl(spacing: f32, rev: u8) -> String {
         if (j == 0xffffffffu) {{ break; }}
         // the same cell can appear twice (two neighbours on one hash slot): step past it everywhere
         for (var r = 0u; r < nr; r++) {{
-          if (head[r] == j) {{ cur[r]++; head[r] = select(0xffffffffu, citems[min(cur[r], end[r] - 1u)], cur[r] < end[r]); }}
+          if (head[r] == j) {{ jx = cur[r]; cur[r]++; head[r] = select(0xffffffffu, citem(min(cur[r], end[r] - 1u)), cur[r] < end[r]); }}
         }}
       }}
       if (j == i) {{ continue; }}
-      let dvec = q - src[2u * j].xyz;
+      var pj = vec3f(0.0); var vj = vec3f(0.0); var rj = vec3f(0.0);
+      if (jx != 0xffffffffu) {{ pj = csorted[3u * jx].xyz; vj = csorted[3u * jx + 1u].xyz; rj = csorted[3u * jx + 2u].xyz; }}
+      else {{ pj = src[2u * j].xyz; vj = src[2u * j + 1u].xyz; rj = vec3f(rest[3u * j], rest[3u * j + 1u], rest[3u * j + 2u]); }}
+      let dvec = q - pj;
       let dd = dvec.x * dvec.x + dvec.y * dvec.y + dvec.z * dvec.z;
       // far apart (the CPU's d is then above spacing ≥ goal too): skip the exact square roots
       if (!(dd < {far})) {{ continue; }}
       let d = xsqrt(dd);
-      let rq = r - vec3f(rest[3u * j], rest[3u * j + 1u], rest[3u * j + 2u]);
+      let rq = r - rj;
       let goal = min({sp}, xsqrt(rq.x * rq.x + rq.y * rq.y + rq.z * rq.z));
       if (d < goal && d > 1e-6) {{
         cnt++;
         let nn = xdiv3(dvec, d);
         push = push + nn * ((goal - d) * 0.5);
-        let w = v - src[2u * j + 1u].xyz;
+        let w = v - vj;
         let vr = w.x * nn.x + w.y * nn.y + w.z * nn.z;
         if (vr < 0.0) {{ dv = dv - nn * (vr * 0.5); }}
       }}
@@ -175,7 +179,7 @@ const GPU_REACH: f32 = 2048.0;
 /// crowd block) and, in group 1, five passes run before each step over the step before (`bsrc`):
 /// `crowd_clear` (cnt = 0), `crowd_count` (each point's slot: its cell's hash, `m` = far out, none = not finite),
 /// `crowd_scan` (one workgroup: `cbeg` = the slots' starts, `m + 2` entries), `crowd_fill` (indices into
-/// `citems`), `crowd_sort` (each slot ascending: the atomics' order does not matter). `bu` = { n, m }, m a power of two.
+/// `citems`), `crowd_sort` (also copies the points' data in that order to `bsorted`) (each slot ascending: the atomics' order does not matter). `bu` = { n, m }, m a power of two.
 pub fn crowd_bins_wgsl(spacing: f32) -> String {
     let cs = wgsl_f32(spacing * GPU_CELL);
     let reach = wgsl_f32(GPU_REACH);
@@ -193,7 +197,11 @@ fn crowd_hash(c: vec3i, m: u32) -> u32 {{
   return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & (m - 1u);
 }}
 @group(0) @binding(7) var<storage, read> cbeg: array<u32>;
-@group(0) @binding(8) var<storage, read> citems: array<u32>;
+// the points in each slot's order (by index): their step-before position, velocity, and rest position with the
+// index in w (as bits) — neighbours read together (WebGPU's default allows 8 storage buffers per stage)
+@group(0) @binding(8) var<storage, read> csorted: array<vec4f>;
+// (index | 2^30: a normal float, so no GPU flushes it as a denormal)
+fn citem(x: u32) -> u32 {{ return bitcast<u32>(csorted[3u * x + 2u].w) & 0x3fffffffu; }}
 struct BU {{ n: u32, m: u32 }}
 @group(1) @binding(0) var<uniform> bu: BU;
 @group(1) @binding(1) var<storage, read> bsrc: array<vec4f>;
@@ -201,6 +209,8 @@ struct BU {{ n: u32, m: u32 }}
 @group(1) @binding(3) var<storage, read_write> bbeg: array<u32>;
 @group(1) @binding(4) var<storage, read_write> bitems: array<u32>;
 @group(1) @binding(5) var<storage, read_write> bslot: array<u32>;
+@group(1) @binding(6) var<storage, read_write> bsorted: array<vec4f>;
+@group(1) @binding(7) var<storage, read> brest: array<f32>;
 @compute @workgroup_size(64) fn crowd_clear(@builtin(global_invocation_id) id: vec3u) {{
   if (id.x <= bu.m) {{ atomicStore(&cnt[id.x], 0u); }}
 }}
@@ -243,6 +253,11 @@ var<workgroup> part: array<u32, 256>;
     let k = bitems[x]; var y = x;
     while (y > a && bitems[y - 1u] > k) {{ bitems[y] = bitems[y - 1u]; y--; }}
     bitems[y] = k;
+  }}
+  for (var x = a; x < b; x++) {{
+    let j = bitems[x];
+    bsorted[3u * x] = bsrc[2u * j]; bsorted[3u * x + 1u] = bsrc[2u * j + 1u];
+    bsorted[3u * x + 2u] = vec4f(brest[3u * j], brest[3u * j + 1u], brest[3u * j + 2u], bitcast<f32>(j | 0x40000000u));
   }}
 }}
 "#)

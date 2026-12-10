@@ -229,7 +229,7 @@ export class MeshRenderer {
    * between st and st2), the step's values at a dynamic offset of one uniform buffer. Ends in st.
    */
   private coupled: { kernel: string; pipe: any; layout: any; bins: CrowdBins | null } | null = null
-  private crowdBufs: { n: number; m: number; bu: any; cnt: any; beg: any; items: any; slot: any } | null = null
+  private crowdBufs: { n: number; m: number; bu: any; cnt: any; beg: any; items: any; slot: any; sorted: any } | null = null
   private st2: any = null
   private muDyn: any = null
   /** `pre`: the step before `start`, then one entry per step (as stepMotion makes it) */
@@ -248,7 +248,7 @@ export class MeshRenderer {
         // the crowd's grid (rust/renat-ir motion.rs crowd_bins_wgsl): five passes over the step before, in group 1
         const rw = { type: 'storage' }
         const blayout = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: STAGE.COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: STAGE.COMPUTE, buffer: ro },
-          ...[2, 3, 4, 5].map(b => ({ binding: b, visibility: STAGE.COMPUTE, buffer: rw }))] })
+          ...[2, 3, 4, 5, 6].map(b => ({ binding: b, visibility: STAGE.COMPUTE, buffer: rw })), { binding: 7, visibility: STAGE.COMPUTE, buffer: ro }] })
         const none = dev.createBindGroupLayout({ entries: [] })
         const pl = dev.createPipelineLayout({ bindGroupLayouts: [none, blayout] })
         const P = (entryPoint: string) => dev.createComputePipeline({ layout: pl, compute: { module, entryPoint } })
@@ -265,15 +265,15 @@ export class MeshRenderer {
     if (bins && (!cb || cb.n !== n)) {
       // m: hash slots, a power of two at least twice the points; slot m holds the far-out points
       let m = 64; while (m < 2 * n) m *= 2
-      for (const b of cb ? [cb.bu, cb.cnt, cb.beg, cb.items, cb.slot] : []) b.destroy()
+      for (const b of cb ? [cb.bu, cb.cnt, cb.beg, cb.items, cb.slot, cb.sorted] : []) b.destroy()
       const S = (bytes: number) => dev.createBuffer({ size: Math.max(16, bytes), usage: GPU.STORAGE | GPU.COPY_DST })
-      cb = this.crowdBufs = { n, m, bu: dev.createBuffer({ size: 16, usage: GPU.UNIFORM | GPU.COPY_DST }), cnt: S((m + 1) * 4), beg: S((m + 2) * 4), items: S(n * 4), slot: S(n * 4) }
+      cb = this.crowdBufs = { n, m, bu: dev.createBuffer({ size: 16, usage: GPU.UNIFORM | GPU.COPY_DST }), cnt: S((m + 1) * 4), beg: S((m + 2) * 4), items: S(n * 4), slot: S(n * 4), sorted: S(n * 48) }
       dev.queue.writeBuffer(cb.bu, 0, new Uint32Array([n, m, 0, 0]))
     }
-    const common = [B(3, this.sigBuf), B(4, this.vbuf), B(5, this.nbOff), B(6, this.nbr), ...(bins && cb ? [B(7, cb.beg), B(8, cb.items)] : [])]
+    const common = [B(3, this.sigBuf), B(4, this.vbuf), B(5, this.nbOff), B(6, this.nbr), ...(bins && cb ? [B(7, cb.beg), B(8, cb.sorted)] : [])]
     const ab = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st), B(2, this.st2), ...common] })
     const ba = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st2), B(2, this.st), ...common] })
-    const binsOf = (src: any) => bins && cb ? dev.createBindGroup({ layout: bins.layout, entries: [B(0, cb.bu), B(1, src), B(2, cb.cnt), B(3, cb.beg), B(4, cb.items), B(5, cb.slot)] }) : null
+    const binsOf = (src: any) => bins && cb ? dev.createBindGroup({ layout: bins.layout, entries: [B(0, cb.bu), B(1, src), B(2, cb.cnt), B(3, cb.beg), B(4, cb.items), B(5, cb.slot), B(6, cb.sorted), B(7, this.vbuf)] }) : null
     const binA = binsOf(this.st), binB = binsOf(this.st2)
     const steps = pre.length / 4 - 1
     let inSt2 = false
