@@ -315,7 +315,23 @@ async function run() {
           const tint = [0.5, 0.82, 0.78]
           const g = await pr.pixels(320, 200, 0.6, 0.5, tint, 1, 0, { wgsl: '', t: 4, s: [0, 0, 0, 0], motion: true })
           const c = rasterize(tp, ti, 320, 200, { yaw: 0.6, pitch: 0.5, tint, scale: 1, swell: 0, moved: pos2 })
-          motions.push({ motion: code, ...sx, damping, steps: '120 + 120', after_2s: diff(g1, c1), after_4s: diff(g2, c2), pixels: comparePixels(g, c) })
+          // a crowd: the same steps with the kernel forced to compare all pairs (the grid should change nothing)
+          let grid_vs_all_pairs: unknown
+          if (spacing) {
+            const all = String(k.wgsl).replace('if (cc.w == 1) {', 'if (true) {')
+            pr.resetMotion()
+            await pr.stepMotion(all, 0, sig.subarray(0, 480), dt, damp)
+            const a1 = await pr.motionState()
+            await pr.stepMotion(all, 120, sig.subarray(480), dt, damp, sig.subarray(476, 480))
+            const a2 = await pr.motionState()
+            // and the grid once more: the same GPU gives the same steps (no race in the bins)
+            pr.resetMotion()
+            await pr.stepMotion(k.wgsl, 0, sig.subarray(0, 480), dt, damp)
+            await pr.stepMotion(k.wgsl, 120, sig.subarray(480), dt, damp, sig.subarray(476, 480))
+            const r2 = await pr.motionState()
+            grid_vs_all_pairs = all === k.wgsl ? 'kernel not recognised' : { after_2s: diff(g1, a1), after_4s: diff(g2, a2), grid_again_4s: diff(g2, r2) }
+          }
+          motions.push({ motion: code, ...sx, damping, steps: '120 + 120', after_2s: diff(g1, c1), after_4s: diff(g2, c2), pixels: comparePixels(g, c), ...(spacing ? { grid_vs_all_pairs } : {}) })
         }
       } catch (e) { motions.push({ skipped: String(e) }) }
       r.render_pixels = { size: '320x200', reference: 'CPU (src/core/meshref.ts), pixel centres', cases, shaped, motions }
