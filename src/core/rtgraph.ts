@@ -167,7 +167,7 @@ export class RtGraph {
     this.plan = plan
     this.maxBlock = maxBlock
     this.sub = maxBlock // decided after the feeds are known (planSchedule)
-    this.monBuf = new Float64Array(maxBlock)
+    this.monBuf = new Float64Array(maxBlock); this.monFromBuf = new Float64Array(maxBlock)
     for (const x of plan.externals) if (x.domain === 'audio') this.extAudio.set(`${x.node}\u0000${x.port}`, Float64Array.from(x.data))
     const ratio = plan.control_hz / plan.audio_hz
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
@@ -220,6 +220,9 @@ export class RtGraph {
   /** listening to a pre-rendered audio output (a recorded take, a batch node): its data, copied into `monBuf` per block */
   private monExt: Float64Array | null = null
   private monBuf: Float64Array = new Float64Array(0)
+  /** while fading away from a pre-rendered output: its data, read into its own buffer */
+  private monFromExt: Float64Array | null = null
+  private monFromBuf: Float64Array = new Float64Array(0)
   private extAudio = new Map<string, Float64Array>()
   /**
    * Listen to one audio-rate output instead of the work's speakers (both channels, unity gain), or back
@@ -247,8 +250,12 @@ export class RtGraph {
         next = n.outs[k]!
       }
     }
+    if ((next !== this.mon || ext !== this.monExt) && this.monitorFade > 0 && this.t > 0) {
+      // fading from a pre-rendered output: keep reading it (into its own buffer) while it fades
+      if (this.mon === this.monBuf && this.monExt) { this.monFromExt = this.monExt; this.monFrom = this.monFromBuf } else { this.monFromExt = null; this.monFrom = this.mon }
+      this.monLeft = this.monTotal = this.monitorFade
+    }
     this.monExt = ext
-    if (next !== this.mon && this.monitorFade > 0 && this.t > 0) { this.monFrom = this.mon; this.monLeft = this.monTotal = this.monitorFade }
     this.mon = next
     return true
   }
@@ -543,8 +550,9 @@ export class RtGraph {
       // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
       if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
       this.step(m)
-      const me = this.monExt
+      const me = this.monExt, mf = this.monLeft > 0 ? this.monFromExt : null
       if (me) for (let i = 0; i < m; i++) { const q = this.t + i; this.monBuf[i] = q < me.length ? me[q]! : 0 }
+      if (mf) for (let i = 0; i < m; i++) { const q = this.t + i; this.monFromBuf[i] = q < mf.length ? mf[q]! : 0 }
       // what reaches the device: one node (monitor) or the work's speakers; while switching, both, cross-faded
       const fading = this.monLeft > 0, f0 = this.monTotal - this.monLeft
       for (let side = 0; side < (fading ? 2 : 1); side++) {

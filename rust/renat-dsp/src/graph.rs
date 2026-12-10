@@ -45,6 +45,9 @@ struct NodeRt {
 struct Split { pos: f64, node: usize, param: String, value: Value }
 struct Cluster { nodes: Vec<usize>, d: usize }
 
+/// A monitor on a pre-rendered output: (EXT, index into `ext_audio`)
+const EXT: usize = usize::MAX;
+
 pub struct Graph {
     pub plan: RtPlan,
     n: Vec<NodeRt>,
@@ -63,6 +66,9 @@ pub struct Graph {
     // device output: one node (monitor) or the speakers, cross-faded when switching
     pub monitor_fade: usize,
     mon: Option<(usize, usize)>,
+    /// pre-rendered audio outputs one can listen to (a recorded take, a batch node): node, port, data; a monitor
+    /// on one of them is (EXT, index)
+    ext_audio: Vec<(String, String, Vec<f64>)>,
     mon_from: Option<(usize, usize)>,
     mon_left: usize,
     mon_total: usize,
@@ -137,8 +143,10 @@ impl Graph {
             }
             n[i].feeds = feeds;
         }
+        let ext_audio: Vec<(String, String, Vec<f64>)> = plan.externals.iter().filter(|x| x.domain == "audio").map(|x| (x.node.clone(), x.port.clone(), x.data.clone())).collect();
         let mut g = Graph {
             plan, n, sub: max_block, order: vec![], clusters: vec![], cluster_of: vec![], outputs: vec![], t: 0.0, max_block, splits, split_at: 0, c_start: 0.0,
+            ext_audio,
             monitor_fade: 0, mon: None, mon_from: None, mon_left: 0, mon_total: 1, watch_node: -1, watch_out: 0, watch_prev: f64::NAN, edge_seen: false,
             taps_paused: false, tap_buf: None, tap_src: vec![], record: None,
         };
@@ -248,7 +256,14 @@ impl Graph {
     pub fn monitor(&mut self, node: Option<&str>, port: Option<&str>) -> bool {
         let mut next = None;
         if let Some(id) = node {
-            let Some(i) = self.index(id) else { return false };
+            let Some(i) = self.index(id) else {
+                // not running here: a pre-rendered audio output (the node's first when no port is named)
+                let Some(j) = self.ext_audio.iter().position(|(n, p, _)| n == id && port.is_none_or(|q| q == p)) else { return false };
+                let next = Some((EXT, j));
+                if next != self.mon && self.monitor_fade > 0 && self.t > 0.0 { self.mon_from = self.mon; self.mon_left = self.monitor_fade; self.mon_total = self.monitor_fade }
+                self.mon = next;
+                return true
+            };
             let k = match port { None => Some(0), Some(p) => self.n[i].out_names.iter().position(|x| x == p) };
             let Some(k) = k else { return false };
             if k >= self.n[i].outs.len() || !self.n[i].audio { return false }
@@ -303,7 +318,10 @@ impl Graph {
                 let w0 = if side == 0 { if fading { (f0 + 1) as f64 / total } else { 1.0 } } else { 1.0 - (f0 + 1) as f64 / total };
                 let dw = if fading { (if side == 0 { 1.0 } else { -1.0 }) / total } else { 0.0 };
                 let wt = |i: usize, left: usize| if i < left { w0 + dw * i as f64 } else if side == 0 { 1.0 } else { 0.0 };
-                if let Some((ni, k)) = src {
+                if let Some((EXT, j)) = src {
+                    let data = &self.ext_audio[j].2; let t0 = self.t as usize;
+                    for ch in out.iter_mut() { for i in 0..m { let w = wt(i, self.mon_left); let x = data.get(t0 + i).copied().unwrap_or(0.0); ch[offset + done + i] = (ch[offset + done + i] as f64 + x * w) as f32 } }
+                } else if let Some((ni, k)) = src {
                     let buf = &self.n[ni].outs[k];
                     for ch in out.iter_mut() { for i in 0..m { let w = wt(i, self.mon_left); ch[offset + done + i] = (ch[offset + done + i] as f64 + buf[i] * w) as f32 } }
                 } else {

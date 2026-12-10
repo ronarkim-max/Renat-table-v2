@@ -140,7 +140,10 @@ let nl = 0
     if (!commit(s, ops).ok) { s.close(); continue }
     const e = new Engine(s.registry), res = await e.render(s.current.content); e.dispose()
     if (Object.values(res.nodes).some(x => x.status !== 'ok') || (res.nodes['mx']!.outputs['out'] as Float64Array).some(v => Math.abs(v) > 1e3)) { s.close(); continue }
-    plans.push(buildRtPlan(s.current.content, s.registry, res, true)); s.close()
+    const pl = buildRtPlan(s.current.content, s.registry, res, true)
+    // a pre-rendered audio output nothing reads (as a recorded take on its own): it can still be listened to
+    pl.externals.push({ node: 'xt', port: 'out', domain: 'audio', data: Float64Array.from({ length: Math.round(pl.duration_s * pl.audio_hz) }, (_, i) => 0.3 * Math.sin(i / 17)) })
+    plans.push(pl); s.close()
   }
   for (let k = 0; k + 1 < plans.length; k++) for (let rep = 0; rep < 6; rep++) {
     const P = { p: plans[k]!, q: plans[k + 1]! }
@@ -164,7 +167,7 @@ let nl = 0
       else if (a < 0.39) { const w = { op: 'seek', plan: r() < 0.7 ? 'p' : 'q', target: Math.floor(r() * 1900), ff: 1 + Math.floor(r() * 20) }; actions.push(w); live.ffBlocks = w.ff; live.seek(new RtGraph(P[w.plan as 'p' | 'q'], 128), w.target) }
       else if (a < 0.46) { const s0 = Math.floor(r() * 1500), w = { op: 'loop', plan: 'p', a: s0, b: s0 + 100 + Math.floor(r() * 400), ff: 1 + Math.floor(r() * 30) }; actions.push(w); live.ffBlocks = w.ff; live.setLoop(new RtGraph(P.p, 128), w.a, w.b) }
       else if (a < 0.49) { actions.push({ op: 'clearLoop' }); live.clearLoop() }
-      else if (a < 0.55) { const w = { op: 'monitor', node: r() < 0.5 ? 'src0' : null }; actions.push(w); live.monitor(w.node) }
+      else if (a < 0.55) { const u = r(), w = { op: 'monitor', node: u < 0.35 ? 'src0' : u < 0.7 ? 'xt' : null }; actions.push(w); live.monitor(w.node) }
       const size = [128, 37, 64][Math.floor(r() * 3)]!
       actions.push({ op: 'process', size })
       const o = [new Float32Array(size), new Float32Array(size)]
