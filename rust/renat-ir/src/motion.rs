@@ -30,12 +30,13 @@ use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOI
 /// taken away each step (a point sliding on a floor slows and stops; the surface itself is taken as not sliding).
 /// `spacing` (mesh_view ≥ 0.1.11; 0 = none): the points keep this far from each other (not closer than they
 /// were at rest), each pushed half the overlap away from where the others were the step before and their
-/// approach removed — a crowd that piles instead of passing through itself. All pairs (n²): small forms only.
+/// approach removed — a crowd that piles instead of passing through itself. The CPU finds the close pairs in a
+/// grid ([`Grid`], bit-identical to all pairs); the GPU kernel still compares all pairs, hence [`CROWD_MAX`].
 /// `e` None: no solid surface, only the spacing.
 pub struct Solid<'a> { pub e: Option<&'a Expr>, pub bounce: f32, pub moving: bool, pub prev: [f32; 4], pub friction: f32, pub spacing: f32 }
 /// The resting speed (m/s) of mesh_view ≥ 0.1.8 solids.
 pub const STILL: f32 = 0.1;
-/// The most points a crowd (`spacing`) runs on: all pairs each step.
+/// The most points a crowd (`spacing`) runs on: the GPU kernel compares all pairs each step.
 pub const CROWD_MAX: usize = 4096;
 
 /// Central differences for the gradient (the same h, order and f32 arithmetic as the GPU kernel).
@@ -177,11 +178,17 @@ fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32],
 /// [`run_coupled`] telling `rec` (step, point, the solid collision's answer, the point's final position) each step.
 #[allow(clippy::too_many_arguments)]
 fn run_coupled_rec(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u32], dt: f32, damp: f32, from: u32, sig: &[[f32; 4]], rec: &mut dyn FnMut(usize, usize, Option<f32>, [f32; 3])) {
+    run_coupled_with(e, solid, state, rest, off, nbr, dt, damp, from, sig, rec, true)
+}
+#[allow(clippy::too_many_arguments)]
+fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], off: &[u32], nbr: &[u32], dt: f32, damp: f32, from: u32, sig: &[[f32; 4]], rec: &mut dyn FnMut(usize, usize, Option<f32>, [f32; 3]), use_grid: bool) {
     let n = state.len() / STRIDE;
     let spacing = solid.map_or(0.0, |s| s.spacing);
     let mut prev = state.to_vec();
+    let (mut grid, mut cand) = (None::<Grid>, Vec::new());
     for (k, s) in sig.iter().enumerate() {
         let t = (from + k as u32) as f32 * dt;
+        if spacing > 0.0 { grid = if use_grid { Grid::build(&prev, n, spacing, grid.take()) } else { None } }
         for i in 0..n {
             let p = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
             let mut v = [prev[i * STRIDE + 4], prev[i * STRIDE + 5], prev[i * STRIDE + 6]];
@@ -201,7 +208,9 @@ fn run_coupled_rec(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f
             if spacing > 0.0 {
                 // the crowd: away from where the others were a step ago, not closer than at rest
                 let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
-                for q in 0..n {
+                let all: Vec<usize>;
+                let near: &[usize] = match &grid { Some(g) => { g.near(&p2, &mut cand); &cand } None => { all = (0..n).collect(); &all } };
+                for &q in near {
                     if q == i { continue }
                     let dvec = [p2[0] - prev[q * STRIDE], p2[1] - prev[q * STRIDE + 1], p2[2] - prev[q * STRIDE + 2]];
                     let d = (dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2]).sqrt();
@@ -221,6 +230,55 @@ fn run_coupled_rec(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f
             state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v); state[i * STRIDE + 7] = 0.0;
         }
         prev.copy_from_slice(state);
+    }
+}
+
+/// The crowd's candidates without comparing all pairs: the points of the step before binned in cells a bit
+/// larger than `spacing` (f64 cell arithmetic). A pair closer than `spacing` (the only pairs that push) is always
+/// in the same or adjacent cells, and [`Grid::near`] gives the candidates in ascending index — the order of the
+/// all-pairs loop — so the sums, and the motion, are bit-identical to comparing all pairs; only far pairs, which
+/// add nothing, are skipped. Points that are not finite are in no cell (they push no one, as in the all-pairs
+/// loop where their distance is NaN). When a coordinate is too far out for exact cells the step compares all pairs.
+struct Grid { cs: f64, keys: Vec<([i64; 3], u32)> }
+/// Beyond this many cells from the origin f64 cell numbers could round across a cell edge.
+const GRID_REACH: f64 = (1u64 << 30) as f64;
+impl Grid {
+    fn cell(cs: f64, p: &[f32]) -> Option<[i64; 3]> {
+        if !(p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) { return None }
+        // z, y, x: the sorted keys then hold cells next to each other along x together
+        Some([2, 1, 0].map(|c| (p[c] as f64 / cs).floor() as i64))
+    }
+    fn build(prev: &[f32], n: usize, spacing: f32, reuse: Option<Grid>) -> Option<Grid> {
+        let cs = spacing as f64 * (1.0 + 1e-6);
+        let mut keys = reuse.map(|g| g.keys).unwrap_or_default();
+        keys.clear();
+        for i in 0..n {
+            let p = &prev[i * STRIDE..i * STRIDE + 3];
+            if let Some(k) = Self::cell(cs, p) {
+                if p.iter().any(|x| (*x as f64 / cs).abs() > GRID_REACH) { return None }
+                keys.push((k, i as u32))
+            }
+        }
+        keys.sort_unstable();
+        Some(Grid { cs, keys })
+    }
+    /// The points in the 27 cells around `p`, ascending (none for a point that is not finite or too far out).
+    fn near(&self, p: &[f32; 3], out: &mut Vec<usize>) {
+        out.clear();
+        let Some(c) = Self::cell(self.cs, p) else { return };
+        if p.iter().any(|x| (*x as f64 / self.cs).abs() > GRID_REACH) {
+            // far out: every point is a candidate (the all-pairs order)
+            out.extend(self.keys.iter().map(|k| k.1 as usize)); out.sort_unstable(); return
+        }
+        for dz in -1..=1i64 { for dy in -1..=1i64 {
+            // the three cells along x are one run of the sorted keys
+            let lo = [c[0] + dz, c[1] + dy, c[2] - 1];
+            let hi = [c[0] + dz, c[1] + dy, c[2] + 1];
+            let a = self.keys.partition_point(|k| k.0 < lo);
+            let b = self.keys.partition_point(|k| k.0 <= hi);
+            out.extend(self.keys[a..b].iter().map(|k| k.1 as usize));
+        } }
+        out.sort_unstable();
     }
 }
 
@@ -528,6 +586,66 @@ mod tests {
         let (_, _, c) = observe(&e, Some(&sd), &x0, None, 1.0 / 240.0, 1.0, &vec![[0f32; 4]; 960]);
         let mz = (0..10).map(|k| piled[k * 8 + 2]).sum::<f32>() / 10.0;
         assert!((c[959][2] - mz).abs() < 1e-5, "observe = run_in: {} vs {mz}", c[959][2]);
+    }
+
+    /// Points for the grid tests: a dense heap, a scatter, coincident pairs, cell-edge spacings, and points
+    /// that are not finite or far out (a small LCG: the same points every run).
+    fn heap(n: usize, sp: f32, seed: u64) -> Vec<f32> {
+        let mut x = seed;
+        let mut r = || { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((x >> 33) as f32) / (1u64 << 31) as f32 };
+        let mut v = Vec::with_capacity(n * 3);
+        for i in 0..n {
+            match i % 7 {
+                0 => { let k = i as f32 * sp; v.extend([k, 0.0, 0.0]) } // exactly on cell edges
+                1 if i > 0 => { let j = (i - 1) * 3; let q = [v[j], v[j + 1], v[j + 2]]; v.extend(q) } // coincident
+                _ => v.extend([r() * 2.0 - 1.0, r() * 2.0 - 1.0, r() * 0.5]),
+            }
+        }
+        v
+    }
+    fn crowd_bits(rest: &[f32], spacing: f32, steps: usize, grid: bool, poke: &dyn Fn(&mut [f32])) -> Vec<u32> {
+        let e = compile_motion("vec3(sin(p.y * 3.0), cos(p.x * 2.0), -9.8)").unwrap();
+        let g = crate::compile("p.z + 0.2", crate::Ty::F).unwrap();
+        let sd = Solid { e: Some(&g), bounce: 0.3, moving: false, prev: [0.0; 4], friction: 0.2, spacing };
+        let n = rest.len() / 3;
+        let mut st = start(rest);
+        poke(&mut st);
+        let off = vec![0u32; n + 1];
+        run_coupled_with(&e, Some(&sd), &mut st, rest, &off, &[], 1.0 / 240.0, 0.999, 0, &vec![[0f32; 4]; steps], &mut |_, _, _, _| {}, grid);
+        st.iter().map(|x| x.to_bits()).collect()
+    }
+
+    #[test]
+    fn the_crowd_grid_is_bit_identical_to_all_pairs() {
+        for (n, sp, seed) in [(300usize, 0.1f32, 1u64), (500, 0.05, 2), (200, 0.5, 3), (64, 0.01, 4)] {
+            let rest = heap(n, sp, seed);
+            let none = |_: &mut [f32]| {};
+            assert_eq!(crowd_bits(&rest, sp, 120, true, &none), crowd_bits(&rest, sp, 120, false, &none), "n {n} spacing {sp}");
+        }
+        // points that are not finite, and one far out (that step compares all pairs)
+        let rest = heap(200, 0.1, 5);
+        let odd = |st: &mut [f32]| { st[3 * STRIDE] = f32::NAN; st[5 * STRIDE + 1] = f32::INFINITY; st[9 * STRIDE + 2] = -f32::INFINITY };
+        assert_eq!(crowd_bits(&rest, 0.1, 60, true, &odd), crowd_bits(&rest, 0.1, 60, false, &odd), "not finite");
+        let far = |st: &mut [f32]| { st[11 * STRIDE] = 3.0e8 };
+        assert_eq!(crowd_bits(&rest, 0.1, 60, true, &far), crowd_bits(&rest, 0.1, 60, false, &far), "far out");
+        // the grid did skip work: a dense heap's candidates are far fewer than all points
+        let st = start(&heap(2000, 0.02, 6));
+        let g = Grid::build(&st, 2000, 0.02, None).unwrap();
+        let mut c = Vec::new(); g.near(&[0.0, 0.0, 0.25], &mut c);
+        assert!(c.len() < 200, "candidates {}", c.len());
+    }
+
+    #[test]
+    #[ignore]
+    fn crowd_grid_speed() {
+        for n in [1000usize, 4096, 20000] {
+            let rest = heap(n, 0.02, 7);
+            let none = |_: &mut [f32]| {};
+            let time = |grid: bool, steps: usize| { let t0 = std::time::Instant::now(); crowd_bits(&rest, 0.02, steps, grid, &none); t0.elapsed().as_secs_f64() * 1e3 / steps as f64 };
+            let g = time(true, 20);
+            let a = if n <= 4096 { time(false, 5) } else { f64::NAN };
+            println!("n {n}: grid {g:.3} ms/step, all pairs {a:.3} ms/step");
+        }
     }
 
 }
