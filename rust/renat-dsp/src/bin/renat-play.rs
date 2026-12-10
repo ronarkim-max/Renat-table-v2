@@ -55,8 +55,10 @@ fn main() {
             while done < frames {
                 let n = usize::min(frames - done, 128);
                 live.process(&mut [&mut l[..n], &mut r[..n]], n, None, sr);
+                // the level first, then the guard: it protects what reaches the speakers
+                for i in 0..n { l[i] *= gain; r[i] *= gain }
                 guard.process(&mut [&mut l[..n], &mut r[..n]], n);
-                for i in 0..n { for c in 0..ch { let v = gain * if c % 2 == 0 { l[i] } else { r[i] }; data[(done + i) * ch + c] = $conv(v) } }
+                for i in 0..n { for c in 0..ch { let v = if c % 2 == 0 { l[i] } else { r[i] }; data[(done + i) * ch + c] = $conv(v) } }
                 done += n;
             }
             let ns = t0.elapsed().as_nanos() as u64;
@@ -85,6 +87,6 @@ fn main() {
         "worst_callback_ms": stats.worst_ns.load(Ordering::Relaxed) as f64 / 1e6,
         "callback_period_ms": frames as f64 / calls as f64 / sr * 1e3,
         "over_half_budget": stats.late.load(Ordering::Relaxed), "stream_errors": stats.errors.load(Ordering::Relaxed),
-        "guard_tripped": stats.tripped.load(Ordering::Relaxed), "peak_before_gain": f32::from_bits(stats.peak_bits.load(Ordering::Relaxed) as u32),
+        "guard_tripped": stats.tripped.load(Ordering::Relaxed), "peak_out": f32::from_bits(stats.peak_bits.load(Ordering::Relaxed) as u32),
     }));
 }

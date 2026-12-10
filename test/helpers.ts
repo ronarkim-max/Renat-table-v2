@@ -18,7 +18,8 @@ export function tmp(t: TestContext, prefix = 'renat-test-'): string {
 }
 
 export function py(code: string, input?: string): string {
-  const r = spawnSync(PYTHON, ['-c', code], { encoding: 'utf8', input, timeout: 60_000 })
+  // UTF-8 both ways whatever the system's code page (Windows: cp949 would garble non-ASCII text)
+  const r = spawnSync(PYTHON, ['-c', code], { encoding: 'utf8', input, timeout: 60_000, env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } })
   if (r.status !== 0) throw new Error(r.stderr)
   return r.stdout
 }

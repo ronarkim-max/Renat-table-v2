@@ -226,6 +226,12 @@ export function motionRev(version: string): number {
   const [a, b, c] = version.split('.').map(Number)
   return a! > 0 || b! > 1 || (b === 1 && c! >= 12) ? 1 : 0
 }
+/** The motion flags of a part that moves points (motion.rs): mesh_view by its version; a part declaring
+ *  `motion.rev1` (points_motion) has the current rules (a moving solid, revision 1). */
+export function motionFlags(man: { module: { version: string }; capabilities: string[] }): { moving: boolean; rev: number } {
+  if (man.capabilities.includes('motion.rev1')) return { moving: true, rev: 1 }
+  return { moving: movingSolid(man.module.version), rev: motionRev(man.module.version) }
+}
 export function movingSolid(version: string): boolean {
   const [a, b, c] = version.split('.').map(Number)
   return a! > 0 || b! > 1 || (b === 1 && c! >= 8)

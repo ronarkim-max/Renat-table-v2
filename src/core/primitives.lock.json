@@ -71,6 +71,10 @@
   "version": "0.1.6",
   "sha256": "c999604ab9fbe0a1f9b3dd6f870dfd75e89f745a2c42235ac5f7bba89112e544"
  },
+ "points_motion": {
+  "version": "0.1.0",
+  "sha256": "63a4b2e1c4100cee682089b15e7f1969c219b99c29da0d98d1c857431f20c53f"
+ },
  "take": {
   "version": "0.1.2",
   "sha256": "be86f2a4470a27db53b831e61a133b9deca408822015ce3a6acf2f83fcfca070"

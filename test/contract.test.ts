@@ -68,7 +68,7 @@ test('native primitive pins: lock matches kernel text and manifests self-verify'
   }
   // archived versions: the kept source still hashes to its pin, the kept manifest to its module.hash
   for (const a of ARCHIVE) {
-    assert.equal(createHash('sha256').update(a.source).digest('hex'), a.manifest.source.files[0]!.sha256, `${a.manifest.module.id}@${a.manifest.module.version} source`)
+    assert.equal(createHash('sha256').update(a.source.replace(/\r\n/g, '\n')).digest('hex'), a.manifest.source.files[0]!.sha256, `${a.manifest.module.id}@${a.manifest.module.version} source`)
     assert.equal(manifestHash(a.manifest), a.manifest.module.hash, `${a.manifest.module.id}@${a.manifest.module.version} manifest`)
   }
 })

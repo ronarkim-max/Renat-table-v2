@@ -1,3 +1,7 @@
 # Shell scripts run inside Linux/WSL2: never CRLF (Windows git autocrlf would break them)
 *.sh text eol=lf
 *.py text eol=lf
+# TypeScript and Rust sources: LF everywhere (kernel text is hashed into module pins)
+*.ts text eol=lf
+*.rs text eol=lf
+*.json text eol=lf

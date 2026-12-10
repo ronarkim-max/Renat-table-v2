@@ -159,6 +159,18 @@ class MeshView implements Instance {
   }
 }
 
+/** Points under a force field, without drawing them (the engine adds hits/impact/centre from the Rust physics):
+ *  the physics of mesh_view as a part of its own, for sound from a form's motion with or without a view. */
+class PointsMotion implements Instance {
+  p: any = {}
+  init(params: any) { this.p = params; return { ready: true } }
+  setParam(id: string, v: unknown) { this.p = { ...this.p, [id]: v } }
+  step(inputs: any, n: number) {
+    const ctl = (id: string) => { const base = Number(this.p[id]), x: ArrayLike<number> | undefined = inputs[id], o = new Float64Array(n); for (let i = 0; i < n; i++) o[i] = base + (x && i < x.length ? x[i]! : 0); return o }
+    return { s1_now: ctl('s1'), s2_now: ctl('s2'), s3_now: ctl('s3'), s4_now: ctl('s4') }
+  }
+}
+
 /** A recorded take (sensor → work): stored samples, read back at their own rate. The engine hands the
  *  data in as `__data` (f32, from <work>/assets/<asset>.f32), so the work file holds only the hash. */
 class Take implements Instance {
@@ -341,6 +353,25 @@ const DEFS: Def[] = [
       { id: 'pinna', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
   {
+    // the physics of mesh_view as a part of its own (independent review 2026-12-10, A1): a form's points under a
+    // force field, a solid, a crowd — as sound (hits, impact) and place (centre), with no view needed. The same
+    // Rust steps as mesh_view 0.1.12 (a moving solid's speed, the shared crowd push, exact gradient)
+    name: 'points_motion', title: 'Points in motion', kernel: PointsMotion, capabilities: ['motion.collisions', 'motion.rev1'], stateful: false,
+    ports: [
+      { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
+      ...[1, 2, 3, 4].map(k => sig(`s${k}`, 'in', '1', { optional: true })),
+      ...[1, 2, 3, 4].map(k => sig(`s${k}_now`, 'out')),
+      sig('hits', 'out'), sig('impact', 'out', 'm/s'), sig('centre_x', 'out', 'm'), sig('centre_y', 'out', 'm'), sig('centre_z', 'out', 'm'),
+    ],
+    parameters: [...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),
+      { id: 'motion', type: 'string', default: 'vec3(0.0, 0.0, -9.8)', update: 'live', modulatable: false },
+      num('damping', 0.5, [0, 100]), { id: 'motion_hz', type: 'integer', default: 240, range: [1, 1000], update: 'live', modulatable: false },
+      { id: 'solid', type: 'string', default: 'p.z + 1.0', update: 'live', modulatable: false },
+      { id: 'bounce', type: 'number', default: 0.5, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'friction', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      num('spacing', 0, [0, 100], 'm')],
+  },
+  {
     // sensor: a recorded take (microphone today); the data lives beside the work, the node holds its hash
     name: 'take', title: 'Recorded take', kernel: Take, capabilities: ['signal.asset', 'signal.source', POLY], stateful: true,
     state_schema: { k: 'samples played' },
@@ -417,7 +448,8 @@ const DEFS: Def[] = [
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 /** The exact executed text: shared helper + kernel class. */
 export const kernelSource = (d: { kernel: Ctor | string }) =>
-  typeof d.kernel === 'string' ? K.blep.toString() + '\n' + KERNELS[d.kernel]!.toString() : d.kernel.toString()
+  // line ends as in the repository (a Windows checkout with autocrlf has CRLF: the same kernel)
+  (typeof d.kernel === 'string' ? K.blep.toString() + '\n' + KERNELS[d.kernel]!.toString() : d.kernel.toString()).replace(/\r\n/g, '\n')
 /**
  * The pinned source hash comes from primitives.lock.json, not from the live text, so bundling or a
  * different TS stripper cannot silently change project pins. test/primitives.test.ts fails when a

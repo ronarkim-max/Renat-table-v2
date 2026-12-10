@@ -70,3 +70,24 @@ test('mesh_view hits and impact: collisions of the drawn motion, as signals', { 
   assert.ok((r2.nodes['show']!.outputs['hits'] as Float64Array).every(x => x === 0))
   assert.ok(Math.abs((r2.nodes['show']!.outputs['centre_z'] as Float64Array)[799]! + 9.8 * 8) < 1, 'no solid: it keeps falling, and the centre says so')
 })
+
+test('points_motion: mesh_view\'s physics without a view — the same hits, impact and centre as mesh_view 0.1.12', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const s = Session.create(join(tmp(t), 'w'), 'pm', 'Points'); t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = s.store.current.head
+  const phys = { motion: 'vec3(s1, 0.0, -9.8)', solid: 'p.z + 0.6 - 0.6 * (p.x * p.x + p.y * p.y) - s2 * 0.2', bounce: 0.4, friction: 0.1, spacing: 0.12, damping: 0.4, motion_hz: 240 }
+  const node = (id: string, m: string, params: object): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  const e = (id: string, a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+  const ops: Op[] = [...['sweep_tube', 'mesh_view', 'points_motion', 'oscillator'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 200, duration_s: 2 } as Op,
+    node('form', 'sweep_tube', { segments: 12, sides: 8, radius: 0.6, turns: 1, height: 0.8, tube: 0.15, depth: 0 }), node('lfo', 'oscillator', { freq: 0.7, amp: 0.5 }),
+    node('view', 'mesh_view', phys), node('pts', 'points_motion', phys),
+    e('a', 'form', 'mesh', 'view', 'mesh'), e('b', 'form', 'mesh', 'pts', 'mesh'), e('c', 'lfo', 'out', 'view', 's1'), e('d', 'lfo', 'out', 'pts', 's1'), e('f', 'lfo', 'out', 'view', 's2'), e('g', 'lfo', 'out', 'pts', 's2')]
+  const r0 = s.commit({ commandId: 'pm', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'points', ops })
+  assert.ok(r0.ok, JSON.stringify(r0))
+  const r = await s.render()
+  for (const [id, n] of Object.entries(r.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+  const hits = r.nodes['pts']!.outputs['hits'] as Float64Array
+  assert.ok(hits.reduce((a, b) => a + b, 0) > 10, 'the points hit the bowl')
+  for (const p of ['hits', 'impact', 'centre_x', 'centre_y', 'centre_z']) assert.deepEqual(Array.from(r.nodes['pts']!.outputs[p] as Float64Array), Array.from(r.nodes['view']!.outputs[p] as Float64Array), p)
+})
