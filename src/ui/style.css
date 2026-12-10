@@ -193,3 +193,15 @@ a.button:hover { border-color: var(--dim); }
 .sens-list li[tabindex]:hover { color: var(--signal); }
 .sweep-table { border-collapse: collapse; font-size: 11px; grid-column: 1 / -1; }
 .sweep-table th, .sweep-table td { border: 1px solid var(--line); padding: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* the arc of the work: every value with time ranges on one time axis */
+.arc { margin: .4rem 0 .6rem; max-height: 12rem; overflow-y: auto; }
+.arc h2 { font-size: .85rem; margin: 0 0 .3rem; font-weight: 600; }
+.arc h2 .quiet { font-weight: 400; margin-left: .4rem; }
+.arc-rows { position: relative; display: grid; gap: 2px; }
+.arc-rows::after { content: ''; position: absolute; top: 0; bottom: 0; width: 1px; background: var(--warn, #e96);
+  left: calc(10rem + (100% - 10rem) * var(--at, 0)); pointer-events: none; }
+.arc-row { display: grid; grid-template-columns: 10rem 1fr; align-items: center; gap: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.arc-row:hover canvas, .arc-row:focus-visible canvas { outline: 1px solid var(--human, #6cf); }
+.arc-label { font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: .4rem; }
+.arc-row canvas { width: 100%; height: 22px; display: block; }

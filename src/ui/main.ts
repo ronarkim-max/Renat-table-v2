@@ -682,6 +682,62 @@ function setTime(u: number) {
   if (view) $('clock').textContent = `${(t01 * view.content.clock.duration_s).toFixed(2)} / ${view.content.clock.duration_s} s`
   for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
   paintMeshViews()
+  paintArcHead()
+}
+
+/**
+ * The arc of the work: every value that changes over the timeline (its time ranges) as one thin row on the
+ * same time axis, so the shape of the whole piece — builds, drops, sections — is seen at once and across
+ * media (a filter, a pan, a view control in one place). A row shows the value's actual course
+ * (regionValueAt, the rule the engine uses), scaled to its own range. Clicking a row moves the playhead
+ * there and opens that value's curve in the inspector. Read-only: editing stays in the curve.
+ */
+function drawArc() {
+  const box = $('arc'), rows = box.querySelector('.arc-rows')!
+  if (!view) { box.hidden = true; return }
+  const c = view.content, dur = c.clock.duration_s || 1, rate = c.clock.rate_hz
+  const items: { node: string; param: string; regs: any[]; base: number }[] = []
+  for (const [id, n] of Object.entries(c.nodes)) for (const [param, regs] of Object.entries(n.regions ?? {})) {
+    if (!(regs as any[]).length) continue
+    const ctl = view.surfaces[id]?.controls.find(x => x.id === param)
+    items.push({ node: id, param, regs: regs as any[], base: Number(ctl?.value ?? (n.params as any)[param] ?? 0) })
+  }
+  box.hidden = !items.length
+  rows.innerHTML = ''
+  for (const it of items) {
+    const row = document.createElement('button')
+    row.className = 'arc-row'
+    const name = view.content.nodes[it.node]?.label || it.node
+    row.setAttribute('aria-label', `${name} ${it.param}: 이 값의 곡선 열기`)
+    const lab = document.createElement('span'); lab.className = 'arc-label'; lab.textContent = `${name} · ${it.param}`
+    const cv = document.createElement('canvas'); cv.height = 22
+    row.append(lab, cv)
+    row.onclick = e => {
+      const b = cv.getBoundingClientRect(), u = e.clientX >= b.left && e.clientX <= b.right ? (e.clientX - b.left) / b.width : null
+      curvesOpen.add(`${it.node}\n${it.param}`)
+      select(it.node)
+      if (u !== null) { setTime(u); seekAudio(u * dur) }
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`#inspector [data-param="${CSS.escape(it.param)}"] canvas.curve`)?.scrollIntoView({ block: 'nearest' }))
+    }
+    rows.append(row)
+    requestAnimationFrame(() => {
+      const w = Math.max(100, Math.round(cv.clientWidth || 300)); cv.width = w
+      const g = cv.getContext('2d')!, css = getComputedStyle(document.documentElement), N = Math.min(w, 400)
+      const vals = Array.from({ length: N + 1 }, (_, i) => regionValueAt(it.regs, it.base, (i / N) * dur * 0.999999, rate))
+      let lo = Math.min(...vals), hi = Math.max(...vals); if (hi - lo < 1e-12) { lo -= 1; hi += 1 }
+      g.fillStyle = css.getPropertyValue('--human') || '#6cf'; g.globalAlpha = 0.15
+      for (const r of it.regs) g.fillRect((r.from_s / dur) * w, 0, ((r.to_s - r.from_s) / dur) * w, 22)
+      g.globalAlpha = 1; g.strokeStyle = css.getPropertyValue('--human') || '#6cf'; g.lineWidth = 1.5; g.beginPath()
+      vals.forEach((v, i) => { const x = (i / N) * w, y = 19 - ((v - lo) / (hi - lo)) * 16; i ? g.lineTo(x, y) : g.moveTo(x, y) })
+      g.stroke()
+    })
+  }
+  paintArcHead()
+}
+function paintArcHead() {
+  const box = $('arc')
+  if (box.hidden) return
+  box.style.setProperty('--at', String(t01))
 }
 
 function fit(cv: HTMLCanvasElement) {
@@ -1333,6 +1389,7 @@ function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement
 function controlEl(node: string, c: ControlSpec): HTMLElement {
   const row = document.createElement('div')
   row.className = 'ctl' + (c.protected ? ' locked' : '')
+  row.dataset.param = c.id
   const label = document.createElement('label')
   label.textContent = c.label
   label.title = `${c.id} · ${c.update === 'live' ? '실시간 반영' : '재시작 필요'}${c.modulatable ? ' · 모듈레이션 가능' : ''}`
@@ -2318,6 +2375,7 @@ function drawAll() {
   drawGraph()
   drawInspector()
   drawStage()
+  drawArc()
   const pal = $('palette') as HTMLSelectElement
   if (view && pal.options.length !== view.palette.length) {
     pal.innerHTML = ''

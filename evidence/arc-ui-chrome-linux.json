@@ -1,0 +1,55 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the panel lists exactly the values that have time ranges",
+   "passed": true,
+   "detail": {
+    "rows": [
+     "clk \u00b7 amp",
+     "clk \u00b7 offset",
+     "gBuild \u00b7 offset",
+     "gMain \u00b7 offset",
+     "sg0 \u00b7 offset",
+     "sg1 \u00b7 offset",
+     "sg2 \u00b7 offset"
+    ]
+   }
+  },
+  {
+   "step": "every row's course is drawn",
+   "passed": true,
+   "detail": [
+    12257,
+    12279,
+    6006,
+    6006,
+    10683,
+    9117,
+    8336
+   ]
+  },
+  {
+   "step": "clicking halfway moves the playhead there",
+   "passed": true,
+   "detail": 500
+  },
+  {
+   "step": "that value's curve is open in the inspector",
+   "passed": true,
+   "detail": {
+    "param": "offset",
+    "node": "gBuild"
+   }
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "a work without time ranges shows no panel",
+   "passed": true
+  }
+ ]
+}
