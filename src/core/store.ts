@@ -296,6 +296,10 @@ export class WorkStore {
       for (const e of all.slice(0, k)) s.replay(e)
       const pp = join(dir, 'pending.jsonl')
       if (existsSync(pp)) readJsonl<PendingLine>(pp, e => s.replayPending(e))
+      // a stop between an adoption's commit and its "resolve" record: the journal says it was adopted
+      for (const e of all.slice(0, k)) if (e.adopts && s.pendingById.get(e.adopts.pending)?.status === 'pending') {
+        s.appendPending({ kind: 'resolve', id: e.adopts.pending, decision: 'adopted', at: e.at, ops: e.adopts.ops, revision: e.seq })
+      }
       const vp = join(dir, 'versions.jsonl')
       if (existsSync(vp)) {
         const broken: SavedVersion[] = []

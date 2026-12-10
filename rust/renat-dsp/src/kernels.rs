@@ -292,10 +292,13 @@ impl Kernel for Delay {
     }
     fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf })) }
     fn set_fields(&mut self, s: &Map<String, Value>) {
+        // a write position outside the line (a state from a file or an agent): not taken (src/core/contract.ts restorable)
+        if !index_ok(s.get("w"), self.buf.len()) { return }
         if let Some(b) = s.get("buf").and_then(|v| v.as_array()) { if b.len() == self.buf.len() { for (d, v) in self.buf.iter_mut().zip(b) { *d = num(v) } } }
         self.w = f(s, "w") as usize;
     }
     fn restore(&mut self, s: &Value) {
+        if !index_ok(s.get("w"), self.buf.len()) { return }
         if let Some(b) = s.get("buf").and_then(|v| v.as_array()) { if b.len() == self.buf.len() { for (d, v) in self.buf.iter_mut().zip(b) { *d = num(v) } self.w = s.get("w").map(num).unwrap_or(0.0) as usize } }
     }
 }
@@ -525,6 +528,8 @@ impl Place {
         Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), head: z0("head"), speed, hl: [0.0; 2], hr: [0.0; 2], pinna: z0("pinna"), pn: [0.0; 10], tail: z0("tail"), fb: vec![], fw: [0; 8], flen: [0; 8], glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
     }
 }
+/// A restored position: an integer in 0..len (anything else is not taken).
+fn index_ok(v: Option<&Value>, len: usize) -> bool { v.and_then(|x| x.as_f64()).is_some_and(|x| x.is_finite() && x >= 0.0 && x.fract() == 0.0 && (x as usize) < len) }
 fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
     let bl = a.len();
     let mut r = w as f64 - tau;
@@ -633,6 +638,10 @@ impl Kernel for Place {
     }
     fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed, "hl": self.hl, "hr": self.hr, "pn": self.pn, "fb": self.fb, "fw": self.fw })) }
     fn set_fields(&mut self, s: &Map<String, Value>) {
+        // positions outside their lines (a state from a file or an agent): not taken
+        if !index_ok(s.get("w"), self.buf.len()) { return }
+        if !self.fb.is_empty() && s.get("fb").and_then(|v| v.as_array()).is_some_and(|b| b.len() == self.fb.len())
+            && !s.get("fw").and_then(|v| v.as_array()).is_some_and(|w| w.len() >= 8 && (0..8).all(|j| index_ok(w.get(j), self.flen[j]))) { return }
         let fill = |dst: &mut Vec<f64>, k: &str| if let Some(b) = s.get(k).and_then(|v| v.as_array()) { if b.len() == dst.len() { for (d, v) in dst.iter_mut().zip(b) { *d = num(v) } } };
         fill(&mut self.buf, "buf"); fill(&mut self.dh, "dh"); fill(&mut self.qh, "qh");
         self.w = f(s, "w") as usize; self.sx = f(s, "sx"); self.sy = f(s, "sy"); self.sz = f(s, "sz"); self.ux = f(s, "ux"); self.uy = f(s, "uy"); self.uz = f(s, "uz"); self.primed = f(s, "primed");
@@ -677,8 +686,9 @@ impl Kernel for Steps {
             if c > 0.5 && self.prev <= 0.5 { self.idx = (self.idx + 1.0) % len }
             self.prev = c; self.prev_r = r;
             let k = if self.idx < 0.0 { 0 } else { self.idx as usize };
-            outs[0][i] = self.vals[k];
-            outs[1][i] = if self.idx >= 0.0 && c > 0.5 && self.on[k] != 0 { 1.0 } else { 0.0 };
+            // 0.1.0 does not wrap a position past a shorter list: NaN there (as TypeScript), never out of bounds
+            outs[0][i] = self.vals.get(k).copied().unwrap_or(f64::NAN);
+            outs[1][i] = if self.idx >= 0.0 && c > 0.5 && self.on.get(k).is_some_and(|x| *x != 0) { 1.0 } else { 0.0 };
         }
     }
     fn fields(&self) -> Map<String, Value> { obj(json!({ "idx": self.idx, "prev": self.prev, "prevR": self.prev_r })) }

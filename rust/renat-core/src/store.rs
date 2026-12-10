@@ -165,6 +165,14 @@ impl Store {
             for e in &all[..k] { s.replay(e.clone())?; }
             let pp = dir.join("pending.jsonl");
             if pp.exists() { for e in read_jsonl(&pp)? { s.replay_pending(e)?; } }
+            // a stop between an adoption's commit and its "resolve" record: the journal says it was adopted
+            for e in &all[..k] {
+                let Some(a) = e.get("adopts").filter(|a| a.is_object()) else { continue };
+                let id = a["pending"].as_str().unwrap_or("").to_string();
+                if s.pending_status(&id).as_deref() == Some("pending") {
+                    s.append_pending(json!({ "kind": "resolve", "id": id, "decision": "adopted", "at": e["at"], "ops": a["ops"], "revision": e["seq"] }))?;
+                }
+            }
             let vp = dir.join("versions.jsonl");
             if vp.exists() {
                 let mut broken = vec![];
@@ -253,6 +261,7 @@ impl Store {
         Ok(())
     }
 
+    fn pending_status(&self, id: &str) -> Option<String> { self.pending.iter().find(|x| x["id"].as_str() == Some(id)).and_then(|x| x["status"].as_str().map(String::from)) }
     fn replay_pending(&mut self, e: Value) -> Result<(), String> {
         if e["kind"] == "pending" {
             let mut c = e["cand"].clone();

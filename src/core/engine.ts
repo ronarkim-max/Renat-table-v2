@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CLOCK_HINT } from './primitives.ts'
-import { domainRate, effectiveManifest, motionRev, movingSolid, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
+import { domainRate, effectiveManifest, motionRev, movingSolid, nodeDomain, nodeParams, paramBreaks, restorable } from './contract.ts'
 import { canonical } from './jcs.ts'
 import { KernelInstance, type Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
@@ -507,7 +507,7 @@ export class Engine {
     }
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
-      inst.restore(structuredClone(node.state.value))
+      if (restorable(node.state.value)) inst.restore(structuredClone(node.state.value))
     }
     const arr = (v: unknown) => (v instanceof Float64Array ? v : Array.isArray(v) ? Float64Array.from(v as number[]) : v)
     const ins = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, arr(v)]))

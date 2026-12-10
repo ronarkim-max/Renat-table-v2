@@ -230,3 +230,16 @@ export function movingSolid(version: string): boolean {
   const [a, b, c] = version.split('.').map(Number)
   return a! > 0 || b! > 1 || (b === 1 && c! >= 8)
 }
+
+/**
+ * A captured state whose positions point into its own buffers (a write index `w` within `buf`, each of `fw`
+ * within `fb`): a state from a file or an agent may not (independent review 2026-12-10, F5). Not restorable =
+ * the node starts fresh, here and in the Rust kernels (which would otherwise index out of bounds).
+ */
+export function restorable(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return true
+  const o = v as Record<string, unknown>, at = (x: unknown, n: number) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < n
+  if ('w' in o && Array.isArray(o.buf) && !at(o.w, o.buf.length)) return false
+  if (Array.isArray(o.fw) && Array.isArray(o.fb) && (o.fb as unknown[]).length && !o.fw.every(x => at(x, (o.fb as unknown[]).length))) return false
+  return true
+}

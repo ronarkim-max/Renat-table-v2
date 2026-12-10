@@ -33,9 +33,13 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
   if (clock) ops.push({ op: 'setClock', ...structuredClone(to.clock) })
   for (const [id, n] of Object.entries(to.nodes)) {
     const f = from.nodes[id]
-    if (!f) { ops.push({ op: 'addNode', node: structuredClone(n) }); continue }
+    // a new node starts without state (addNode drops one): capture it after
+    if (!f) { ops.push({ op: 'addNode', node: structuredClone(n) }); if (n.state) ops.push({ op: 'captureState', node: id, state: structuredClone(n.state) }); continue }
     // track what the node looks like after each op, so the next one starts from the right place
     let prot = lifted.get(id) ?? [...f.protected], state = clock ? null : f.state
+    // a new seed or a rebuild-class value clears the state too (which values do is in the manifest, not here):
+    // after either, say the target's state outright
+    let unsure = false
     const dropped = Object.keys(f.params).some(k => !(k in n.params))
     if (f.module !== n.module || dropped) {
       // another module (version or kind), or values that go back to defaults: set all values at once
@@ -46,11 +50,12 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
       const changed = Object.keys(n.params).filter(k => !same(f.params[k], n.params[k]))
       if (changed.some(k => prot.includes(k))) { prot = prot.filter(k => !changed.includes(k)); ops.push({ op: 'setProtected', node: id, params: [...prot] }) }
       for (const k of changed) ops.push({ op: 'setParam', node: id, param: k, value: structuredClone(n.params[k]!) })
+      if (changed.length) unsure = true
     }
     if (f.label !== n.label || !same(f.at, n.at)) ops.push({ op: 'setNodeMeta', node: id, ...(f.label !== n.label ? { label: n.label } : {}), ...(!same(f.at, n.at) ? { at: { ...n.at } } : {}) })
-    if (f.seed !== n.seed) ops.push({ op: 'setSeed', node: id, seed: n.seed })
+    if (f.seed !== n.seed) { ops.push({ op: 'setSeed', node: id, seed: n.seed }); unsure = true }
     if (n.domain && (f.domain ?? null) !== n.domain) { ops.push({ op: 'setDomain', node: id, domain: n.domain }); state = null }
-    if (!same(state, n.state)) ops.push(n.state ? { op: 'captureState', node: id, state: structuredClone(n.state) } : { op: 'clearState', node: id })
+    if ((unsure && (state || n.state)) || !same(state, n.state)) ops.push(n.state ? { op: 'captureState', node: id, state: structuredClone(n.state) } : { op: 'clearState', node: id })
     if (!same([...prot].sort(), [...n.protected].sort())) ops.push({ op: 'setProtected', node: id, params: [...n.protected] })
     if (Boolean(f.pinned) !== Boolean(n.pinned)) ops.push({ op: 'setPinned', node: id, pinned: Boolean(n.pinned) })
     for (const k of new Set([...Object.keys(f.regions ?? {}), ...Object.keys(n.regions ?? {})])) {

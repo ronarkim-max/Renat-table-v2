@@ -9,7 +9,8 @@ import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from '
 export class RustSync {
   private w: Worker
   private port: MessagePort
-  private flag = new Int32Array(new SharedArrayBuffer(4))
+  // [0] the reply flag; [1] the engine's process id (the worker writes it), to stop an engine that hangs
+  private flag = new Int32Array(new SharedArrayBuffer(8))
   private next = 1
   private dead: string | null = null
 
@@ -38,7 +39,7 @@ export class RustSync {
         return r
       }
       const left = until - Date.now()
-      if (left <= 0) { this.dead = 'rust engine did not answer'; throw new Error(this.dead) }
+      if (left <= 0) { this.dead = 'rust engine did not answer'; this.killEngine(); throw new Error(this.dead) }
       Atomics.wait(this.flag, 0, 0, left)
       Atomics.store(this.flag, 0, 0)
     }
@@ -47,6 +48,9 @@ export class RustSync {
   /** Has the engine stopped (a later call would throw)? */
   get stopped(): string | null { return this.dead }
   /** Tests: stop the engine process as a crash would. */
-  killEngine(): void { this.port.postMessage({ kill: true }) }
+  killEngine(): void {
+    const pid = Atomics.load(this.flag, 1)
+    if (pid > 0) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } } else this.port.postMessage({ kill: true })
+  }
   close(): void { void this.w.terminate() }
 }

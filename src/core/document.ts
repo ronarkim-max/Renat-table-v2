@@ -68,7 +68,9 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         : op.op === 'disconnect' ? (c.edges[o.id] ? [c.edges[o.id]!.from.node, c.edges[o.id]!.to.node] : [])
         // removing a node also drops its connections: a pinned neighbour would be rewired
         : op.op === 'removeNode' ? [o.id, ...Object.values(c.edges).filter(e => e.from.node === o.id || e.to.node === o.id).flatMap(e => [e.from.node, e.to.node])]
-        : typeof o.node === 'string' ? [o.node] : []
+        : typeof o.node === 'string' ? [o.node]
+        // another clock drops every captured state: it touches each node that holds one
+        : op.op === 'setClock' ? Object.values(c.nodes).filter(n => n.state).map(n => n.id) : []
       const hit = touched.find(id => c.nodes[id]?.pinned)
       if (hit) throw new OpError('pinned', `node ${hit} is pinned; only a human can change it or its connections`, at)
     }
@@ -120,6 +122,8 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (rn.protected.length && !isHuman(origin)) throw new OpError('protected', `node ${op.id} has protected parameters; only a human can remove it`, at)
         // overrides and time ranges are a person's (only a human sets them): removing the node would drop them
         if (!isHuman(origin) && (Object.keys(rn.overrides ?? {}).length || Object.keys(rn.regions ?? {}).length)) throw new OpError('protected', `node ${op.id} carries a person's overrides or time ranges; only a human can remove it`, at)
+        // a person's surface controls it: removing the node would change their surface
+        if (!isHuman(origin)) for (const sf of Object.values(c.surfaces)) if (isHuman(sf.origin) && sf.controls.some(ctl => controlNodes(ctl).includes(op.id))) throw new OpError('protected', `node ${op.id} is on a person's surface ${sf.id}; only a human can remove it`, at)
         delete c.nodes[op.id]
         for (const [eid, e] of Object.entries(c.edges)) {
           if (e.from.node === op.id || e.to.node === op.id) { delete c.edges[eid]; changed.add(`edge:${eid}`) }
@@ -302,7 +306,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (op.state.module !== n.module) throw new OpError('state-module', 'state belongs to another module version', at)
         if (!Number.isFinite(op.state.at_s) || op.state.at_s < 0) throw new OpError('invalid-state', 'bad capture time', at)
         if (canonical(op.state.value).length > 1_000_000) throw new OpError('state-too-large', 'captured state over 1 MB', at)
-        if (!isHuman(origin)) keepState(n, 'capturing over it', at)
+        if (!isHuman(origin) && n.protected.includes(STATE_KEY)) throw new OpError('protected', `the captured state of ${n.id} is protected: only a human captures it`, at)
         n.state = structuredClone(op.state)
         changed.add(`node:${n.id}`)
         break
@@ -321,9 +325,12 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!m) throw new OpError('unknown-module', 'target module not in registry', at)
         let np
         try { np = resolveParams(m, op.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
+        // a person's overrides and time ranges would point at another module's values: only a human decides
+        if (!isHuman(origin) && (Object.keys(n.overrides ?? {}).length || Object.keys(n.regions ?? {}).length)) throw new OpError('protected', `node ${n.id} carries a person's overrides or time ranges; only a human can replace its module`, at)
         for (const p of n.protected) {
-          if (p !== STATE_KEY && !isHuman(origin) && (!paramSpec(m, p) || np[p] !== n.params[p])) throw new OpError('protected', `replacing the module would change protected ${p}`, at)
+          if (!isHuman(origin) && (p === STATE_KEY ? !m.lifecycle.supports.includes('restore') : !paramSpec(m, p) || np[p] !== n.params[p])) throw new OpError('protected', `replacing the module would change protected ${p}`, at)
         }
+        if (!isHuman(origin)) for (const sf of Object.values(c.surfaces)) if (isHuman(sf.origin) && sf.controls.some(ctl => controlNodes(ctl).includes(n.id))) throw new OpError('protected', `node ${n.id} is on a person's surface ${sf.id}; only a human can replace its module`, at)
         keepState(n, 'another module', at)
         n.params = np
         n.module = op.to
@@ -368,12 +375,15 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         const s = op.surface
         if (!ID.test(s.id)) throw new OpError('invalid-id', 'invalid surface id', at)
         for (const ctl of s.controls) checkControl(c, ctl, reg, at)
-        c.surfaces[s.id] = structuredClone({ ...s, origin: s.origin || origin })
+        // a person's surface is theirs; an agent's surface carries the agent's origin, whatever it claims
+        if (!isHuman(origin) && c.surfaces[s.id] && isHuman(c.surfaces[s.id]!.origin)) throw new OpError('protected', `surface ${s.id} is a person's; only a human can change it`, at)
+        c.surfaces[s.id] = structuredClone({ ...s, origin: isHuman(origin) ? s.origin || origin : origin })
         changed.add(`surface:${s.id}`)
         break
       }
       case 'removeSurface': {
         if (!c.surfaces[op.id]) throw new OpError('unknown-surface', `no surface ${op.id}`, at)
+        if (!isHuman(origin) && isHuman(c.surfaces[op.id]!.origin)) throw new OpError('protected', `surface ${op.id} is a person's; only a human can remove it`, at)
         delete c.surfaces[op.id]
         changed.add(`surface:${op.id}`)
         break

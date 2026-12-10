@@ -233,7 +233,12 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                     if let Some(es) = c["edges"].as_object() { for e in es.values() { if e["from"]["node"].as_str() == Some(&id) || e["to"]["node"].as_str() == Some(&id) { t.push(js_str(e.pointer("/from/node"))); t.push(js_str(e.pointer("/to/node"))) } } }
                     t
                 }
-                _ => match op.get("node") { Some(Value::String(s)) => vec![s.clone()], _ => vec![] },
+                _ => match op.get("node") {
+                    Some(Value::String(s)) => vec![s.clone()],
+                    // another clock drops every captured state: it touches each node that holds one
+                    _ if kind == "setClock" => c["nodes"].as_object().map(|ns| ns.iter().filter(|(_, n)| truthy(n.get("state"))).map(|(k, _)| k.clone()).collect()).unwrap_or_default(),
+                    _ => vec![],
+                },
             };
             if let Some(hit) = touched.iter().find(|id| c["nodes"].get(id.as_str()).is_some_and(|n| truthy(n.get("pinned")))) {
                 return err("pinned", format!("node {hit} is pinned; only a human can change it or its connections"), at);
@@ -295,6 +300,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if rn["protected"].as_array().is_some_and(|p| !p.is_empty()) && !human { return err("protected", format!("node {id} has protected parameters; only a human can remove it"), at) }
                 let has = |k: &str| rn.get(k).and_then(|o| o.as_object()).is_some_and(|o| !o.is_empty());
                 if !human && (has("overrides") || has("regions")) { return err("protected", format!("node {id} carries a person's overrides or time ranges; only a human can remove it"), at) }
+                if !human { if let Some(ss) = c["surfaces"].as_object() { for (sid, sf) in ss { if sf["origin"] == "human" && sf["controls"].as_array().is_some_and(|cs| cs.iter().any(|ctl| control_nodes(ctl).contains(&id))) { return err("protected", format!("node {id} is on a person's surface {sid}; only a human can remove it"), at) } } } }
                 obj_mut(&mut c, "nodes").shift_remove(&id);
                 let edges = obj_mut(&mut c, "edges");
                 let gone: Vec<String> = edges.iter().filter(|(_, e)| e["from"]["node"].as_str() == Some(&id) || e["to"]["node"].as_str() == Some(&id)).map(|(k, _)| k.clone()).collect();
@@ -501,7 +507,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if !finite(st.get("at_s")) || st["at_s"].as_f64().unwrap() < 0.0 { return err("invalid-state", "bad capture time", at) }
                 let canon = crate::canonical_value(&st["value"]);
                 if utf16_len(&canon) > 1_000_000 { return err("state-too-large", "captured state over 1 MB", at) }
-                if !human { keep_state(&c["nodes"][&id], &id, "capturing over it", at)? }
+                if !human && c["nodes"][&id]["protected"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(STATE_KEY))) { return err("protected", format!("the captured state of {id} is protected: only a human captures it"), at) }
                 c["nodes"][&id]["state"] = st;
                 changed.insert(format!("node:{id}"));
             }
@@ -518,8 +524,11 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let Some(e) = reg.get(&to) else { return err("unknown-module", "target module not in registry", at) };
                 let m = &e.manifest;
                 let np = resolve_params(m, op.get("params").unwrap_or(&Value::Null)).or_else(|(_, msg)| err("param-invalid", msg, at))?;
+                let has = |k: &str| c["nodes"][&id].get(k).and_then(|o| o.as_object()).is_some_and(|o| !o.is_empty());
+                if !human && (has("overrides") || has("regions")) { return err("protected", format!("node {id} carries a person's overrides or time ranges; only a human can replace its module"), at) }
                 let prot: Vec<String> = c["nodes"][&id]["protected"].as_array().map(|a| a.iter().map(|x| js_str(Some(x))).collect()).unwrap_or_default();
-                for p in &prot { if p != STATE_KEY && !human && (param_spec(m, p).is_none() || !strict_eq(np.get(p), c["nodes"][&id]["params"].get(p))) { return err("protected", format!("replacing the module would change protected {p}"), at) } }
+                for p in &prot { if !human && (if p == STATE_KEY { !restores(m) } else { param_spec(m, p).is_none() || !strict_eq(np.get(p), c["nodes"][&id]["params"].get(p)) }) { return err("protected", format!("replacing the module would change protected {p}"), at) } }
+                if !human { if let Some(ss) = c["surfaces"].as_object() { for (sid, sf) in ss { if sf["origin"] == "human" && sf["controls"].as_array().is_some_and(|cs| cs.iter().any(|ctl| control_nodes(ctl).contains(&id))) { return err("protected", format!("node {id} is on a person's surface {sid}; only a human can replace its module"), at) } } } }
                 keep_state(&c["nodes"][&id], &id, "another module", at)?;
                 {
                     let n = &mut c["nodes"][&id];
@@ -573,16 +582,19 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let s = op.get("surface").cloned().unwrap_or(Value::Null);
                 if !id_ok(s.get("id")) { return err("invalid-id", "invalid surface id", at) }
                 if let Some(ctls) = s["controls"].as_array() { for ctl in ctls { check_control(&c, ctl, reg, at)?; } }
+                let sid = js_str(s.get("id"));
+                // a person's surface is theirs; an agent's surface carries the agent's origin, whatever it claims
+                if !human && c["surfaces"].get(&sid).is_some_and(|x| x["origin"] == "human") { return err("protected", format!("surface {sid} is a person's; only a human can change it"), at) }
                 let mut s2 = s.clone();
                 let o = s.get("origin");
-                s2["origin"] = if truthy(o) { o.unwrap().clone() } else { json!(origin) };
-                let sid = js_str(s.get("id"));
+                s2["origin"] = if human && truthy(o) { o.unwrap().clone() } else { json!(origin) };
                 obj_mut(&mut c, "surfaces").insert(sid.clone(), s2);
                 changed.insert(format!("surface:{sid}"));
             }
             "removeSurface" => {
                 let sid = js_str(op.get("id"));
                 if !c["surfaces"].get(&sid).is_some_and(|x| !x.is_null()) { return err("unknown-surface", format!("no surface {sid}"), at) }
+                if !human && c["surfaces"][&sid]["origin"] == "human" { return err("protected", format!("surface {sid} is a person's; only a human can remove it"), at) }
                 obj_mut(&mut c, "surfaces").shift_remove(&sid);
                 changed.insert(format!("surface:{sid}"));
             }

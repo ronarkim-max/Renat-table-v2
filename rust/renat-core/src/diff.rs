@@ -40,9 +40,12 @@ pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
     }
     if clock { let mut o = Map::new(); o.insert("op".into(), json!("setClock")); for (k, v) in obj(&to["clock"]) { o.insert(k, v); } ops.push(Value::Object(o)) }
     for (id, n) in &tnodes {
-        let Some(f) = fnodes.get(id).filter(|f| truthy(Some(f))) else { ops.push(json!({ "op": "addNode", "node": n })); continue };
+        // a new node starts without state (addNode drops one): capture it after
+        let Some(f) = fnodes.get(id).filter(|f| truthy(Some(f))) else { ops.push(json!({ "op": "addNode", "node": n })); if truthy(n.get("state")) { ops.push(json!({ "op": "captureState", "node": id, "state": n["state"] })) } continue };
         let mut prot: Vec<Value> = lifted.get(id).and_then(|p| p.as_array()).cloned().unwrap_or_else(|| f["protected"].as_array().cloned().unwrap_or_default());
         let mut state = if clock { Value::Null } else { or_null(f.get("state")) };
+        // a new seed or a rebuild-class value clears the state too: after either, say the target's state outright
+        let mut unsure = false;
         let (fp, np) = (obj(&f["params"]), obj(&n["params"]));
         let dropped = fp.keys().any(|k| !np.contains_key(k));
         if f["module"] != n["module"] || dropped {
@@ -54,6 +57,7 @@ pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
                 prot.retain(|p| !changed.iter().any(|k| p.as_str() == Some(k.as_str())));
                 ops.push(json!({ "op": "setProtected", "node": id, "params": prot }));
             }
+            if !changed.is_empty() { unsure = true }
             for k in changed { ops.push(json!({ "op": "setParam", "node": id, "param": k, "value": np[k] })) }
         }
         let label_diff = f["label"] != n["label"];
@@ -65,9 +69,9 @@ pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
             if at_diff { o.insert("at".into(), n["at"].clone()); }
             ops.push(Value::Object(o));
         }
-        if !crate::document::strict_eq_pub(f.get("seed"), n.get("seed")) { ops.push(json!({ "op": "setSeed", "node": id, "seed": n["seed"] })) }
+        if !crate::document::strict_eq_pub(f.get("seed"), n.get("seed")) { ops.push(json!({ "op": "setSeed", "node": id, "seed": n["seed"] })); unsure = true }
         if truthy(n.get("domain")) && !crate::document::strict_eq_pub(Some(&or_null(f.get("domain"))), n.get("domain")) { ops.push(json!({ "op": "setDomain", "node": id, "domain": n["domain"] })); state = Value::Null; }
-        if !same(&state, &or_null(n.get("state"))) { ops.push(if truthy(n.get("state")) { json!({ "op": "captureState", "node": id, "state": n["state"] }) } else { json!({ "op": "clearState", "node": id }) }) }
+        if (unsure && (truthy(Some(&state)) || truthy(n.get("state")))) || !same(&state, &or_null(n.get("state"))) { ops.push(if truthy(n.get("state")) { json!({ "op": "captureState", "node": id, "state": n["state"] }) } else { json!({ "op": "clearState", "node": id }) }) }
         let sorted = |v: &[Value]| { let mut s: Vec<String> = v.iter().map(|x| js_str(Some(x))).collect(); s.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16())); s };
         let nprot = n["protected"].as_array().cloned().unwrap_or_default();
         if sorted(&prot) != sorted(&nprot) { ops.push(json!({ "op": "setProtected", "node": id, "params": nprot })) }

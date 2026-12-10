@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto'
  *   node src/host/server.ts <workDir> [--port 4870] [--create <workId> [--title T]]
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { FragmentLibrary } from '../core/fragments.ts'
 import { Session } from './session.ts'
@@ -20,6 +20,8 @@ import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
 import { noteOf, pitchAt } from '../core/features.ts'
 
+/** command ids the host makes for itself (store.ts adopt/revert, session.ts frag/tool/layout/capture/apply) */
+export const RESERVED_COMMAND_ID = /^(adopt|revert|frag|tool|layout|capture|apply|version)-/
 const UI_DIR = fileURLToPath(new URL('../../dist/ui', import.meta.url))
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json' }
 
@@ -113,8 +115,19 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   }
 
   const token = randomBytes(24).toString('base64url')
+  // the launch link opens one browser once (a link in the terminal's scrollback or the browser's history does
+  // not make another process "human"); a human session lapses after a day unused; a person can ask the open
+  // page for a fresh link (another browser)
   const launchKey = randomBytes(24).toString('base64url')
-  const humanSessions = new Set<string>()
+  const launchKeys = new Set([launchKey])
+  const humanSessions = new Map<string, number>()
+  const SESSION_MS = 24 * 3600 * 1000
+  const humanSession = (sid: string | undefined) => {
+    const t = sid ? humanSessions.get(sid) : undefined
+    if (t === undefined) return false
+    if (Date.now() - t > SESSION_MS) { humanSessions.delete(sid!); return false }
+    humanSessions.set(sid!, Date.now()); return true
+  }
   const clients = new Set<ServerResponse>()
   const send = (type: string, data: unknown) => { for (const c of clients) c.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }
   session.on('change', e => send('change', e))
@@ -129,12 +142,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostHdr)) return json(421, { error: 'host not allowed' })
       const url = new URL(req.url ?? '/', 'http://localhost')
       const p = url.pathname
-      const isHuman = humanSessions.has(cookieOf(req) ?? '')
+      const isHuman = humanSession(cookieOf(req))
       if (!p.startsWith('/api/')) {
         if (p === '/' || p === '/index.html') {
-          if (url.searchParams.get('k') === launchKey) {
+          const k = url.searchParams.get('k')
+          if (k && launchKeys.has(k)) {
+            launchKeys.delete(k)
             const sid = randomBytes(24).toString('base64url')
-            humanSessions.add(sid)
+            humanSessions.set(sid, Date.now())
             res.writeHead(303, { location: '/', 'set-cookie': `renat_h=${sid}; HttpOnly; SameSite=Strict; Path=/`, 'cache-control': 'no-store' })
             return res.end()
           }
@@ -147,7 +162,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         res.writeHead(200, { 'content-type': TYPES[extname(full)] ?? 'application/octet-stream', 'cache-control': 'no-store', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
         return res.end(readFileSync(full))
       }
-      const isAgent = req.headers['x-renat-token'] === token
+      const given = Buffer.from(String(req.headers['x-renat-token'] ?? '')), want = Buffer.from(token)
+      const isAgent = given.length === want.length && timingSafeEqual(given, want)
       if (!isHuman && !isAgent) return json(401, { error: 'not authorised: open the launch link (human) or use the session token (agent)' })
       if (req.method === 'POST' && isHuman && !isAgent && req.headers['x-renat-human'] !== '1') return json(403, { error: 'missing x-renat-human header' })
       const principal: 'human' | 'agent' = isHuman && !isAgent ? 'human' : 'agent'
@@ -325,8 +341,17 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!x || !Number.isSafeInteger(x.revision) || typeof x.hash !== 'string') throw Object.assign(new Error('expected {revision, hash} required'), { status: 400 })
         return { revision: x.revision, hash: x.hash }
       }
+      // a fresh one-time launch link, for the person (open the work in another browser)
+      if (p === '/api/launch') {
+        if (principal !== 'human') return json(403, { ok: false, code: 'forbidden', message: 'only the person at the open page can make a launch link' })
+        const k = randomBytes(24).toString('base64url'); launchKeys.add(k)
+        return json(200, { ok: true, launch: `/?k=${k}` })
+      }
       if (p === '/api/commit') {
         const origin = originOf(b.origin)
+        // the host's own commands use these ids (adopting a candidate, reverting, a fragment, a tool...): a
+        // client that took one first could block the human's later step with "command-id-reused"
+        if (typeof b.commandId === 'string' && RESERVED_COMMAND_ID.test(b.commandId)) return json(400, { ok: false, code: 'invalid-command', message: `commandId may not start with ${b.commandId.split('-')[0]}- (the host's own commands use it)` })
         if (origin !== 'human' && Array.isArray(b.ops)) {
           const bad = await session.badShapes(b.ops)
           if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}`, shapes: bad })
@@ -432,6 +457,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
     const real = (server.address() as { port: number }).port
     const u = `http://${host}:${real}`
     writeFileSync(info, JSON.stringify({ url: u, token, pid: process.pid }), { mode: 0o600 })
+    chmodSync(info, 0o600) // a stale file from an earlier run keeps its mode otherwise
     r({ url: u, launch: `${u}/?k=${launchKey}` })
   }))
   server.on('close', () => rmSync(info, { force: true }))

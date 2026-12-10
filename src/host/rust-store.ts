@@ -65,27 +65,57 @@ export class RustWorkStore {
     if (s !== this.regSig) { this.call('setRegistry', {}, { registry: this.manifests() }); this.regSig = s }
   }
   private call(call: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): any {
-    try { return this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result }
+    const ask = () => this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result
+    // what a write needs to know afterwards whether the stopped engine applied it
+    const before = { head: this.head, versions: call === 'saveVersion' ? this.versionCount() : 0 }
+    try { return ask() }
     catch (e) {
-      // the engine process stopped (a crash, a kill): everything it wrote is in the work's files. Start a new
-      // one on them and ask again — a read always; a write only if the work is still where it was before it
-      // (the stopped engine did not apply it), otherwise say so instead of applying it twice.
-      if (!this.rs.stopped || this.restarts >= 3) throw e
-      const before = this.head
+      // the engine process stopped (a crash, a kill, no answer): everything it wrote is in the work's files.
+      // Start a new one on them, then answer as if it had not stopped — without applying anything twice.
+      // no endless restarting: a fourth stop within a minute is an error
+      if (!this.rs.stopped || this.recent.filter(t => Date.now() - t < this.restartWindowMs).length >= 3) throw e
       this.reopen()
       if (call === 'close') return null
-      if (READS.has(call) || (this.head.revision === before?.revision && this.head.hash === before?.hash)) return this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result
-      throw new Error(`the Rust engine stopped during "${call}" and was restarted: the work is now at revision ${this.head.revision}; check it before repeating the change`)
+      if (READS.has(call) || call === 'setRegistry' || call === 'commit' || call === 'commitOrQuarantine' || call === 'offerVersion') return ask() // reads; writes the engine dedupes (command id)
+      const moved = this.head.revision !== before.head?.revision || this.head.hash !== before.head?.hash
+      if (call === 'undo' || call === 'redo' || call === 'revert' || call === 'adopt') {
+        // only this host writes the work (its lock): the head moved = this write was applied
+        if (!moved) return ask()
+        if (call === 'adopt') return { ok: true, head: { ...this.head }, changed: [], reused: true }
+        return { ok: true, head: { ...this.head }, changed: [], reused: true, ...(call === 'revert' ? { reverted: [] } : {}) }
+      }
+      if (call === 'reject') {
+        const c = (this.rs.call({ cmd: 'store', handle: this.handle, call: 'pending', args: { all: true } }).result as PendingCandidate[]).find(x => x.id === args.id)
+        return c?.status === 'rejected' ? { ok: true } : ask()
+      }
+      if (call === 'saveVersion') {
+        const vs = this.rs.call({ cmd: 'store', handle: this.handle, call: 'versions', args: {} }).result as SavedVersion[]
+        return vs.length > before.versions ? vs.at(-1) : ask()
+      }
+      return ask()
     }
   }
-  /** times the engine was restarted for this work (a fourth stop is an error) */
+  private versionCount(): number { try { return (this.rs.call({ cmd: 'store', handle: this.handle, call: 'versions', args: {} }).result as SavedVersion[]).length } catch { return -1 } }
+  /** times the engine was restarted for this work */
   restarts = 0
+  private recent: number[] = []
+  /** the window in which a fourth stop is an error (tests shorten it) */
+  restartWindowMs = 60_000
   private reopen(): void {
-    this.restarts++
-    this.rs.close()
-    this.rs = new RustSync(RustEngine.locate()!)
-    const r = this.rs.call({ cmd: 'store_open', dir: this.dir, recover: false, registry: this.manifests() })
-    this.handle = r.handle; this.head = r.head; this.regSig = this.sig()
+    this.restarts++; this.recent = [...this.recent.slice(-3), Date.now()]
+    const old = this.rs
+    old.killEngine(); old.close() // an engine that did not answer may still hold the work's lock
+    // the new engine is kept only once it has opened the work (a lock not yet released: try again briefly)
+    let last: unknown = null
+    for (let i = 0; i < 40; i++) {
+      const rs = new RustSync(RustEngine.locate()!)
+      try {
+        const r = rs.call({ cmd: 'store_open', dir: this.dir, recover: false, registry: this.manifests() })
+        this.rs = rs; this.handle = r.handle; this.head = r.head; this.regSig = this.sig(); this.last = null
+        return
+      } catch (e) { last = e; rs.close(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50) }
+    }
+    throw last
   }
   /** Tests: stop the engine as a crash would. */
   killEngineForTest(): void { this.rs.killEngine() }

@@ -9,6 +9,7 @@ import type { MessagePort } from 'node:worker_threads'
 const { path, port, flag } = workerData as { path: string; port: MessagePort; flag: SharedArrayBuffer }
 const f = new Int32Array(flag)
 const p = spawn(path, [], { stdio: ['pipe', 'pipe', 'inherit'] })
+if (p.pid) Atomics.store(f, 1, p.pid) // the main thread can stop a hung engine itself
 let buf = ''
 const reply = (m: unknown) => { port.postMessage(m); Atomics.store(f, 0, 1); Atomics.notify(f, 0) }
 p.stdout.setEncoding('utf8')

@@ -266,7 +266,8 @@ var<workgroup> part: array<u32, 256>;
 /// up to 2.5 ulp (the GTX 1660 was, and a crowd turned that into a different pile); `+`, `-` and `*` must be
 /// correctly rounded. Each takes the GPU's answer and corrects it: the remainder `a − q·b` (or `x − y²`) is exact
 /// with Dekker's product (Veltkamp split), and the answer steps one ulp at a time until it is the nearest float
-/// (a tie goes to the even one). Finite, normal operands in the motions' range; anything else keeps the GPU's answer.
+/// (a tie goes to the even one). Operands within 1e-30..1e30 in size; anything else keeps the GPU's answer
+/// (a port in plain f32 is tested here: `exact_wgsl_algorithm_is_exact_and_keeps_out_of_range`).
 pub const EXACT_WGSL: &str = r#"
 fn xsplit(a: f32) -> vec2f { let c = 4097.0 * a; let hi = c - (c - a); return vec2f(hi, a - hi); }
 // a·b = p + e exactly
@@ -287,11 +288,12 @@ fn xdiv(a: f32, b: f32) -> f32 { return xdiv_from(a, b, a / b); }
 // from a first guess q (within a few ulp)
 fn xdiv_from(a: f32, b: f32, q0: f32) -> f32 {
   var q = q0;
-  if (!(xnormal(a) && xnormal(b) && xnormal(q)) || abs(q) > 1e30 || abs(q) < 1e-30) { return q; }
+  // the remainder is exact only in range: 4097·b must not overflow, the error terms must not be subnormal
+  if (!(xnormal(a) && xnormal(b) && xnormal(q)) || abs(q) > 1e30 || abs(q) < 1e-30 || abs(b) > 1e30 || abs(a) < 1e-30 || abs(b) < 1e-30 || abs(a) > 1e30) { return q; }
   for (var k = 0; k < 6; k++) {
     let pe = xprod(q, b);
     let r = (a - pe.x) - pe.y;           // a − q·b
-    if (r == 0.0) { return q; }
+    if (r == 0.0 || !xfinite(r)) { return q; }
     let dir = r * b;                      // the sign of (a/b − q)
     let q2 = xstep(q, dir);
     let h = abs(q2 - q) * 0.5;           // half the gap towards q2 (exact)
@@ -305,11 +307,11 @@ fn xdiv_from(a: f32, b: f32, q0: f32) -> f32 {
 fn xsqrt(x: f32) -> f32 { return xsqrt_from(x, sqrt(x)); }
 fn xsqrt_from(x: f32, y0: f32) -> f32 {
   var y = y0;
-  if (!(xnormal(x) && x > 0.0 && xnormal(y))) { return y; }
+  if (!(xnormal(x) && x > 0.0 && xnormal(y)) || x < 1e-30 || x > 1e30) { return y; }
   for (var k = 0; k < 6; k++) {
     let pe = xprod(y, y);
     let r = (x - pe.x) - pe.y;           // x − y²
-    if (r == 0.0) { return y; }
+    if (r == 0.0 || !xfinite(r)) { return y; }
     let y2 = xstep(y, r);
     let h = abs(y2 - y) * 0.5;
     // nearest: x below the midpoint's square (y ± h)² = y² ± 2yh + h²
@@ -945,6 +947,55 @@ mod tests {
         let one = run(1);
         assert_eq!(run(3), one, "3 threads");
         assert_eq!(run(8), one, "8 threads");
+    }
+
+    /// EXACT_WGSL's algorithm in plain f32 (the same steps, line for line), from guesses up to 4 ulp off: the
+    /// nearest float in range, the guess untouched out of range (independent review 2026-12-10, F10).
+    fn xsplit(a: f32) -> (f32, f32) { let c = 4097.0 * a; let hi = c - (c - a); (hi, a - hi) }
+    fn xprod(a: f32, b: f32) -> (f32, f32) { let p = a * b; let (ah, al) = xsplit(a); let (bh, bl) = xsplit(b); (p, ((ah * bh - p) + ah * bl + al * bh) + al * bl) }
+    fn xstep(q: f32, dir: f32) -> f32 { let u = q.to_bits(); if q == 0.0 { return if dir > 0.0 { 1e-45 } else { -1e-45 } } if (q > 0.0) == (dir > 0.0) { f32::from_bits(u + 1) } else { f32::from_bits(u - 1) } }
+    fn normal(x: f32) -> bool { x.is_normal() }
+    fn xdiv_from(a: f32, b: f32, q0: f32) -> f32 {
+        let mut q = q0;
+        if !(normal(a) && normal(b) && normal(q)) || q.abs() > 1e30 || q.abs() < 1e-30 || b.abs() > 1e30 || a.abs() < 1e-30 || b.abs() < 1e-30 || a.abs() > 1e30 { return q }
+        for _ in 0..6 {
+            let (p, e) = xprod(q, b); let r = (a - p) - e;
+            if r == 0.0 || !r.is_finite() { return q }
+            let q2 = xstep(q, r * b); let h = (q2 - q).abs() * 0.5; let hb = h * b.abs();
+            if r.abs() < hb { return q }
+            if r.abs() == hb { return if q.to_bits() & 1 == 0 { q } else { q2 } }
+            q = q2;
+        }
+        q
+    }
+    fn xsqrt_from(x: f32, y0: f32) -> f32 {
+        let mut y = y0;
+        if !(normal(x) && x > 0.0 && normal(y)) || !(1e-30..=1e30).contains(&x) { return y }
+        for _ in 0..6 {
+            let (p, e) = xprod(y, y); let r = (x - p) - e;
+            if r == 0.0 || !r.is_finite() { return y }
+            let y2 = xstep(y, r); let h = (y2 - y).abs() * 0.5; let t = r.abs() - 2.0 * y * h;
+            if if r < 0.0 { t < -h * h } else { t < h * h } { return y }
+            y = y2;
+        }
+        y
+    }
+    #[test]
+    fn exact_wgsl_algorithm_is_exact_and_keeps_out_of_range() {
+        let mut s = 7u64;
+        let mut rnd = || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (s >> 40) as f64 / (1u64 << 24) as f64 };
+        let off = |x: f32, k: i32| f32::from_bits((x.to_bits() as i64 + k as i64) as u32);
+        let (mut n, mut wrong) = (0, 0);
+        for _ in 0..200_000 {
+            let a = (((rnd() * 2.0 - 1.0) * 10f64.powf(rnd() * 16.0 - 8.0)) as f32, ((rnd() * 2.0 - 1.0) * 10f64.powf(rnd() * 16.0 - 8.0)) as f32);
+            let k = (rnd() * 9.0) as i32 - 4;
+            if a.1 != 0.0 { n += 1; if xdiv_from(a.0, a.1, off(a.0 / a.1, k)) != a.0 / a.1 { wrong += 1 } }
+            let x = a.0.abs();
+            if x > 0.0 { n += 1; if xsqrt_from(x, off(x.sqrt(), k)) != x.sqrt() { wrong += 1 } }
+        }
+        assert_eq!(wrong, 0, "{wrong} of {n} not the nearest float");
+        // out of range: the guess (here the exact answer) is kept, not stepped away from
+        for (a, b) in [(3e38f32, 1e35f32), (5e36, 5e35), (1e-35, 3.0), (2.0, 1e-35)] { assert_eq!(xdiv_from(a, b, a / b), a / b, "{a} / {b}") }
     }
 
 }

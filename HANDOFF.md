@@ -27,6 +27,7 @@
    - 작품 간 라이브러리: `fragments.ts`(운반 모듈 admit), 도구 공유.
    - 부분 렌더(`realtimeBatchNodes`).
    - 2026-12-10 저녁에 더한 것(검토 범위에 넣을 것): `rust/renat-ir/src/motion.rs`(고체 충돌·움직이는 고체·마찰·점끼리 간격·관측 `observe`), `polygon.rs`(사면체 행진), `place` 커널(TS `kernels.ts`·Rust, 소리가 떠난 시점·방·머리·잔향), `take`와 작품 폴더의 `assets`(사람만 기록, 해시 확인), `rtgraph.ts`의 넘김(`adopt`: 보통 배열은 제자리 복사, 위치는 버퍼와 함께 `STATE_PAIRS`)과 외부 출력 듣기, Rust 저장소 패치 경로(`applyPatch`). 이 범위에서 시험을 넓혀 스스로 찾은 결함 5건(상태 내보내기 참조, 넘김 배열 공유, 지연선 길이가 바뀐 넘김의 범위 밖 쓰기, 외부 출력에서 섞어 바꿀 때 멈춘 버퍼, Rust 건너뛰기 상태에서 빠진 `place`)은 모두 회귀 시험이 있다. 독립 검토는 아니다.
+   - 2026-12-10 독립 검토 실시(사용자 승인): [보고서](docs/reviews/2026-12-10-independent-review.md), [대응](docs/reviews/2026-12-10-response.md). F1~F11 수정·회귀 시험 완료, P1·A1은 남음. 검토가 다루지 않은 범위: UI, seek worker, worklet 내부, 조각 수용, GPU 경쟁 상태.
    - 독립 검토 없이 검토 완료라고 쓰지 않는다. 완료 기준: 발견 결함의 회귀 시험과 수정.
 2. **R2 로컬 추론 동시 부하 (사용자 승인 대기)**. 이미 설치된 일반 로컬 모델(Ollama)로 라이브 뷰 + 오디오와 동시에 생성한다. "RENAT AI 모델이 아닌 대리 부하"로 기록한다.
 3. **RENAT AI 쪽 계약 정렬 (RENAT AI 담당)**. Table 쪽 버전 목록은 `src/core/versions.ts`, 계약 파일 해시는 `contracts/lce-01/SHA256SUMS`(`npm run versions`)이다. RENAT AI의 `UPSTREAM.json`과 이 목록을 비교하면 어긋난 파일이 드러난다. 계약 사본 갱신, 409 `conflict-pending` 처리. 그리고 공유 도구 `lce_conformance.py score`가 잘못된 단계 번호의 fixture에서 IndexError로 죽는 것(시험 5). `UPSTREAM.json` 해시로 묶여 있어 양쪽이 함께 고친다.
