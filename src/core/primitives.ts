@@ -134,6 +134,8 @@ class SweepTube implements Instance {
 class MeshView implements Instance {
   p: any = {}
   init(params: any) { this.p = params; return { ready: true } }
+  /** 0.1.4: a view control over the timeline (time ranges, ramps): the engine sets it before each piece */
+  setParam(id: string, v: unknown) { this.p = { ...this.p, [id]: v } }
   step(inputs: any, n: number) {
     const ctl = (id: string) => {
       const base = Number(this.p[id]), x: ArrayLike<number> | undefined = inputs[id], o = new Float64Array(n)

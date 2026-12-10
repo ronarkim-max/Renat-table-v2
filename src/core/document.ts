@@ -32,6 +32,8 @@ export class OpError extends Error {
 }
 
 const isHuman = (o: Origin) => o === 'human'
+/** mesh_view parameters that may change over the timeline (time ranges) */
+export const VIEW_CONTROLS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4']
 
 /** Apply ops to a copy. Throws OpError on the first invalid op; the input is never mutated. */
 export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin: Origin): { next: WorkContent; changed: Set<string> } {
@@ -201,8 +203,12 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (p.type !== 'number' && p.type !== 'integer') throw new OpError('invalid-op', 'only number parameters take a time-range override', at)
         if (p.update !== 'live') throw new OpError('invalid-op', `${op.param} needs a restart to change; it cannot change within the timeline`, at)
         const kernel = e?.kind === 'native' ? (e.manifest.source.entrypoint ?? '').replace(/^native:/, '') : ''
-        if (!kernel || !m.ports.every(x => x.type === 'signal' && x.time_domain !== 'static') || ['ToAudio', 'ToControl'].includes(kernel)) {
-          throw new OpError('invalid-op', 'time-range overrides run on native signal kernels (not converters or worker modules) for now', at)
+        // a mesh view's controls (turn, scale, swell, hue, s1..s4) are automated like a signal's
+        // (mesh_view ≥ 0.1.4: its kernel takes values over time)
+        const ver = m.module.version.split('.').map(Number), atLeast014 = ver[0]! > 0 || ver[1]! > 1 || (ver[1] === 1 && ver[2]! >= 4)
+        const viewControl = m.module.id === 'renat.prim.mesh_view' && atLeast014 && VIEW_CONTROLS.includes(op.param)
+        if (!viewControl && (!kernel || !m.ports.every(x => x.type === 'signal' && x.time_domain !== 'static') || ['ToAudio', 'ToControl'].includes(kernel))) {
+          throw new OpError('invalid-op', 'time-range overrides run on native signal kernels and mesh view controls (not converters or worker modules) for now', at)
         }
         if (!Array.isArray(op.regions) || op.regions.length > 32) throw new OpError('invalid-op', 'regions: a list of at most 32', at)
         for (const r of op.regions) {

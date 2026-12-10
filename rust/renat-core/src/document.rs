@@ -378,8 +378,12 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if !matches!(p["type"].as_str(), Some("number" | "integer")) { return err("invalid-op", "only number parameters take a time-range override", at) }
                 if p["update"] != "live" { return err("invalid-op", format!("{pid} needs a restart to change; it cannot change within the timeline"), at) }
                 let kernel = e.filter(|e| e.native).map(|e| e.manifest["source"]["entrypoint"].as_str().unwrap_or("").trim_start_matches("native:").to_string()).unwrap_or_default();
-                if kernel.is_empty() || !ports_of(&m).iter().all(|x| x["type"] == "signal" && x["time_domain"] != "static") || kernel == "ToAudio" || kernel == "ToControl" {
-                    return err("invalid-op", "time-range overrides run on native signal kernels (not converters or worker modules) for now", at);
+                let ver: Vec<f64> = m["module"]["version"].as_str().unwrap_or("").split('.').map(|x| x.parse::<f64>().unwrap_or(f64::NAN)).collect();
+                let v = |i: usize| ver.get(i).copied().unwrap_or(f64::NAN);
+                let at_least_014 = v(0) > 0.0 || v(1) > 1.0 || (v(1) == 1.0 && v(2) >= 4.0);
+                let view_control = m["module"]["id"] == "renat.prim.mesh_view" && at_least_014 && ["turn", "scale", "swell", "hue", "s1", "s2", "s3", "s4"].contains(&pid.as_str());
+                if !view_control && (kernel.is_empty() || !ports_of(&m).iter().all(|x| x["type"] == "signal" && x["time_domain"] != "static") || kernel == "ToAudio" || kernel == "ToControl") {
+                    return err("invalid-op", "time-range overrides run on native signal kernels and mesh view controls (not converters or worker modules) for now", at);
                 }
                 let Some(rs) = op.get("regions").and_then(|r| r.as_array()).filter(|a| a.len() <= 32) else { return err("invalid-op", "regions: a list of at most 32", at) };
                 for r in rs {

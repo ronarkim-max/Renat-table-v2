@@ -527,7 +527,8 @@ function regionalStep(inst: Instance, man: Manifest, node: NodeDoc, inputs: Reco
     for (const b of breaks) set.call(inst, b.param, valueAt(b, a))
     const slice = Object.fromEntries(Object.entries(inputs).map(([p, v]) => [p, v instanceof Float64Array ? v.subarray(a - from, z - from) : Array.isArray(v) ? (v as number[]).slice(a - from, z - from) : v]))
     const r = inst.step(slice, z - a, rate) as Record<string, Float64Array>
-    for (const [p, v] of Object.entries(r)) { (outs[p] ??= new Float64Array(m)).set(v as Float64Array, a - from) }
+    // signals are joined piece by piece; a whole-history output (a view's mesh) is the same in every piece
+    for (const [p, v] of Object.entries(r)) { if (!(v instanceof Float64Array)) { (outs as Record<string, unknown>)[p] ??= v; continue } (outs[p] ??= new Float64Array(m)).set(v, a - from) }
   }
   return outs
 }

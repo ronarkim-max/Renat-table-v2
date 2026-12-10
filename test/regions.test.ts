@@ -153,3 +153,22 @@ test('ramp curves: exp (equal ratios in equal times), smooth (eases in and out);
   }
   assert.ok(Math.abs(e[50]! / e[25]! - e[75]! / e[50]!) < 1e-9, 'equal ratios in equal times')
 })
+
+test('mesh view controls over the timeline (mesh_view ≥ 0.1.4): s2 ramps in the batch view values; an older pin is refused', async t => {
+  const s = WorkStore.create(tmp(t), 'viewreg')
+  const mv = s.registry.native('renat.prim.mesh_view').manifest
+  const old = s.registry.list().find(e => e.manifest.module.id === 'renat.prim.mesh_view' && e.manifest.module.version === '0.1.3')!.manifest
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(mv.module.hash) }, { op: 'pinModule', pin: s.registry.pinOf(old.module.hash) }, { op: 'setClock', rate_hz: 100, duration_s: 2 },
+    { op: 'addNode', node: { id: 'v', module: mv.module.hash, label: 'v', params: { s2: 0.25 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'o', module: old.module.hash, label: 'o', params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }] as Op[])).ok)
+  assert.equal((s.commit(cmd(s, [{ op: 'setRegions', node: 'o', param: 's2', regions: [{ from_s: 0, to_s: 1, mode: 'set', amount: 1 }] }])) as any).code, 'invalid-op', 'mesh_view 0.1.3 cannot take it')
+  assert.equal((s.commit(cmd(s, [{ op: 'setRegions', node: 'v', param: 'shape', regions: [{ from_s: 0, to_s: 1, mode: 'set', amount: 1 }] }])) as any).code, 'invalid-op', 'only view controls (numbers)')
+  assert.ok(s.commit(cmd(s, [{ op: 'setRegions', node: 'v', param: 's2', regions: [{ from_s: 0.5, to_s: 1.5, mode: 'ramp', amount: 0, to: 1 }] }, { op: 'setRegions', node: 'v', param: 'turn', regions: [{ from_s: 1, to_s: 2, mode: 'set', amount: 0.5 }] }])).ok)
+  const eng = new Engine(s.registry); t.after(() => eng.dispose())
+  const r = await eng.render(s.current.content)
+  assert.equal(r.nodes['v']!.status, 'ok', r.nodes['v']!.error)
+  const s2 = r.nodes['v']!.outputs['s2_now'] as Float64Array, turn = r.nodes['v']!.outputs['turn_now'] as Float64Array
+  assert.equal(s2[0], 0.25, 'before the ramp: the value'); assert.equal(s2[50], 0); assert.ok(Math.abs(s2[100]! - 0.5) < 1e-12); assert.equal(s2[160], 0.25, 'after it: the value again')
+  assert.equal(turn[99], 0); assert.equal(turn[150], 0.5)
+  assert.ok((r.nodes['v']!.outputs['shown'] as any).vertices, 'the mesh passes through whole')
+})

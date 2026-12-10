@@ -761,6 +761,22 @@ function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'mo
 function viewTime(): number { return t01 * (view?.content.clock.duration_s ?? 0) }
 
 /**
+ * A parameter's value at time t under its time ranges (the rule of paramBreaks in src/core/contract.ts:
+ * ranges cover [from, to), later ones win, a ramp steps at the work's control rate with its curve).
+ */
+function regionValueAt(regs: { from_s: number; to_s: number; mode: string; amount: number; to?: number; curve?: string }[], base: number, t: number, ctlRate: number): number {
+  let v = base
+  for (const r of regs) {
+    if (t < r.from_s - 1e-12 || t >= r.to_s - 1e-12) continue
+    if (r.mode === 'ramp') {
+      const tc = Math.floor(t * ctlRate + 1e-9) / ctlRate, u = Math.min(1, Math.max(0, (tc - r.from_s) / (r.to_s - r.from_s))), b = r.to ?? r.amount
+      v = r.curve === 'exp' ? r.amount * Math.pow(b / r.amount, u) : r.curve === 'smooth' ? r.amount + (b - r.amount) * (u * u * (3 - 2 * u)) : r.amount + (b - r.amount) * u
+    } else v = r.mode === 'set' ? r.amount : r.mode === 'mul' ? v * r.amount : v + r.amount
+  }
+  return v
+}
+
+/**
  * Current view controls of a mesh_view node. With sound on: its parameters + the live values of its
  * connected inputs read from the audio thread (taps). Otherwise: the batch result at the playhead.
  */
@@ -769,6 +785,9 @@ function viewControls(node: string): ViewCtl {
   const surf = view?.surfaces[node]
   for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
   if (audio && live.values && live.taps.some(tp => tp.view === node)) {
+    // a control with time ranges: its value at the heard moment (as the batch view values have it), then the live input
+    const regs = view?.content.nodes[node]?.regions, rate = view?.content.clock.rate_hz ?? 100
+    for (const k of VIEW_KEYS) if (regs?.[k]?.length) ctl[k] = regionValueAt(regs[k] as any, ctl[k], viewTime(), rate)
     live.taps.forEach((tp, i) => { if (tp.view === node && (VIEW_KEYS as readonly string[]).includes(tp.input)) ctl[tp.input as keyof ViewCtl] += live.cur[i] ?? 0 })
     return ctl
   }
