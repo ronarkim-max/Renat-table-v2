@@ -24,6 +24,8 @@ struct Feed {
     ext_audio: bool,
     /// a live input replaces this external while one is given (its gain)
     live: Option<f64>,
+    /// a live take behind a delayed edge: what it played (live or recording), so the live input is delayed too
+    hist: Option<Ring>,
     internal: bool,
     ahead: bool,
 }
@@ -146,18 +148,19 @@ impl Graph {
             for port in &plan.nodes[i].ins {
                 let scratch = vec![0.0; scratch_len];
                 let e = plan.edges.iter().find(|x| x.to == plan.nodes[i].id && &x.to_port == port);
-                let none = |scratch| Feed { src: -1, src_port: 0, delay: 0, ring: None, scratch, ext: None, ext_audio: false, live: None, internal: false, ahead: false };
+                let none = |scratch| Feed { src: -1, src_port: 0, delay: 0, ring: None, scratch, ext: None, ext_audio: false, live: None, hist: None, internal: false, ahead: false };
                 let Some(e) = e else { feeds.push(none(scratch)); continue };
                 if let Some(x) = plan.externals.iter().find(|x| x.node == e.from && x.port == e.from_port) {
                     let live = plan.live_inputs.iter().find(|l| l.node == x.node && l.port == x.port && x.domain == "audio").map(|l| l.gain);
-                    feeds.push(Feed { src: -1, src_port: 0, delay: e.delay as usize, ring: None, scratch, ext: Some(x.data.clone()), ext_audio: x.domain == "audio", live, internal: false, ahead: false });
+                    let hist = if live.is_some() && e.delay > 0.0 { Some(Ring { buf: vec![0.0; e.delay as usize + scratch_len + 1], w: 0 }) } else { None };
+                    feeds.push(Feed { src: -1, src_port: 0, delay: e.delay as usize, ring: None, scratch, ext: Some(x.data.clone()), ext_audio: x.domain == "audio", live, hist, internal: false, ahead: false });
                     continue;
                 }
                 let Some(si) = plan.nodes.iter().position(|x| x.id == e.from) else { feeds.push(none(scratch)); continue };
                 let sp = plan.nodes[si].outs.iter().position(|x| *x == e.from_port).unwrap_or(0);
                 let d = e.delay as usize;
                 let ring = if d > 0 { Some(Ring { buf: vec![0.0; d + scratch_len + 1], w: 0 }) } else { None };
-                feeds.push(Feed { src: si as isize, src_port: sp, delay: d, ring, scratch, ext: None, ext_audio: false, live: None, internal: false, ahead: false });
+                feeds.push(Feed { src: si as isize, src_port: sp, delay: d, ring, scratch, ext: None, ext_audio: false, live: None, hist: None, internal: false, ahead: false });
             }
             n[i].feeds = feeds;
         }
@@ -418,19 +421,33 @@ impl Graph {
     pub fn record_node(&mut self, id: &str) -> bool { match self.index(id) { Some(i) => { self.record = Some((i, vec![vec![]; self.n[i].outs.len()])); true } None => false } }
     pub fn out_names(&self, id: &str) -> Vec<String> { self.index(id).map(|i| self.n[i].out_names.clone()).unwrap_or_default() }
 
+    /// An external's block into its scratch (`len` samples from `start`, `delay` earlier). A take marked live plays
+    /// the live input in place of its recording, sample for sample with this callback; behind a delayed edge it keeps
+    /// what it played (live or recording) so the live input is delayed like the recording.
+    fn read_ext(f: &mut Feed, len: usize, start: isize, live_on: bool, live_buf: &[f64], live_off: usize) {
+        let ext = f.ext.as_ref().unwrap();
+        let live = if live_on { f.live } else { None };
+        let lv = |i: usize, g: f64| g * live_buf.get(live_off + i).copied().unwrap_or(0.0);
+        if let Some(h) = f.hist.as_mut() {
+            let l = h.buf.len();
+            for i in 0..len {
+                let q = start + i as isize;
+                h.buf[(h.w + i) % l] = match live { Some(g) => lv(i, g), None => if q >= 0 && (q as usize) < ext.len() { ext[q as usize] } else { 0.0 } };
+            }
+            if live.is_some() { for i in 0..len { f.scratch[i] = h.buf[(h.w + i + l - f.delay % l) % l] } }
+            h.w = (h.w + len) % l;
+            if live.is_some() { return }
+        } else if let Some(g) = live { for i in 0..len { f.scratch[i] = lv(i, g) } return }
+        for i in 0..len { let j = start + i as isize - f.delay as isize; f.scratch[i] = if j >= 0 && (j as usize) < ext.len() { ext[j as usize] } else { 0.0 } }
+    }
+
     fn read_inputs(&mut self, o: usize, m: usize, ctl: usize) {
         let c_start = self.c_start as isize; let t = self.t as isize;
         for k in 0..self.n[o].feeds.len() {
             if self.n[o].feeds[k].ext.is_some() {
                 let f = &mut self.n[o].feeds[k];
                 let audio = f.ext_audio; let len = if audio { m } else { ctl }; let start = if audio { t } else { c_start };
-                let ext = f.ext.as_ref().unwrap();
-                if let (Some(g), true) = (f.live, self.live_on) {
-                    // the live input in place of the take, sample for sample with this callback
-                    for i in 0..len { f.scratch[i] = g * self.live_buf.get(self.live_off + i).copied().unwrap_or(0.0) }
-                } else {
-                    for i in 0..len { let j = start + i as isize - f.delay as isize; f.scratch[i] = if j >= 0 && (j as usize) < ext.len() { ext[j as usize] } else { 0.0 } }
-                }
+                Self::read_ext(f, len, start, self.live_on, &self.live_buf, self.live_off);
                 let p = f.scratch.as_ptr(); let sl = f.scratch.len();
                 self.n[o].ins[k] = (p, sl); self.n[o].in_n[k] = len;
                 continue;
@@ -472,8 +489,8 @@ impl Graph {
                 let (internal, src, ring, port) = { let f = &self.n[i].feeds[k]; (f.internal, f.src, f.ring.is_some(), f.src_port) };
                 if internal || (src >= 0 && self.n[src as usize].audio && !ring && self.cluster_of[src as usize] == me) { continue }
                 if self.n[i].feeds[k].ext.is_some() {
-                    let f = &mut self.n[i].feeds[k]; let ext = f.ext.as_ref().unwrap();
-                    for j in 0..m { let q = t + j as isize - f.delay as isize; f.scratch[j] = if q >= 0 && (q as usize) < ext.len() { ext[q as usize] } else { 0.0 } }
+                    let f = &mut self.n[i].feeds[k];
+                    Self::read_ext(f, m, t, self.live_on, &self.live_buf, self.live_off);
                     continue;
                 }
                 if ring { let cur = self.n[src as usize].outs[port].as_ptr(); Self::read_ring(&mut self.n[i].feeds[k], cur, m) }

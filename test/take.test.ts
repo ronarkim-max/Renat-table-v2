@@ -132,6 +132,15 @@ test('take 0.1.2 live: while playing, a live input in place of the recording (TS
   // off again: the recording where the piece is now
   g.setLiveInput(null); g.process([L, R], 128)
   for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - batch[256 + i]!) < 1e-6, `recording again at ${i}`)
+  // behind a delayed edge the live input is delayed like the recording (it was played undelayed before)
+  const D = 50, gd = new RtGraph({ ...plan, edges: plan.edges.map(x => ({ ...x, delay: D })) }, 128)
+  const rd = (q: number) => q >= 0 ? batch[q]! : 0
+  gd.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - rd(i - D)) < 1e-6, `delayed recording at ${i}`)
+  gd.setLiveInput(mic); gd.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - (i < D ? rd(128 + i - D) : 0.5 * mic[i - D]!)) < 1e-6, `delayed live at ${i}`)
+  gd.setLiveInput(null); gd.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - rd(256 + i - D)) < 1e-6, `delayed recording again at ${i}`)
   // the same plan in the Rust graph (when built): written for rust/renat-dsp tests/live_input.rs
   if (process.env.RENAT_LIVE_PLAN) writeFileSync(process.env.RENAT_LIVE_PLAN, JSON.stringify({ ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }))
 })

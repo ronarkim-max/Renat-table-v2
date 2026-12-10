@@ -19,3 +19,27 @@ fn live_input_replaces_the_take_while_given() {
     g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
     for i in 0..128 { assert!((l[i] as f64 - rec[256 + i]).abs() < 1e-6, "recording again at {i}") }
 }
+
+/// Behind a delayed edge the live input is delayed like the recording (test/take.test.ts, same numbers).
+#[test]
+fn live_input_behind_a_delayed_edge_is_delayed() {
+    let mut plan: RtPlan = serde_json::from_str(include_str!("fixtures/live-plan.json")).unwrap();
+    let d = 50usize;
+    for e in plan.edges.iter_mut() { e.delay = d as f64 }
+    let rec = plan.externals[0].data.clone();
+    let rd = |q: isize| if q >= 0 { rec[q as usize] } else { 0.0 };
+    let mut g = Graph::new(plan, 128).unwrap();
+    let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 { assert!((l[i] as f64 - rd(i as isize - d as isize)).abs() < 1e-6, "delayed recording at {i}") }
+    let mic: Vec<f32> = (0..128).map(|i| (0.8 * (i as f64 / 5.0).cos()) as f32).collect();
+    g.set_live_input(Some(&mic));
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 {
+        let want = if i < d { rd(128 + i as isize - d as isize) } else { 0.5 * mic[i - d] as f64 };
+        assert!((l[i] as f64 - want).abs() < 1e-6, "delayed live at {i}")
+    }
+    g.set_live_input(None);
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 { assert!((l[i] as f64 - rd(256 + i as isize - d as isize)).abs() < 1e-6, "delayed recording again at {i}") }
+}

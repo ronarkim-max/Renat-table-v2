@@ -138,7 +138,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; internal?: boolean; ahead?: boolean }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; hist?: Ring; internal?: boolean; ahead?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -214,7 +214,9 @@ export class RtGraph {
         const ext = plan.externals.find(x => x.node === e.from && x.port === e.fromPort)
         if (ext) {
           const live = ext.domain === 'audio' ? plan.live_inputs?.find(l => l.node === ext.node && l.port === ext.port) : undefined
-          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}) }
+          // a live take behind a delayed edge keeps what it played (live or recording) so the delay holds for the live input too
+          const hist = live && e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : undefined
+          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}), ...(hist ? { hist } : {}) }
         }
         const si = this.index.get(e.from)
         if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
@@ -659,9 +661,7 @@ export class RtGraph {
         if (f.ext) {
           const len = f.extDomain === 'audio' ? m : counts.control
           const start = f.extDomain === 'audio' ? this.t : cStart
-          // a take marked live: the live input in its place, sample for sample with this callback
-          if (f.live !== undefined && this.liveOn) for (let i = 0; i < len; i++) f.scratch[i] = f.live * (this.liveBuf[this.liveOff + i] ?? 0)
-          else for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < f.ext.length ? f.ext[j]! : 0 }
+          this.readExt(f, len, start)
           node.ins[k] = f.scratch; node.inN[k] = len
           continue
         }
@@ -697,6 +697,24 @@ export class RtGraph {
     }
   }
 
+  /**
+   * An external's block into its scratch (`len` samples from `start`, `f.delay` earlier). A take marked live
+   * plays the live input in place of its recording, sample for sample with this callback; behind a delayed edge
+   * it keeps what it played (live or recording) so the live input is delayed like the recording.
+   */
+  private readExt(f: NodeRt['feeds'][number], len: number, start: number): void {
+    const ext = f.ext!, live = f.live !== undefined && this.liveOn
+    const h = f.hist
+    if (h) {
+      const L = h.buf.length
+      for (let i = 0; i < len; i++) { const q = start + i; h.buf[(h.w + i) % L] = live ? f.live! * (this.liveBuf[this.liveOff + i] ?? 0) : q >= 0 && q < ext.length ? ext[q]! : 0 }
+      if (live) for (let i = 0; i < len; i++) f.scratch[i] = h.buf[(((h.w + i - f.delay) % L) + L) % L]!
+      h.w = (h.w + len) % L
+      if (live) return
+    } else if (live) { for (let i = 0; i < len; i++) f.scratch[i] = f.live! * (this.liveBuf[this.liveOff + i] ?? 0); return }
+    for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < ext.length ? ext[j]! : 0 }
+  }
+
   /** A feedback loop with a short delay: its nodes run together in sub-blocks of that delay (all audio rate). */
   private stepCluster(c: RtGraph['clusters'][number], m: number): void {
     for (const i of c.nodes) {
@@ -705,7 +723,7 @@ export class RtGraph {
       for (let k = 0; k < node.feeds.length; k++) {
         const f = node.feeds[k]!
         if (f.internal || (f.src >= 0 && this.n[f.src]!.plan.domain === 'audio' && !f.ring && c.nodes.includes(f.src))) continue
-        if (f.ext) { for (let j = 0; j < m; j++) { const q = this.t + j - f.delay; f.scratch[j] = q >= 0 && q < f.ext.length ? f.ext[q]! : 0 } continue }
+        if (f.ext) { this.readExt(f, m, this.t); continue }
         if (f.ring) this.readRing(f, this.n[f.src]!.outs[f.srcPort]!, m)
       }
     }
