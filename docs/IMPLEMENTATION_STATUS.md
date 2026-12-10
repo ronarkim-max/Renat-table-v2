@@ -182,7 +182,7 @@ RFC 8785 JCS와 공식 벡터([cyberphone/json-canonicalization](https://github.
 
 ## 7. 재현 명령
 
-2026-12-10 저녁: 화면 점검 스크립트 전체(`python3 scripts/verify-all-ui.py`) 26/26 통과(실제 Chrome, 컨테이너).
+2026-12-10 저녁: 화면 점검 스크립트 전체(`python3 scripts/verify-all-ui.py`) 26/26 통과(실제 Chrome, 컨테이너). `mesh_view` 0.1.10·`field_mesh`·`place` 0.1.3 뒤 다시: 26/26, 그리고 `RENAT_STORE=rust npm test` 200/200.
 
 ```bash
 npm install && npm run check                  # 타입검사, UI 빌드, Node+Python 시험, 공동 호환 시험
