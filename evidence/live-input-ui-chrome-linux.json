@@ -17,7 +17,7 @@
      "workId": "drone",
      "branch": "main",
      "revision": 5,
-     "hash": "02f4f3fa2c1fdae802c6b308b318acfe133427a4d69832540836562b9beb8f36"
+     "hash": "740dbdba0c4874861c3f14ec1e836b7a5d340dfc83382a713425d9a0cfd7c2e2"
     },
     "changed": [
      "node:take#live",
@@ -71,7 +71,7 @@
   {
    "step": "no error shown",
    "passed": true,
-   "detail": "\ucd9c\ub825\uc774 \u00b11\uc744 \ub118\uc5b4(\ucd5c\ub300 1.05) \uc2a4\ud53c\ucee4\ub85c \uac00\ub294 \uc18c\ub9ac\ub294 \uc798\ub9bd\ub2c8\ub2e4. WAV\uc640 \ub80c\ub354\ub294 \uadf8\ub300\ub85c\uc785\ub2c8\ub2e4."
+   "detail": "\ucd9c\ub825\uc774 \u00b11\uc744 \ub118\uc5b4(\ucd5c\ub300 1.13) \uc2a4\ud53c\ucee4\ub85c \uac00\ub294 \uc18c\ub9ac\ub294 \uc798\ub9bd\ub2c8\ub2e4. WAV\uc640 \ub80c\ub354\ub294 \uadf8\ub300\ub85c\uc785\ub2c8\ub2e4."
   },
   {
    "step": "the person wires the take's level into the view's swell (one command)",
@@ -82,7 +82,7 @@
      "workId": "drone",
      "branch": "main",
      "revision": 6,
-     "hash": "e1a704bb95aa0d3207cb12817bd81dafc7fc0cdef3d39fc5c365063649a62d7f"
+     "hash": "bea3b2a7e4259dbe04e0d20fbf60b8c42579e8a23a777ee124e0f81cfa5cce48"
     },
     "changed": [
      "edge:e24",
@@ -132,28 +132,28 @@
    "step": "swell with the live input: rises with the audience's sound",
    "passed": true,
    "detail": {
-    "max": 1.1168006057136348,
+    "max": 1.1132997685654593,
     "values": [
-     0.984,
-     0.914,
-     0.85,
-     1.117,
-     1.038,
-     0.964,
-     0.896,
-     0.838,
-     1.088,
-     0.978,
-     0.905,
-     0.844,
-     1.099,
-     1.031,
-     0.955,
-     0.888,
-     0.83,
-     1.07,
+     1.018,
+     0.939,
+     0.873,
+     0.811,
+     1.062,
      0.994,
-     0.93
+     0.924,
+     0.858,
+     1.113,
+     1.041,
+     0.961,
+     0.899,
+     0.836,
+     1.08,
+     1.004,
+     0.939,
+     0.873,
+     1.014,
+     1.059,
+     0.984
     ]
    }
   },
@@ -162,36 +162,36 @@
    "passed": true,
    "detail": {
     "values": [
-     0.535,
-     0.471,
-     0.438,
-     0.405,
+     0.597,
+     0.555,
+     0.515,
+     0.476,
+     0.439,
+     0.408,
      0.381,
-     0.354,
-     0.325,
-     0.302,
-     0.281,
+     0.355,
+     0.328,
+     0.303,
+     0.28,
      0.259,
-     0.241,
-     0.224,
-     0.21,
-     0.195,
+     0.242,
+     0.223,
+     0.209,
+     0.194,
      0.18,
-     0.166,
-     0.154,
-     0.143,
-     0.134,
-     0.125,
-     0.116,
+     0.169,
+     0.156,
+     0.145,
+     0.132,
+     0.123,
+     0.115,
      0.108,
-     0.101,
+     0.1,
      0.094,
      0.087,
-     0.081,
-     0.076,
-     0.07,
-     0.064,
-     0.059
+     0.08,
+     0.074,
+     0.07
     ]
    }
   }

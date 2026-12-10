@@ -90,7 +90,8 @@ export class RustWorkStore {
       }
       if (call === 'saveVersion') {
         const vs = this.rs.call({ cmd: 'store', handle: this.handle, call: 'versions', args: {} }).result as SavedVersion[]
-        return vs.length > before.versions ? vs.at(-1) : ask()
+        // the count failed before the call: the engine had already stopped, so this save never reached it
+        return before.versions >= 0 && vs.length > before.versions ? vs.at(-1) : ask()
       }
       return ask()
     }
@@ -104,7 +105,9 @@ export class RustWorkStore {
   private reopen(): void {
     this.restarts++; this.recent = [...this.recent.slice(-3), Date.now()]
     const old = this.rs
-    old.killEngine(); old.close() // an engine that did not answer may still hold the work's lock
+    // the old engine has exited, or was killed when it did not answer (RustSync): not killed again here, where its
+    // pid may already belong to another process
+    old.close()
     // the new engine is kept only once it has opened the work (a lock not yet released: try again briefly)
     let last: unknown = null
     for (let i = 0; i < 40; i++) {

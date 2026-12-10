@@ -15,6 +15,7 @@
  */
 import { KERNELS, type RtKernel } from './kernels.ts'
 import { ARCHIVED_KERNELS } from './primitives-archive/index.ts'
+import { restorable } from './contract.ts'
 
 export interface RtNodePlan {
   id: string
@@ -138,7 +139,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; hist?: Ring; internal?: boolean; ahead?: boolean }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; hist?: Ring; histOf?: string; internal?: boolean; ahead?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -194,7 +195,8 @@ export class RtGraph {
       // converters need the rate of the other side: ToControl reads audio, ToAudio reads control
       const base = p.kernel.split('@')[0]
       k.init({ ...p.params }, p.seed, rate, mb, base === 'ToControl' ? plan.audio_hz : base === 'ToAudio' ? plan.control_hz : undefined)
-      if (p.state) k.restore?.(p.state)
+      // a captured state whose positions are outside its buffers is not taken (as the batch engine and Rust)
+      if (p.state && restorable(p.state)) k.restore?.(p.state)
       this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel.split('@')[0] === 'ToControl' })
     }
     // time-range overrides → split positions (audio samples); control sample k is first in the block starting at floor(k·ar/cr)
@@ -220,7 +222,7 @@ export class RtGraph {
           const live = ext.domain === 'audio' ? plan.live_inputs?.find(l => l.node === ext.node && l.port === ext.port) : undefined
           // a live take behind a delayed edge keeps what it played (live or recording) so the delay holds for the live input too
           const hist = live && e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : undefined
-          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}), ...(hist ? { hist } : {}) }
+          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}) }
         }
         const si = this.index.get(e.from)
         if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
@@ -401,6 +403,12 @@ export class RtGraph {
       const fields = STATE_FIELDS[node.plan.kernel] ?? STATE_FIELDS[node.plan.kernel.split('@')[0]!]
       if (fields) copies.push({ to: node.k as any, from: old.k as any, fields, pairs: STATE_PAIRS[node.plan.kernel.split('@')[0]!] })
       node.feeds.forEach((f, k) => {
+        if (f.hist) {
+          // a live take behind a delayed edge: what it played carries over (else silence for the delay)
+          const ok = old.plan.ins.indexOf(node.plan.ins[k]!), of = ok >= 0 ? old.feeds[ok] : undefined
+          if (of?.hist && of.histOf === f.histOf && of.delay === f.delay) rings.push({ to: f.hist, from: of.hist, delay: f.delay })
+          return
+        }
         if (!f.ring) return
         const ok = old.plan.ins.indexOf(node.plan.ins[k]!)
         const of = ok >= 0 ? old.feeds[ok] : undefined
@@ -570,11 +578,15 @@ export class RtGraph {
   private liveBuf = new Float64Array(8192)
   private liveOn = false
   private liveOff = 0
+  private liveLen = 0
   /** The next `process` call's live input (its frames), or null. Copies into a fixed buffer (no allocation). */
   setLiveInput(x: Float32Array | null): void {
     if (!x) { this.liveOn = false; return }
     const n = Math.min(x.length, this.liveBuf.length)
     for (let i = 0; i < n; i++) this.liveBuf[i] = x[i]!
+    // a shorter input than the last one: silence after it, not the last callback's samples
+    for (let i = n; i < this.liveLen; i++) this.liveBuf[i] = 0
+    this.liveLen = n
     this.liveOn = true
   }
   process(out: Float32Array[], frames: number, clock?: number, offset = 0): void {
@@ -589,11 +601,11 @@ export class RtGraph {
       if (this.splitAt < sp.length) m = Math.min(m, sp[this.splitAt]!.pos - this.t)
       // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
       if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
-      this.liveOff = done
+      this.liveOff = offset + done // the live input is this whole callback's: a split callback reads on where it left off
       this.step(m)
       const me = this.monExt, mf = this.monLeft > 0 ? this.monFromExt : null
-      if (me) this.readMonitored(this.monBuf, me, this.monLive, m, done)
-      if (mf) this.readMonitored(this.monFromBuf, mf, this.monFromLive, m, done)
+      if (me) this.readMonitored(this.monBuf, me, this.monLive, m, offset + done)
+      if (mf) this.readMonitored(this.monFromBuf, mf, this.monFromLive, m, offset + done)
       // what reaches the device: one node (monitor) or the work's speakers; while switching, both, cross-faded
       const fading = this.monLeft > 0, f0 = this.monTotal - this.monLeft
       for (let side = 0; side < (fading ? 2 : 1); side++) {

@@ -15,3 +15,7 @@
 이전 실행(2026-12-10)에서 실패했던 두 시험이 이번에 통과했다: JCS python 시험(Windows 코드 페이지 → `py()`가 UTF-8 강제), primitive 고정 해시(CRLF 체크아웃 → 커널 소스 해시 전에 줄 끝 정규화, `.gitattributes`로 ts/rs/json LF).
 
 들리는 소리의 품질은 사람이 듣지 않았다(측정은 콜백 시간과 출력 크기뿐).
+
+## 다시 실행: 커밋 dadd597 (실시간 입력 수정·무더기 후보 캐시 뒤)
+
+release·Rust 시험·wasm32·플레이어 빌드 모두 exit 0. 네이티브 재생 5 s: 콜백 498, 평균 0.174 ms, 최악 0.369 ms / 10.02 ms, 스트림 오류 0. TS = Rust 동등성 exit 0. `node --test`(Rust 저장소): 220개 중 통과 217, 실패 0, 건너뜀 3, 914 s. pytest는 PC에 없어 실행하지 않음(설치하지 않음). 로그는 이 폴더에 다시 옮기지 않았다(같은 형식, PC의 `scripts/windows/rust-native*.log`).

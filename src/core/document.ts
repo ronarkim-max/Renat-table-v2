@@ -68,9 +68,10 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         : op.op === 'disconnect' ? (c.edges[o.id] ? [c.edges[o.id]!.from.node, c.edges[o.id]!.to.node] : [])
         // removing a node also drops its connections: a pinned neighbour would be rewired
         : op.op === 'removeNode' ? [o.id, ...Object.values(c.edges).filter(e => e.from.node === o.id || e.to.node === o.id).flatMap(e => [e.from.node, e.to.node])]
-        : typeof o.node === 'string' ? [o.node]
-        // another clock drops every captured state: it touches each node that holds one
-        : op.op === 'setClock' ? Object.values(c.nodes).filter(n => n.state).map(n => n.id) : []
+        // another clock drops every captured state: it touches each node that holds one (checked before any
+        // `node` field: an extra one on a clock op must not stand in for the nodes it really touches)
+        : op.op === 'setClock' ? Object.values(c.nodes).filter(n => n.state).map(n => n.id)
+        : typeof o.node === 'string' ? [o.node] : []
       const hit = touched.find(id => c.nodes[id]?.pinned)
       if (hit) throw new OpError('pinned', `node ${hit} is pinned; only a human can change it or its connections`, at)
     }

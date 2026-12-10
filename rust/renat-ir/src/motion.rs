@@ -484,9 +484,10 @@ thread_local! {
 /// add nothing, are skipped. Points that are not finite are in no cell (they push no one, as in the all-pairs
 /// loop where their distance is NaN). When a coordinate is too far out for exact cells the step compares all pairs.
 struct Grid { cs: f64, keys: Vec<([i64; 3], u32)> }
-/// One thread's candidate lists for one step, by cell ([`Grid::near_cached`]).
-struct NearCache { cells: std::collections::HashMap<[i64; 3], Vec<usize>>, odd: Vec<usize>, grid: *const Grid }
-impl Default for NearCache { fn default() -> Self { NearCache { cells: Default::default(), odd: vec![], grid: std::ptr::null() } } }
+/// One thread's candidate lists for one step, by cell ([`Grid::near_cached`]). Made new for every step (the grid
+/// changes every step): never kept across steps.
+#[derive(Default)]
+struct NearCache { cells: std::collections::HashMap<[i64; 3], Vec<usize>>, odd: Vec<usize> }
 /// Beyond this many cells from the origin f64 cell numbers could round across a cell edge.
 const GRID_REACH: f64 = (1u64 << 30) as f64;
 impl Grid {
@@ -514,7 +515,6 @@ impl Grid {
     fn near_cached<'a>(&self, p: &[f32; 3], c: &'a mut NearCache) -> &'a [usize] {
         let key = Self::cell(self.cs, p).filter(|_| p.iter().all(|x| (*x as f64 / self.cs).abs() <= GRID_REACH));
         let Some(key) = key else { self.near(p, &mut c.odd); return &c.odd };
-        if c.grid != self as *const Grid { c.cells.clear(); c.grid = self as *const Grid }
         c.cells.entry(key).or_insert_with(|| { let mut v = Vec::new(); self.near(p, &mut v); v })
     }
     /// The points in the 27 cells around `p`, ascending (none for a point that is not finite or too far out).

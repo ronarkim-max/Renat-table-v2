@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonical } from './jcs.ts'
+import { STATE_KEY } from './document.ts'
 import { verifyStored, type Registry } from './registry.ts'
 import type { ConstraintPin, EdgeDoc, ModulePin, NodeDoc, Op, WorkContent } from './types.ts'
 import type { Tool } from './tools.ts'
@@ -99,7 +100,13 @@ export function insertOps(f: Fragment, target: WorkContent, registry: Registry, 
   const x0 = Math.min(...f.nodes.map(n => n.at.x)), y0 = Math.min(...f.nodes.map(n => n.at.y))
   const ops: Op[] = []
   for (const m of f.modules) if (!target.modules[m.hash]) ops.push({ op: 'pinModule', pin: m })
-  for (const n of f.nodes) ops.push({ op: 'addNode', node: { ...structuredClone(n), id: ids[n.id]!, at: { x: at.x + n.at.x - x0, y: at.y + n.at.y - y0 } } })
+  for (const n of f.nodes) {
+    // addNode starts a node without its captured state: put it back after (and only then protect it again)
+    const keepsState = n.state != null, guards = n.protected.includes(STATE_KEY)
+    ops.push({ op: 'addNode', node: { ...structuredClone(n), id: ids[n.id]!, at: { x: at.x + n.at.x - x0, y: at.y + n.at.y - y0 }, ...(keepsState && guards ? { protected: n.protected.filter(p => p !== STATE_KEY) } : {}) } })
+    if (keepsState) ops.push({ op: 'captureState', node: ids[n.id]!, state: structuredClone(n.state!) })
+    if (keepsState && guards) ops.push({ op: 'setProtected', node: ids[n.id]!, params: [...n.protected] })
+  }
   for (const e of f.edges) ops.push({ op: 'connect', edge: { ...structuredClone(e), id: fresh(e.id), from: { node: ids[e.from.node]!, port: e.from.port }, to: { node: ids[e.to.node]!, port: e.to.port } } })
   for (const [k, src] of Object.entries(bind)) {
     const i = f.cut.inputs.find(c => `${c.node}.${c.port}` === k)!
@@ -125,7 +132,10 @@ export class FragmentLibrary {
   get(id: string): Fragment | null {
     if (!/^[0-9a-f]{16}$/.test(id)) return null
     const path = join(this.folder, `${id}.json`)
-    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+    if (!existsSync(path)) return null
+    // the file is named by its content: one edited or damaged since it was saved is not that fragment
+    const text = readFileSync(path, 'utf8')
+    try { const f = JSON.parse(text); return createHash('sha256').update(canonical(f)).digest('hex').slice(0, 16) === id ? f : null } catch { return null }
   }
   /** Where a carried module's sealed files are kept. */
   moduleDir(hash: string): string { return join(this.dir, 'modules', hash) }

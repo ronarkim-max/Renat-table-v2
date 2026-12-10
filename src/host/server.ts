@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { FragmentLibrary } from '../core/fragments.ts'
 import { Session } from './session.ts'
 import { motionSignals, type RenderResult } from '../core/engine.ts'
-import { movingSolid } from '../core/contract.ts'
+import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -213,7 +213,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!out) return json(404, { error: 'no such node' })
         const c = session.store.current.content, rate = c.clock.rate_hz, n = Math.round(c.clock.duration_s * rate)
         const nd = c.nodes[q.get('node') ?? ''], mod = nd ? c.modules[nd.module] : undefined
-        const sig = motionSignals(out, n, rate, Math.max(1, Math.min(1000, Math.round(Number(q.get('hz') ?? 60)))), !!mod && movingSolid(mod.version))
+        const sig = motionSignals(out, n, rate, Math.max(1, Math.min(1000, Math.round(Number(q.get('hz') ?? 60)))), !!mod && motionFlagsOfPin(mod).moving)
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash })
         return res.end(Buffer.from(sig.buffer, sig.byteOffset, sig.byteLength))
       }

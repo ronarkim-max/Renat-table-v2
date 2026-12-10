@@ -233,10 +233,11 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                     if let Some(es) = c["edges"].as_object() { for e in es.values() { if e["from"]["node"].as_str() == Some(&id) || e["to"]["node"].as_str() == Some(&id) { t.push(js_str(e.pointer("/from/node"))); t.push(js_str(e.pointer("/to/node"))) } } }
                     t
                 }
+                // another clock drops every captured state: it touches each node that holds one (checked before any
+                // `node` field: an extra one on a clock op must not stand in for the nodes it really touches)
+                "setClock" => c["nodes"].as_object().map(|ns| ns.iter().filter(|(_, n)| truthy(n.get("state"))).map(|(k, _)| k.clone()).collect()).unwrap_or_default(),
                 _ => match op.get("node") {
                     Some(Value::String(s)) => vec![s.clone()],
-                    // another clock drops every captured state: it touches each node that holds one
-                    _ if kind == "setClock" => c["nodes"].as_object().map(|ns| ns.iter().filter(|(_, n)| truthy(n.get("state"))).map(|(k, _)| k.clone()).collect()).unwrap_or_default(),
                     _ => vec![],
                 },
             };

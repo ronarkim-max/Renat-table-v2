@@ -77,3 +77,20 @@ fn a_tap_on_a_live_take_reads_the_live_input() {
     g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
     assert!((g.tap_buffer().unwrap()[at] - 0.5 * mic[127] as f64).abs() < 1e-9, "tap: the live input");
 }
+
+/// A callback split in two (a swap, a repeat's wrap, an armed wait): the second part reads on in the live input;
+/// a shorter input than the callback is silence after it.
+#[test]
+fn a_split_callback_reads_on_in_the_live_input() {
+    let plan: RtPlan = serde_json::from_str(include_str!("fixtures/live-plan.json")).unwrap();
+    let mut g = Graph::new(plan, 128).unwrap();
+    let mic: Vec<f32> = (0..128).map(|i| (0.8 * (i as f64 / 5.0).cos()) as f32).collect();
+    let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+    g.set_live_input(Some(&mic));
+    g.process(&mut [&mut l[..], &mut r[..]], 64, None, 0);
+    g.process(&mut [&mut l[..], &mut r[..]], 64, None, 64);
+    for i in 0..128 { assert!((l[i] - 0.5 * mic[i]).abs() < 1e-6, "split callback at {i}") }
+    g.set_live_input(Some(&mic[..64]));
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 64..128 { assert_eq!(l[i], 0.0, "short input at {i}") }
+}

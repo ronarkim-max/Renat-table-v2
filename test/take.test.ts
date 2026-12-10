@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import { Engine } from '../src/core/engine.ts'
 import { primitives } from '../src/core/primitives.ts'
 import { RtGraph, TAP_HEADER, tapBufferSize } from '../src/core/rtgraph.ts'
+import { LiveGraph } from '../src/core/rtswap.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import type { Op } from '../src/core/types.ts'
@@ -154,6 +155,18 @@ test('take 0.1.2 live: while playing, a live input in place of the recording (TS
   assert.ok(Math.abs(tb[TAP_HEADER]! - batch[127]!) < 1e-9, 'tap: the recording')
   gt.setLiveInput(mic); gt.process([L, R], 128)
   assert.ok(Math.abs(tb[TAP_HEADER]! - 0.5 * mic[127]!) < 1e-9, 'tap: the live input')
+  // a callback split in two (a swap, a repeat's wrap, an armed wait): the second part reads on in the live input
+  const gs = new RtGraph(plan, 128); gs.setLiveInput(mic)
+  gs.process([L, R], 64, undefined, 0); gs.process([L, R], 64, undefined, 64)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - 0.5 * mic[i]!) < 1e-6, `split callback at ${i}`)
+  // a live input shorter than the callback: silence after it, not the last callback's samples
+  const gq = new RtGraph(plan, 128); gq.setLiveInput(mic); gq.process([L, R], 128); gq.setLiveInput(mic.subarray(0, 64)); gq.process([L, R], 128)
+  for (let i = 64; i < 128; i++) assert.equal(L[i], 0, `short input at ${i}`)
+  // behind a delayed edge, an edit swapped in during playback keeps what the room played (no gap for the delay)
+  const lg = new LiveGraph(), dplan = { ...plan, edges: plan.edges.map(x => ({ ...x, delay: D })) }
+  lg.set(new RtGraph(dplan, 128)); lg.setLiveInput(mic); lg.process([L, R], 128)
+  lg.set(new RtGraph(dplan, 128)); const mic2 = Float32Array.from(mic, x => -x); lg.setLiveInput(mic2); lg.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - 0.5 * (i < D ? mic[128 - D + i]! : mic2[i - D]!)) < 1e-6, `after a swap at ${i}`)
   // the same plan in the Rust graph (when built): written for rust/renat-dsp tests/live_input.rs
   if (process.env.RENAT_LIVE_PLAN) writeFileSync(process.env.RENAT_LIVE_PLAN, JSON.stringify({ ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }))
 })

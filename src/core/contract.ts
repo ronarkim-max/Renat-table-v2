@@ -232,6 +232,11 @@ export function motionFlags(man: { module: { version: string }; capabilities: st
   if (man.capabilities.includes('motion.rev1')) return { moving: true, rev: 1 }
   return { moving: movingSolid(man.module.version), rev: motionRev(man.module.version) }
 }
+/** The same from a module pin (id, version) where the manifest is not at hand (the workspace, a host route). */
+export function motionFlagsOfPin(pin: { id: string; version: string }): { moving: boolean; rev: number } {
+  if (pin.id === 'renat.prim.points_motion') return { moving: true, rev: 1 }
+  return { moving: movingSolid(pin.version), rev: motionRev(pin.version) }
+}
 export function movingSolid(version: string): boolean {
   const [a, b, c] = version.split('.').map(Number)
   return a! > 0 || b! > 1 || (b === 1 && c! >= 8)

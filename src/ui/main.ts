@@ -6,7 +6,7 @@
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
-import { applyOverride, motionRev, movingSolid } from '../core/contract.ts'
+import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -778,7 +778,7 @@ function motionOf(node: string): { src: string; hz: number; damping: number; sol
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
   const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && movingSolid(mod.version), friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionRev(mod.version) : 0 } : null
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0 } : null
 }
 /** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
 function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
@@ -2472,10 +2472,16 @@ $('monitor-off').onclick = () => listenTo(null)
 // live input: while playing, the microphone in place of the takes marked live (take 0.1.2 `live`); the batch
 // render and export keep the recordings — record the performance to keep it
 let liveIn: { stream: MediaStream; src: MediaStreamAudioSourceNode } | null = null
+let liveOpening = false
 async function setLiveInput(on: boolean) {
   if (on) {
     if (!audio) { toast('먼저 재생을 시작하세요', true); return }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+    if (liveOpening || liveIn) return // a second click while the microphone is opening: one stream only
+    liveOpening = true
+    let stream: MediaStream
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }) } finally { liveOpening = false }
+    // sound stopped while the microphone was opening: close it again (the indicator goes off)
+    if (!audio) { for (const t of stream.getTracks()) t.stop(); return }
     const src = audio.ctx.createMediaStreamSource(stream)
     src.connect(audio.node)
     liveIn = { stream, src }
