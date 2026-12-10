@@ -217,7 +217,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // name=colour: the WGSL function is called `colour` (mesh_view `colour`)
         // name=motion: a force field, compiled to its compute kernel
         const q = url.searchParams, r = q.get('name') === 'motion' ? await session.compileMotion(q.get('src') ?? '')
-          : await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3', q.get('name') === 'colour' ? 'colour' : 'field')
+          : await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3', q.get('name') === 'colour' ? 'colour' : q.get('name') === 'light' ? 'light' : 'field')
         return json(r.ok ? 200 : 422, r)
       }
       if (req.method === 'GET' && p === '/api/tools') return json(200, [...session.tools.values()])

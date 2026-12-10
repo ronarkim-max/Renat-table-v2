@@ -300,7 +300,10 @@ const DEFS: Def[] = [
       // 0.1.3: the vertices move as points under a force field a = f(p, v, t, s1..s4) from rest at the mesh;
       // "" = still. Stepped motion_hz times a second; velocity decays by e^(−damping per second)
       { id: 'motion', type: 'string', default: '', update: 'live', modulatable: false },
-      num('damping', 0.5, [0, 100]), { id: 'motion_hz', type: 'integer', default: 60, range: [1, 1000], update: 'live', modulatable: false }],
+      num('damping', 0.5, [0, 100]), { id: 'motion_hz', type: 'integer', default: 60, range: [1, 1000], update: 'live', modulatable: false },
+      // 0.1.5: the light each vertex gets, a vector toward the light (its length = intensity) of p (where the vertex
+      // is drawn), n (the drawn surface's normal), t and s1..s4; "" = the fixed light
+      { id: 'light', type: 'string', default: '', update: 'live', modulatable: false }],
   },
 ]
 

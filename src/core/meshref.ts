@@ -58,6 +58,8 @@ export interface DrawSpec {
   moved?: Float32Array
   /** per-vertex rgb from a colour field (evaluated elsewhere), clamped to 0..1 and interpolated in place of the tint */
   colours?: Float32Array
+  /** per-vertex light vectors from a light field (toward the light, length = intensity), interpolated; else the fixed light */
+  lights?: Float32Array
 }
 
 /** RGBA8 pixels (row 0 at the top) of the mesh drawn at w × h. */
@@ -98,7 +100,9 @@ export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: num
       const pa = w0 * iw[a]!, pb = w1 * iw[b]!, pc = w2 * iw[c]!, s = pa + pb + pc
       const n = [0, 1, 2].map(i => (pa * nrm[a * 3 + i]! + pb * nrm[b * 3 + i]! + pc * nrm[c * 3 + i]!) / s)
       const nl = Math.hypot(n[0]!, n[1]!, n[2]!) || 1
-      const dd = Math.abs((n[0]! * l[0]! + n[1]! * l[1]! + n[2]! * l[2]!) / nl)
+      const Lg = d.lights
+      const lv = Lg ? [0, 1, 2].map(i => (pa * Lg[a * 3 + i]! + pb * Lg[b * 3 + i]! + pc * Lg[c * 3 + i]!) / s) : l
+      const dd = Math.abs((n[0]! * lv[0]! + n[1]! * lv[1]! + n[2]! * lv[2]!) / nl)
       const C = d.colours, cl = (v: number) => Math.min(1, Math.max(0, v))
       for (let k = 0; k < 3; k++) {
         const base = C ? (pa * cl(C[a * 3 + k]!) + pb * cl(C[b * 3 + k]!) + pc * cl(C[c * 3 + k]!)) / s : d.tint[k]!

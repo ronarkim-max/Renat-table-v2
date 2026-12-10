@@ -100,6 +100,15 @@ try:
             red = lane.evaluate("""async el => { const r = el.__gpu; const f = await (await fetch('/api/field?name=colour&src=' + encodeURIComponent('vec3(1.0, 0.15 + 0.1 * s1, 0.1)'))).json();
               const px = await r.pixels(200, 100, 0.6, 0.5, undefined, 1, 0, { wgsl: '', colour: f.wgsl, t: 0, s: [0, 0, 0, 0] }); let n = 0, red = 0; for (let i = 0; i < px.length; i += 4) if (px[i + 3]) { n++; if (px[i] > 2 * px[i + 1] && px[i] > 2 * px[i + 2]) red++ } return { n, red, fn: f.wgsl.includes('fn colour(') } }""")
             check("a colour expression is compiled (Rust) and drawn by the GPU: every covered pixel is red", "색 식" in (t3 or "") and red["fn"] and red["n"] > 500 and red["red"] == red["n"], {"lane": t3, **red})
+            # a light (mesh_view 0.1.5): a point light per vertex; the shading changes
+            commit([{"op": "setParam", "node": "show", "param": "light", "value": "normalize(vec3(3.0, 0.0, 0.0) - p)"}], "light-1")
+            pg.wait_for_function("[...document.querySelectorAll('.lane .v')].some(e => e.textContent.includes('빛 식') && !e.textContent.includes('빛 식 준비') && !e.textContent.includes('빛 식 오류'))", timeout=15000)
+            lit = lane.evaluate("""async el => { const r = el.__gpu; const f = await (await fetch('/api/field?name=light&src=' + encodeURIComponent('normalize(vec3(3.0, 0.0, 0.0) - p)'))).json();
+              const sum = px => { let a = 0; for (let i = 0; i < px.length; i += 4) a += px[i] + px[i + 1] + px[i + 2]; return a }
+              const fixed = await r.pixels(200, 100, 0.6, 0.5, undefined, 1, 0), lighted = await r.pixels(200, 100, 0.6, 0.5, undefined, 1, 0, { wgsl: '', light: f.wgsl, t: 0, s: [0, 0, 0, 0] })
+              let diff = 0; for (let i = 0; i < fixed.length; i += 4) if (fixed[i + 3] && Math.abs(fixed[i] - lighted[i]) > 8) diff++
+              return { fn: f.wgsl.includes('fn light('), changed_px: diff, fixed: sum(fixed), lighted: sum(lighted) } }""")
+            check("a light expression (point light, Rust-compiled) changes the GPU's shading", lit["fn"] and lit["changed_px"] > 300, lit)
         if found:
             # the inspector's expression editor: checked as you type (the host's Rust compiler), committed by Ctrl+Enter
             pg.locator("#graph g.gnode").filter(has=pg.locator('circle.port.in[data-node="show"]')).first.click(); pg.wait_for_timeout(500)

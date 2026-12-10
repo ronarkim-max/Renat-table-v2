@@ -263,6 +263,22 @@ async function run() {
             shaped.push({ shape, colour, t, s, yaw, pitch, ...comparePixels(g, c), colour_vs_tint_mean: comparePixels(c, plainColour).colour_mean })
           }
         }
+        // light fields: a vector toward the light per vertex (at the drawn position, with the drawn surface's normal)
+        for (const [shape, light, t] of [['', 'normalize(vec3(2.0, 0.0, 1.0) - p) * 1.2', 0], ['', 'vec3(sin(t * 2.0), cos(t * 2.0), 0.5)', 0.8],
+          ['p + n * 0.1 * sin(p.z * 8.0)', '(vec3(0.0, 0.0, 3.0) - p) * 0.4', 0]] as const) {
+          const lf = await rust({ cmd: 'field', src: light, type: 'v3', name: 'light' })
+          const sf = shape ? await rust({ cmd: 'field', src: shape, type: 'v3' }) : null
+          const moved = shape ? Float32Array.from((await rust({ cmd: 'field_eval', src: shape, vertices: Array.from(tp), normals: Array.from(un), t, s: [0, 0, 0, 0] })).vertices) : undefined
+          const drawnN = unitNormals(moved ?? tp, ti)
+          const lv = Float32Array.from((await rust({ cmd: 'field_eval', src: light, vertices: Array.from(moved ?? tp), normals: Array.from(drawnN), t, s: [0, 0, 0, 0] })).vertices)
+          for (const [yaw, pitch] of [[0.6, 0.5], [2.1, 0.9]] as const) {
+            const tint = [0.5, 0.82, 0.78]
+            const g = await pr.pixels(320, 200, yaw, pitch, tint, 1, 0, { wgsl: sf?.wgsl ?? '', light: lf.wgsl, t, s: [0, 0, 0, 0] })
+            const c = rasterize(tp, ti, 320, 200, { yaw, pitch, tint, scale: 1, swell: 0, ...(moved ? { moved } : {}), lights: lv })
+            const fixed = rasterize(tp, ti, 320, 200, { yaw, pitch, tint, scale: 1, swell: 0, ...(moved ? { moved } : {}) })
+            shaped.push({ shape, light, t, yaw, pitch, ...comparePixels(g, c), light_vs_fixed_mean: comparePixels(c, fixed).colour_mean })
+          }
+        }
       } catch (e) { shaped.push({ skipped: String(e) }) }
       // motions: the vertices stepped by the GPU kernel against the Rust CPU reference of the same steps
       // (state after 2 s at 60 Hz, then 2 s more continued), then the drawing of the moved mesh

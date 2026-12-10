@@ -1,6 +1,6 @@
 {
  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
- "started": 1796859442597,
+ "started": 1796864208948,
  "adapter": {
   "vendor": "google",
   "architecture": "swiftshader",
@@ -346,6 +346,96 @@
     "colour_mean": 0.352,
     "colour_over_2": 32,
     "colour_vs_tint_mean": 116.596
+   },
+   {
+    "shape": "",
+    "light": "normalize(vec3(2.0, 0.0, 1.0) - p) * 1.2",
+    "t": 0,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6081,
+    "covered_b": 6080,
+    "coverage_diff": 5,
+    "colour_max": 89,
+    "colour_mean": 0.241,
+    "colour_over_2": 12,
+    "light_vs_fixed_mean": 69.816
+   },
+   {
+    "shape": "",
+    "light": "normalize(vec3(2.0, 0.0, 1.0) - p) * 1.2",
+    "t": 0,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7379,
+    "covered_b": 7382,
+    "coverage_diff": 11,
+    "colour_max": 77,
+    "colour_mean": 0.281,
+    "colour_over_2": 9,
+    "light_vs_fixed_mean": 78.268
+   },
+   {
+    "shape": "",
+    "light": "vec3(sin(t * 2.0), cos(t * 2.0), 0.5)",
+    "t": 0.8,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6081,
+    "covered_b": 6080,
+    "coverage_diff": 5,
+    "colour_max": 31,
+    "colour_mean": 0.227,
+    "colour_over_2": 5,
+    "light_vs_fixed_mean": 44.414
+   },
+   {
+    "shape": "",
+    "light": "vec3(sin(t * 2.0), cos(t * 2.0), 0.5)",
+    "t": 0.8,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7379,
+    "covered_b": 7382,
+    "coverage_diff": 11,
+    "colour_max": 132,
+    "colour_mean": 0.328,
+    "colour_over_2": 7,
+    "light_vs_fixed_mean": 61.572
+   },
+   {
+    "shape": "p + n * 0.1 * sin(p.z * 8.0)",
+    "light": "(vec3(0.0, 0.0, 3.0) - p) * 0.4",
+    "t": 0,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6526,
+    "covered_b": 6530,
+    "coverage_diff": 6,
+    "colour_max": 7,
+    "colour_mean": 0.28,
+    "colour_over_2": 11,
+    "light_vs_fixed_mean": 20.97
+   },
+   {
+    "shape": "p + n * 0.1 * sin(p.z * 8.0)",
+    "light": "(vec3(0.0, 0.0, 3.0) - p) * 0.4",
+    "t": 0,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 8034,
+    "covered_b": 8032,
+    "coverage_diff": 4,
+    "colour_max": 6,
+    "colour_mean": 0.268,
+    "colour_over_2": 25,
+    "light_vs_fixed_mean": 39.473
    }
   ],
   "motions": [
@@ -463,7 +553,7 @@
  },
  "marks": [
   {
-   "t": 1796859442611,
+   "t": 1796864208962,
    "phase": "render-pixels"
   }
  ]

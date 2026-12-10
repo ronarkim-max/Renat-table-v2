@@ -710,6 +710,11 @@ function colourOf(node: string): string | null {
   const c = view?.surfaces[node]?.controls.find(x => x.id === 'colour'), v = typeof c?.value === 'string' ? c.value.trim() : ''
   return v || null
 }
+/** A mesh_view's light expression (mesh_view ≥ 0.1.5; "" = the fixed light). */
+function lightOf(node: string): string | null {
+  const c = view?.surfaces[node]?.controls.find(x => x.id === 'light'), v = typeof c?.value === 'string' ? c.value.trim() : ''
+  return v || null
+}
 /** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
 function motionOf(node: string): { src: string; hz: number; damping: number } | null {
   const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
@@ -748,7 +753,7 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
 }
 /** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
-function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' = 'field'): { wgsl: string } | { error: string } | null {
+function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' | 'light' = 'field'): { wgsl: string } | { error: string } | null {
   const key = `${name}\n${src}`, have = fields.get(key)
   if (have === 'pending') return null
   if (have) return have
@@ -861,12 +866,13 @@ function paintLane(el: HTMLElement) {
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
         const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion') : null
-        const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : ''
+        const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
+        const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
         if (mo && mw) stepLaneMotion(el, st, w.node, mw, mo, m)
-        const field: FieldDraw | undefined = sw || cw || mw ? { wgsl: sw, colour: cw, motion: !!mw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
+        const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
         const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''
-        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}`
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${say(li, fl, '빛 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}`
       } else {
         st.draw(v.yaw, v.pitch)
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`
@@ -1178,8 +1184,8 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   ta.setAttribute('aria-label', c.label)
   const note = document.createElement('div')
   note.className = 'expr-note'
-  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · t 시간 · s1..s4 신호' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
-  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : '비우면 멈춤'
+  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
+  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'light' ? '비우면 고정된 빛' : '비우면 멈춤'
   let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
   const check = () => {
     const src = ta.value.trim(), my = ++seq
@@ -1355,7 +1361,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     row.append(label, sel, lock)
     return row
   }
-  if (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion')) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  if (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light')) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
   if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room

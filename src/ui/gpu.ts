@@ -37,13 +37,18 @@ const MAP = (globalThis as any).GPUMapMode ?? {}
  * the shape (after the motion) and its original normal, clamped to 0..1 and interpolated; without one every
  * vertex has the tint. Expressions may carry the noise helper (`fn rn_hash`…): it goes in once per shader.
  */
-const meshWgsl = (colour: string | null, deformed: boolean, motion: boolean) => /* wgsl */ `
+const meshWgsl = (colour: string | null, deformed: boolean, motion: boolean, light: string | null = null) => {
+  // the noise helper once: the light's copy goes when the colour has one
+  let lt = light
+  if (lt && colour?.includes('fn rn_hash')) lt = lt.slice(lt.indexOf('fn light('))
+  return /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 ${deformed ? '@group(0) @binding(1) var<storage, read> pout: array<vec4f>;\n@group(0) @binding(2) var<storage, read> nout: array<vec4f>;' : ''}
 ${motion ? '@group(0) @binding(3) var<storage, read> st: array<vec4f>;' : ''}
-struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32, @location(2) c: vec3f }
+struct V { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) z: f32, @location(2) c: vec3f${lt ? ', @location(3) l: vec3f' : ''} }
 ${colour || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u.tint.rgb; }'}
+${lt ?? ''}
 // view.x = scale about the mesh center, view.y = swell along the vertex normal (absolute units)
 @vertex fn vs(@location(0) pa: vec3f, @location(1) n0: vec3f, @builtin(vertex_index) vi: u32) -> V {
   let p0 = ${motion ? 'st[2u * vi].xyz' : 'pa'};
@@ -53,12 +58,14 @@ ${colour || 'fn colour(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return u
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
   let q = u.center.xyz + (p - u.center.xyz) * u.view.x + nn * u.view.y;
   var o: V; o.pos = u.mvp * vec4f(q, 1.0); o.n = n; o.z = o.pos.z / o.pos.w;
+  ${lt ? 'o.l = light(p, nn, u.ft.x, u.fs);' : ''}
   o.c = clamp(colour(p0, nn0, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)); return o;
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-  let d = abs(dot(normalize(v.n), normalize(u.light.xyz)));
+  let d = ${lt ? 'abs(dot(normalize(v.n), v.l))' : 'abs(dot(normalize(v.n), normalize(u.light.xyz)))'};
   return vec4f(v.c * (0.25 + 0.75 * d), 1.0);
 }`
+}
 
 /** Each vertex's deformed position: the shape field of (its motion position or rest, its original normal). */
 const deformWgsl = (field: string | null, motion: boolean) => /* wgsl */ `
@@ -101,7 +108,7 @@ const NORMALS_WGSL = /* wgsl */ `
  * A shape and/or colour for the shader: their WGSL (from the Rust engine; "" = none), the time and s1..s4.
  * `motion`: draw the vertices where the last stepMotion left them (shape and colour see those positions).
  */
-export interface FieldDraw { wgsl: string; t: number; s: number[]; colour?: string; motion?: boolean }
+export interface FieldDraw { wgsl: string; t: number; s: number[]; colour?: string; motion?: boolean; light?: string }
 
 /** Orbit-camera mesh renderer on a canvas. */
 export class MeshRenderer {
@@ -132,14 +139,14 @@ export class MeshRenderer {
   private format = ''
   /** pipelines by output format and field (a new shape compiles a new one; a few are kept) */
   private pipes = new Map<string, { pipe: any; deform: any; motion: boolean; deformed: boolean }>()
-  private pipeline(format: string, field: string | null, colour: string | null = null, motion = false): { pipe: any; bind: any; deform?: any; dbind?: any } {
+  private pipeline(format: string, field: string | null, colour: string | null = null, motion = false, light: string | null = null): { pipe: any; bind: any; deform?: any; dbind?: any } {
     const deformed = !!field || motion
     // the colour's noise helper is left out when the deform shader has it (separate modules: keep both)
-    const key = `${format}\n${field ?? ''}\n${colour ?? ''}\n${motion}`
+    const key = `${format}\n${field ?? ''}\n${colour ?? ''}\n${motion}\n${light ?? ''}`
     let have = this.pipes.get(key)
     if (!have) {
       const device = this.device
-      const mod = device.createShaderModule({ code: meshWgsl(colour, deformed, motion) })
+      const mod = device.createShaderModule({ code: meshWgsl(colour, deformed, motion, light) })
       const pipe = device.createRenderPipeline({
         layout: 'auto',
         vertex: { module: mod, entryPoint: 'vs', buffers: [
@@ -331,7 +338,7 @@ export class MeshRenderer {
       this.depth = this.device.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     }
     this.uniforms(w, h, yaw, pitch, tint, scale, swell, field)
-    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion)
+    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion, field?.light || null)
     const enc = this.device.createCommandEncoder()
     this.encodeDeform(enc, pp)
     const pass = enc.beginRenderPass({
@@ -351,7 +358,7 @@ export class MeshRenderer {
    */
   async pixels(w: number, h: number, yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0, field?: FieldDraw): Promise<Uint8Array> {
     const dev = this.device
-    const pp = this.pipeline('rgba8unorm', field?.wgsl || null, field?.colour || null, !!field?.motion)
+    const pp = this.pipeline('rgba8unorm', field?.wgsl || null, field?.colour || null, !!field?.motion, field?.light || null)
     const tex = dev.createTexture({ size: [w, h], format: 'rgba8unorm', usage: TEX.RENDER_ATTACHMENT | TEX.COPY_SRC })
     const dep = dev.createTexture({ size: [w, h], format: 'depth24plus', usage: TEX.RENDER_ATTACHMENT })
     const row = Math.ceil((w * 4) / 256) * 256
