@@ -302,7 +302,9 @@ const DEFS: Def[] = [
     state_schema: { w: 'write index of the travel line', buf: 'the travel line (sound on its way)', dh: 'distance history (for the time the sound left)', qh: 'direction history', sx: 'gliding x', sy: 'gliding y', sz: 'gliding z', ux: 'first glide stage x', uy: 'first glide stage y', uz: 'first glide stage z', primed: '1 after the first sample' },
     ports: [sig('in', 'in', '1', { optional: true }), sig('x', 'in', 'm', { optional: true }), sig('y', 'in', 'm', { optional: true }), sig('z', 'in', 'm', { optional: true }), sig('left', 'out'), sig('right', 'out')],
     parameters: [num('x', 0, [-1000, 1000], 'm'), num('y', 1, [-1000, 1000], 'm'), num('z', 0, [-1000, 1000], 'm'),
-      num('glide_s', 0.005, [0, 10], 's'), num('speed_ms', 343, [1, 1e6], 'm/s', 'rebuild'), num('max_dist_m', 100, [0, 10000], 'm', 'rebuild')],
+      num('glide_s', 0.005, [0, 10], 's'), num('speed_ms', 343, [1, 1e6], 'm/s', 'rebuild'), num('max_dist_m', 100, [0, 10000], 'm', 'rebuild'),
+      // 0.1.1: a room around the listener (first reflections from its walls; 0 = no walls on that axis)
+      num('room_w', 0, [0, 1000], 'm'), num('room_d', 0, [0, 1000], 'm'), num('room_h', 0, [0, 1000], 'm'), num('absorb', 0.3, [0, 1])],
   },
   {
     // sensor: a recorded take (microphone today); the data lives beside the work, the node holds its hash

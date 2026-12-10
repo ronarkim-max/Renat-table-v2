@@ -54,3 +54,23 @@ test('place: arrival time and level, direction, Doppler of a moving source, real
   assert.ok(d < 1e-6, `realtime = batch (${d})`)
   t.diagnostic(`realtime vs batch ${d}`)
 })
+
+test('place 0.1.1 room: each wall\'s first reflection arrives at its mirror image\'s distance, at (1 − absorb)/d; 0.1.0 has none', async () => {
+  const { KERNELS } = await import('../src/core/kernels.ts')
+  const run = (p: Record<string, number>) => {
+    const k = new KERNELS['Place']!(); k.init({ x: 0, y: 2, z: 0, glide_s: 0, speed_ms: 343, max_dist_m: 30, room_w: 0, room_d: 0, room_h: 0, absorb: 0.5, ...p }, 0, 48000, 2000)
+    const x = new Float64Array(2000); x[0] = 1
+    const L = new Float64Array(2000), R = new Float64Array(2000)
+    k.process([x, null, null, null], [2000, 0, 0, 0], [L, R], 2000)
+    return L
+  }
+  const around = (L: Float64Array, d: number) => { const c = (d / 343) * 48000; let s = 0; for (let i = Math.floor(c) - 1; i <= Math.ceil(c) + 1; i++) s += L[i]!; return s }
+  const L = run({ room_d: 8 }), h = Math.SQRT1_2
+  for (const [d, level, what] of [[2, 1 / 2, 'direct'], [6, 0.5 / 6, 'the wall ahead (y = 4)'], [10, 0.5 / 10, 'the wall behind (y = −4)']] as const)
+    assert.ok(Math.abs(around(L, d) - level * h) < 1e-9, `${what}: ${around(L, d)} vs ${level * h}`)
+  const total = L.reduce((a, b) => a + Math.abs(b), 0)
+  assert.ok(Math.abs(total - (1 / 2 + 0.5 / 6 + 0.5 / 10) * h) < 1e-9, 'nothing else')
+  assert.ok(Math.abs(run({}).reduce((a, b) => a + Math.abs(b), 0) - h / 2) < 1e-9, 'no room: only the direct sound')
+  const { ARCHIVE } = await import('../src/core/primitives-archive/index.ts')
+  assert.ok(ARCHIVE.some(a => a.manifest.module.id === 'renat.prim.place' && a.manifest.module.version === '0.1.0' && !a.manifest.parameters.some(p => p.id === 'room_w')), '0.1.0 kept as it was')
+})

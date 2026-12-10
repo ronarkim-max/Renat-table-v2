@@ -470,6 +470,9 @@ export class Pan implements RtKernel {
  * The position glides (two one-pole stages, glide_s each: critically damped): a source has mass, and a
  * position stepped by automation or a control signal would otherwise click or warble as the travel time jumps. Lines are sized once from max_dist_m;
  * nothing is allocated in process().
+ * 0.1.1: a room — walls at x = ±room_w/2, y = ±room_d/2, z = ±room_h/2 around the listener (0 = no walls on
+ * that axis). Each wall adds the source's mirror image (first reflections), heard from its own direction at its
+ * own distance and time, scaled by 1 − absorb. Reflections use the distance now (the travel line is shared).
  */
 export class Place implements RtKernel {
   p: any = {}
@@ -518,8 +521,18 @@ export class Place implements RtKernel {
       let tau = Math.min(maxD, d * k0)
       for (let it = 0; it < 3; it++) tau = Math.min(maxD, this.at(this.dh, tau) * k0)
       const g = this.at(this.buf, tau) / Math.max(1, tau / k0), th = (this.at(this.qh, tau) + 1) * (Math.PI / 4)
+      let l = g * Math.cos(th), r = g * Math.sin(th)
+      const W = this.p.room_w, D = this.p.room_d, Hh = this.p.room_h, keep = 1 - this.p.absorb
+      if (W > 0 || D > 0 || Hh > 0) for (let m = 0; m < 6; m++) {
+        const ax = m >> 1, size = ax === 0 ? W : ax === 1 ? D : Hh
+        if (!(size > 0)) continue
+        const sg = m & 1 ? -1 : 1, ix = ax === 0 ? sg * size - px : px, iy = ax === 1 ? sg * size - py : py, iz = ax === 2 ? sg * size - pz : pz
+        const ih = Math.sqrt(ix * ix + iy * iy), id = Math.sqrt(ih * ih + iz * iz)
+        const gm = keep * this.at(this.buf, Math.min(maxD, id * k0)) / Math.max(1, id), tm = ((ih > 0 ? ix / ih : 0) + 1) * (Math.PI / 4)
+        l += gm * Math.cos(tm); r += gm * Math.sin(tm)
+      }
       this.w = (this.w + 1) % B
-      L[i] = g * Math.cos(th); R[i] = g * Math.sin(th)
+      L[i] = l; R[i] = r
     }
   }
   snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed } }

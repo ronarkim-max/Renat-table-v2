@@ -13,6 +13,7 @@ import { Engine } from '../src/core/engine.ts'
 import { RustEngine } from '../src/host/rust-engine.ts'
 import { fuzzOps } from './fuzz-graphs.ts'
 import { cmd, tmp } from './helpers.ts'
+import type { Op } from '../src/core/types.ts'
 
 const built = RustEngine.locate() !== null
 
@@ -77,4 +78,30 @@ test('session: WAV through Rust when built; a dead engine → the TypeScript pat
   const b = await s.exportWav()
   assert.ok(b.ok, 'still exports'); assert.equal(s.lastAudioEngine.engine, 'ts'); assert.match(s.lastAudioEngine.reason ?? '', /exited|EPIPE|engine/)
   assert.deepEqual([...(b as any).bytes], [...(a as any).bytes], 'one oscillator into one speaker: the same file either way')
+})
+
+test('Rust engine: a jump through a stateful primitive outside the fuzz graphs (place, with a room) continues in TypeScript', { skip: !built && 'renat-engine not built (cargo build --release in rust/)' }, async t => {
+  const eng = RustEngine.find()!
+  t.after(() => eng.close())
+  const s = WorkStore.create(tmp(t), 'rp'); t.after(() => s.close())
+  const H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
+  const node = (id: string, m: string, params: Record<string, unknown>, domain?: 'audio'): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) } })
+  const wire = (id: string, a: string, ap: string, b: string, bp: string): Op => ({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+  assert.ok(s.commit(cmd(s, [...['place', 'oscillator', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 48000 } as Op,
+    node('src', 'oscillator', { freq: 330, amp: 0.5 }, 'audio'), node('mv', 'oscillator', { freq: 1.5, amp: 3 }, 'audio'),
+    node('p', 'place', { x: 1, y: 2, room_w: 6, room_d: 9, room_h: 3, absorb: 0.4 }, 'audio'), node('spk', 'audio_out', { gain: 1 }),
+    wire('a', 'src', 'out', 'p', 'in'), wire('b', 'mv', 'out', 'p', 'x'), wire('c', 'p', 'left', 'spk', 'left'), wire('d', 'p', 'right', 'spk', 'right')])).ok)
+  const e = new Engine(s.registry), res = await e.render(s.current.content); e.dispose()
+  const plan = buildRtPlan(s.current.content, s.registry, res, true), n = 48000
+  const g = new RtGraph(plan, 128), L = new Float32Array(n), R = new Float32Array(n)
+  for (let i = 0; i < n; i += 128) g.process([L.subarray(i, i + 128), R.subarray(i, i + 128)], 128)
+  const at = 128 * 150
+  const { state } = await eng.seekState(plan, at / 48000)
+  assert.ok(state.kernels.some((k: any) => k.id === 'p'), 'the Rust jump state carries the place node (its travel line and histories)')
+  const ts = new RtGraph(plan, 128)
+  assert.ok(ts.importState({ ...state, rings: state.rings.map((x: any) => ({ ...x, buf: Float64Array.from(x.buf) })) }))
+  const o = [new Float32Array(128), new Float32Array(128)]
+  let d = 0
+  for (let i = 0; i < 8; i++) { ts.process(o, 128); for (let j = 0; j < 128; j++) d = Math.max(d, Math.abs(o[0]![j]! - L[at + i * 128 + j]!), Math.abs(o[1]![j]! - R[at + i * 128 + j]!)) }
+  assert.ok(d < 1e-6, `continues as the uninterrupted TypeScript graph (${d})`)
 })

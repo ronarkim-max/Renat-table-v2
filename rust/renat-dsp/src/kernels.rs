@@ -500,12 +500,14 @@ impl Kernel for Pan {
 
 /// A sound at a point in 3D (listener at the origin facing +y, z up): direction, arrival and level all at the retarded
 /// time τ = d(t − τ)/c (three fixed-point steps on a distance history: Doppler f·c/(c+v)), level 1/d, position gliding in two one-pole stages.
-pub struct Place { x: f64, y: f64, z: f64, glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
+pub struct Place { x: f64, y: f64, z: f64, room: [f64; 3], absorb: f64, glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
 impl Place {
     pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
         let speed = p_num(p, "speed_ms");
         let len = f64::max(4.0, (p_num(p, "max_dist_m") / speed * rate).ceil() + 4.0) as usize;
-        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
+        // 0.1.1 room (absent in 0.1.0 pins: NaN = no walls)
+        let z0 = |k: &str| { let v = p_num(p, k); if v.is_nan() { 0.0 } else { v } };
+        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), room: [z0("room_w"), z0("room_d"), z0("room_h")], absorb: z0("absorb"), glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
     }
 }
 fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
@@ -521,7 +523,8 @@ impl Kernel for Place {
     fn copy_state(&mut self, from: &dyn Kernel) {
         if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh) } self.w = o.w; self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
     }
-    fn set(&mut self, id: &str, v: &Value) { match id { "x" => self.x = num(v), "y" => self.y = num(v), "z" => self.z = num(v), "glide_s" => self.glide_s = num(v), _ => {} } }
+    fn set(&mut self, id: &str, v: &Value) { match id { "x" => self.x = num(v), "y" => self.y = num(v), "z" => self.z = num(v), "glide_s" => self.glide_s = num(v),
+        "room_w" => self.room[0] = num(v), "room_d" => self.room[1] = num(v), "room_h" => self.room[2] = num(v), "absorb" => self.absorb = num(v), _ => {} } }
     fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
         let (x, xi, yi, zi) = (ins.first().copied().flatten(), ins.get(1).copied().flatten(), ins.get(2).copied().flatten(), ins.get(3).copied().flatten());
         let (l, r) = outs.split_at_mut(1);
@@ -545,8 +548,22 @@ impl Kernel for Place {
             for _ in 0..3 { tau = js_min(max_d, line_at(&self.dh, self.w, tau) * k0) }
             let g = line_at(&self.buf, self.w, tau) / js_max(1.0, tau / k0);
             let th = (line_at(&self.qh, self.w, tau) + 1.0) * (std::f64::consts::PI / 4.0);
+            let (mut lo, mut ro) = (g * libm::cos(th), g * libm::sin(th));
+            let keep = 1.0 - self.absorb;
+            if self.room.iter().any(|&s| s > 0.0) {
+                for m in 0..6usize {
+                    let ax = m >> 1; let size = self.room[ax];
+                    if !(size > 0.0) { continue }
+                    let sg = if m & 1 == 1 { -1.0 } else { 1.0 };
+                    let ix = if ax == 0 { sg * size - px } else { px }; let iy = if ax == 1 { sg * size - py } else { py }; let iz = if ax == 2 { sg * size - pz } else { pz };
+                    let ih = (ix * ix + iy * iy).sqrt(); let id = (ih * ih + iz * iz).sqrt();
+                    let gm = keep * line_at(&self.buf, self.w, js_min(max_d, id * k0)) / js_max(1.0, id);
+                    let tm = ((if ih > 0.0 { ix / ih } else { 0.0 }) + 1.0) * (std::f64::consts::PI / 4.0);
+                    lo += gm * libm::cos(tm); ro += gm * libm::sin(tm);
+                }
+            }
             self.w = (self.w + 1) % bl;
-            l[i] = g * libm::cos(th); r[i] = g * libm::sin(th);
+            l[i] = lo; r[i] = ro;
         }
     }
     fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed })) }

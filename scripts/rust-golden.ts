@@ -70,6 +70,34 @@ let n = 0
   }
   s0.close()
 }
+// ---------------------------------------------------------------- stateful primitives heard (state handed over)
+// each stateful primitive that is not in the fuzz graphs, on the speakers: TypeScript's state halfway, Rust continues
+let nsp = 0
+{
+  for (const [prim, variant] of [['place', { x: 1, y: 2, z: 0.5, room_w: 6, room_d: 9, room_h: 3, absorb: 0.4 }], ['place', { x: -2, y: 1 }]] as const) {
+    const s = store(`sp${nsp}`), H = (id: string) => s.registry.native(`renat.prim.${id}`).manifest.module.hash
+    const ops: Op[] = [...[prim, 'oscillator', 'audio_out'].map(x => ({ op: 'pinModule', pin: s.registry.pinOf(H(x)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 48000 } as Op,
+      { op: 'addNode', node: { id: 'src', module: H('oscillator'), label: 'src', params: { freq: 330, amp: 0.5 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+      { op: 'addNode', node: { id: 'mv', module: H('oscillator'), label: 'mv', params: { freq: 1.5, amp: 3 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+      { op: 'addNode', node: { id: 'p', module: H(prim), label: 'p', params: variant as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+      { op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: { gain: 1 } as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+      { op: 'connect', edge: { id: 'a', from: { node: 'src', port: 'out' }, to: { node: 'p', port: 'in' } } },
+      { op: 'connect', edge: { id: 'b', from: { node: 'mv', port: 'out' }, to: { node: 'p', port: 'x' } } },
+      { op: 'connect', edge: { id: 'c', from: { node: 'p', port: 'left' }, to: { node: 'spk', port: 'left' } } }]
+    if (!commit(s, ops).ok) throw new Error(`state case ${prim} did not commit`)
+    const e = new Engine(s.registry), res = await e.render(s.current.content); e.dispose()
+    const plan = buildRtPlan(s.current.content, s.registry, res, true), frames = 48000
+    const g = new RtGraph(plan, 128), L = new Float32Array(128), R = new Float32Array(128), half = Math.floor(frames / 2 / 128) * 128
+    for (let i = 0; i < half; i += 128) g.process([L, R], 128)
+    const state = g.exportState()
+    const st = { ...state, rings: state.rings.map(r => ({ ...r, buf: Array.from(r.buf) })), kernels: state.kernels.map(k => ({ ...k, v: Object.fromEntries(Object.entries(k.v).map(([a, b]) => [a, b instanceof Float64Array ? Array.from(b) : b])) })) }
+    if (!st.kernels.some(k => k.id === 'p')) throw new Error(`${prim}: TypeScript exported no state for it`)
+    const out: number[] = []
+    for (let i = half; i + 128 <= frames; i += 128) { g.process([L, R], 128); out.push(...L) }
+    save(`state-prim-${nsp}`, { kind: 'state', label: `${prim} ${JSON.stringify(variant)}: TypeScript state at ${half}, then 128-sample blocks`, block: 128, frames: out.length, state: st, plan: planOf(plan) }, [out])
+    s.close(); nsp++
+  }
+}
 // ---------------------------------------------------------------- random feedback graphs (device output)
 let nf = 0, ns = 0
 for (let seed = 1; seed <= Number(process.env.GOLDEN_FUZZ_N ?? 60); seed++) {
@@ -147,4 +175,4 @@ let nl = 0
     nl++
   }
 }
-console.log(JSON.stringify({ dir, primitive_cases: n, fuzz_cases: nf, state_cases: ns, live_cases: nl }))
+console.log(JSON.stringify({ dir, primitive_cases: n, fuzz_cases: nf, state_cases: ns + nsp, live_cases: nl }))
