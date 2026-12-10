@@ -1,0 +1,41 @@
+# Renat Table V2 — the Rust build on this PC and native playback (user approval 2026-12-10).
+# In the test clone only (not the user's other work folders): fetch the branch, build the Rust workspace in
+# release, run its tests, add the official wasm32 target (rustup) and build the DSP core for it, build the
+# native player (cpal, WASAPI), play a short realtime plan on the default output at a quiet level (gain 0.1,
+# 5 s, the speaker guard on), and run the TS = Rust parity check (npm run check:rust). Writes
+# rust-native.log and rust-native.done next to this script. Changes nothing outside the clone and Cargo's caches.
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$branch = if ($env:RENAT_TABLE_BRANCH) { $env:RENAT_TABLE_BRANCH } else { 'claude/v2-p0-03' }
+$repo = if ($env:RENAT_TABLE_TEST_CLONE) { $env:RENAT_TABLE_TEST_CLONE } else { Join-Path $env:USERPROFILE 'Documents\Codex\renat-table-v2-wsltest' }
+$log = Join-Path $dir 'rust-native.log'
+$done = Join-Path $dir 'rust-native.done'
+foreach ($f in @($log, $done)) { if (Test-Path $f) { Remove-Item $f } }
+$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+function Step($name, [scriptblock]$b) {
+  "== $name"
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  & $b 2>&1 | ForEach-Object { "$_" }
+  "== $name: exit $LASTEXITCODE, $([math]::Round($t.Elapsed.TotalSeconds, 1)) s"
+}
+& {
+  git -C $repo fetch --quiet origin $branch 2>&1; git -C $repo checkout --quiet -B $branch FETCH_HEAD 2>&1
+  'commit:'; git -C $repo rev-parse --short HEAD
+  'cpu:'; (Get-CimInstance Win32_Processor | Select-Object -First 1).Name; "logical cores: $([Environment]::ProcessorCount)"
+  Set-Location $repo
+  Step 'toolchain' { rustc --version; cargo --version; rustup show active-toolchain }
+  Set-Location (Join-Path $repo 'rust')
+  Step 'build release' { cargo build --release --quiet }
+  Step 'rust tests' { cargo test --release --quiet -p renat-core -p renat-ir -p renat-dsp }
+  Step 'wasm32 target' { rustup target add wasm32-unknown-unknown }
+  Step 'wasm32 build (DSP core)' { cargo build --release --quiet --target wasm32-unknown-unknown -p renat-dsp --lib; Get-ChildItem target\wasm32-unknown-unknown\release\*.rlib | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1KB)) KB" } }
+  Step 'native player build' { cargo build --release --quiet --features play -p renat-dsp --bin renat-play }
+  Set-Location $repo
+  if (-not (Test-Path node_modules)) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
+  $plan = Join-Path $env:TEMP 'renat-native-plan.json'
+  Step 'plan' { node scripts/export-plan.ts 4 $plan }
+  Step 'bench (no device)' { & rust\target\release\renat-bench.exe $plan 4 }
+  Step 'native playback (5 s, gain 0.1)' { & rust\target\release\renat-play.exe $plan 5 0.1 }
+  Remove-Item $plan -ErrorAction SilentlyContinue
+  Step 'parity TS = Rust (npm run check:rust)' { npm run check:rust 2>&1 | Select-Object -Last 25 }
+} *>&1 | Out-File -Encoding utf8 $log
+'done' | Out-File $done

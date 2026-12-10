@@ -11,3 +11,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 libm = "0.2"
 renat-ir = { path = "../renat-ir" }
+cpal = { version = "0.15", optional = true }
+
+[features]
+# native playback on this computer's sound device (renat-play); off by default (the container has no device)
+play = ["dep:cpal"]
+
+[[bin]]
+name = "renat-play"
+required-features = ["play"]
