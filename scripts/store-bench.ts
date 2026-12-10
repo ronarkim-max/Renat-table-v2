@@ -1,7 +1,7 @@
 /**
  * Commit cost of the two work stores (same work, same commands): `node scripts/store-bench.ts [nodes] [commits]`.
  * The TypeScript WorkStore in this process, and the Rust store (rust/renat-core) through the synchronous
- * bridge the host uses (RENAT_STORE=rust). Each commit is durable (fsync) in both.
+ * bridge the host uses (the default where the engine is built). Each commit is durable (fsync) in both.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

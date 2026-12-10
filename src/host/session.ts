@@ -20,8 +20,12 @@ import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertRes
 import { RustWorkStore } from './rust-store.ts'
 import { VERSIONS } from '../core/versions.ts'
 
-/** `RENAT_STORE=rust`: the work store runs in the Rust engine (same files, same rules; rust/renat-core store.rs). */
-const rustStore = () => process.env.RENAT_STORE === 'rust' && RustWorkStore.available()
+/**
+ * The work store runs in the Rust engine (rust/renat-core store.rs) where the engine is built (same files, same
+ * rules as the TypeScript store; a stopped engine is restarted on the files). `RENAT_STORE=ts`: the TypeScript
+ * store. Without a built engine (the PC until Rust is built there) the TypeScript store too.
+ */
+const rustStore = () => process.env.RENAT_STORE !== 'ts' && RustWorkStore.available()
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'

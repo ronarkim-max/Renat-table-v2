@@ -44,5 +44,9 @@ export class RustSync {
     }
   }
 
+  /** Has the engine stopped (a later call would throw)? */
+  get stopped(): string | null { return this.dead }
+  /** Tests: stop the engine process as a crash would. */
+  killEngine(): void { this.port.postMessage({ kill: true }) }
   close(): void { void this.w.terminate() }
 }

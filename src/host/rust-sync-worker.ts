@@ -19,4 +19,4 @@ p.stdout.on('data', (d: string) => {
 })
 p.on('exit', code => reply({ dead: `rust engine exited (${code})` }))
 p.on('error', e => reply({ dead: String(e) }))
-port.on('message', (m: { line: string }) => p.stdin.write(m.line + '\n'))
+port.on('message', (m: { line?: string; kill?: boolean }) => { if (m.kill) p.kill('SIGKILL'); else p.stdin.write(m.line + '\n') })

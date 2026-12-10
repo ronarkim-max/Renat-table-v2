@@ -1,7 +1,7 @@
 /**
  * The work store run by the Rust engine (rust/renat-core store.rs) behind WorkStore's synchronous API, so
- * the host (Session) can use either: `RENAT_STORE=rust` (when the engine is built) or the TypeScript
- * store. The files are the same; a work opened by one can be opened by the other. The module registry
+ * the host (Session) can use either: this one by default where the engine is built, or the TypeScript
+ * store (`RENAT_STORE=ts`). The files are the same; a work opened by one can be opened by the other. The module registry
  * stays in TypeScript (native primitives, admission of stored modules); the engine gets its manifests at
  * open and again whenever the registry has changed, before a write.
  */
@@ -30,6 +30,9 @@ export function applyPatch(base: WorkContent, p: { whole?: WorkContent; top?: Re
   }
   return out as unknown as WorkContent
 }
+
+/** the store calls that change nothing (safe to ask again after a restart) */
+const READS = new Set(['head', 'load', 'loadPatch', 'history', 'issues', 'preview', 'pending', 'versions'])
 
 export class RustWorkStore {
   readonly registry: Registry
@@ -62,8 +65,30 @@ export class RustWorkStore {
     if (s !== this.regSig) { this.call('setRegistry', {}, { registry: this.manifests() }); this.regSig = s }
   }
   private call(call: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): any {
-    return this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result
+    try { return this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result }
+    catch (e) {
+      // the engine process stopped (a crash, a kill): everything it wrote is in the work's files. Start a new
+      // one on them and ask again — a read always; a write only if the work is still where it was before it
+      // (the stopped engine did not apply it), otherwise say so instead of applying it twice.
+      if (!this.rs.stopped || this.restarts >= 3) throw e
+      const before = this.head
+      this.reopen()
+      if (call === 'close') return null
+      if (READS.has(call) || (this.head.revision === before?.revision && this.head.hash === before?.hash)) return this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result
+      throw new Error(`the Rust engine stopped during "${call}" and was restarted: the work is now at revision ${this.head.revision}; check it before repeating the change`)
+    }
   }
+  /** times the engine was restarted for this work (a fourth stop is an error) */
+  restarts = 0
+  private reopen(): void {
+    this.restarts++
+    this.rs.close()
+    this.rs = new RustSync(RustEngine.locate()!)
+    const r = this.rs.call({ cmd: 'store_open', dir: this.dir, recover: false, registry: this.manifests() })
+    this.handle = r.handle; this.head = r.head; this.regSig = this.sig()
+  }
+  /** Tests: stop the engine as a crash would. */
+  killEngineForTest(): void { this.rs.killEngine() }
   private refreshHead(): void { this.head = this.call('head') }
 
   static create(dir: string, workId: string, title?: string): RustWorkStore {

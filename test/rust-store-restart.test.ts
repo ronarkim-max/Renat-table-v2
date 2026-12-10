@@ -1,0 +1,57 @@
+/**
+ * The Rust store's engine process can stop (a crash, a kill). Everything it wrote is in the work's files, so the
+ * host's RustWorkStore starts a new engine on them: reads are asked again, a write that the stopped engine did
+ * not apply is sent again, the work is never left half-written, and the TypeScript store opens the same files
+ * at the same head. After three restarts a fourth stop is an error (no endless restarting).
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { WorkStore } from '../src/core/store.ts'
+import { RustEngine } from '../src/host/rust-engine.ts'
+import { RustWorkStore } from '../src/host/rust-store.ts'
+import type { Op } from '../src/core/types.ts'
+import { tmp } from './helpers.ts'
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+test('Rust store: the engine stops, a new one takes over on the same files', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const dir = tmp(t)
+  const rs = RustWorkStore.create(dir, 'w', 'W')
+  t.after(() => rs.close())
+  const H = rs.registry.native('renat.prim.oscillator').manifest.module.hash
+  let k = 0
+  const commit = (ops: Op[]) => rs.commit({ commandId: `c${k++}`, expectedRevision: rs.current.head.revision, expectedHash: rs.current.head.hash, origin: 'human', label: 'x', ops })
+  assert.equal(commit([{ op: 'pinModule', pin: rs.registry.pinOf(H) }]).ok, true)
+  const node = (id: string, freq: number) => ({ op: 'addNode', node: { id, module: H, label: id, params: { freq }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }) as Op
+  assert.equal(commit([node('a', 110)]).ok, true)
+  const head1 = rs.current.head
+
+  // a read after the engine stopped: answered by a new engine, same head
+  rs.killEngineForTest(); await sleep(200)
+  assert.deepEqual(rs.history().undo.length, 2)
+  assert.equal(rs.restarts, 1)
+  assert.deepEqual(rs.current.head, head1)
+
+  // a write as the first call after a stop: not applied by the stopped engine, so it is sent again, once
+  rs.killEngineForTest(); await sleep(200)
+  const r = commit([node('b', 220)])
+  assert.equal(r.ok, true)
+  assert.equal(rs.restarts, 2)
+  assert.equal(rs.current.head.revision, head1.revision + 1)
+  assert.deepEqual(Object.keys(rs.current.content.nodes).sort(), ['a', 'b'], 'applied exactly once')
+
+  // undo works on the restarted engine
+  assert.equal(rs.undo().ok, true)
+  const head2 = rs.current.head
+
+  // the fourth stop is not restarted
+  rs.killEngineForTest(); await sleep(200); assert.ok(rs.history())
+  rs.killEngineForTest(); await sleep(200)
+  assert.throws(() => rs.history(), /rust engine exited/)
+
+  // the TypeScript store opens the same files at the same head (the stopped engine's lock is stale)
+  const ts = WorkStore.open(dir)
+  assert.deepEqual(ts.current.head, head2)
+  assert.deepEqual(Object.keys(ts.current.content.nodes), ['a'])
+  ts.close()
+})
