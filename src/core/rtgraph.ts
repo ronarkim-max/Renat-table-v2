@@ -51,7 +51,7 @@ export interface RtPlan {
    */
   taps?: RtTap[]
   /** externals that a live input replaces while one is given (a take marked live: the audience, the room) */
-  live_inputs?: { node: string; port: string; gain: number }[]
+  live_inputs?: ({ node: string; port: string } & LiveSpec)[]
   /** motions a live take moves: stepped on the host while the live input is on (src/core/rtplan.ts) */
   live_motion?: { node: string; hz: number; outs: string[] }[]
 }
@@ -102,6 +102,26 @@ export function tapsAt(buf: Float64Array, n: number, at: number, out: Float64Arr
 }
 
 interface Ring { buf: Float64Array; w: number }
+/** Where a value changes over the timeline, in audio samples (contract.ts paramBreaks). */
+export interface Steps { at: number[]; values: number[] }
+/**
+ * A take marked live: its gain, and where its time ranges change the gain or switch the live input off and on
+ * (`sched`, audio samples of the timeline). Without them the take's base values hold.
+ */
+export interface LiveSpec { gain: number; sched?: { gain?: Steps; on?: Steps } }
+function stepAt(b: Steps, q: number): number {
+  let lo = 0, hi = b.at.length - 1
+  if (hi < 0 || q < b.at[0]!) return b.values[0] ?? 0
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (b.at[mid]! <= q) lo = mid; else hi = mid - 1 }
+  return b.values[lo]!
+}
+/** The live input's gain at timeline sample q, or -1 where the take plays its recording there. */
+function liveGainAt(l: LiveSpec, q: number): number {
+  const s = l.sched
+  if (!s) return l.gain
+  if (s.on && stepAt(s.on, q) < 0.5) return -1
+  return s.gain ? stepAt(s.gain, q) : l.gain
+}
 /**
  * A motion's output computed live on the host (plan.live_motion) while the live input is on: control samples by
  * their absolute index, kept in a ring. Collisions are 0 where none has come; the centre holds the rendered one.
@@ -147,7 +167,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; hist?: Ring; histOf?: string; lx?: LiveExt; internal?: boolean; ahead?: boolean }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: LiveSpec; hist?: Ring; histOf?: string; lx?: LiveExt; internal?: boolean; ahead?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -178,7 +198,7 @@ export class RtGraph {
   private splits: { pos: number; k: RtKernel; param: string; value: number }[] = []
   private splitAt = 0 // index of the next split to apply
   private tapBuf: Float64Array | null = null
-  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control'; live?: number }[] = []
+  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control'; live?: LiveSpec }[] = []
 
   constructor(plan: RtPlan, maxBlock = 128) {
     this.plan = plan
@@ -188,7 +208,7 @@ export class RtGraph {
     for (const x of plan.externals) if (x.domain === 'audio') {
       const d = Float64Array.from(x.data), l = plan.live_inputs?.find(v => v.node === x.node && v.port === x.port)
       this.extAudio.set(`${x.node}\u0000${x.port}`, d)
-      if (l) this.extLive.set(d, l.gain)
+      if (l) this.extLive.set(d, l)
     }
     const ratio = plan.control_hz / plan.audio_hz
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
@@ -231,7 +251,7 @@ export class RtGraph {
           // a live take behind a delayed edge keeps what it played (live or recording) so the delay holds for the live input too
           const hist = live && e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : undefined
           const lx = ext.domain === 'control' && plan.live_motion?.some(l => l.node === ext.node && l.outs.includes(ext.port)) ? this.liveExtOf(ext.node, ext.port) : undefined
-          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}), ...(lx ? { lx } : {}) }
+          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: { gain: live.gain, ...(live.sched ? { sched: live.sched } : {}) } } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}), ...(lx ? { lx } : {}) }
         }
         const si = this.index.get(e.from)
         if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
@@ -253,9 +273,9 @@ export class RtGraph {
   private monFromBuf: Float64Array = new Float64Array(0)
   private extAudio = new Map<string, Float64Array>()
   /** the live input's gain for an external a live input replaces (listening to a live take hears the live input) */
-  private extLive = new Map<Float64Array, number>()
-  private monLive: number | undefined
-  private monFromLive: number | undefined
+  private extLive = new Map<Float64Array, LiveSpec>()
+  private monLive: LiveSpec | undefined
+  private monFromLive: LiveSpec | undefined
   /**
    * Listen to one audio-rate output instead of the work's speakers (both channels, unity gain), or back
    * to the speakers with null. A monitoring choice of the person at the device: the work is not changed.
@@ -513,7 +533,7 @@ export class RtGraph {
         const e = this.plan.externals.find(x => x.node === tp.node && x.port === tp.port)
         // a live take watched directly: the live input while one is given (its gain)
         const l = tp.domain === 'audio' ? this.plan.live_inputs?.find(v => v.node === tp.node && v.port === tp.port) : undefined
-        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain, ...(l ? { live: l.gain } : {}) }
+        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain, ...(l ? { live: l } : {}) }
       }
       const i = this.index.get(tp.node)
       return { node: i ?? -1, out: i === undefined ? -1 : this.n[i]!.plan.outs.indexOf(tp.port), ext: null, domain: tp.domain }
@@ -676,10 +696,13 @@ export class RtGraph {
   }
 
   /** A pre-rendered output being listened to, this block: its data, or the live input that replaces it. */
-  private readMonitored(buf: Float64Array, d: Float64Array, live: number | undefined, m: number, off: number): void {
-    if (live !== undefined && this.liveOn) { for (let i = 0; i < m; i++) buf[i] = live * (this.liveBuf[off + i] ?? 0); return }
-    for (let i = 0; i < m; i++) { const q = this.t + i; buf[i] = q < d.length ? d[q]! : 0 }
+  private readMonitored(buf: Float64Array, d: Float64Array, live: LiveSpec | undefined, m: number, off: number): void {
+    for (let i = 0; i < m; i++) {
+      const q = this.t + i, g = live !== undefined && this.liveOn ? liveGainAt(live, q) : -1
+      buf[i] = g >= 0 ? g * (this.liveBuf[off + i] ?? 0) : q < d.length ? d[q]! : 0
+    }
   }
+
 
   /** Advance the whole graph by m audio samples (and the matching control samples). */
   private step(m: number): void {
@@ -765,16 +788,26 @@ export class RtGraph {
    * plays the live input in place of its recording, sample for sample with this callback; behind a delayed edge
    * it keeps what it played (live or recording) so the live input is delayed like the recording.
    */
+  /** A live take's sample i of this block (timeline sample q): the live input at its gain there, or where the
+   * take's time ranges switch it off, its recording. */
+  private liveSample(l: LiveSpec, ext: Float64Array, q: number, i: number): number {
+    const g = liveGainAt(l, q)
+    return g >= 0 ? g * (this.liveBuf[this.liveOff + i] ?? 0) : q >= 0 && q < ext.length ? ext[q]! : 0
+  }
   private readExt(f: NodeRt['feeds'][number], len: number, start: number): void {
-    const ext = f.ext!, live = f.live !== undefined && this.liveOn
+    const ext = f.ext!, live = f.live !== undefined && this.liveOn ? f.live : undefined
     const h = f.hist
     if (h) {
       const L = h.buf.length
-      for (let i = 0; i < len; i++) { const q = start + i; h.buf[(h.w + i) % L] = live ? f.live! * (this.liveBuf[this.liveOff + i] ?? 0) : q >= 0 && q < ext.length ? ext[q]! : 0 }
+      for (let i = 0; i < len; i++) { const q = start + i; h.buf[(h.w + i) % L] = live ? this.liveSample(live, ext, q, i) : q >= 0 && q < ext.length ? ext[q]! : 0 }
       if (live) for (let i = 0; i < len; i++) f.scratch[i] = h.buf[(((h.w + i - f.delay) % L) + L) % L]!
       h.w = (h.w + len) % L
       if (live) return
-    } else if (live) { for (let i = 0; i < len; i++) f.scratch[i] = f.live! * (this.liveBuf[this.liveOff + i] ?? 0); return }
+    } else if (live) {
+      // no delay here (a delayed edge has `hist`): the recording, where it plays, at its own sample
+      for (let i = 0; i < len; i++) f.scratch[i] = this.liveSample(live, ext, start + i, i)
+      return
+    }
     const x = f.lx
     if (x && this.liveOn) {
       // a motion the audience moves: what the host computed, where it has come; else no collision / the rendered centre
@@ -826,7 +859,8 @@ export class RtGraph {
     if (tb) {
       for (let i = 0; i < this.tapSrc.length; i++) {
         const tp = this.tapSrc[i]!
-        if (tp.live !== undefined && this.liveOn) tb[TAP_HEADER + i] = tp.live * (this.liveBuf[this.liveOff + m - 1] ?? 0)
+        const lg = tp.live !== undefined && this.liveOn ? liveGainAt(tp.live, this.t + m - 1) : -1
+        if (lg >= 0) tb[TAP_HEADER + i] = lg * (this.liveBuf[this.liveOff + m - 1] ?? 0)
         else if (tp.ext) {
           const j = tp.domain === 'audio' ? this.t + m - 1 : cEnd - 1
           if (j >= 0 && j < tp.ext.length) tb[TAP_HEADER + i] = tp.ext[j]!

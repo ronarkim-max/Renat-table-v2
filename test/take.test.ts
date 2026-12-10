@@ -167,6 +167,16 @@ test('take 0.1.2 live: while playing, a live input in place of the recording (TS
   lg.set(new RtGraph(dplan, 128)); lg.setLiveInput(mic); lg.process([L, R], 128)
   lg.set(new RtGraph(dplan, 128)); const mic2 = Float32Array.from(mic, x => -x); lg.setLiveInput(mic2); lg.process([L, R], 128)
   for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - 0.5 * (i < D ? mic[128 - D + i]! : mic2[i - D]!)) < 1e-6, `after a swap at ${i}`)
+  // time ranges on the take: `gain` halves from 0.016 s, `live` 0 from 0.024 s (its recording there), while playing too
+  assert.ok(s.commit(cmd(s, [{ op: 'setRegions', node: 'mic', param: 'gain', regions: [{ from_s: 0.016, to_s: 1, mode: 'set', amount: 0.25 }] },
+    { op: 'setRegions', node: 'mic', param: 'live', regions: [{ from_s: 0.024, to_s: 1, mode: 'set', amount: 0 }] }] as Op[])).ok)
+  const r2 = await e.render(s.current.content), batch2 = r2.nodes['mic']!.outputs['out'] as Float64Array
+  const plan2 = buildRtPlan(s.current.content, s.registry, r2, false)
+  assert.deepEqual(plan2.live_inputs![0]!.sched, { on: { at: [0, 192], values: [1, 0] }, gain: { at: [0, 128], values: [0.5, 0.25] } })
+  const gr = new RtGraph(plan2, 128); gr.setLiveInput(mic); gr.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - 0.5 * mic[i]!) < 1e-6, `regions: live at 0.5 at ${i}`)
+  gr.setLiveInput(mic); gr.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - (i < 64 ? 0.25 * mic[i]! : batch2[128 + i]!)) < 1e-6, `regions: live at 0.25, then the recording at ${i}`)
   // the same plan in the Rust graph (when built): written for rust/renat-dsp tests/live_input.rs
   if (process.env.RENAT_LIVE_PLAN) writeFileSync(process.env.RENAT_LIVE_PLAN, JSON.stringify({ ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }))
 })

@@ -60,4 +60,24 @@ pub struct RtPlan {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LiveMotion { pub node: String, pub hz: f64, pub outs: Vec<String> }
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct LiveInput { pub node: String, pub port: String, pub gain: f64 }
+pub struct LiveInput { pub node: String, pub port: String, pub gain: f64, #[serde(default)] pub sched: Option<LiveSched> }
+/// Where a take's time ranges change its gain or switch its live input off and on (audio samples of the timeline).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct LiveSched { #[serde(default)] pub gain: Option<Steps>, #[serde(default)] pub on: Option<Steps> }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Steps { pub at: Vec<f64>, pub values: Vec<f64> }
+impl Steps {
+    pub fn at_sample(&self, q: f64) -> f64 {
+        if self.at.is_empty() || q < self.at[0] { return self.values.first().copied().unwrap_or(0.0) }
+        let k = self.at.partition_point(|a| *a <= q);
+        self.values[k - 1]
+    }
+}
+impl LiveInput {
+    /// The live input's gain at timeline sample q, or None where the take plays its recording (rtgraph.ts liveGainAt).
+    pub fn gain_at(&self, q: f64) -> Option<f64> {
+        let Some(s) = &self.sched else { return Some(self.gain) };
+        if s.on.as_ref().is_some_and(|o| o.at_sample(q) < 0.5) { return None }
+        Some(s.gain.as_ref().map_or(self.gain, |g| g.at_sample(q)))
+    }
+}

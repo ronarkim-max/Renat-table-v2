@@ -121,3 +121,19 @@ fn pushed_live_motion_replaces_the_rendered_collisions() {
     assert_eq!(step(&mut g, true), [0.0, -0.04], "none pushed: no collision, the rendered centre");
     assert_eq!(step(&mut g, false), [0.0, -0.05], "live input off: the rendered values again");
 }
+
+/// A take's time ranges while playing: its gain changes, and where `live` is off it plays its recording
+/// (test/take.test.ts: the same schedule from the host's plan).
+#[test]
+fn a_live_takes_time_ranges_hold_while_playing() {
+    let mut plan: RtPlan = serde_json::from_str(include_str!("fixtures/live-plan.json")).unwrap();
+    plan.live_inputs[0].sched = Some(serde_json::from_str(r#"{ "on": { "at": [0, 192], "values": [1, 0] }, "gain": { "at": [0, 128], "values": [0.5, 0.25] } }"#).unwrap());
+    let rec = plan.externals[0].data.clone();
+    let mut g = Graph::new(plan, 128).unwrap();
+    let mic: Vec<f32> = (0..128).map(|i| (0.8 * (i as f64 / 5.0).cos()) as f32).collect();
+    let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+    g.set_live_input(Some(&mic)); g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 { assert!((l[i] - 0.5 * mic[i]).abs() < 1e-6, "live at 0.5 at {i}") }
+    g.set_live_input(Some(&mic)); g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    for i in 0..128 { let want = if i < 64 { 0.25 * mic[i] as f64 } else { rec[128 + i] }; assert!((l[i] as f64 - want).abs() < 1e-6, "0.25, then the recording at {i}") }
+}

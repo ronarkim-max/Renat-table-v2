@@ -7,7 +7,7 @@ import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } fr
 import { topoOrder, type RenderResult } from './engine.ts'
 import type { Registry } from './registry.ts'
 import type { RtPlan } from './rtgraph.ts'
-import type { Manifest, WorkContent } from './types.ts'
+import type { Manifest, NodeDoc, WorkContent } from './types.ts'
 
 /**
  * What the realtime plan needs rendered in batch: the nodes the audio thread does not run (python
@@ -81,11 +81,19 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
     }
   }
   // takes marked live: the live input replaces their recording while one is given (take 0.1.2 `live`)
+  // (time ranges on its `live` and `gain` hold while playing too: where `live` is below 0.5 it plays its recording)
+  const ar = domainRate(c.clock, 'audio'), nAudio = Math.round(c.clock.duration_s * ar)
+  const takeBreaks = (n: NodeDoc) => paramBreaks(effectiveManifest(reg.get(n.module)!.manifest, n), n, ar, nAudio, c.clock.rate_hz)
   const live = Object.values(c.nodes).filter(n => {
     const m = reg.get(n.module)
-    return m?.manifest.module.id === 'renat.prim.take' && Number(nodeParams(effectiveManifest(m.manifest, n), n)['live'] ?? 0) >= 0.5
+    if (m?.manifest.module.id !== 'renat.prim.take') return false
+    return Number(nodeParams(effectiveManifest(m.manifest, n), n)['live'] ?? 0) >= 0.5 || takeBreaks(n).some(b => b.param === 'live' && b.values.some(v => v >= 0.5))
   })
-  if (live.length) plan.live_inputs = live.map(n => ({ node: n.id, port: 'out', gain: Number(nodeParams(effectiveManifest(reg.get(n.module)!.manifest, n), n)['gain'] ?? 1) }))
+  if (live.length) plan.live_inputs = live.map(n => {
+    const b = takeBreaks(n), on = b.find(x => x.param === 'live'), gain = b.find(x => x.param === 'gain')
+    const sched = { ...(on ? { on: { at: on.at, values: on.values } } : {}), ...(gain ? { gain: { at: gain.at, values: gain.values } } : {}) }
+    return { node: n.id, port: 'out', gain: Number(nodeParams(effectiveManifest(reg.get(n.module)!.manifest, n), n)['gain'] ?? 1), ...(on || gain ? { sched } : {}) }
+  })
   // live view inputs: what a mesh_view node is connected to, read by the workspace every frame
   plan.taps = []
   for (const n of Object.values(c.nodes)) {
