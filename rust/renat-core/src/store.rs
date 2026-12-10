@@ -1,0 +1,488 @@
+//! The work store in Rust (= WorkStore in src/core/store.ts), same files, same rules:
+//!
+//!   <work>/snapshots/<sha256>.json   immutable content snapshots (verified by hash on every load)
+//!   <work>/journal.jsonl             append-only, fsync'd: init / commit / undo / redo
+//!   <work>/work.json                 head pointer (atomic rename); the journal wins
+//!   <work>/pending.jsonl             conflict-pending candidates and their resolution
+//!   <work>/versions.jsonl            saved versions
+//!
+//! A torn last journal line (never acknowledged) is cut; a complete last record whose newline was never
+//! written gets one. Undo is a new revision whose content is an earlier snapshot. An agent's command that
+//! conflicts with the work is kept as a candidate, never applied and never dropped; only a person adopts
+//! or rejects it. An agent undoes or redoes only its own step, and never over a person's move.
+//! A store written by either implementation opens in the other (`test/rust-store.test.ts`).
+//!
+//! Not here yet: selective revert and bringing back a saved version (TypeScript only), the module
+//! registry's admission (the caller passes the registry), the cross-process lock's liveness check
+//! outside Linux.
+
+use crate::document::{apply_ops, content_hash, validate, Registry};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+struct Step { from: String, to: String, label: String, origin: String, coalesce_key: Option<String>, last_seq: i64, first_seq: i64, moved: Option<String> }
+
+pub struct Store {
+    pub dir: PathBuf,
+    pub registry: Registry,
+    journal: Vec<Value>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    by_command: HashMap<String, Value>,
+    pending: Vec<Value>,
+    pending_by_command: HashMap<String, usize>,
+    pending_by_payload: HashMap<String, usize>,
+    versions: Vec<Value>,
+    cache: HashMap<String, Value>,
+    head: Value,
+    pub recovered: Value,
+}
+
+const CONFLICT_CODES: &[&str] = &["stale", "protected", "forbidden", "pinned", "constraint"];
+
+fn sha_hex(s: &str) -> String { Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect() }
+fn canon(v: &Value) -> String { crate::canonical(&crate::parse_strict(&serde_json::to_string(v).unwrap()).expect("serde JSON is strict JSON")) }
+fn fail(code: &str, message: impl Into<String>, head: &Value) -> Value { json!({ "ok": false, "code": code, "message": message.into(), "head": head }) }
+
+/// `new Date().toISOString()`
+pub fn iso_now() -> String {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let (secs, ms) = (d.as_secs() as i64, d.subsec_millis());
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // civil from days (Howard Hinnant)
+    let z = days + 719468; let era = z.div_euclid(146097); let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let y = yoe + era * 400; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153; let dd = doy - (153 * mp + 2) / 5 + 1; let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", if m <= 2 { y + 1 } else { y }, m, dd, rem / 3600, rem % 3600 / 60, rem % 60, ms)
+}
+
+fn fsync_dir(dir: &Path) { if let Ok(f) = File::open(dir) { let _ = f.sync_all(); } }
+
+fn atomic_write(path: &Path, data: &str) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!("{}.tmp-{}", path.file_name().unwrap().to_string_lossy(), std::process::id()));
+    { let mut f = File::create(&tmp)?; f.write_all(data.as_bytes())?; f.sync_all()?; }
+    fs::rename(&tmp, path)?;
+    fsync_dir(path.parent().unwrap());
+    Ok(())
+}
+
+/// Append one record; never join it to a previous line that lost its newline.
+pub fn append_line(path: &Path, v: &Value) -> std::io::Result<()> {
+    let mut f = OpenOptions::new().read(true).append(true).create(true).open(path)?;
+    let size = f.metadata()?.len();
+    let mut lead = "";
+    if size > 0 { let mut b = [0u8; 1]; f.seek(SeekFrom::Start(size - 1))?; f.read_exact(&mut b)?; if b[0] != b'\n' { lead = "\n" } }
+    f.write_all(format!("{lead}{}\n", serde_json::to_string(v).unwrap()).as_bytes())?;
+    f.sync_all()?;
+    if size == 0 { fsync_dir(path.parent().unwrap()) }
+    Ok(())
+}
+
+/// readJsonl: records in order; a torn final line is cut off (the file is repaired), a complete final
+/// record without its newline gets one. A bad line elsewhere is an error.
+pub fn read_jsonl(path: &Path) -> Result<Vec<Value>, String> {
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = raw.split('\n').collect();
+    let (mut out, mut good) = (vec![], 0usize);
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim().is_empty() { good += line.len() + if i < lines.len() - 1 { 1 } else { 0 }; continue }
+        match serde_json::from_str::<Value>(line) {
+            Ok(v) => { out.push(v); good += line.len() + 1 }
+            Err(e) => { if i == lines.len() - 1 || (i == lines.len() - 2 && lines[lines.len() - 1].is_empty()) { break } return Err(format!("{}: line {}: {e}", path.display(), i + 1)) }
+        }
+    }
+    let size = raw.len();
+    if good < size { let f = OpenOptions::new().write(true).open(path).map_err(|e| e.to_string())?; f.set_len(good as u64).map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?; }
+    else if good > size { let mut f = OpenOptions::new().append(true).open(path).map_err(|e| e.to_string())?; f.write_all(b"\n").map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?; }
+    Ok(out)
+}
+
+fn ops_targets(op: &Value) -> (Vec<String>, Vec<String>) {
+    let s = |p: &str| crate::document::js_str(op.pointer(p));
+    match op["op"].as_str().unwrap_or("") {
+        "connect" => (vec![s("/edge/from/node"), s("/edge/to/node")], vec![]),
+        "disconnect" => (vec![], vec![s("/id")]),
+        "addNode" | "pinModule" | "unpinModule" | "setClock" => (vec![], vec![]),
+        "removeNode" => (vec![s("/id")], vec![]),
+        _ => (match op.get("node") { Some(Value::String(n)) => vec![n.clone()], _ => vec![] }, vec![]),
+    }
+}
+
+impl Store {
+    fn new(dir: &Path, registry: Registry) -> Store {
+        Store { dir: dir.to_path_buf(), registry, journal: vec![], undo: vec![], redo: vec![], by_command: HashMap::new(), pending: vec![], pending_by_command: HashMap::new(),
+            pending_by_payload: HashMap::new(), versions: vec![], cache: HashMap::new(), head: Value::Null, recovered: Value::Null }
+    }
+
+    fn lock(&self) -> Result<(), String> {
+        let p = self.dir.join("work.lock");
+        match OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(mut f) => { let _ = write!(f, "{}", std::process::id()); Ok(()) }
+            Err(_) => {
+                let pid: u32 = fs::read_to_string(&p).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+                let alive = pid != std::process::id() && pid != 0 && (cfg!(not(target_os = "linux")) || Path::new(&format!("/proc/{pid}")).exists());
+                if alive { return Err(format!("work is open in process {pid}")) }
+                fs::write(&p, std::process::id().to_string()).map_err(|e| e.to_string())
+            }
+        }
+    }
+    pub fn close(&self) { let _ = fs::remove_file(self.dir.join("work.lock")); }
+
+    pub fn create(dir: &Path, work_id: &str, title: &str, registry: Registry) -> Result<Store, String> {
+        if dir.join("journal.jsonl").exists() { return Err(format!("a work already exists in {}", dir.display())) }
+        fs::create_dir_all(dir.join("snapshots")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(dir.join("modules")).map_err(|e| e.to_string())?;
+        let mut s = Store::new(dir, registry);
+        s.lock()?;
+        let c = json!({ "schema": "renat.work/0.1", "workId": work_id, "title": title, "clock": { "rate_hz": 100, "duration_s": 8 }, "modules": {}, "nodes": {}, "edges": {}, "surfaces": {} });
+        let h = s.write_snapshot(&c)?;
+        s.append(json!({ "seq": 0, "kind": "init", "from": null, "to": h, "at": iso_now(), "origin": "tool:create", "label": "create work" }))?;
+        s.head = json!({ "workId": work_id, "branch": "main", "revision": 0, "hash": h });
+        s.write_head()?;
+        Ok(s)
+    }
+
+    pub fn open(dir: &Path, recover: bool, registry: Registry) -> Result<Store, String> {
+        let mut s = Store::new(dir, registry);
+        s.lock()?;
+        let r = (|| -> Result<(), String> {
+            let jp = dir.join("journal.jsonl");
+            let all = read_jsonl(&jp)?;
+            let mut k = 0;
+            while k < all.len() { if s.load(all[k]["to"].as_str().unwrap_or("")).is_err() { break } k += 1 }
+            if k == 0 { return Err("snapshot of the first revision is corrupt or missing: no revision of this work can be read".into()) }
+            if k < all.len() {
+                let short: String = all[k]["to"].as_str().unwrap_or("").chars().take(12).collect();
+                if !recover { return Err(format!("snapshot {short}… of revision {} is corrupt or missing; the work was not opened. Opening with recovery (host --recover) continues from revision {}: the {} unreadable journal record(s) are moved to a side file, not deleted.", all[k]["seq"], all[k - 1]["seq"], all.len() - k)) }
+                let file = move_tail(&jp, k)?;
+                s.recovered = json!({ "file": file, "from_revision": all[k]["seq"], "entries": all.len() - k, "versions": [] });
+            }
+            for e in &all[..k] { s.replay(e.clone())?; }
+            let pp = dir.join("pending.jsonl");
+            if pp.exists() { for e in read_jsonl(&pp)? { s.replay_pending(e)?; } }
+            let vp = dir.join("versions.jsonl");
+            if vp.exists() {
+                let mut broken = vec![];
+                for v in read_jsonl(&vp)? { if s.load(v["hash"].as_str().unwrap_or("")).is_ok() { s.versions.push(v) } else { broken.push(v) } }
+                if !broken.is_empty() {
+                    if !recover { return Err(format!("snapshot of saved version \"{}\" is corrupt or missing; the work was not opened. Opening with recovery (host --recover) sets {} unreadable version(s) aside in a side file.", crate::document::js_str(broken[0].get("label")), broken.len())) }
+                    let file = format!("versions.recovered-{}.jsonl", iso_now().replace([':', '.'], "-"));
+                    atomic_write(&dir.join(&file), &(broken.iter().map(|v| serde_json::to_string(v).unwrap()).collect::<Vec<_>>().join("\n") + "\n")).map_err(|e| e.to_string())?;
+                    atomic_write(&vp, &s.versions.iter().map(|v| serde_json::to_string(v).unwrap() + "\n").collect::<String>()).map_err(|e| e.to_string())?;
+                    let mut rec = if s.recovered.is_null() { json!({ "file": "", "from_revision": -1, "entries": 0 }) } else { s.recovered.clone() };
+                    rec["versions"] = json!(broken.iter().map(|v| v["label"].clone()).collect::<Vec<_>>());
+                    rec["versions_file"] = json!(file);
+                    s.recovered = rec;
+                }
+            }
+            let last = s.journal.last().cloned().ok_or("empty journal")?;
+            let c = s.load(last["to"].as_str().unwrap())?;
+            s.head = json!({ "workId": c["workId"], "branch": "main", "revision": last["seq"], "hash": last["to"] });
+            s.write_head()?;
+            Ok(())
+        })();
+        if let Err(e) = r { s.close(); return Err(e) }
+        Ok(s)
+    }
+
+    fn write_snapshot(&mut self, c: &Value) -> Result<String, String> {
+        let h = content_hash(c);
+        let p = self.dir.join("snapshots").join(format!("{h}.json"));
+        if !p.exists() { atomic_write(&p, &serde_json::to_string(c).unwrap()).map_err(|e| e.to_string())? }
+        self.cache.insert(h.clone(), c.clone());
+        Ok(h)
+    }
+    pub fn load(&mut self, hash: &str) -> Result<Value, String> {
+        if let Some(c) = self.cache.get(hash) { return Ok(c.clone()) }
+        let txt = fs::read_to_string(self.dir.join("snapshots").join(format!("{hash}.json"))).map_err(|e| e.to_string())?;
+        let c: Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
+        if content_hash(&c) != hash { return Err(format!("snapshot {hash} is corrupt")) }
+        if self.cache.len() > 256 { self.cache.clear() }
+        self.cache.insert(hash.to_string(), c.clone());
+        Ok(c)
+    }
+    fn write_head(&self) -> Result<(), String> {
+        // JSON.stringify(head, null, 1)
+        let h = &self.head;
+        let txt = format!("{{\n \"workId\": {},\n \"branch\": \"main\",\n \"revision\": {},\n \"hash\": {}\n}}", serde_json::to_string(&h["workId"]).unwrap(), h["revision"], serde_json::to_string(&h["hash"]).unwrap());
+        atomic_write(&self.dir.join("work.json"), &txt).map_err(|e| e.to_string())
+    }
+    fn append(&mut self, e: Value) -> Result<(), String> {
+        append_line(&self.dir.join("journal.jsonl"), &e).map_err(|x| x.to_string())?;
+        self.replay(e)
+    }
+    fn append_pending(&mut self, e: Value) -> Result<(), String> {
+        append_line(&self.dir.join("pending.jsonl"), &e).map_err(|x| x.to_string())?;
+        self.replay_pending(e)
+    }
+
+    fn replay(&mut self, e: Value) -> Result<(), String> {
+        let prev = self.journal.last().cloned();
+        self.journal.push(e.clone());
+        if let Some(id) = e.get("commandId").and_then(|x| x.as_str()) { self.by_command.insert(id.into(), e.clone()); }
+        let seq = e["seq"].as_i64().unwrap_or(0);
+        let s = |k: &str| e[k].as_str().unwrap_or("").to_string();
+        match e["kind"].as_str() {
+            Some("commit") => {
+                let ck = e.get("coalesceKey").and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(String::from);
+                let merge = match (self.undo.last(), &ck, &prev) {
+                    (Some(top), Some(k), Some(p)) => top.coalesce_key.as_deref() == Some(k) && top.origin == s("origin") && top.last_seq == p["seq"].as_i64().unwrap_or(-1) && p["kind"] == "commit",
+                    _ => false,
+                };
+                if merge { let top = self.undo.last_mut().unwrap(); top.to = s("to"); top.last_seq = seq; }
+                else { self.undo.push(Step { from: s("from"), to: s("to"), label: s("label"), origin: s("origin"), coalesce_key: ck, last_seq: seq, first_seq: seq, moved: None }); }
+                self.redo.clear();
+            }
+            Some("undo") => {
+                let st = self.undo.pop().filter(|x| x.to == s("from")).ok_or(format!("journal undo at {seq} does not match history"))?;
+                self.redo.push(Step { moved: Some(s("origin")), ..st });
+            }
+            Some("redo") => {
+                let st = self.redo.pop().filter(|x| x.from == s("from")).ok_or(format!("journal redo at {seq} does not match history"))?;
+                self.undo.push(Step { last_seq: seq, moved: Some(s("origin")), ..st });
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn replay_pending(&mut self, e: Value) -> Result<(), String> {
+        if e["kind"] == "pending" {
+            let mut c = e["cand"].clone();
+            c["status"] = json!("pending");
+            let i = self.pending.len();
+            let (id, cmd) = (c["id"].as_str().unwrap_or("").to_string(), c["commandId"].as_str().unwrap_or("").to_string());
+            let payload = sha_hex(&canon(&json!({ "origin": c["origin"], "ops": c["ops"] })));
+            // a candidate with the same id replaces the earlier one in the lists (as a Map keyed by id)
+            if let Some(j) = self.pending.iter().position(|x| x["id"].as_str() == Some(&id)) { self.pending[j] = c; self.pending_by_command.insert(cmd, j); self.pending_by_payload.insert(payload, j); return Ok(()) }
+            self.pending.push(c);
+            self.pending_by_command.insert(cmd, i);
+            self.pending_by_payload.insert(payload, i);
+        } else {
+            let id = e["id"].as_str().unwrap_or("");
+            let c = self.pending.iter_mut().find(|x| x["id"].as_str() == Some(id)).filter(|x| x["status"] == "pending").ok_or(format!("pending journal: resolve of unknown or resolved {id}"))?;
+            c["status"] = e["decision"].clone();
+            let mut r = Map::new();
+            r.insert("decision".into(), e["decision"].clone()); r.insert("at".into(), e["at"].clone());
+            if let Some(o) = e.get("ops") { if truthy(o) { r.insert("ops".into(), o.clone()); } }
+            if let Some(v) = e.get("revision") { r.insert("revision".into(), v.clone()); }
+            c["resolved"] = Value::Object(r);
+        }
+        Ok(())
+    }
+
+    pub fn head(&self) -> Value { self.head.clone() }
+    pub fn content(&mut self) -> Result<Value, String> { let h = self.head["hash"].as_str().unwrap().to_string(); self.load(&h) }
+
+    pub fn history(&self) -> Value {
+        let v = |s: &Step| json!({ "label": s.label, "origin": s.origin, "first": s.first_seq, "last": s.last_seq });
+        let start = self.journal.len().saturating_sub(200);
+        json!({ "undo": self.undo.iter().map(v).collect::<Vec<_>>(), "redo": self.redo.iter().map(v).collect::<Vec<_>>(), "journal": &self.journal[start..] })
+    }
+
+    /// preview: validate and compute without writing.
+    pub fn preview(&mut self, cmd: &Value) -> Result<(Value, Vec<String>), (String, String, Option<String>)> {
+        let head = self.head.clone();
+        if !crate::document::strict_eq_pub(cmd.get("expectedRevision"), head.get("revision")) || !crate::document::strict_eq_pub(cmd.get("expectedHash"), head.get("hash")) {
+            return Err(("stale".into(), format!("command expects revision {}; work is at {}", crate::document::js_str(cmd.get("expectedRevision")), head["revision"]), None));
+        }
+        let Some(ops) = cmd.get("ops").and_then(|o| o.as_array()).filter(|o| !o.is_empty() && o.len() <= 500) else { return Err(("invalid-command".into(), "a command carries 1..500 ops".into(), None)) };
+        let content = self.content().map_err(|e| ("snapshot-corrupt".into(), e, None))?;
+        match apply_ops(&content, ops, &self.registry, &crate::document::js_str(cmd.get("origin"))) {
+            Ok((next, changed)) => {
+                let (errors, _) = validate(&next, &self.registry);
+                if let Some(e) = errors.first() { return Err((e.code.clone(), e.message.clone(), None)) }
+                Ok((next, changed.into_iter().collect()))
+            }
+            Err(e) => Err((e.code, e.message, e.at)),
+        }
+    }
+
+    fn command_hash(cmd: &Value) -> String {
+        let mut o = Map::new();
+        if let Some(v) = cmd.get("ops") { o.insert("ops".into(), v.clone()); }
+        if let Some(v) = cmd.get("origin") { o.insert("origin".into(), v.clone()); }
+        if let Some(v) = cmd.get("label") { o.insert("label".into(), v.clone()); }
+        sha_hex(&canon(&Value::Object(o)))
+    }
+
+    pub fn commit(&mut self, cmd: &Value) -> Value { self.commit_with(cmd, None) }
+
+    fn commit_with(&mut self, cmd: &Value, adopts: Option<Value>) -> Value {
+        let head = self.head.clone();
+        let cid = cmd.get("commandId").and_then(|x| x.as_str()).filter(|c| (1..=80).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b)));
+        let Some(cid) = cid else { return fail("invalid-command", "commandId required", &head) };
+        let ch = Self::command_hash(cmd);
+        if let Some(seen) = self.by_command.get(cid) {
+            if seen.get("commandHash").and_then(|x| x.as_str()).is_some_and(|h| h != ch) { return fail("command-id-reused", "commandId was already used for a different command", &head) }
+            let mut h = head.clone(); h["revision"] = seen["seq"].clone(); h["hash"] = seen["to"].clone();
+            return json!({ "ok": true, "head": h, "changed": seen.get("changed").cloned().unwrap_or(json!([])), "reused": true });
+        }
+        let (next, changed) = match self.preview(cmd) {
+            Ok(x) => x,
+            // (commit's answer carries no `at`, as in store.ts)
+            Err((code, message, _at)) => return fail(&code, message, &head),
+        };
+        let to = match self.write_snapshot(&next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
+        let seq = head["revision"].as_i64().unwrap_or(0) + 1;
+        let mut e = Map::new();
+        e.insert("seq".into(), json!(seq)); e.insert("kind".into(), json!("commit")); e.insert("from".into(), head["hash"].clone()); e.insert("to".into(), json!(to));
+        e.insert("at".into(), json!(iso_now())); e.insert("origin".into(), cmd["origin"].clone()); e.insert("label".into(), cmd.get("label").cloned().unwrap_or(Value::Null));
+        e.insert("commandId".into(), json!(cid)); e.insert("commandHash".into(), json!(ch));
+        if let Some(k) = cmd.get("coalesceKey").filter(|k| truthy(k)) { e.insert("coalesceKey".into(), k.clone()); }
+        e.insert("changed".into(), json!(changed));
+        if let Some(a) = adopts { e.insert("adopts".into(), a); }
+        if let Err(x) = self.append(Value::Object(e)) { return fail("io", x, &head) }
+        self.head["revision"] = json!(seq); self.head["hash"] = json!(to);
+        if let Err(x) = self.write_head() { return fail("io", x, &self.head.clone()) }
+        json!({ "ok": true, "head": self.head, "changed": changed })
+    }
+
+    pub fn commit_or_quarantine(&mut self, cmd: &Value) -> Value {
+        let origin = crate::document::js_str(cmd.get("origin"));
+        let cid = crate::document::js_str(cmd.get("commandId"));
+        if let Some(&i) = self.pending_by_command.get(&cid) {
+            if origin != "human" {
+                let known = &self.pending[i];
+                if Self::command_hash(cmd) != known["commandHash"].as_str().unwrap_or("") { return fail("command-id-reused", "commandId was already used for a different command", &self.head) }
+                return json!({ "ok": false, "code": "conflict-pending", "message": format!("kept as conflict-pending candidate {} ({})", crate::document::js_str(known.get("id")), crate::document::js_str(known.get("status"))), "pending": known["id"], "reason": known["reason"], "head": self.head });
+            }
+        }
+        let r = self.commit(cmd);
+        let code = r["code"].as_str().unwrap_or("").to_string();
+        if r["ok"] == true || origin == "human" || !CONFLICT_CODES.contains(&code.as_str()) { return r }
+        let Some(ops) = cmd.get("ops").and_then(|o| o.as_array()).filter(|o| !o.is_empty() && o.len() <= 500) else { return r };
+        let payload = sha_hex(&canon(&json!({ "origin": origin, "ops": ops })));
+        if let Some(&i) = self.pending_by_payload.get(&payload) {
+            let same = &self.pending[i];
+            if same["status"] == "pending" { return json!({ "ok": false, "code": "conflict-pending", "message": format!("same change already waits as candidate {}", crate::document::js_str(same.get("id"))), "pending": same["id"], "reason": same["reason"], "head": self.head, "duplicate": true }) }
+        }
+        let id = format!("pc-{}", &sha_hex(&cid)[..12]);
+        let mut reason = Map::new();
+        reason.insert("code".into(), json!(code)); reason.insert("message".into(), r["message"].clone());
+        if let Some(a) = r.get("at").filter(|a| truthy(a)) { reason.insert("at".into(), a.clone()); }
+        let cand = json!({ "id": id, "origin": origin, "label": match cmd.get("label") { None | Some(Value::Null) => String::new(), Some(l) => crate::document::js_str(Some(l)) }, "commandId": cid,
+            "commandHash": Self::command_hash(cmd), "ops": ops, "base": { "revision": cmd["expectedRevision"], "hash": cmd["expectedHash"] }, "reason": reason, "created": iso_now() });
+        if let Err(e) = self.append_pending(json!({ "kind": "pending", "cand": cand })) { return fail("io", e, &self.head) }
+        json!({ "ok": false, "code": "conflict-pending", "message": format!("not applied ({code}: {}); kept as conflict-pending candidate {id} for a human to adopt or reject", crate::document::js_str(r.get("message"))), "pending": id, "reason": cand["reason"], "head": self.head })
+    }
+
+    /// Candidates (waiting ones, or all), with `orphaned` and `needs` derived against the current head.
+    pub fn pending(&mut self, all: bool) -> Vec<Value> {
+        let content = self.content().unwrap_or(Value::Null);
+        self.pending.iter().filter(|c| all || c["status"] == "pending").map(|c| {
+            let mut x = c.clone();
+            if x["status"] == "pending" {
+                let (mut added_n, mut added_e): (HashMap<String, usize>, HashMap<String, usize>) = (HashMap::new(), HashMap::new());
+                let mut needs = Map::new();
+                let mut orphaned = vec![];
+                for (i, op) in x["ops"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+                    let (ns, es) = ops_targets(op);
+                    let has_n = |n: &str| content["nodes"].get(n).is_some_and(truthy);
+                    let has_e = |e: &str| content["edges"].get(e).is_some_and(truthy);
+                    let mut dep: Vec<usize> = vec![];
+                    for n in &ns { if !has_n(n) { if let Some(&j) = added_n.get(n) { if !dep.contains(&j) { dep.push(j) } } } }
+                    for e in &es { if !has_e(e) { if let Some(&j) = added_e.get(e) { if !dep.contains(&j) { dep.push(j) } } } }
+                    if !dep.is_empty() { dep.sort(); needs.insert(i.to_string(), json!(dep)); }
+                    let lost = ns.iter().any(|n| !has_n(n) && !added_n.contains_key(n)) || es.iter().any(|e| !has_e(e) && !added_e.contains_key(e));
+                    if op["op"] == "addNode" { added_n.insert(crate::document::js_str(op.pointer("/node/id")), i); }
+                    if op["op"] == "connect" { added_e.insert(crate::document::js_str(op.pointer("/edge/id")), i); }
+                    if lost { orphaned.push(i) }
+                }
+                if !orphaned.is_empty() { x["orphaned"] = json!(orphaned) }
+                if !needs.is_empty() { x["needs"] = Value::Object(needs) }
+            }
+            x
+        }).collect()
+    }
+
+    pub fn adopt_pending(&mut self, id: &str, by: &str, expected: &Value, ops: Option<Vec<i64>>) -> Value {
+        let head = self.head.clone();
+        if by != "human" { return fail("forbidden", "only a human resolves a conflict-pending candidate", &head) }
+        let Some(c) = self.pending.iter().find(|x| x["id"].as_str() == Some(id)).cloned() else { return fail("unknown-pending", format!("no candidate {id}"), &head) };
+        if c["status"] != "pending" { return fail("already-resolved", format!("candidate {id} is {}", crate::document::js_str(c.get("status"))), &head) }
+        let cops = c["ops"].as_array().cloned().unwrap_or_default();
+        let pick = ops.unwrap_or_else(|| (0..cops.len() as i64).collect());
+        let mut uniq = pick.clone(); uniq.sort(); uniq.dedup();
+        if pick.is_empty() || pick.iter().any(|&i| i < 0 || i >= cops.len() as i64) || uniq.len() != pick.len() {
+            return fail("invalid-command", format!("ops must be distinct indices in 0..{}", cops.len() as i64 - 1), &head);
+        }
+        let chosen = uniq;
+        let need = self.pending(true).into_iter().find(|x| x["id"].as_str() == Some(id)).and_then(|x| x.get("needs").cloned()).unwrap_or(json!({}));
+        let mut missing: Vec<i64> = chosen.iter().flat_map(|i| need.get(i.to_string()).and_then(|v| v.as_array()).cloned().unwrap_or_default().into_iter().filter_map(|j| j.as_i64()).filter(|j| !chosen.contains(j)).collect::<Vec<_>>()).collect();
+        missing.sort(); missing.dedup();
+        if !missing.is_empty() {
+            let mut f = fail("needs-ops", format!("the chosen ops rely on op(s) {} of this candidate (they create what is used); choose them too", missing.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")), &head);
+            f["needs"] = json!(missing); return f;
+        }
+        let cid: String = format!("adopt-{id}-{}", chosen.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(".")).chars().take(80).collect();
+        let label = format!("adopt {}: {}{}", crate::document::js_str(c.get("origin")), crate::document::js_str(c.get("label")), if chosen.len() < cops.len() { format!(" ({}/{} ops)", chosen.len(), cops.len()) } else { String::new() });
+        let cmd = json!({ "commandId": cid, "expectedRevision": expected["revision"], "expectedHash": expected["hash"], "origin": "human", "label": label, "ops": chosen.iter().map(|&i| cops[i as usize].clone()).collect::<Vec<_>>() });
+        let r = self.commit_with(&cmd, Some(json!({ "pending": id, "proposer": c["origin"], "ops": chosen })));
+        if r["ok"] != true { return r }
+        if let Err(e) = self.append_pending(json!({ "kind": "resolve", "id": id, "decision": "adopted", "at": iso_now(), "ops": chosen, "revision": r["head"]["revision"] })) { return fail("io", e, &self.head) }
+        r
+    }
+
+    pub fn reject_pending(&mut self, id: &str, by: &str) -> Value {
+        if by != "human" { return json!({ "ok": false, "code": "forbidden", "message": "only a human resolves a conflict-pending candidate" }) }
+        let Some(c) = self.pending.iter().find(|x| x["id"].as_str() == Some(id)) else { return json!({ "ok": false, "code": "unknown-pending", "message": format!("no candidate {id}") }) };
+        if c["status"] != "pending" { return json!({ "ok": false, "code": "already-resolved", "message": format!("candidate {id} is {}", crate::document::js_str(c.get("status"))) }) }
+        if let Err(e) = self.append_pending(json!({ "kind": "resolve", "id": id, "decision": "rejected", "at": iso_now() })) { return json!({ "ok": false, "code": "io", "message": e }) }
+        json!({ "ok": true })
+    }
+
+    pub fn save_version(&mut self, label: &str, origin: &str) -> Result<Value, String> {
+        let h = self.head.clone();
+        let hash = h["hash"].as_str().unwrap_or("").to_string();
+        let lab: String = label.encode_utf16().take(120).collect::<Vec<_>>().pipe(|u| String::from_utf16_lossy(&u));
+        let v = json!({ "id": format!("v{}-{}", self.versions.len() + 1, &hash[..8]), "label": if lab.is_empty() { format!("r{}", h["revision"]) } else { lab }, "hash": hash, "revision": h["revision"], "at": iso_now(), "origin": origin });
+        append_line(&self.dir.join("versions.jsonl"), &v).map_err(|e| e.to_string())?;
+        self.versions.push(v.clone());
+        Ok(v)
+    }
+    pub fn versions(&self) -> Vec<Value> { self.versions.clone() }
+
+    fn move_step(&mut self, kind: &str, origin: &str) -> Value {
+        let head = self.head.clone();
+        let s = if kind == "undo" { self.undo.last().cloned() } else { self.redo.last().cloned() };
+        let Some(s) = s else { return fail(&format!("nothing-to-{kind}"), format!("nothing to {kind}"), &head) };
+        let (from, to) = if kind == "undo" { (s.to.clone(), s.from.clone()) } else { (s.from.clone(), s.to.clone()) };
+        if head["hash"].as_str() != Some(&from) { return fail("history-mismatch", "head is not the history top", &head) }
+        if origin != "human" && s.origin != origin { return fail("forbidden", format!("only a human or {} can {kind} \"{}\"", s.origin, s.label), &head) }
+        if origin != "human" { if let Some(m) = s.moved.as_deref().filter(|m| *m != origin) { return fail("forbidden", format!("{m} {} \"{}\"; only a human can {kind} it now", if kind == "redo" { "undid" } else { "redid" }, s.label), &head) } }
+        if let Err(e) = self.load(&to) { return fail("snapshot-corrupt", e, &head) }
+        let seq = head["revision"].as_i64().unwrap_or(0) + 1;
+        if let Err(e) = self.append(json!({ "seq": seq, "kind": kind, "from": from, "to": to, "at": iso_now(), "origin": origin, "label": format!("{kind}: {}", s.label) })) { return fail("io", e, &head) }
+        self.head["revision"] = json!(seq); self.head["hash"] = json!(to);
+        if let Err(e) = self.write_head() { return fail("io", e, &self.head.clone()) }
+        json!({ "ok": true, "head": self.head, "changed": ["*"] })
+    }
+    pub fn undo(&mut self, origin: &str) -> Value { self.move_step("undo", origin) }
+    pub fn redo(&mut self, origin: &str) -> Value { self.move_step("redo", origin) }
+}
+
+trait Pipe: Sized { fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T { f(self) } }
+impl<X> Pipe for X {}
+
+fn truthy(v: &Value) -> bool {
+    match v { Value::Null => false, Value::Bool(b) => *b, Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0), Value::String(s) => !s.is_empty(), _ => true }
+}
+
+/// Move journal lines from the k-th non-empty one on to a side file, then cut the journal there.
+fn move_tail(path: &Path, k: usize) -> Result<String, String> {
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = raw.split('\n').collect();
+    let (mut seen, mut offset, mut i) = (0, 0usize, 0);
+    while i < lines.len() { if !lines[i].trim().is_empty() { if seen == k { break } seen += 1 } offset += lines[i].len() + 1; i += 1 }
+    let file = format!("journal.recovered-{}.jsonl", iso_now().replace([':', '.'], "-"));
+    atomic_write(&path.parent().unwrap().join(&file), &(lines[i..].iter().filter(|l| !l.trim().is_empty()).cloned().collect::<Vec<_>>().join("\n") + "\n")).map_err(|e| e.to_string())?;
+    let f = OpenOptions::new().write(true).open(path).map_err(|e| e.to_string())?;
+    f.set_len(offset as u64).map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?;
+    Ok(file)
+}

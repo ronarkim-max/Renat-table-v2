@@ -61,6 +61,8 @@ fn strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
         _ => false,
     }
 }
+/// === between JSON primitives (for the store)
+pub fn strict_eq_pub(a: Option<&Value>, b: Option<&Value>) -> bool { strict_eq(a, b) }
 /// The ID pattern, tested on String(v) as RegExp.test does.
 fn id_ok(v: Option<&Value>) -> bool {
     let s = js_str(v);

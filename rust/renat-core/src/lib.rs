@@ -7,6 +7,7 @@
 use sha2::{Digest, Sha256};
 
 pub mod document;
+pub mod store;
 
 /// A JSON value as JCS sees it: every number is an IEEE double; objects keep their names in input order.
 #[derive(Clone, Debug, PartialEq)]

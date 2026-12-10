@@ -95,6 +95,44 @@ fn handle(req: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "results": req["cases"].as_array().map(|cs| cs.iter().map(one).collect::<Vec<_>>()).unwrap_or_default() }))
         }
+        "store_create" | "store_open" | "store" => {
+            // the work store in Rust (renat-core store.rs), one open work per handle in this process
+            use renat_core::store::Store;
+            thread_local! { static STORES: std::cell::RefCell<std::collections::HashMap<u64, Store>> = std::cell::RefCell::new(std::collections::HashMap::new()); static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) }; }
+            let reg = || { let mut r = renat_core::document::Registry::new(); if let Some(m) = req["registry"].as_object() { for (h, e) in m { r.insert(h.clone(), renat_core::document::Entry { manifest: e["manifest"].clone(), native: e["native"].as_bool().unwrap_or(false) }); } } r };
+            let dir = std::path::PathBuf::from(req["dir"].as_str().unwrap_or(""));
+            if cmd != "store" {
+                let st = if cmd == "store_create" { Store::create(&dir, req["workId"].as_str().unwrap_or("w"), req["title"].as_str().unwrap_or("Untitled"), reg())? } else { Store::open(&dir, req["recover"].as_bool() == Some(true), reg())? };
+                let (head, recovered) = (st.head(), st.recovered.clone());
+                let h = NEXT.with(|n| { let v = n.get(); n.set(v + 1); v });
+                STORES.with(|m| m.borrow_mut().insert(h, st));
+                return Ok(json!({ "handle": h, "head": head, "recovered": recovered }));
+            }
+            let h = req["handle"].as_u64().unwrap_or(0);
+            STORES.with(|m| {
+                let mut m = m.borrow_mut();
+                if req["call"] == "close" { if let Some(st) = m.remove(&h) { st.close() } return Ok(json!({})) }
+                let st = m.get_mut(&h).ok_or("no such store handle")?;
+                let a = &req["args"];
+                let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
+                // the answer under "result" (it has its own "ok", which the reply envelope would overwrite)
+                Ok(json!({ "result": match req["call"].as_str().unwrap_or("") {
+                    "commit" => st.commit(&a["cmd"]),
+                    "commitOrQuarantine" => st.commit_or_quarantine(&a["cmd"]),
+                    "undo" => st.undo(&s("origin")),
+                    "redo" => st.redo(&s("origin")),
+                    "adopt" => st.adopt_pending(&s("id"), &s("by"), &a["expected"], a["ops"].as_array().map(|v| v.iter().filter_map(|x| x.as_i64()).collect())),
+                    "reject" => st.reject_pending(&s("id"), &s("by")),
+                    "pending" => json!(st.pending(a["all"].as_bool() == Some(true))),
+                    "history" => st.history(),
+                    "head" => st.head(),
+                    "content" => st.content()?,
+                    "saveVersion" => st.save_version(&s("label"), &s("origin"))?,
+                    "versions" => json!(st.versions()),
+                    other => return Err(format!("unknown store call {other}")),
+                } }))
+            })
+        }
         "jcs" => {
             // RFC 8785 canonical form and SHA-256 of each text (renat-core): the store's and the contract's hash encoding
             let texts = req["texts"].as_array().ok_or("texts: a list of JSON texts")?;
