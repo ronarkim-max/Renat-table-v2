@@ -500,6 +500,7 @@ export class Place implements RtKernel {
   fw = [0, 0, 0, 0, 0, 0, 0, 0] // their write positions
   flen = [0, 0, 0, 0, 0, 0, 0, 0]
   fv = new Float64Array(8)
+  fg = new Float64Array(8) // each line's loss per pass, for this block (the room's values do not change inside one)
   init(p: any, _s: number, rate: number) {
     this.p = { ...p }; this.rate = rate
     const B = Math.max(4, Math.ceil((p.max_dist_m / p.speed_ms) * rate) + 4)
@@ -523,6 +524,10 @@ export class Place implements RtKernel {
   process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
     const x = ins[0], xi = ins[1], yi = ins[2], zi = ins[3], L = outs[0]!, R = outs[1]!, B = this.buf.length
     const k0 = this.rate / this.p.speed_ms, maxD = B - 3, gl = this.p.glide_s > 0 ? Math.exp(-1 / (this.p.glide_s * this.rate)) : 0
+    if (this.p.tail > 0 && this.fb.length) {
+      const Wb = this.p.room_w, Db = this.p.room_d, Hb = this.p.room_h, V = Wb * Db * Hb, S = 2 * (Wb * Db + Wb * Hb + Db * Hb), rt = (0.161 * V) / (S * Math.max(0.01, this.p.absorb))
+      for (let j = 0; j < 8; j++) this.fg[j] = Math.pow(10, (-3 * this.flen[j]!) / (this.rate * rt))
+    }
     for (let i = 0; i < n; i++) {
       const tx = this.p.x + (xi ? xi[i]! : 0), ty = this.p.y + (yi ? yi[i]! : 0), tz = this.p.z + (zi ? zi[i]! : 0)
       if (this.primed) {
@@ -563,9 +568,9 @@ export class Place implements RtKernel {
       }
       if (this.p.tail > 0 && this.fb.length) {
         // the diffuse tail: read each line's end, mix (Householder), feed back with the walls' loss plus the sound now
-        const V = W * D * Hh, S = 2 * (W * D + W * Hh + D * Hh), rt = (0.161 * V) / (S * Math.max(0.01, this.p.absorb)), v = this.fv
+        const v = this.fv
         let sum = 0, off = 0
-        for (let j = 0; j < 8; j++) { const n = this.flen[j]!; v[j] = this.fb[off + this.fw[j]!]! * Math.pow(10, (-3 * n) / (this.rate * rt)); sum += v[j]!; off += n }
+        for (let j = 0; j < 8; j++) { const n = this.flen[j]!; v[j] = this.fb[off + this.fw[j]!]! * this.fg[j]!; sum += v[j]!; off += n }
         const inp = this.p.tail * this.at(this.buf, tau) / Math.max(1, tau / k0)
         let tl = 0, tr = 0
         off = 0

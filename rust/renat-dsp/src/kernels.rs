@@ -543,6 +543,13 @@ impl Kernel for Place {
         let (l, r) = (&mut *l[0], &mut *r[0]);
         let bl = self.buf.len(); let max_d = (bl - 3) as f64; let k0 = self.k0;
         let gl = if self.glide_s > 0.0 { libm::exp(-1.0 / (self.glide_s * self.rate)) } else { 0.0 };
+        // each tail line's loss per pass, once per block (the room's values do not change inside one)
+        let mut fg = [0.0f64; 8];
+        if self.tail > 0.0 && !self.fb.is_empty() {
+            let [w, dd, hh] = self.room;
+            let vol = w * dd * hh; let surf = 2.0 * (w * dd + w * hh + dd * hh); let rt = (0.161 * vol) / (surf * js_max(0.01, self.absorb));
+            for j in 0..8 { fg[j] = libm::pow(10.0, (-3.0 * self.flen[j] as f64) / (self.rate * rt)) }
+        }
         for i in 0..n {
             let tx = self.x + xi.map_or(0.0, |a| a[i]); let ty = self.y + yi.map_or(0.0, |a| a[i]); let tz = self.z + zi.map_or(0.0, |a| a[i]);
             if self.primed != 0.0 {
@@ -590,10 +597,8 @@ impl Kernel for Place {
                 }
             }
             if self.tail > 0.0 && !self.fb.is_empty() {
-                let [w, dd, hh] = self.room;
-                let vol = w * dd * hh; let surf = 2.0 * (w * dd + w * hh + dd * hh); let rt = (0.161 * vol) / (surf * js_max(0.01, self.absorb));
                 let mut v = [0.0f64; 8]; let mut sum = 0.0; let mut off = 0;
-                for j in 0..8 { let n = self.flen[j]; v[j] = self.fb[off + self.fw[j]] * libm::pow(10.0, (-3.0 * n as f64) / (self.rate * rt)); sum += v[j]; off += n }
+                for j in 0..8 { let n = self.flen[j]; v[j] = self.fb[off + self.fw[j]] * fg[j]; sum += v[j]; off += n }
                 let inp = self.tail * line_at(&self.buf, self.w, tau) / js_max(1.0, tau / k0);
                 let (mut tl, mut tr) = (0.0, 0.0); off = 0;
                 for j in 0..8 {
