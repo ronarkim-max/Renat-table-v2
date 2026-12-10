@@ -39,6 +39,8 @@ function Step($name, [scriptblock]$b) {
   Step 'bench (no device)' { & (Join-Path $repo 'rust\target\release\renat-bench.exe') $plan 4 }
   Step 'native playback (5 s, gain 0.1)' { & (Join-Path $repo 'rust\target\release\renat-play.exe') $plan 5 0.1 }
   Remove-Item $plan -ErrorAction SilentlyContinue
+  Step 'far jump: from the start vs from a checkpoint (64 voices, 120 s piece, to 100 s)' { node scripts/seek-engine-bench.ts 64 120 100 }
+  Step 'crowd collision step (trial 17 pile, 2880 points)' { Push-Location (Join-Path $repo 'rust'); cargo test --release --quiet -p renat-ir pile_speed -- --ignored --nocapture 2>&1 | Select-String -Pattern 'pile:' | ForEach-Object { $_.Line }; Pop-Location }
   Step 'parity TS = Rust (npm run check:rust)' { node scripts/rust-check.ts 2>&1 | Select-Object -Last 40 }
   # the whole test output beside the log (TAP: the failures by name), a summary here
   $tl = Join-Path $dir 'rust-native-tests.log'
