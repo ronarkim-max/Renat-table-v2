@@ -16,6 +16,7 @@
 //!   {"id":6,"cmd":"motion","src":"-p * 4 - v"}  → {"wgsl": the compute kernel (renat-ir motion.rs), …}
 //!   {"id":7,"cmd":"motion_run","src":…,"positions":[…] | "state":[…8 per point…] + "rest":[…],"dt":…,"damp":…,"from":0,"sig":[4 per step…]}
 //!       → {"state":[…]}   (the CPU reference of the GPU kernel)
+//!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
 //! Errors: {"id":…,"ok":false,"error":"…"}.
 
 use renat_dsp::{Graph, RtPlan};
@@ -71,6 +72,14 @@ fn handle(req: &Value) -> Result<Value, String> {
             let ms = t0.elapsed().as_secs_f64() * 1e3;
             let peak = left.iter().chain(right.iter()).fold(0f32, |a, x| a.max(x.abs()));
             Ok(json!({ "frames": frames, "ms": ms, "peak": peak, "left": b64(&f32s(&left)), "right": b64(&f32s(&right)) }))
+        }
+        "jcs" => {
+            // RFC 8785 canonical form and SHA-256 of each text (renat-core): the store's and the contract's hash encoding
+            let texts = req["texts"].as_array().ok_or("texts: a list of JSON texts")?;
+            Ok(json!({ "results": texts.iter().map(|t| match renat_core::parse_strict(t.as_str().unwrap_or("")) {
+                Ok(v) => { let c = renat_core::canonical(&v); json!({ "canonical": c, "sha256": renat_core::sha256_hex(c.as_bytes()) }) }
+                Err(e) => json!({ "error": e.message, "at": e.at }),
+            }).collect::<Vec<_>>() }))
         }
         "motion" | "motion_run" => {
             // a force field (mesh_view `motion`): the GPU kernel, or the CPU reference of `steps` steps

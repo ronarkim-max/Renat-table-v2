@@ -1,0 +1,8 @@
+[package]
+name = "renat-core"
+version = "0.1.0"
+edition = "2021"
+description = "Table's work core in Rust: RFC 8785 canonical JSON (the shared contract's hash encoding) and hashes"
+
+[dependencies]
+sha2 = "0.10"

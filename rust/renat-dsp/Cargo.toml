@@ -6,6 +6,7 @@ license = "LicenseRef-owner-pending"
 description = "Renat Table V2 realtime DSP core: native kernels and the realtime graph (port of src/core/kernels.ts, rtgraph.ts)"
 
 [dependencies]
+renat-core = { path = "../renat-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 libm = "0.2"
