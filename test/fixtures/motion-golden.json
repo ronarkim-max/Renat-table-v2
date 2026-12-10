@@ -1,0 +1,36 @@
+{
+ "0.1.11": {
+  "hits": "51a74fc30fe730a6d2c11ed4",
+  "impact": "dd9cf5f797f4e83e28c03123",
+  "centre_x": "178f0f494c37fd0e2f9f45b5",
+  "centre_y": "e1ed9020f6476fc42d84a07d",
+  "centre_z": "6625d711c4fe0130b7998bf2"
+ },
+ "0.1.10": {
+  "hits": "4799d1a60c4f08f7e2a75055",
+  "impact": "aea9ea5550559c6a0f1d2ce5",
+  "centre_x": "a0fcb51c35cb2066b9920df8",
+  "centre_y": "a88467dcd615ce2ffc21ca71",
+  "centre_z": "75d76965b8797a77baae3eb1"
+ },
+ "0.1.9": {
+  "hits": "4799d1a60c4f08f7e2a75055",
+  "impact": "aea9ea5550559c6a0f1d2ce5"
+ },
+ "0.1.8": {
+  "hits": "7ade1a52ff4c2438a4181e1d",
+  "impact": "6726440f878d573f5c0626b7"
+ },
+ "0.1.7": {
+  "hits": "340fc5af18fe03cc0ce736c3",
+  "impact": "1ae9f9c216c247583e94499b"
+ },
+ "0.1.6": {},
+ "0.1.12": {
+  "hits": "b331c8457ae44bf1110c6fa8",
+  "impact": "316ada650df156e4f94078ff",
+  "centre_x": "d0c76b49e8d90c1114caf46f",
+  "centre_y": "85be48bc0ae7553502be4f6c",
+  "centre_z": "837e6b791f5955780cd290e3"
+ }
+}

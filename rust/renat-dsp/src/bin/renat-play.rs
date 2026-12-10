@@ -20,46 +20,60 @@ fn main() {
     let host = cpal::default_host();
     let dev = host.default_output_device().expect("no output device");
     let name = dev.name().unwrap_or_default();
-    // the plan's rate, f32, the device's channel count
-    let cfg = dev.supported_output_configs().expect("configs")
-        .filter(|c| c.sample_format() == cpal::SampleFormat::F32 && c.min_sample_rate().0 as f64 <= sr && c.max_sample_rate().0 as f64 >= sr)
-        .max_by_key(|c| c.channels()).map(|c| c.with_sample_rate(cpal::SampleRate(sr as u32)));
-    let Some(cfg) = cfg else { println!("{}", serde_json::json!({ "ok": false, "error": format!("{name}: no f32 output at {sr} Hz") })); return };
+    // the plan's rate in a format this code writes (f32, i32 or i16; a USB interface often has no f32), the most channels
+    let fmts = [cpal::SampleFormat::F32, cpal::SampleFormat::I32, cpal::SampleFormat::I16];
+    let all: Vec<_> = dev.supported_output_configs().map(|c| c.collect()).unwrap_or_default();
+    let cfg = fmts.iter().find_map(|f| all.iter().filter(|c| c.sample_format() == *f && c.min_sample_rate().0 as f64 <= sr && c.max_sample_rate().0 as f64 >= sr)
+        .max_by_key(|c| c.channels()).map(|c| c.with_sample_rate(cpal::SampleRate(sr as u32))));
+    let Some(cfg) = cfg else {
+        let offered: Vec<String> = all.iter().map(|c| format!("{:?} {}ch {}-{} Hz", c.sample_format(), c.channels(), c.min_sample_rate().0, c.max_sample_rate().0)).collect();
+        println!("{}", serde_json::json!({ "ok": false, "error": format!("no f32/i32/i16 output at {sr} Hz"), "device": name, "offered": offered })); return
+    };
+    let format = cfg.sample_format();
     let config: cpal::StreamConfig = cfg.config();
     let ch = config.channels as usize;
     let nodes = plan.nodes.len();
     let mut live = LiveGraph::new();
     live.g = Some(Box::new(Graph::new(plan, 4096).expect("graph")));
-    let mut guard = OutputGuard::default();
-    let (mut l, mut r) = (vec![0f32; 4096], vec![0f32; 4096]);
+    let guard = OutputGuard::default();
+    let (l, r) = (vec![0f32; 4096], vec![0f32; 4096]);
     let stats = Arc::new(Stats::default());
-    let st = stats.clone();
-    let stream = dev.build_output_stream(&config, move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-        let t0 = std::time::Instant::now();
-        let frames = data.len() / ch;
-        let mut done = 0;
-        while done < frames {
-            let n = usize::min(frames - done, 128);
-            live.process(&mut [&mut l[..n], &mut r[..n]], n, None, sr);
-            guard.process(&mut [&mut l[..n], &mut r[..n]], n);
-            for i in 0..n { for c in 0..ch { data[(done + i) * ch + c] = gain * if c % 2 == 0 { l[i] } else { r[i] } } }
-            done += n;
-        }
-        let ns = t0.elapsed().as_nanos() as u64;
-        let budget = (frames as f64 / sr * 1e9) as u64;
-        st.calls.fetch_add(1, Ordering::Relaxed); st.frames.fetch_add(frames as u64, Ordering::Relaxed);
-        st.total_ns.fetch_add(ns, Ordering::Relaxed); st.worst_ns.fetch_max(ns, Ordering::Relaxed);
-        if ns > budget / 2 { st.late.fetch_add(1, Ordering::Relaxed); }
-        if guard.tripped { st.tripped.store(true, Ordering::Relaxed) }
-        st.peak_bits.store(guard.peak.to_bits() as u64, Ordering::Relaxed);
-    }, { let st = stats.clone(); move |_e| { st.errors.fetch_add(1, Ordering::Relaxed); } }, None).expect("stream");
+    // one callback body for every sample type: render in blocks of up to 128 frames, guard, then write
+    macro_rules! stream_of { ($t:ty, $conv:expr) => {{
+        let st = stats.clone();
+        let (mut live, mut guard, mut l, mut r) = (live, guard, l, r);
+        dev.build_output_stream(&config, move |data: &mut [$t], _: &cpal::OutputCallbackInfo| {
+            let t0 = std::time::Instant::now();
+            let frames = data.len() / ch;
+            let mut done = 0;
+            while done < frames {
+                let n = usize::min(frames - done, 128);
+                live.process(&mut [&mut l[..n], &mut r[..n]], n, None, sr);
+                guard.process(&mut [&mut l[..n], &mut r[..n]], n);
+                for i in 0..n { for c in 0..ch { let v = gain * if c % 2 == 0 { l[i] } else { r[i] }; data[(done + i) * ch + c] = $conv(v) } }
+                done += n;
+            }
+            let ns = t0.elapsed().as_nanos() as u64;
+            let budget = (frames as f64 / sr * 1e9) as u64;
+            st.calls.fetch_add(1, Ordering::Relaxed); st.frames.fetch_add(frames as u64, Ordering::Relaxed);
+            st.total_ns.fetch_add(ns, Ordering::Relaxed); st.worst_ns.fetch_max(ns, Ordering::Relaxed);
+            if ns > budget / 2 { st.late.fetch_add(1, Ordering::Relaxed); }
+            if guard.tripped { st.tripped.store(true, Ordering::Relaxed) }
+            st.peak_bits.store(guard.peak.to_bits() as u64, Ordering::Relaxed);
+        }, { let st = stats.clone(); move |_e| { st.errors.fetch_add(1, Ordering::Relaxed); } }, None).expect("stream")
+    }} }
+    let stream = match format {
+        cpal::SampleFormat::I32 => stream_of!(i32, |v: f32| (v.clamp(-1.0, 1.0) as f64 * i32::MAX as f64) as i32),
+        cpal::SampleFormat::I16 => stream_of!(i16, |v: f32| (v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16),
+        _ => stream_of!(f32, |v: f32| v),
+    };
     stream.play().expect("play");
     std::thread::sleep(std::time::Duration::from_secs_f64(secs));
     drop(stream);
     let calls = stats.calls.load(Ordering::Relaxed).max(1);
     let frames = stats.frames.load(Ordering::Relaxed);
     println!("{}", serde_json::json!({
-        "ok": true, "device": name, "host": host.id().name(), "rate_hz": sr, "channels": ch, "nodes": nodes, "secs": secs, "gain": gain,
+        "ok": true, "device": name, "format": format!("{format:?}"), "host": host.id().name(), "rate_hz": sr, "channels": ch, "nodes": nodes, "secs": secs, "gain": gain,
         "callbacks": calls, "frames": frames, "frames_per_callback": frames as f64 / calls as f64,
         "mean_callback_ms": stats.total_ns.load(Ordering::Relaxed) as f64 / calls as f64 / 1e6,
         "worst_callback_ms": stats.worst_ns.load(Ordering::Relaxed) as f64 / 1e6,
