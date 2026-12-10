@@ -194,7 +194,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             let friction = (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0);
             // "rev" (mesh_view ≥ 0.1.12: 1): a dense crowd shares its push out; the gradient by multiplication
             let rev = req["rev"].as_u64().unwrap_or(0).min(1) as u8;
-            // "spacing" (mesh_view ≥ 0.1.11): the points keep apart (n², small forms); a crowd needs no solid surface
+            // "spacing" (mesh_view ≥ 0.1.11): the points keep apart (close pairs found in a grid); a crowd needs no solid surface
             let spacing = (req["spacing"].as_f64().unwrap_or(0.0) as f32).max(0.0);
             let solid = if solid_e.is_some() || spacing > 0.0 { Some(renat_ir::motion::Solid { e: solid_e.as_ref(), bounce, moving, prev, friction, spacing, rev }) } else { None };
             let mut signals: Vec<u8> = e.signals.iter().chain(solid_e.iter().flat_map(|x| x.signals.iter())).map(|k| k + 1).collect();

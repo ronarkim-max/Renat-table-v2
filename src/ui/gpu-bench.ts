@@ -340,9 +340,11 @@ async function run() {
         const soft = /swiftshader/i.test(JSON.stringify(r.adapter ?? {}))
         const sizes = soft ? [2048] : [4096, 16384, 32768], steps = soft ? 4 : 60
         const sp = 0.05, hz = 60, dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-0.5 / hz))
-        const k = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0, moving: true, friction: 0.1, spacing: sp, rev: 1 })
+        const falling = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0, moving: true, friction: 0.1, spacing: sp, rev: 1 })
+        // and held still (no force, no solid): the density stays what it was, so the cost per point should not grow
+        const still = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, 0.0)', spacing: sp, rev: 1 })
         const crowd_timing: unknown[] = []
-        for (const n of sizes) {
+        for (const [what, k] of [['falling onto a floor', falling], ['still', still]] as const) for (const n of sizes) {
           const side = Math.cbrt(n * (4 / 3) * Math.PI * sp ** 3 / 15)
           let seed = n
           const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
@@ -354,7 +356,7 @@ async function run() {
           const t0 = performance.now()
           await pr.stepMotion(k.wgsl, 1, sig, dt, damp)
           const ms = (performance.now() - t0) / steps
-          crowd_timing.push({ points: n, steps, ms_per_step: Math.round(ms * 1000) / 1000, steps_per_60hz_frame: Math.floor(1000 / 60 / ms) })
+          crowd_timing.push({ what, points: n, steps, ms_per_step: Math.round(ms * 1000) / 1000, steps_per_60hz_frame: Math.floor(1000 / 60 / ms) })
         }
         r.crowd_timing = crowd_timing
       } catch (e) { r.crowd_timing = { skipped: String(e) } }
