@@ -1,0 +1,55 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the audio thread plays the work: the level meter shows sound (contacts, then the room's tail)",
+   "passed": true,
+   "detail": [
+    null,
+    null,
+    null,
+    -7.4,
+    -46.8,
+    -64.2,
+    -7.3,
+    -7.4,
+    -8.1,
+    -8.3,
+    -8.6,
+    -29.3,
+    -48.4,
+    -81.3,
+    -99.1,
+    -135.4
+   ]
+  },
+  {
+   "step": "no speaker-guard stop",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "a jump to 3 s arrives",
+   "passed": true,
+   "detail": [
+    {
+     "type": "sought",
+     "at_s": 3,
+     "monitor": null,
+     "ff_calls": 1,
+     "ff_ms_max": 2,
+     "ff_rate": 0.5,
+     "clock": "Date.now (1 ms steps)"
+    }
+   ]
+  },
+  {
+   "step": "no page errors, no error shown",
+   "passed": true,
+   "detail": {
+    "errors": [],
+    "toast": "3.00 s\ubd80\ud130 \uc7ac\uc0dd\ud569\ub2c8\ub2e4"
+   }
+  }
+ ]
+}
