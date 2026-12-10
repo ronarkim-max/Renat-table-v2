@@ -4,12 +4,13 @@
  * Without cargo on this machine it says so and passes (the TypeScript path is still checked).
  *   node scripts/rust-check.ts          (--build: only build the release binaries)
  */
+import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const root = new URL('..', import.meta.url).pathname, rust = join(root, 'rust')
+const root = fileURLToPath(new URL('..', import.meta.url)), rust = join(root, 'rust') // a path on Windows too (not /C:/...)
 const run = (cmd: string, args: string[], cwd = root) => { const r = spawnSync(cmd, args, { cwd, stdio: 'inherit' }); if (r.error) return -1; return r.status ?? 1 }
 if (spawnSync('cargo', ['--version']).error) { console.log('rust-check: no cargo here, skipped (install Rust to check the Rust core)'); process.exit(0) }
 if (process.argv.includes('--build')) process.exit(run('cargo', ['build', '--release', '-q'], rust) === 0 ? 0 : 1) // before npm test: the host tests use renat-engine

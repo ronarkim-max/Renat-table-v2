@@ -14,7 +14,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let path = a.get(1).expect("usage: renat-play <plan.json> [secs] [gain]");
     let secs: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(5.0);
-    let gain: f32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.1).clamp(0.0, 1.0);
+    let gain: f32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.1f32).clamp(0.0, 1.0);
     let plan: RtPlan = serde_json::from_str(&std::fs::read_to_string(path).expect("plan")).expect("plan json");
     let sr = plan.audio_hz;
     let host = cpal::default_host();
@@ -49,7 +49,7 @@ fn main() {
         let budget = (frames as f64 / sr * 1e9) as u64;
         st.calls.fetch_add(1, Ordering::Relaxed); st.frames.fetch_add(frames as u64, Ordering::Relaxed);
         st.total_ns.fetch_add(ns, Ordering::Relaxed); st.worst_ns.fetch_max(ns, Ordering::Relaxed);
-        if ns > budget / 2 { st.late.fetch_add(1, Ordering::Relaxed) }
+        if ns > budget / 2 { st.late.fetch_add(1, Ordering::Relaxed); }
         if guard.tripped { st.tripped.store(true, Ordering::Relaxed) }
         st.peak_bits.store(guard.peak.to_bits() as u64, Ordering::Relaxed);
     }, { let st = stats.clone(); move |_e| { st.errors.fetch_add(1, Ordering::Relaxed); } }, None).expect("stream");

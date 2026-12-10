@@ -33,9 +33,10 @@ function Step($name, [scriptblock]$b) {
   if (-not (Test-Path node_modules)) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
   $plan = Join-Path $env:TEMP 'renat-native-plan.json'
   Step 'plan' { node scripts/export-plan.ts 4 $plan }
-  Step 'bench (no device)' { & rust\target\release\renat-bench.exe $plan 4 }
-  Step 'native playback (5 s, gain 0.1)' { & rust\target\release\renat-play.exe $plan 5 0.1 }
+  Step 'bench (no device)' { & (Join-Path $repo 'rust\target\release\renat-bench.exe') $plan 4 }
+  Step 'native playback (5 s, gain 0.1)' { & (Join-Path $repo 'rust\target\release\renat-play.exe') $plan 5 0.1 }
   Remove-Item $plan -ErrorAction SilentlyContinue
-  Step 'parity TS = Rust (npm run check:rust)' { npm run check:rust 2>&1 | Select-Object -Last 25 }
+  Step 'parity TS = Rust (npm run check:rust)' { node scripts/rust-check.ts 2>&1 | Select-Object -Last 40 }
+  Step 'TS tests with the Rust store (npm test)' { npm test 2>&1 | Select-Object -Last 12 }
 } *>&1 | Out-File -Encoding utf8 $log
 'done' | Out-File $done
