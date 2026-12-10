@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Engine } from '../src/core/engine.ts'
 import { primitives } from '../src/core/primitives.ts'
-import { RtGraph } from '../src/core/rtgraph.ts'
+import { RtGraph, TAP_HEADER, tapBufferSize } from '../src/core/rtgraph.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../src/core/rtplan.ts'
 import { WorkStore } from '../src/core/store.ts'
 import type { Op } from '../src/core/types.ts'
@@ -147,6 +147,13 @@ test('take 0.1.2 live: while playing, a live input in place of the recording (TS
   for (let i = 0; i < 128; i++) assert.ok(Math.abs(R[i]! - batch[i]!) < 1e-6, `listening: recording at ${i}`)
   gm.setLiveInput(mic); gm.process([L, R], 128)
   for (let i = 0; i < 128; i++) assert.ok(Math.abs(R[i]! - 0.5 * mic[i]!) < 1e-6, `listening: live at ${i}`)
+  // a live take watched directly by a view (a tap on the external): the live input while one is given
+  const gt = new RtGraph({ ...plan, taps: [{ view: 'v', input: 'swell', node: 'mic', port: 'out', domain: 'audio', ext: true }] }, 128)
+  const tb = new Float64Array(tapBufferSize(1)); gt.setTapBuffer(tb)
+  gt.process([L, R], 128)
+  assert.ok(Math.abs(tb[TAP_HEADER]! - batch[127]!) < 1e-9, 'tap: the recording')
+  gt.setLiveInput(mic); gt.process([L, R], 128)
+  assert.ok(Math.abs(tb[TAP_HEADER]! - 0.5 * mic[127]!) < 1e-9, 'tap: the live input')
   // the same plan in the Rust graph (when built): written for rust/renat-dsp tests/live_input.rs
   if (process.env.RENAT_LIVE_PLAN) writeFileSync(process.env.RENAT_LIVE_PLAN, JSON.stringify({ ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }))
 })

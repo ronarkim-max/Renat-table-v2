@@ -59,3 +59,21 @@ fn listening_to_a_live_take_hears_the_live_input() {
     g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
     for i in 0..128 { assert!((r[i] - 0.5 * mic[i]).abs() < 1e-6, "listening: live at {i}") }
 }
+
+/// A live take watched directly by a view (a tap on the external): the live input while one is given.
+#[test]
+fn a_tap_on_a_live_take_reads_the_live_input() {
+    let mut plan: RtPlan = serde_json::from_str(include_str!("fixtures/live-plan.json")).unwrap();
+    plan.taps = Some(serde_json::from_str(r#"[{ "view": "v", "input": "swell", "node": "mic", "port": "out", "domain": "audio", "ext": true }]"#).unwrap());
+    let rec = plan.externals[0].data.clone();
+    let mut g = Graph::new(plan, 128).unwrap();
+    g.set_tap_buffer(Some(vec![0.0; renat_dsp::graph::tap_buffer_size(1)]), true);
+    let (mut l, mut r) = (vec![0f32; 128], vec![0f32; 128]);
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    let at = renat_dsp::graph::TAP_HEADER;
+    assert!((g.tap_buffer().unwrap()[at] - rec[127]).abs() < 1e-9, "tap: the recording");
+    let mic: Vec<f32> = (0..128).map(|i| (0.8 * (i as f64 / 5.0).cos()) as f32).collect();
+    g.set_live_input(Some(&mic));
+    g.process(&mut [&mut l[..], &mut r[..]], 128, None, 0);
+    assert!((g.tap_buffer().unwrap()[at] - 0.5 * mic[127] as f64).abs() < 1e-9, "tap: the live input");
+}

@@ -86,7 +86,8 @@ pub struct Graph {
     // live view taps
     pub taps_paused: bool,
     tap_buf: Option<Vec<f64>>,
-    tap_src: Vec<(isize, isize, Option<Vec<f64>>, bool)>,
+    /// node, output, external data, audio rate, live input gain (a live take watched directly)
+    tap_src: Vec<(isize, isize, Option<Vec<f64>>, bool, Option<f64>)>,
     /// test/verification only: record every output sample of one node (allocates while recording)
     pub record: Option<(usize, Vec<Vec<f64>>)>,
     /// this callback's live input (set_live_input), where the current sub-block starts in it, and whether one is given
@@ -542,8 +543,9 @@ impl Graph {
     fn publish_taps(&mut self, m: usize, c_end: f64, ctl: usize) {
         if self.taps_paused { return }
         let Some(tb) = self.tap_buf.as_mut() else { return };
-        for (i, (node, out, ext, audio)) in self.tap_src.iter().enumerate() {
-            if let Some(e) = ext {
+        for (i, (node, out, ext, audio, live)) in self.tap_src.iter().enumerate() {
+            if let (Some(g), true) = (live, self.live_on) { tb[TAP_HEADER + i] = g * self.live_buf.get(self.live_off + m - 1).copied().unwrap_or(0.0) }
+            else if let Some(e) = ext {
                 let j = if *audio { self.t + m as f64 - 1.0 } else { c_end - 1.0 };
                 if j >= 0.0 && (j as usize) < e.len() { tb[TAP_HEADER + i] = e[j as usize] }
             } else if *node >= 0 && *out >= 0 {
@@ -561,9 +563,10 @@ impl Graph {
         self.tap_src = taps.iter().map(|tp| {
             if tp.ext == Some(true) {
                 let e = self.plan.externals.iter().find(|x| x.node == tp.node && x.port == tp.port).map(|x| x.data.clone());
-                (-1, -1, e, tp.domain == "audio")
+                let live = if tp.domain == "audio" { self.plan.live_inputs.iter().find(|l| l.node == tp.node && l.port == tp.port).map(|l| l.gain) } else { None };
+                (-1, -1, e, tp.domain == "audio", live)
             } else {
-                match self.index(&tp.node) { Some(i) => (i as isize, self.n[i].out_names.iter().position(|x| *x == tp.port).map_or(-1, |x| x as isize), None, tp.domain == "audio"), None => (-1, -1, None, tp.domain == "audio") }
+                match self.index(&tp.node) { Some(i) => (i as isize, self.n[i].out_names.iter().position(|x| *x == tp.port).map_or(-1, |x| x as isize), None, tp.domain == "audio", None), None => (-1, -1, None, tp.domain == "audio", None) }
             }
         }).collect();
     }

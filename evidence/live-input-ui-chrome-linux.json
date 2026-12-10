@@ -17,7 +17,7 @@
      "workId": "drone",
      "branch": "main",
      "revision": 5,
-     "hash": "ff7f2ef3866c72639e5a5d335688763a9b130b64a3fc95a3b9327d009af7c3d5"
+     "hash": "02f4f3fa2c1fdae802c6b308b318acfe133427a4d69832540836562b9beb8f36"
     },
     "changed": [
      "node:take#live",
@@ -42,7 +42,7 @@
    "passed": true,
    "detail": {
     "peak": 0,
-    "reports": 11
+    "reports": 10
    }
   },
   {
@@ -71,7 +71,129 @@
   {
    "step": "no error shown",
    "passed": true,
-   "detail": "\ucd9c\ub825\uc774 \u00b11\uc744 \ub118\uc5b4(\ucd5c\ub300 1.13) \uc2a4\ud53c\ucee4\ub85c \uac00\ub294 \uc18c\ub9ac\ub294 \uc798\ub9bd\ub2c8\ub2e4. WAV\uc640 \ub80c\ub354\ub294 \uadf8\ub300\ub85c\uc785\ub2c8\ub2e4."
+   "detail": "\ucd9c\ub825\uc774 \u00b11\uc744 \ub118\uc5b4(\ucd5c\ub300 1.05) \uc2a4\ud53c\ucee4\ub85c \uac00\ub294 \uc18c\ub9ac\ub294 \uc798\ub9bd\ub2c8\ub2e4. WAV\uc640 \ub80c\ub354\ub294 \uadf8\ub300\ub85c\uc785\ub2c8\ub2e4."
+  },
+  {
+   "step": "the person wires the take's level into the view's swell (one command)",
+   "passed": true,
+   "detail": {
+    "ok": true,
+    "head": {
+     "workId": "drone",
+     "branch": "main",
+     "revision": 6,
+     "hash": "e1a704bb95aa0d3207cb12817bd81dafc7fc0cdef3d39fc5c365063649a62d7f"
+    },
+    "changed": [
+     "edge:e24",
+     "input:show.swell",
+     "node:micLevel",
+     "edge:liveA",
+     "input:micLevel.in",
+     "node:micHold",
+     "edge:liveB",
+     "input:micHold.in",
+     "edge:liveC"
+    ]
+   }
+  },
+  {
+   "step": "the live view reads the swell from the audio thread",
+   "passed": true,
+   "detail": {
+    "taps": [
+     [
+      "scale",
+      "size"
+     ],
+     [
+      "hue",
+      "hueOf"
+     ],
+     [
+      "turn",
+      "slowTurn"
+     ],
+     [
+      "swell",
+      "micHold"
+     ]
+    ]
+   }
+  },
+  {
+   "step": "swell without the live input: 0 (the recording is out of the piece)",
+   "passed": true,
+   "detail": {
+    "max": 0
+   }
+  },
+  {
+   "step": "swell with the live input: rises with the audience's sound",
+   "passed": true,
+   "detail": {
+    "max": 1.1168006057136348,
+    "values": [
+     0.984,
+     0.914,
+     0.85,
+     1.117,
+     1.038,
+     0.964,
+     0.896,
+     0.838,
+     1.088,
+     0.978,
+     0.905,
+     0.844,
+     1.099,
+     1.031,
+     0.955,
+     0.888,
+     0.83,
+     1.07,
+     0.994,
+     0.93
+    ]
+   }
+  },
+  {
+   "step": "swell after it is off: falls away (the hold's fall, no new sound)",
+   "passed": true,
+   "detail": {
+    "values": [
+     0.535,
+     0.471,
+     0.438,
+     0.405,
+     0.381,
+     0.354,
+     0.325,
+     0.302,
+     0.281,
+     0.259,
+     0.241,
+     0.224,
+     0.21,
+     0.195,
+     0.18,
+     0.166,
+     0.154,
+     0.143,
+     0.134,
+     0.125,
+     0.116,
+     0.108,
+     0.101,
+     0.094,
+     0.087,
+     0.081,
+     0.076,
+     0.07,
+     0.064,
+     0.059
+    ]
+   }
   }
  ]
 }

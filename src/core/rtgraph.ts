@@ -169,7 +169,7 @@ export class RtGraph {
   private splits: { pos: number; k: RtKernel; param: string; value: number }[] = []
   private splitAt = 0 // index of the next split to apply
   private tapBuf: Float64Array | null = null
-  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control' }[] = []
+  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control'; live?: number }[] = []
 
   constructor(plan: RtPlan, maxBlock = 128) {
     this.plan = plan
@@ -494,7 +494,9 @@ export class RtGraph {
     this.tapSrc = (this.plan.taps ?? []).map(tp => {
       if (tp.ext) {
         const e = this.plan.externals.find(x => x.node === tp.node && x.port === tp.port)
-        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain }
+        // a live take watched directly: the live input while one is given (its gain)
+        const l = tp.domain === 'audio' ? this.plan.live_inputs?.find(v => v.node === tp.node && v.port === tp.port) : undefined
+        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain, ...(l ? { live: l.gain } : {}) }
       }
       const i = this.index.get(tp.node)
       return { node: i ?? -1, out: i === undefined ? -1 : this.n[i]!.plan.outs.indexOf(tp.port), ext: null, domain: tp.domain }
@@ -772,7 +774,8 @@ export class RtGraph {
     if (tb) {
       for (let i = 0; i < this.tapSrc.length; i++) {
         const tp = this.tapSrc[i]!
-        if (tp.ext) {
+        if (tp.live !== undefined && this.liveOn) tb[TAP_HEADER + i] = tp.live * (this.liveBuf[this.liveOff + m - 1] ?? 0)
+        else if (tp.ext) {
           const j = tp.domain === 'audio' ? this.t + m - 1 : cEnd - 1
           if (j >= 0 && j < tp.ext.length) tb[TAP_HEADER + i] = tp.ext[j]!
         } else if (tp.node >= 0 && tp.out >= 0) {

@@ -1,10 +1,12 @@
 """A take played live from the audience (real Chrome with its fake microphone, real AudioWorklet, no AI).
 
-    python scripts/verify-live-input-ui.py [--chrome PATH] [--out evidence.json]
+    python scripts/verify-live-input-ui.py [--chrome PATH] [--shot out.png] [--out evidence.json]
 
 The drone trial work → "녹음" a short take → the person marks it live (`live` 1) and moves its recording out of the
 piece (`offset_s` 3600, so the recording is silent) → sound on, listen to the take alone: silence → "실시간 입력"
-on: the fake microphone's tone comes out of the take (the worklet's output peak) → off: silence again. The sound
+on: the fake microphone's tone comes out of the take (the worklet's output peak) → off: silence again. Then the
+audience moves the picture: the person wires the take's level into the drone's view (`swell`) and the live view
+reads it from the audio thread (the tap the view reads: 0 without the live input, > 0 with it). The sound
 itself is checked sample for sample in test/take.test.ts (TS) and rust/renat-dsp/tests/live_input.rs (Rust).
 """
 import json, re, subprocess, sys, tempfile, urllib.request
@@ -13,7 +15,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-chrome, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--out")
+chrome, out, shot = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), arg("--shot")
 tmp = Path(tempfile.mkdtemp(prefix="renat-live-ui-")); work = tmp / "w"
 subprocess.run(["node", str(ROOT / "scripts/trials/drone-piece.ts"), str(work)], check=True, stdout=subprocess.DEVNULL)
 srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
@@ -31,6 +33,7 @@ try:
         pg = b.new_page(viewport={"width": 1400, "height": 900})
         # the worklet's messages, and the output peaks it reports with the time
         pg.add_init_script("""(() => { window.__in = []; window.__peaks = []; const d = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+          const post = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (m, ...r) { try { if (m && m.type === 'plan') window.__plan = m.plan; if (m && m.type === 'taps') window.__tapBuf = m.buffer } catch {} ; return post.call(this, m, ...r) };
           Object.defineProperty(MessagePort.prototype, 'onmessage', { set(f) { d.set.call(this, e => { try { if (e.data && e.data.type === 'time') window.__peaks.push(e.data.peak); else if (e.data && e.data.type) window.__in.push(e.data) } catch {} ; return f(e) }) }, get() { return d.get.call(this) } }) })()""")
         pg.goto(launch); pg.wait_for_selector("#record", timeout=10000); pg.wait_for_timeout(1500)
         before = set(json.loads(get("/api/work"))["content"]["nodes"])
@@ -62,6 +65,40 @@ try:
         after = peaks(1000)
         check("off again: silence", after and max(after) < 1e-4, {"peak": max(after, default=None)})
         check("no error shown", "bad" not in (pg.get_attribute("#toast", "class") or ""), pg.locator("#toast").text_content())
+        # the audience moves the picture: the take's level into the view's swell (the person's edit)
+        pg.click("#sound"); pg.wait_for_timeout(500)
+        w = json.loads(get("/api/work")); c = w["content"]
+        old = [e["id"] for e in c["edges"].values() if e["to"]["node"] == "show" and e["to"]["port"] == "swell"] if isinstance(c["edges"], dict) else [e["id"] for e in c["edges"] if e["to"]["node"] == "show" and e["to"]["port"] == "swell"]
+        slew_hash = next(h for h, m in c["modules"].items() if m.get("id") == "renat.prim.slew")  # pinned by the drone piece
+        ops = [{"op": "disconnect", "id": i} for i in old] + [
+            {"op": "addNode", "node": {"id": "micLevel", "module": c["nodes"]["dLevel"]["module"], "label": "관객 소리 크기", "params": {"mode": "peak"}, "seed": 0, "protected": [], "state": None, "at": {"x": 0, "y": 0}}},
+            {"op": "connect", "edge": {"id": "liveA", "from": {"node": take, "port": "out"}, "to": {"node": "micLevel", "port": "in"}}},
+            # Chrome's fake microphone beeps briefly once a second: hold each beep and let it fall over 1.5 s
+            {"op": "addNode", "node": {"id": "micHold", "module": slew_hash, "label": "관객 여운", "params": {"time_s": 0.005, "fall_s": 1.5}, "seed": 0, "protected": [], "state": None, "at": {"x": 0, "y": 0}}},
+            {"op": "connect", "edge": {"id": "liveB", "from": {"node": "micLevel", "port": "out"}, "to": {"node": "micHold", "port": "in"}}},
+            {"op": "connect", "edge": {"id": "liveC", "from": {"node": "micHold", "port": "out"}, "to": {"node": "show", "port": "swell"}}}]
+        r = pg.evaluate("""async ([ops, head]) => (await fetch('/api/commit', { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-human': '1' },
+            body: JSON.stringify({ commandId: 'live-ui-2', expectedRevision: head.revision, expectedHash: head.hash, origin: 'human', label: 'audience swell', ops }) })).json()""", [ops, w["head"]])
+        check("the person wires the take's level into the view's swell (one command)", r.get("ok") is True, r)
+        pg.goto(base + "/"); pg.wait_for_selector("#sound", timeout=10000); pg.wait_for_timeout(1500)
+        pg.click("#sound"); pg.wait_for_timeout(1500)
+        taps = pg.evaluate("(window.__plan && window.__plan.taps) || []")
+        k = next((i for i, t in enumerate(taps) if t.get("view") == "show" and t.get("input") == "swell"), -1)
+        check("the live view reads the swell from the audio thread", k >= 0 and pg.evaluate("!!window.__tapBuf"), {"taps": [(t.get('input'), t.get('node')) for t in taps]})
+        def swell(ms):
+            vals = []
+            for _ in range(ms // 100):
+                pg.wait_for_timeout(100); vals.append(pg.evaluate("i => new Float64Array(window.__tapBuf)[4 + i]", k))
+            return vals
+        s0 = swell(1000)
+        pg.click("#live-in"); pg.wait_for_timeout(600)
+        s1 = swell(2000)
+        pg.click("#live-in"); pg.wait_for_timeout(600)
+        s2 = swell(3000)
+        check("swell without the live input: 0 (the recording is out of the piece)", s0 and max(s0) < 1e-6, {"max": max(s0, default=None)})
+        check("swell with the live input: rises with the audience's sound", s1 and max(s1) > 0.05, {"max": max(s1, default=None), "values": [round(v, 3) for v in s1]})
+        check("swell after it is off: falls away (the hold's fall, no new sound)", s2 and all(b <= a for a, b in zip(s2, s2[1:])) and s2[-1] < 0.1 * max(s1, default=1), {"values": [round(v, 3) for v in s2]})
+        if shot: pg.screenshot(path=shot)
         b.close()
 finally:
     srv.terminate()
