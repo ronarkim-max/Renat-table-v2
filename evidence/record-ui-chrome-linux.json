@@ -1,0 +1,75 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "recording shows it is on",
+   "passed": true
+  },
+  {
+   "step": "one take node committed, holding only the take's hash, in the audio domain",
+   "passed": true,
+   "detail": {
+    "new": [
+     "take"
+    ],
+    "params": {
+     "asset": "ea1499a3c3c06a695f666cfe31e310ce92688de6cbbba85c6e1f6d4f5b434fc5",
+     "rate_hz": 44100,
+     "gain": 1,
+     "offset_s": 0
+    }
+   }
+  },
+  {
+   "step": "the take is kept beside the work, named by its sha256, ~1.5 s long, not silent",
+   "passed": true,
+   "detail": {
+    "seconds": 1.3003174603174603,
+    "rate": 44100,
+    "peak": 1.0
+   }
+  },
+  {
+   "step": "fetched back byte-identical",
+   "passed": true
+  },
+  {
+   "step": "the host renders the take: sound in its lane",
+   "passed": true,
+   "detail": {
+    "min": 0,
+    "max": 1
+   }
+  },
+  {
+   "step": "the agent token may not record a take (403)",
+   "passed": true,
+   "detail": 403
+  },
+  {
+   "step": "undo removes the node; the take file stays",
+   "passed": true
+  },
+  {
+   "step": "realtime playback: the audio thread confirms listening to the take",
+   "passed": true,
+   "detail": [
+    {
+     "type": "monitor",
+     "ok": true,
+     "node": "take",
+     "asked": "take"
+    }
+   ]
+  },
+  {
+   "step": "no error shown",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "step": "after reopening the host: the take node renders the same",
+   "passed": true
+  }
+ ]
+}

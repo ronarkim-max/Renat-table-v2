@@ -158,6 +158,20 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
       if (req.method === 'GET' && p === '/api/about') return json(200, session.about())
+      if (req.method === 'POST' && p === '/api/assets') {
+        // a recorded take from a sensor (raw f32 LE). Only the person at the workspace records.
+        if (principal !== 'human') return json(403, { error: 'only the person at the workspace records takes' })
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const c of req) { size += (c as Buffer).length; if (size > 64_000_000) return json(413, { error: 'take too large (64 MB)' }); chunks.push(c as Buffer) }
+        return json(200, session.saveAsset(Buffer.concat(chunks)))
+      }
+      if (req.method === 'GET' && p.startsWith('/api/assets/')) {
+        const b = session.asset(p.slice('/api/assets/'.length))
+        if (!b) return json(404, { error: 'no such take' })
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'private, max-age=31536000, immutable' })
+        return res.end(b)
+      }
       if (req.method === 'GET' && p === '/api/pitch') {
         // the pitch of one signal output around a time (autocorrelation): tuning a feedback loop by number
         const q = url.searchParams, r = await session.render()

@@ -1,0 +1,92 @@
+/**
+ * Recorded take (sensor → work): the work holds only the data's sha256; the engine reads <work>/assets/<hash>.f32.
+ * Read back at the take's own rate (linear), gain and offset; the same every render; a missing or altered take is
+ * an error, never silence; realtime playback gets it from the batch side; a cut piece continues where it stopped.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Engine } from '../src/core/engine.ts'
+import { primitives } from '../src/core/primitives.ts'
+import { RtGraph } from '../src/core/rtgraph.ts'
+import { buildRtPlan, realtimeBatchNodes } from '../src/core/rtplan.ts'
+import { WorkStore } from '../src/core/store.ts'
+import type { Op } from '../src/core/types.ts'
+import { cmd, tmp } from './helpers.ts'
+
+function keep(dir: string, xs: number[]): string {
+  const b = Buffer.from(new Float32Array(xs).buffer), h = createHash('sha256').update(b).digest('hex')
+  mkdirSync(join(dir, 'assets'), { recursive: true }); writeFileSync(join(dir, 'assets', `${h}.f32`), b)
+  return h
+}
+
+test('take: resampled read-back, gain, offset, deterministic; missing or altered data is an error', async t => {
+  const dir = tmp(t), s = WorkStore.create(dir, 'take'); t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const ramp = Array.from({ length: 50 }, (_, i) => i / 50) // 1 s at 50 Hz
+  const h = keep(dir, ramp)
+  const node = (id: string, params: Record<string, unknown>): Op => ({ op: 'addNode', node: { id, module: H('take'), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  assert.ok(s.commit(cmd(s, [{ op: 'pinModule', pin: s.registry.pinOf(H('take')) }, { op: 'setClock', rate_hz: 100, duration_s: 1.5 },
+    node('a', { asset: h, rate_hz: 50 }), node('g', { asset: h, rate_hz: 50, gain: 2, offset_s: 0.25 }), node('none', {})])).ok)
+  const e = new Engine(s.registry); t.after(() => e.dispose())
+  assert.equal(e.assetDir, null)
+  const r0 = await e.render(s.current.content)
+  assert.equal(r0.nodes['a']!.status, 'failed'); assert.match(String(r0.nodes['a']!.error), /no asset folder/)
+  const e1 = new Engine(s.registry); t.after(() => e1.dispose())
+  e1.assetDir = join(dir, 'assets')
+  const r = await e1.render(s.current.content), out = (id: string) => r.nodes[id]!.outputs['out'] as Float64Array
+  const a = out('a'), g = out('g')
+  assert.equal(a.length, 150)
+  for (let k = 0; k < 98; k++) assert.ok(Math.abs(a[k]! - k / 100) < 1e-6, `at ${k}: ${a[k]} (linear between stored samples)`)
+  assert.equal(a[120], 0, 'after the take: silence')
+  for (let k = 0; k < 25; k++) assert.equal(g[k], 0, 'before its offset: silence')
+  assert.ok(Math.abs(g[45]! - 2 * 0.2) < 1e-6, `offset 0.25 s, gain 2: ${g[45]}`)
+  assert.ok(out('none').every(x => x === 0), 'no take chosen: silence')
+  const r2 = await e1.render(s.current.content)
+  assert.deepEqual(r2.nodes['a']!.outputs['out'], a, 'the same every render')
+  writeFileSync(join(dir, 'assets', `${h}.f32`), Buffer.from(new Float32Array(ramp.map(x => x + 1)).buffer))
+  const e3 = new Engine(s.registry); e3.assetDir = join(dir, 'assets'); t.after(() => e3.dispose())
+  const r3 = await e3.render(s.current.content)
+  assert.equal(r3.nodes['a']!.status, 'failed'); assert.match(String(r3.nodes['a']!.error), /corrupt/)
+  assert.ok(realtimeBatchNodes(s.current.content, s.registry).has('a'), 'realtime playback takes it from the batch side')
+})
+
+test('take: a piece cut anywhere continues where it stopped (snapshot / restore)', () => {
+  const make = primitives().find(x => x.manifest.module.id === 'renat.prim.take')!.create
+  const data = Float32Array.from({ length: 300 }, (_, i) => Math.sin(i / 7))
+  const p = { asset: 'x', rate_hz: 30, gain: 1, offset_s: 0, __data: data }
+  const whole = make(); whole.init(p, 0)
+  const all = whole.step({}, 200, 64) as Record<string, Float64Array>
+  const one = make(); one.init(p, 0)
+  const first = one.step({}, 77, 64) as Record<string, Float64Array>
+  const two = make(); two.init(p, 0); two.restore!(structuredClone(one.snapshot!()))
+  const rest = two.step({}, 123, 64) as Record<string, Float64Array>
+  assert.deepEqual(Float64Array.from([...first['out']!, ...rest['out']!]), all['out'])
+})
+
+test('take: realtime playback hears it alone (listen) and through the speakers, sample for sample', async t => {
+  const dir = tmp(t), s = WorkStore.create(dir, 'take-rt'); t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = keep(dir, Array.from({ length: 4800 }, (_, i) => Math.sin(i / 9) * 0.5))
+  assert.ok(s.commit(cmd(s, [...['take', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 0.2 },
+    { op: 'addNode', node: { id: 'tk', module: H('take'), label: 'tk', params: { asset: h, rate_hz: 48000 } as any, seed: 0, protected: [], state: null, domain: 'audio', at: { x: 0, y: 0 } } },
+    { op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: { gain: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } }])).ok)
+  const e = new Engine(s.registry); e.assetDir = join(dir, 'assets'); t.after(() => e.dispose())
+  const r = await e.render(s.current.content), ref = r.nodes['tk']!.outputs['out'] as Float64Array
+  const plan = buildRtPlan(s.current.content, s.registry, r, false)
+  assert.ok(!plan.nodes.some(n => n.id === 'tk'), 'not a kernel in the audio thread')
+  const g = new RtGraph(plan, 128), blk = [new Float32Array(128), new Float32Array(128)]
+  assert.equal(g.monitor('tk'), true, 'an unwired take can be listened to')
+  let d = 0
+  for (let i = 0; i < 4800; i += 128) { g.process(blk, 128); for (let j = 0; j < 128 && i + j < 4800; j++) d = Math.max(d, Math.abs(blk[0]![j]! - ref[i + j]!)) }
+  assert.ok(d < 1e-6, `listening = the batch render (${d})`)
+  assert.equal(g.monitor('nope'), false)
+  // wired to the speakers
+  assert.ok(s.commit(cmd(s, [{ op: 'connect', edge: { id: 'e1', from: { node: 'tk', port: 'out' }, to: { node: 'spk', port: 'left' } } }])).ok)
+  const r2 = await e.render(s.current.content), g2 = new RtGraph(buildRtPlan(s.current.content, s.registry, r2, false), 128)
+  let d2 = 0
+  for (let i = 0; i < 4800; i += 128) { g2.process(blk, 128); for (let j = 0; j < 128 && i + j < 4800; j++) d2 = Math.max(d2, Math.abs(blk[0]![j]! - ref[i + j]!)) }
+  assert.ok(d2 < 1e-6, `through the speakers = the batch render (${d2})`)
+})

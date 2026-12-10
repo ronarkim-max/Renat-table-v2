@@ -147,6 +147,30 @@ class MeshView implements Instance {
   }
 }
 
+/** A recorded take (sensor → work): stored samples, read back at their own rate. The engine hands the
+ *  data in as `__data` (f32, from <work>/assets/<asset>.f32), so the work file holds only the hash. */
+class Take implements Instance {
+  p: any = {}
+  d: Float32Array = new Float32Array(0)
+  k = 0
+  init(params: any) { this.p = params; this.d = params.__data instanceof Float32Array ? params.__data : new Float32Array(0); this.k = 0; return { ready: true } }
+  setParam(id: string, v: unknown) { this.p = { ...this.p, [id]: v } }
+  step(_inputs: any, n: number, rate_hz: number) {
+    const o = new Float64Array(n), d = this.d, g = Number(this.p.gain), r = Number(this.p.rate_hz), off = Number(this.p.offset_s)
+    for (let i = 0; i < n; i++) {
+      const x = ((this.k + i) / rate_hz - off) * r, j = Math.floor(x)
+      if (j < 0 || j >= d.length) continue
+      const a = d[j]!, b = j + 1 < d.length ? d[j + 1]! : 0
+      o[i] = g * (a + (b - a) * (x - j))
+    }
+    this.k += n
+    return { out: o }
+  }
+  snapshot() { return { k: this.k } }
+  restore(s: any) { this.k = Number(s?.k ?? 0); return { restored: true } }
+  reset() { this.k = 0; return { reset: true } }
+}
+
 // ------------------------------------------------------------------ manifests
 interface Def {
   name: string
@@ -271,6 +295,14 @@ const DEFS: Def[] = [
     name: 'pan', title: 'Pan (position, distance)', kernel: 'Pan', capabilities: ['signal.space', 'signal.pan', POLY], stateful: false,
     ports: [sig('in', 'in', '1', { optional: true }), sig('pos', 'in', '1', { optional: true }), sig('dist', 'in', 'm', { optional: true }), sig('left', 'out'), sig('right', 'out')],
     parameters: [num('pos', 0, [-1, 1]), num('dist', 1, [0, 1000], 'm')],
+  },
+  {
+    // sensor: a recorded take (microphone today); the data lives beside the work, the node holds its hash
+    name: 'take', title: 'Recorded take', kernel: Take, capabilities: ['signal.asset', 'signal.source', POLY], stateful: true,
+    state_schema: { k: 'samples played' },
+    ports: [sig('out', 'out')],
+    parameters: [{ id: 'asset', type: 'string', default: '', update: 'rebuild', modulatable: false },
+      num('rate_hz', 48000, [1, 384000], 'Hz', 'rebuild'), num('gain', 1, [0, 4]), num('offset_s', 0, [0, 3600], 's')],
   },
   {
     name: 'chance', title: 'Random events', kernel: 'Chance', capabilities: ['signal.random', 'signal.trigger', POLY], stateful: true,

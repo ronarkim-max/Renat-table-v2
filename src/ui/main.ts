@@ -2339,6 +2339,38 @@ $('add').onclick = async () => {
 $('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '되돌리지 못했습니다'), true); refresh() }
 $('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '다시 실행하지 못했습니다'), true); refresh() }
 $('monitor-off').onclick = () => listenTo(null)
+// sensor → work: a microphone take, kept beside the work (assets/<sha256>.f32) and placed as a `take` node
+let rec: { ctx: AudioContext; stream: MediaStream; node: ScriptProcessorNode; parts: Float32Array[] } | null = null
+async function startRecording() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+  const ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), parts: Float32Array[] = []
+  node.onaudioprocess = e => parts.push(new Float32Array(e.inputBuffer.getChannelData(0)))
+  src.connect(node); node.connect(ctx.destination)
+  rec = { ctx, stream, node, parts }
+  $('record').setAttribute('aria-pressed', 'true'); $('record').textContent = '녹음 멈춤'
+}
+async function stopRecording() {
+  if (!rec) return
+  const { ctx, stream, node, parts } = rec
+  rec = null
+  node.disconnect(); stream.getTracks().forEach(t => t.stop()); await ctx.close()
+  $('record').setAttribute('aria-pressed', 'false'); $('record').textContent = '녹음'
+  const n = parts.reduce((a, x) => a + x.length, 0)
+  if (!n || !view) return toast('녹음된 소리가 없습니다', true)
+  const all = new Float32Array(n); let o = 0
+  for (const x of parts) { all.set(x, o); o += x.length }
+  const r = await fetch('/api/assets', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-renat-human': '1' }, body: all.buffer }).then(x => x.json())
+  if (!r.hash) return toast(`녹음을 저장하지 못했습니다: ${r.error ?? ''}`, true)
+  const m = view.palette.find(x => x.id === 'renat.prim.take')
+  if (!m) return toast('녹음 노드(take)를 쓸 수 없습니다', true)
+  let id = 'take', k = 2
+  while (view.content.nodes[id]) id = `take_${k++}`
+  const c = Object.keys(view.content.nodes).length, ops: Op[] = []
+  if (!view.content.modules[m.hash]) ops.push({ op: 'pinModule', pin: { id: m.id, version: m.version, hash: m.hash, runtime: m.runtime as any } })
+  ops.push({ op: 'addNode', node: { id, module: m.hash, label: `녹음 ${(n / ctx.sampleRate).toFixed(1)}s`, params: { asset: r.hash, rate_hz: ctx.sampleRate }, seed: 0, protected: [], state: null, domain: 'audio', at: { x: 40 + (c % 5) * 200, y: 30 + Math.floor(c / 5) * 90 } } as any })
+  if (await commit('녹음 넣기', ops)) select(id)
+}
+$('record').onclick = () => (rec ? stopRecording() : startRecording()).catch(e => { toast(`녹음하지 못했습니다: ${e.message}`, true); rec = null; $('record').setAttribute('aria-pressed', 'false'); $('record').textContent = '녹음' })
 $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
 $('time').onchange = e => seekAudio(Number((e.target as HTMLInputElement).value) / 1000)

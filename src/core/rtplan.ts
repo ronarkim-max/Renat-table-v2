@@ -7,13 +7,19 @@ import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } fr
 import { topoOrder, type RenderResult } from './engine.ts'
 import type { Registry } from './registry.ts'
 import type { RtPlan } from './rtgraph.ts'
-import type { WorkContent } from './types.ts'
+import type { Manifest, WorkContent } from './types.ts'
 
 /**
  * What the realtime plan needs rendered in batch: the nodes the audio thread does not run (python
  * modules, geometry) and everything upstream of them. A change elsewhere needs no batch render before
  * the sound can follow it.
  */
+/** Runs inside the audio thread: a native signal kernel at audio/control rate. A recorded take (signal.asset)
+ *  does not: its data is read on the host and reaches the thread as an external, like any batch output. */
+function runsLive(kind: string, man: Manifest, signal: boolean, d: string): boolean {
+  return kind === 'native' && signal && (d === 'audio' || d === 'control') && !man.capabilities.includes('signal.asset')
+}
+
 export function realtimeBatchNodes(c: WorkContent, reg: Registry): Set<string> {
   const need = new Set<string>()
   for (const [id, n] of Object.entries(c.nodes)) {
@@ -21,7 +27,7 @@ export function realtimeBatchNodes(c: WorkContent, reg: Registry): Set<string> {
     if (!e) continue
     const man = effectiveManifest(e.manifest, n), d = nodeDomain(man)
     const signal = man.ports.every(p => p.type === 'signal' && p.time_domain !== 'static')
-    if (!(e.kind === 'native' && signal && (d === 'audio' || d === 'control'))) need.add(id)
+    if (!runsLive(e.kind, man, signal, d)) need.add(id)
   }
   const stack = [...need]
   while (stack.length) {
@@ -42,9 +48,9 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
     const d = nodeDomain(man)
     const kernel = e.kind === 'native' ? (e.kernelKey ?? e.manifest.source.entrypoint.replace(/^native:/, '')) : ''
     const signal = man.ports.every(p => p.type === 'signal' && p.time_domain !== 'static')
-    if (e.kind === 'native' && signal && (d === 'audio' || d === 'control')) {
+    if (runsLive(e.kind, man, signal, d)) {
       native.add(id)
-      plan.nodes.push({ id, kernel, params: nodeParams(man, n), seed: n.seed, state: n.state?.value ?? null, domain: d,
+      plan.nodes.push({ id, kernel, params: nodeParams(man, n), seed: n.seed, state: n.state?.value ?? null, domain: d as 'audio' | 'control',
         ins: man.ports.filter(p => p.direction === 'in').map(p => p.id), outs: man.ports.filter(p => p.direction === 'out').map(p => p.id),
         ...(n.regions ? { breaks: paramBreaks(man, n, domainRate(c.clock, d), Math.round(c.clock.duration_s * domainRate(c.clock, d)), c.clock.rate_hz) } : {}),
         live: man.parameters.filter(p => p.update === 'live' && !n.regions?.[p.id]).map(p => p.id) })
@@ -61,6 +67,17 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       const src = c.nodes[e.from.node]!, m = reg.get(src.module)
       const dom = m ? nodeDomain(effectiveManifest(m.manifest, src)) : 'control'
       if (out instanceof Float64Array && (dom === 'audio' || dom === 'control')) plan.externals.push({ node: e.from.node, port: e.from.port, domain: dom, data: out })
+    }
+  }
+  // a recorded take is always audible on its own (listen), even before it is wired to anything
+  for (const n of Object.values(c.nodes)) {
+    const m = reg.get(n.module)
+    if (!m || native.has(n.id) || !m.manifest.capabilities.includes('signal.asset')) continue
+    const man = effectiveManifest(m.manifest, n)
+    if (nodeDomain(man) !== 'audio') continue
+    for (const p of man.ports) {
+      const out = rendered?.nodes[n.id]?.outputs[p.id]
+      if (p.direction === 'out' && out instanceof Float64Array && !plan.externals.some(x => x.node === n.id && x.port === p.id)) plan.externals.push({ node: n.id, port: p.id, domain: 'audio', data: out })
     }
   }
   // live view inputs: what a mesh_view node is connected to, read by the workspace every frame

@@ -63,6 +63,10 @@
   "version": "0.1.0",
   "sha256": "c3d7f30d49a1da579a156c869edaa41cf43952a8332c3745ea009c3e8f0016bb"
  },
+ "take": {
+  "version": "0.1.0",
+  "sha256": "4c4116da83f4103d1880681ef436648bcc0bd7172557ebb058025e54f315dfaf"
+ },
  "chance": {
   "version": "0.1.0",
   "sha256": "746ec4d074085c5144884548964aff802fb0ef275f0e0b79bbf36e38a4fb6618"

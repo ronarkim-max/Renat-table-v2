@@ -9,9 +9,9 @@ import { homedir } from 'node:os'
  * CLI, tests) goes through these methods, so human and AI edits share validation, history and undo.
  */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, normalize, sep } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
 import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
@@ -99,7 +99,24 @@ export class Session extends EventEmitter {
     super()
     this.store = store
     this.engine = new Engine(store.registry)
+    this.engine.assetDir = join(store.dir, 'assets')
     this.library = new FragmentLibrary(process.env.RENAT_TABLE_LIBRARY ?? join(homedir(), '.renat-table', 'library'))
+  }
+
+  // ------------------------------------------------- recorded takes (sensors)
+  /** Keep a recorded take (f32 little-endian samples) beside the work; its name is its sha256. Never overwrites. */
+  saveAsset(bytes: Buffer): { hash: string; samples: number } {
+    if (bytes.length === 0 || bytes.length % 4 !== 0) throw Object.assign(new Error('a take is f32 samples: the length must be a non-zero multiple of 4'), { status: 400 })
+    const f = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+    for (const x of f) if (!Number.isFinite(x)) throw Object.assign(new Error('a take holds a non-finite sample'), { status: 400 })
+    const hash = createHash('sha256').update(bytes).digest('hex'), dir = this.engine.assetDir!, file = join(dir, `${hash}.f32`)
+    if (!existsSync(file)) { mkdirSync(dir, { recursive: true }); writeFileSync(file + '.tmp', bytes); renameSync(file + '.tmp', file) }
+    return { hash, samples: f.length }
+  }
+  asset(hash: string): Buffer | null {
+    if (!/^[0-9a-f]{64}$/.test(hash)) return null
+    const file = join(this.engine.assetDir!, `${hash}.f32`)
+    return existsSync(file) ? readFileSync(file) : null
   }
 
   // ------------------------------------------------- fragments (cut out, keep in the library, put into a work)

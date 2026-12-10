@@ -167,6 +167,8 @@ export class RtGraph {
     this.plan = plan
     this.maxBlock = maxBlock
     this.sub = maxBlock // decided after the feeds are known (planSchedule)
+    this.monBuf = new Float64Array(maxBlock)
+    for (const x of plan.externals) if (x.domain === 'audio') this.extAudio.set(`${x.node}\u0000${x.port}`, Float64Array.from(x.data))
     const ratio = plan.control_hz / plan.audio_hz
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
     this.ctlTmp = new Float64Array(ctlMax)
@@ -215,6 +217,10 @@ export class RtGraph {
   }
 
   private mon: Float64Array | null = null
+  /** listening to a pre-rendered audio output (a recorded take, a batch node): its data, copied into `monBuf` per block */
+  private monExt: Float64Array | null = null
+  private monBuf: Float64Array = new Float64Array(0)
+  private extAudio = new Map<string, Float64Array>()
   /**
    * Listen to one audio-rate output instead of the work's speakers (both channels, unity gain), or back
    * to the speakers with null. A monitoring choice of the person at the device: the work is not changed.
@@ -226,13 +232,22 @@ export class RtGraph {
   private monLeft = 0
   private monTotal = 1
   monitor(node: string | null, port?: string): boolean {
-    let next: Float64Array | null = null
+    let next: Float64Array | null = null, ext: Float64Array | null = null
     if (node !== null) {
       const i = this.index.get(node), n = i === undefined ? undefined : this.n[i]
-      const k = n ? (port === undefined ? 0 : n.plan.outs.indexOf(port)) : -1
-      if (!n || k < 0 || k >= n.outs.length || n.plan.domain !== 'audio') return false
-      next = n.outs[k]!
+      if (!n) {
+        // not running here: a pre-rendered audio output (the first one of that node when no port is named)
+        const key = port !== undefined ? `${node}\u0000${port}` : [...this.extAudio.keys()].find(k => k.startsWith(`${node}\u0000`))
+        ext = key ? this.extAudio.get(key) ?? null : null
+        if (!ext) return false
+        next = this.monBuf
+      } else {
+        const k = port === undefined ? 0 : n.plan.outs.indexOf(port)
+        if (k < 0 || k >= n.outs.length || n.plan.domain !== 'audio') return false
+        next = n.outs[k]!
+      }
     }
+    this.monExt = ext
     if (next !== this.mon && this.monitorFade > 0 && this.t > 0) { this.monFrom = this.mon; this.monLeft = this.monTotal = this.monitorFade }
     this.mon = next
     return true
@@ -528,6 +543,8 @@ export class RtGraph {
       // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
       if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
       this.step(m)
+      const me = this.monExt
+      if (me) for (let i = 0; i < m; i++) { const q = this.t + i; this.monBuf[i] = q < me.length ? me[q]! : 0 }
       // what reaches the device: one node (monitor) or the work's speakers; while switching, both, cross-faded
       const fading = this.monLeft > 0, f0 = this.monTotal - this.monLeft
       for (let side = 0; side < (fading ? 2 : 1); side++) {

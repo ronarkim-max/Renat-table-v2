@@ -13,6 +13,8 @@
  * this file may run inside one.
  */
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { CLOCK_HINT } from './primitives.ts'
 import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { canonical } from './jcs.ts'
@@ -161,8 +163,23 @@ export class Engine {
 
   readonly registry: Registry
 
+  /** where the work's recorded takes are (<work>/assets): `take` nodes read their data from here */
+  assetDir: string | null = null
+
   constructor(registry: Registry) {
     this.registry = registry
+  }
+
+  /** A node's init values; a recorded take (capability signal.asset) also gets its data (`__data`, f32). */
+  private initParams(man: Manifest, node: NodeDoc): Record<string, unknown> {
+    const p: Record<string, unknown> = nodeParams(man, node)
+    if (!man.capabilities.includes('signal.asset')) return p
+    const h = String(p['asset'] ?? '')
+    if (!/^[0-9a-f]{64}$/.test(h)) return { ...p, __data: new Float32Array(0) }
+    if (!this.assetDir) throw new Error('this engine has no asset folder: a recorded take cannot be read')
+    const b = readFileSync(join(this.assetDir, `${h}.f32`))
+    if (createHash('sha256').update(b).digest('hex') !== h) throw new Error(`asset ${h.slice(0, 12)} is corrupt`)
+    return { ...p, __data: new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) }
   }
 
   private nodeKey(c: WorkContent, n: NodeDoc, upstream: Record<string, string>): string {
@@ -327,7 +344,7 @@ export class Engine {
     // all members native kernels without time ranges: step them synchronously with views into the result
     // buffers (no await, no per-block copies) — a 1-sample loop otherwise awaited every member every sample
     if (unit.every(id => { const x = c.nodes[id]!; return this.registry.get(x.module)!.kind === 'native' && !x.regions }) ) {
-      const insts = unit.map(id => { const x = c.nodes[id]!; const inst = this.registry.get(x.module)!.create!(); inst.init(nodeParams(manOf(id)!, x), x.seed); if (x.state) inst.restore?.(structuredClone(x.state.value)); return inst })
+      const insts = unit.map(id => { const x = c.nodes[id]!; const inst = this.registry.get(x.module)!.create!(); inst.init(this.initParams(manOf(id)!, x), x.seed); if (x.state) inst.restore?.(structuredClone(x.state.value)); return inst })
       if (insts.every(i => i instanceof KernelInstance)) {
         try {
           const K = insts as KernelInstance[]
@@ -380,7 +397,7 @@ export class Engine {
         const node = c.nodes[id]!, entry = this.registry.get(node.module)!, man = manOf(id)!
         if (entry.kind === 'native') {
           const inst = entry.create!()
-          inst.init(nodeParams(man, node), node.seed)
+          inst.init(this.initParams(man, node), node.seed)
           if (node.state) inst.restore?.(structuredClone(node.state.value))
           let pos = 0
           steppers.set(id, async (ins, m) => { const r = node.regions ? regionalStep(inst, man, node, ins, rate, n, pos, m, c.clock.rate_hz) : inst.step(ins, m, rate) as Record<string, unknown>; pos += m; return r })
@@ -424,7 +441,7 @@ export class Engine {
   }
 
   private runNative(inst: Instance, man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number, capture?: { at_s: number }, ctlRate = rate) {
-    inst.init(nodeParams(man, node), node.seed)
+    inst.init(this.initParams(man, node), node.seed)
     if (node.regions) return { outputs: regionalStep(inst, man, node, inputs, rate, n, 0, n, ctlRate), isolation: 'in-process' as const }
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
