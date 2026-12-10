@@ -795,19 +795,40 @@ function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) 
  */
 function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel: string, m: { hz: number; damping: number }, meshRef: unknown) {
   const key = `${kernel}\n${m.hz}\n${m.damping}`
-  const ms = ((el as any).__motion ??= { key: '', mesh: null, step: 0, busy: false }) as { key: string; mesh: unknown; step: number; busy: boolean }
+  const ms = ((el as any).__motion ??= { key: '', mesh: null, step: 0, busy: false, exact: null }) as { key: string; mesh: unknown; step: number; busy: boolean; exact: Float32Array | null }
   if (ms.busy) return
-  if (ms.key !== key || ms.mesh !== meshRef) { st.resetMotion(); ms.key = key; ms.mesh = meshRef; ms.step = 0 }
+  if (ms.key !== key || ms.mesh !== meshRef) { st.resetMotion(); ms.key = key; ms.mesh = meshRef; ms.step = 0; ms.exact = null }
   const target = Math.floor(viewTime() * m.hz + 1e-9)
   if (target < ms.step) { st.resetMotion(); ms.step = 0 }
+  // the exact s1..s4 per step from the host (the same the engine's collisions step with); until they arrive,
+  // the signal lanes' values (then the motion starts again with the exact ones)
+  const exact = exactSignals(node, m.hz)
+  if (exact && ms.exact !== exact) { if (!ms.exact && ms.step > 0) { st.resetMotion(); ms.step = 0 } ms.exact = exact }
   if (target === ms.step) return
   const n = target - ms.step, sig = new Float32Array(n * 4)
-  for (let k = 0; k < n; k++) batchSignalsAt(node, (ms.step + k) / m.hz, sig, k * 4)
+  for (let k = 0; k < n; k++) {
+    const i = ms.step + k
+    if (exact && (i + 1) * 4 <= exact.length) sig.set(exact.subarray(i * 4, i * 4 + 4), k * 4)
+    else batchSignalsAt(node, i / m.hz, sig, k * 4)
+  }
   ms.busy = true
   const from = ms.step
   st.stepMotion(kernel, from, sig, Math.fround(1 / m.hz), Math.fround(Math.exp(-m.damping / m.hz)))
     .then(() => { if (ms.key === key && ms.mesh === meshRef) ms.step = from + n }, () => {})
     .finally(() => { ms.busy = false; paintLane(el) })
+}
+/** a view's exact s1..s4 per motion step, per render (/api/motion-signals) */
+const exactSig = new Map<string, Float32Array | 'pending'>()
+function exactSignals(node: string, hz: number): Float32Array | null {
+  const key = `${render?.hash ?? ''}\n${node}\n${hz}`, have = exactSig.get(key)
+  if (have === 'pending') return null
+  if (have) return have
+  if (!render) return null
+  exactSig.set(key, 'pending')
+  if (exactSig.size > 16) exactSig.delete(exactSig.keys().next().value!)
+  fetch(`/api/motion-signals?node=${encodeURIComponent(node)}&hz=${hz}`).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))
+    .then(b => { exactSig.set(key, new Float32Array(b)); paintMeshViews() }, () => exactSig.delete(key))
+  return null
 }
 /** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()

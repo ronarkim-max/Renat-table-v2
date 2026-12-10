@@ -25,6 +25,16 @@ import type { Manifest, NodeDoc, WorkContent } from './types.ts'
 
 export type NodeStatus = 'ok' | 'cached' | 'failed' | 'blocked'
 
+/**
+ * A view's s1..s4 at each motion step (step k at time k / hz reads control sample ⌊k·rate/hz⌋), from its
+ * `s*_now` outputs: what the collisions (engine) and the drawn motion (workspace, /api/motion-signals) step with.
+ */
+export function motionSignals(out: Record<string, unknown>, n: number, rate: number, hz: number): Float32Array {
+  const steps = Math.floor((n / rate) * hz + 1e-9), s = [1, 2, 3, 4].map(k => out[`s${k}_now`] as Float64Array | undefined), sig = new Float32Array(steps * 4)
+  for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); for (let j = 0; j < 4; j++) sig[k * 4 + j] = s[j]?.[c] ?? 0 }
+  return sig
+}
+
 export interface NodeResult {
   status: NodeStatus
   outputs: Record<string, unknown>
@@ -180,8 +190,7 @@ export class Engine {
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
     const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz))
-    const s = [1, 2, 3, 4].map(k => out[`s${k}_now`] as Float64Array | undefined), sig: number[] = new Array(steps * 4)
-    for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); for (let j = 0; j < 4; j++) sig[k * 4 + j] = s[j]?.[c] ?? 0 }
+    const sig = Array.from(motionSignals(out, n, rate, hz))
     const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
     const r = this.motionProbe({ cmd: 'motion_probe', src: motion, solid, bounce: Number(p['bounce'] ?? 0.5), positions: mesh.vertices.flat(), faces, dt, damp, from: 0, sig })
     for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); hits[c]! += r.hits[k] ?? 0; impact[c]! += r.impact[k] ?? 0 }

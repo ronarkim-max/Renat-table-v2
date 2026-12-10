@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { FragmentLibrary } from '../core/fragments.ts'
 import { Session } from './session.ts'
-import type { RenderResult } from '../core/engine.ts'
+import { motionSignals, type RenderResult } from '../core/engine.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -183,6 +183,16 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const pr = pitchAt(v, rate, Math.round(at * rate), Math.round(len * rate))
         if (!pr) return json(200, { hz: null, reason: 'silent or too short' })
         return json(200, { hz: pr.hz, ...noteOf(pr.hz), clarity: pr.clarity, rate, at, len })
+      }
+      if (req.method === 'GET' && p === '/api/motion-signals') {
+        // a view's s1..s4 per motion step, exactly as the engine's collisions step with (f32 LE, 4 per step):
+        // the workspace's drawn motion then takes the same steps as the sound made from it
+        const q = url.searchParams, r = await session.render(), out = r.nodes[q.get('node') ?? '']?.outputs
+        if (!out) return json(404, { error: 'no such node' })
+        const c = session.store.current.content, rate = c.clock.rate_hz, n = Math.round(c.clock.duration_s * rate)
+        const sig = motionSignals(out, n, rate, Math.max(1, Math.min(1000, Math.round(Number(q.get('hz') ?? 60)))))
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash })
+        return res.end(Buffer.from(sig.buffer, sig.byteOffset, sig.byteLength))
       }
       if (req.method === 'GET' && p === '/api/lane') {
         // one signal output in detail over a window of the piece (fractions from..to), for a zoomed lane

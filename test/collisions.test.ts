@@ -11,6 +11,8 @@ import { test } from 'node:test'
 import { Session } from '../src/host/session.ts'
 import { RustEngine } from '../src/host/rust-engine.ts'
 import { buildRtPlan } from '../src/core/rtplan.ts'
+import { motionSignals } from '../src/core/engine.ts'
+import { startServer } from '../src/host/server.ts'
 import type { Op } from '../src/core/types.ts'
 import { tmp } from './helpers.ts'
 
@@ -49,6 +51,13 @@ test('mesh_view hits and impact: collisions of the drawn motion, as signals', { 
   // realtime: the batch side's outputs reach the audio thread as externals
   const plan = buildRtPlan(s.store.current.content, s.store.registry, r, false)
   assert.ok(plan.externals.some(x => x.node === 'show' && x.port === 'hits'), 'hits reach the realtime graph')
+  // the workspace draws the motion with the same per-step signals the collisions used (/api/motion-signals)
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base } = await ready
+  t.after(() => server.close())
+  const got = new Float32Array(await (await fetch(`${base}/api/motion-signals?node=show&hz=240`, { headers: { 'x-renat-token': token } })).arrayBuffer())
+  const want = motionSignals(r.nodes['show']!.outputs, 800, 200, 240)
+  assert.equal(got.length, 4 * 960); assert.deepEqual(got, want)
   // no solid: silence (and no Rust call needed)
   const h2 = s.store.current.head
   assert.ok(s.commit({ commandId: 'c2', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'no solid', ops: [{ op: 'setParam', node: 'show', param: 'solid', value: '' }] }).ok)
