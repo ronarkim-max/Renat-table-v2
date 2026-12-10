@@ -11,16 +11,16 @@ export function rng(seed: number) { let x = seed >>> 0 || 1; return () => ((x ^=
 export function fuzzOps(seed: number, s: WorkStore): { ops: Op[]; r: () => number } {
   const r = rng(seed * 7919)
   const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
-  const ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'mix', 'audio_out', 'to_audio', 'delay', 'slew'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op)
+  const ops: Op[] = ['oscillator', 'noise', 'math', 'filter', 'mix', 'audio_out', 'to_audio', 'delay', 'slew', 'place'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op)
   ops.push({ op: 'setClock', rate_hz: [100, 441, 1000][Math.floor(r() * 3)]!, duration_s: 0.25, audio_hz: 8000 })
   const node = (id: string, m: string, params: Record<string, unknown>, audio = true): Op =>
     ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed, protected: [], state: null, at: { x: 0, y: 0 }, ...(audio ? { domain: 'audio' } : {}) } })
   let ek = 0
-  const taken = new Set<string>()
+  const taken = new Set<string>(), outPort: Record<string, string> = {}
   const edge = (a: string, b: string, bp: string, delay?: number): Op | null => {
     if (taken.has(`${b}.${bp}`)) return null
     taken.add(`${b}.${bp}`)
-    return { op: 'connect', edge: { id: `e${ek++}`, from: { node: a, port: 'out' }, to: { node: b, port: bp }, ...(delay ? { delay } : {}) } }
+    return { op: 'connect', edge: { id: `e${ek++}`, from: { node: a, port: outPort[a] ?? 'out' }, to: { node: b, port: bp }, ...(delay ? { delay } : {}) } }
   }
   const push = (o: Op | null) => { if (o) ops.push(o) }
   ops.push(node('src0', 'oscillator', { freq: 50 + r() * 400, shape: ['sine', 'saw', 'square'][Math.floor(r() * 3)] }), node('src1', 'noise', { kind: 'white', amp: 0.5 }))
@@ -34,6 +34,11 @@ export function fuzzOps(seed: number, s: WorkStore): { ops: Op[]; r: () => numbe
     else if (kind < 0.65) { ops.push(node(id, 'filter', { freq: 200 + r() * 3000, q: 0.5 + r() })); ports[id] = ['in', null] }
     else if (kind < 0.75) { ops.push(node(id, 'oscillator', { freq: 100 + r() * 300, amp: 0.3, shape: ['sine', 'saw', 'triangle'][Math.floor(r() * 3)] })); ports[id] = [r() < 0.5 ? 'phase_mod' : 'freq_mod', null] } // self-modulating oscillators
     else if (kind < 0.85) { ops.push(node(id, 'delay', { delay_s: 0.001 + r() * 0.01, max_delay_s: 0.05, feedback: r() * 0.5, mix: 0.5 })); ports[id] = ['in', null] }
+    else if (kind < 0.92) {
+      // a sound in space (its travel line, glide and histories are state), sometimes in a room with a head and tail
+      const room = r() < 0.5 ? { room_w: 4 + r() * 4, room_d: 5 + r() * 4, room_h: 3, absorb: 0.3 + r() * 0.4, tail: r() < 0.5 ? 0.5 : 0, head: r() < 0.5 ? 1 : 0 } : {}
+      ops.push(node(id, 'place', { x: r() * 4 - 2, y: 0.5 + r() * 3, z: 0, max_dist_m: 20, ...room })); ports[id] = ['in', 'x']; outPort[id] = r() < 0.5 ? 'left' : 'right'
+    }
     else { ops.push(node(id, 'slew', { time_s: 0.001 + r() * 0.02, fall_s: r() < 0.5 ? 0 : 0.0005 + r() * 0.005 })); ports[id] = ['in', null] }
   }
   for (let i = 0; i < N; i++) {

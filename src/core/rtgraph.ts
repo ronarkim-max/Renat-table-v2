@@ -401,6 +401,9 @@ export class RtGraph {
       for (let j = 0; j < c.fields.length; j++) {
         const f = c.fields[j]!, v = c.from[f]
         if (v instanceof Float64Array) { const d = c.to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v) }
+        // a plain array (place's head filters, tail positions): copied into the new kernel's own, never shared
+        // (shared, the old graph and the new one would write the same memory); no allocation on the audio thread
+        else if (Array.isArray(v)) { const d = c.to[f]; if (Array.isArray(d) && d.length === v.length) for (let k = 0; k < v.length; k++) d[k] = v[k] }
         else c.to[f] = v
       }
     }
