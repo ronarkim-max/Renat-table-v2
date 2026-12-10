@@ -137,7 +137,12 @@ pub fn es_number(v: f64) -> String {
     // Rust's `{:.N e}` rounds correctly, so the first N that round-trips gives it. (Rust's plain `{:e}`
     // is shortest too but may pick another of equally short candidates: 1658206780088562.3 vs .2.)
     let a = v.abs();
-    let e = (1..=17).map(|k| format!("{:.*e}", k - 1, a)).find(|s| s.parse::<f64>().ok() == Some(a)).unwrap_or_else(|| format!("{a:e}"));
+    // integers below 2^53 (most numbers in a work): their decimal digits, no search
+    if a < 9007199254740992.0 && a.fract() == 0.0 && a < 1e21 { let i = a as u64; return if neg { format!("-{i}") } else { i.to_string() } }
+    // the shortest length is the one `{:e}` finds; the correctly rounded string of that length is ES's choice
+    let short = format!("{a:e}");
+    let k0 = short.split_once('e').unwrap().0.chars().filter(|c| c.is_ascii_digit()).count();
+    let e = (k0..=17).map(|k| format!("{:.*e}", k - 1, a)).find(|s| s.parse::<f64>().ok() == Some(a)).unwrap_or(short);
     let (mant, exp) = e.split_once('e').unwrap();
     let digits: String = mant.chars().filter(|c| *c != '.').collect();
     let k = digits.len() as i32;

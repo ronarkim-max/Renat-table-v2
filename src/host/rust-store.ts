@@ -12,6 +12,25 @@ import type { Command, CommitResult, Issue, Origin, WorkContent, WorkHead } from
 import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
 
+/**
+ * A snapshot from the engine as a patch on one this side holds (rust/renat-core diff::patch): unchanged nodes,
+ * edges… are shared with the base, which nobody mutates (snapshots are values). Same key order as the engine's.
+ */
+export function applyPatch(base: WorkContent, p: { whole?: WorkContent; top?: Record<string, unknown>; maps?: Record<string, { set: Record<string, unknown>; del: string[] }> }): WorkContent {
+  if (p.whole) return p.whole
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(base as unknown as Record<string, unknown>)) {
+    if (p.top && k in p.top) { out[k] = p.top[k]; continue }
+    const m = p.maps?.[k]
+    if (!m) { out[k] = v; continue }
+    const o: Record<string, unknown> = {}, del = new Set(m.del)
+    for (const [id, x] of Object.entries(v as Record<string, unknown>)) if (!del.has(id)) o[id] = id in m.set ? m.set[id] : x
+    for (const [id, x] of Object.entries(m.set)) if (!(id in o)) o[id] = x
+    out[k] = o
+  }
+  return out as unknown as WorkContent
+}
+
 export class RustWorkStore {
   readonly registry: Registry
   readonly dir: string
@@ -65,10 +84,13 @@ export class RustWorkStore {
 
   close(): void { try { this.call('close') } catch { /* engine gone */ } this.rs.close() }
 
+  /** the last content loaded: the base the engine sends the next one against (a patch, not the whole work) */
+  private last: { hash: string; content: WorkContent } | null = null
   load(hash: string): WorkContent {
     const hit = this.cache.get(hash)
     if (hit) return hit
-    const c = this.call('load', { hash }) as WorkContent
+    const c = this.last ? applyPatch(this.last.content, this.call('loadPatch', { hash, base: this.last.hash })) : this.call('load', { hash }) as WorkContent
+    this.last = { hash, content: c }
     this.cache.set(hash, c)
     if (this.cache.size > 256) this.cache.delete(this.cache.keys().next().value!)
     return c

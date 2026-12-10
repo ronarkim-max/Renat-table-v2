@@ -88,3 +88,33 @@ pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
     for h in fm.keys() { if !truthy(tm.get(h)) { ops.push(json!({ "op": "unpinModule", "hash": h })) } }
     ops
 }
+
+/// A snapshot as a patch on another, at entity granularity, for a client that holds `from` already:
+/// `{ top: { key: value } , maps: { key: { set: { id: value }, del: [id] } } }`. A top-level object present in
+/// both is sent as a map patch only when applying it (delete, update in place, append new keys in order)
+/// gives the same key order as `to`; otherwise it is sent whole in `top`. No semantics: a structural copy.
+pub fn patch(from: &Value, to: &Value) -> Value {
+    let (Some(a), Some(b)) = (from.as_object(), to.as_object()) else { return json!({ "whole": to }) };
+    let mut top = Map::new();
+    let mut maps = Map::new();
+    // top-level key order: as `to` only when no top-level key is added or removed (the usual case); else whole
+    if !a.keys().eq(b.keys()) { return json!({ "whole": to }) }
+    for (k, v) in b {
+        match (a.get(k), v) {
+            (Some(Value::Object(x)), Value::Object(y)) => {
+                // same order after: the kept keys in their old order, then the new ones
+                let kept: Vec<&String> = x.keys().filter(|id| y.contains_key(*id)).collect();
+                let new_keys: Vec<&String> = y.keys().filter(|id| !x.contains_key(*id)).collect();
+                let order_ok = kept.iter().copied().chain(new_keys.iter().copied()).eq(y.keys());
+                if !order_ok { top.insert(k.clone(), v.clone()); continue }
+                let mut set = Map::new();
+                for (id, val) in y { if x.get(id) != Some(val) { set.insert(id.clone(), val.clone()); } }
+                let del: Vec<Value> = x.keys().filter(|id| !y.contains_key(*id)).map(|id| json!(id)).collect();
+                if !set.is_empty() || !del.is_empty() { maps.insert(k.clone(), json!({ "set": set, "del": del })); }
+            }
+            (Some(x), y) if x == y => {}
+            _ => { top.insert(k.clone(), v.clone()); }
+        }
+    }
+    json!({ "top": top, "maps": maps })
+}

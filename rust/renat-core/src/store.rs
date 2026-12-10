@@ -140,7 +140,7 @@ impl Store {
         let mut s = Store::new(dir, registry);
         s.lock()?;
         let c = json!({ "schema": "renat.work/0.1", "workId": work_id, "title": title, "clock": { "rate_hz": 100, "duration_s": 8 }, "modules": {}, "nodes": {}, "edges": {}, "surfaces": {} });
-        let h = s.write_snapshot(&c)?;
+        let h = s.write_snapshot(c)?;
         s.append(json!({ "seq": 0, "kind": "init", "from": null, "to": h, "at": iso_now(), "origin": "tool:create", "label": "create work" }))?;
         s.head = json!({ "workId": work_id, "branch": "main", "revision": 0, "hash": h });
         s.write_head()?;
@@ -190,11 +190,11 @@ impl Store {
         Ok(s)
     }
 
-    fn write_snapshot(&mut self, c: &Value) -> Result<String, String> {
-        let h = content_hash(c);
+    fn write_snapshot(&mut self, c: Value) -> Result<String, String> {
+        let h = content_hash(&c);
         let p = self.dir.join("snapshots").join(format!("{h}.json"));
-        if !p.exists() { atomic_write(&p, &serde_json::to_string(c).unwrap()).map_err(|e| e.to_string())? }
-        self.cache.insert(h.clone(), std::rc::Rc::new(c.clone()));
+        if !p.exists() { atomic_write(&p, &serde_json::to_string(&c).unwrap()).map_err(|e| e.to_string())? }
+        self.cache.insert(h.clone(), std::rc::Rc::new(c));
         Ok(h)
     }
     /// A snapshot (shared: the store never changes one).
@@ -330,7 +330,7 @@ impl Store {
             // (commit's answer carries no `at`, as in store.ts)
             Err((code, message, _at)) => return fail(&code, message, &head),
         };
-        let to = match self.write_snapshot(&next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
+        let to = match self.write_snapshot(next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
         let seq = head["revision"].as_i64().unwrap_or(0) + 1;
         let mut e = Map::new();
         e.insert("seq".into(), json!(seq)); e.insert("kind".into(), json!("commit")); e.insert("from".into(), head["hash"].clone()); e.insert("to".into(), json!(to));
@@ -581,7 +581,7 @@ impl Store {
         }
         let (errors, _) = validate(&next, &self.registry);
         if let Some(e) = errors.first() { return fail(&e.code, format!("reverting would leave the work invalid: {}", e.message), &head) }
-        let to = match self.write_snapshot(&next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
+        let to = match self.write_snapshot(next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
         if head["hash"].as_str() == Some(&to) { return fail("nothing-to-revert", "the work already looks like that", &head) }
         let mut reverts: Vec<i64> = steps.iter().map(|e| e["seq"].as_i64().unwrap_or(-1)).collect();
         reverts.sort();

@@ -137,6 +137,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                     "offerVersion" => st.offer_version(&s("id"), &s("by")),
                     "diff" => json!(renat_core::diff::diff_ops(&a["from"], &a["to"])),
                     "load" => (*st.load(&s("hash"))?).clone(),
+                    "loadPatch" => { let to = st.load(&s("hash"))?; match st.load(&s("base")) { Ok(from) => renat_core::diff::patch(&from, &to), Err(_) => json!({ "whole": *to }) } }
                     "preview" => match st.preview(&a["cmd"]) {
                         Ok((next, changed)) => json!({ "ok": true, "next": next, "changed": changed }),
                         Err((code, message, at)) => { let mut f = json!({ "ok": false, "code": code, "message": message }); if let Some(x) = at { f["at"] = json!(x) } f }
