@@ -334,6 +334,30 @@ async function run() {
           motions.push({ motion: code, ...sx, damping, steps: '120 + 120', after_2s: diff(g1, c1), after_4s: diff(g2, c2), pixels: comparePixels(g, c), ...(spacing ? { grid_vs_all_pairs } : {}) })
         }
       } catch (e) { motions.push({ skipped: String(e) }) }
+      // a large crowd's step time on this GPU (the grid: count, scan, fill, sort, step): points in a box at a density
+      // of about 15 neighbours within the spacing, falling onto a floor (SwiftShader: a small one, few steps)
+      try {
+        const soft = /swiftshader/i.test(JSON.stringify(r.adapter ?? {}))
+        const sizes = soft ? [2048] : [4096, 16384, 32768], steps = soft ? 4 : 60
+        const sp = 0.05, hz = 60, dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-0.5 / hz))
+        const k = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0, moving: true, friction: 0.1, spacing: sp, rev: 1 })
+        const crowd_timing: unknown[] = []
+        for (const n of sizes) {
+          const side = Math.cbrt(n * (4 / 3) * Math.PI * sp ** 3 / 15)
+          let seed = n
+          const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
+          const pts = new Float32Array(n * 3)
+          for (let i = 0; i < n; i++) { pts[i * 3] = Math.fround((rnd() - 0.5) * side); pts[i * 3 + 1] = Math.fround((rnd() - 0.5) * side); pts[i * 3 + 2] = Math.fround(rnd() * side - 0.9) }
+          pr.setMesh(pts, new Uint32Array([0, 0, 0])); pr.resetMotion()
+          const sig = new Float32Array(steps * 4)
+          await pr.stepMotion(k.wgsl, 0, sig.subarray(0, 4), dt, damp) // the pipelines built
+          const t0 = performance.now()
+          await pr.stepMotion(k.wgsl, 1, sig, dt, damp)
+          const ms = (performance.now() - t0) / steps
+          crowd_timing.push({ points: n, steps, ms_per_step: Math.round(ms * 1000) / 1000, steps_per_60hz_frame: Math.floor(1000 / 60 / ms) })
+        }
+        r.crowd_timing = crowd_timing
+      } catch (e) { r.crowd_timing = { skipped: String(e) } }
       // division and square root on this GPU: the raw WGSL operators and the corrected ones (motion.rs EXACT_WGSL)
       // against IEEE f32 (JavaScript's double result rounded to f32 is exactly rounded for f32 operands)
       try {
