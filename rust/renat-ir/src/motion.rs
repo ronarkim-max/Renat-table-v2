@@ -411,7 +411,7 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
         if spacing > 0.0 { grid = if use_grid { Grid::build(&prev, n, spacing, grid.take()) } else { None } }
         let sp_prev = if k == 0 { solid.map_or([0.0; 4], |sd| sd.prev) } else { sig[k - 1] };
         let (prev_r, grid_r) = (&prev, &grid);
-        let step = |i: usize, cand: &mut Vec<usize>, out: &mut [f32]| -> (Option<f32>, [f32; 3]) {
+        let step = |i: usize, cand: &mut NearCache, out: &mut [f32]| -> (Option<f32>, [f32; 3]) {
             let prev = prev_r;
             let p = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
             let mut v = [prev[i * STRIDE + 4], prev[i * STRIDE + 5], prev[i * STRIDE + 6]];
@@ -433,7 +433,7 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
                 let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
                 let mut cnt = 0u32;
                 let all: Vec<usize>;
-                let near: &[usize] = match grid_r { Some(g) => { g.near(&p2, cand); cand } None => { all = (0..n).collect(); &all } };
+                let near: &[usize] = match grid_r { Some(g) => g.near_cached(&p2, cand), None => { all = (0..n).collect(); &all } };
                 for &q in near {
                     if q == i { continue }
                     let dvec = [p2[0] - prev[q * STRIDE], p2[1] - prev[q * STRIDE + 1], p2[2] - prev[q * STRIDE + 2]];
@@ -456,13 +456,13 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
             (hit, p2)
         };
         if threads <= 1 {
-            let mut cand = Vec::new();
+            let mut cand = NearCache::default();
             for (i, out) in state.chunks_exact_mut(STRIDE).enumerate() { hits[i] = step(i, &mut cand, out) }
         } else {
             std::thread::scope(|sc| {
                 for (ci, (outs, hs)) in state.chunks_mut(per * STRIDE).zip(hits.chunks_mut(per)).enumerate() {
                     let step = &step;
-                    sc.spawn(move || { let mut cand = Vec::new(); for (j, (out, h)) in outs.chunks_exact_mut(STRIDE).zip(hs.iter_mut()).enumerate() { *h = step(ci * per + j, &mut cand, out) } });
+                    sc.spawn(move || { let mut cand = NearCache::default(); for (j, (out, h)) in outs.chunks_exact_mut(STRIDE).zip(hs.iter_mut()).enumerate() { *h = step(ci * per + j, &mut cand, out) } });
                 }
             });
         }
@@ -484,6 +484,9 @@ thread_local! {
 /// add nothing, are skipped. Points that are not finite are in no cell (they push no one, as in the all-pairs
 /// loop where their distance is NaN). When a coordinate is too far out for exact cells the step compares all pairs.
 struct Grid { cs: f64, keys: Vec<([i64; 3], u32)> }
+/// One thread's candidate lists for one step, by cell ([`Grid::near_cached`]).
+struct NearCache { cells: std::collections::HashMap<[i64; 3], Vec<usize>>, odd: Vec<usize>, grid: *const Grid }
+impl Default for NearCache { fn default() -> Self { NearCache { cells: Default::default(), odd: vec![], grid: std::ptr::null() } } }
 /// Beyond this many cells from the origin f64 cell numbers could round across a cell edge.
 const GRID_REACH: f64 = (1u64 << 30) as f64;
 impl Grid {
@@ -505,6 +508,14 @@ impl Grid {
         }
         keys.sort_unstable();
         Some(Grid { cs, keys })
+    }
+    /// [`Grid::near`] once per cell: points that land in the same cell get the same candidates (a dense crowd has
+    /// many points per cell; the candidates were gathered and sorted again for each). Same lists, same order.
+    fn near_cached<'a>(&self, p: &[f32; 3], c: &'a mut NearCache) -> &'a [usize] {
+        let key = Self::cell(self.cs, p).filter(|_| p.iter().all(|x| (*x as f64 / self.cs).abs() <= GRID_REACH));
+        let Some(key) = key else { self.near(p, &mut c.odd); return &c.odd };
+        if c.grid != self as *const Grid { c.cells.clear(); c.grid = self as *const Grid }
+        c.cells.entry(key).or_insert_with(|| { let mut v = Vec::new(); self.near(p, &mut v); v })
     }
     /// The points in the 27 cells around `p`, ascending (none for a point that is not finite or too far out).
     fn near(&self, p: &[f32; 3], out: &mut Vec<usize>) {
@@ -895,6 +906,18 @@ mod tests {
             let a = if n <= 4096 { time(false, 5) } else { f64::NAN };
             println!("n {n}: grid {g:.3} ms/step, all pairs {a:.3} ms/step");
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn pile_speed() {
+        // trial 17's pile: 2880 points of a tube, spacing 0.25, rev 1, falling onto a floor
+        let rest = tube(120, 24);
+        let none = |_: &mut [f32]| {};
+        let t0 = std::time::Instant::now();
+        let steps: usize = std::env::var("PILE_STEPS").ok().and_then(|x| x.parse().ok()).unwrap_or(240);
+        let _ = crowd_bits_rev(&rest, 0.25, steps, true, &none, 1);
+        println!("pile: {:.3} ms/step", t0.elapsed().as_secs_f64() * 1e3 / steps as f64);
     }
 
     /// A twisted tube (the GPU bench's form, smaller) falling onto a floor as a crowd.
