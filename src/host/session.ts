@@ -452,6 +452,8 @@ export class Session extends EventEmitter {
     const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
     const req = motionRequest(man, node, mesh)
     if (!req) return null
+    // a step inside the piece (a run restarted there first runs the rendered steps up to it)
+    if (from > Math.ceil(content.clock.duration_s * req.hz) + 1) return null
     const key = `${head.hash}\u0000${nodeId}`
     let run = this.liveRuns.get(nodeId)
     if (!run || run.key !== key || run.at !== from) {

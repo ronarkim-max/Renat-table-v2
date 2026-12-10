@@ -120,6 +120,8 @@ test('live motion: stepped as the signals come (a live take moving the form), th
   // different live signals: a different motion (the audience moves it)
   const pushed = (await s.liveMotion('pts', 320, sig.slice(320 * 4, 360 * 4).map((v, i) => (i % 4 === 0 ? v + 3 : v))))!
   assert.notDeepEqual(pushed.centre, whole.centre.slice(320 * 3, 360 * 3))
+  // a start past the piece is refused (it would run that many rendered steps first)
+  assert.equal(await s.liveMotion('pts', 1e9, []), null)
 })
 
 test('live motion in the audio thread: pushed collisions replace the rendered ones while the live input is on', async () => {
