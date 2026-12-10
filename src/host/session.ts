@@ -418,6 +418,8 @@ export class Session extends EventEmitter {
   async seekState(plan: RtPlan, at_s: number, planId?: string): Promise<{ state: unknown; ms: number; from_s: number } | null> {
     const rust = this.rustEngine()
     if (!rust) return null
+    // never past the piece's end (a jump there is its end; without this a huge time would run for ever)
+    at_s = Math.min(at_s, plan.duration_s)
     // checkpoints every 5 s per plan (a few plans kept): a later jump starts from the nearest one before it
     const EVERY = 5
     const cp = planId ? (this.seekPoints.get(planId) ?? new Map<number, unknown>()) : null
@@ -429,7 +431,7 @@ export class Session extends EventEmitter {
       // a jump that lands on a checkpoint time is one too (the background filling ends each stretch there)
       if (Math.abs(at_s / EVERY - Math.round(at_s / EVERY)) < 1e-9 && at_s > 0) cp.set(Math.round(at_s / EVERY) * EVERY, r.state)
       this.seekPoints.delete(planId); this.seekPoints.set(planId, cp)
-      while (this.seekPoints.size > 4) this.seekPoints.delete(this.seekPoints.keys().next().value!)
+      while (this.seekPoints.size > 3) this.seekPoints.delete(this.seekPoints.keys().next().value!)
     }
     return { state: r.state, ms: r.ms, from_s }
   }
@@ -441,7 +443,15 @@ export class Session extends EventEmitter {
    * not continue where the last ended (a jump, a new edit) starts again from rest and runs the rendered signals up
    * to `from` first, so a live run picks up where the piece is. Null without the Rust engine or a motion.
    */
-  async liveMotion(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; at: number; hz: number } | null> {
+  liveMotion(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; at: number; hz: number } | null> {
+    // one at a time per node: two at once would both restart the run (and leave one open in the engine)
+    const prev = this.liveQueue.get(nodeId) ?? Promise.resolve(null)
+    const next = prev.catch(() => null).then(() => this.liveMotionNow(nodeId, from, sig))
+    this.liveQueue.set(nodeId, next)
+    return next
+  }
+  private liveQueue = new Map<string, Promise<unknown>>()
+  private async liveMotionNow(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; at: number; hz: number } | null> {
     const rust = this.rustEngine()
     if (!rust || !Number.isSafeInteger(from) || from < 0 || sig.length % 4 || sig.length > 4 * 10_000) return null
     const r = await this.render(), { head, content } = this.store.current
@@ -465,9 +475,13 @@ export class Session extends EventEmitter {
       if (from > 0) {
         // where the piece is: the rendered signals of the steps before `from`
         const out = r.nodes[nodeId]?.outputs ?? {}, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
-        const before = Array.from(motionSignals(out, n, rate, hz, motionFlagsOf(man).moving)).slice(0, from * 4)
-        while (before.length < from * 4) before.push(...(before.length >= 4 ? before.slice(-4) : [0, 0, 0, 0]))
-        await rust.request({ cmd: 'motion_live_step', live: id, sig: before })
+        const all = motionSignals(out, n, rate, hz, motionFlagsOf(man).moving)
+        // in pieces the engine takes at once (each a few MB of JSON at most)
+        for (let k = 0; k < from; k += 50_000) {
+          const end = Math.min(from, k + 50_000), piece: number[] = []
+          for (let q = k; q < end; q++) for (let j = 0; j < 4; j++) piece.push(q * 4 + j < all.length ? all[q * 4 + j]! : all.length >= 4 ? all[all.length - 4 + j]! : 0)
+          await rust.request({ cmd: 'motion_live_step', live: id, sig: piece })
+        }
         run.at = from
       }
     }
@@ -485,8 +499,9 @@ export class Session extends EventEmitter {
    * older one's filling. Short pieces need none.
    */
   warmSeek(plan: RtPlan, planId: string): void {
-    if (plan.duration_s < WARM_MIN_S || !this.rustEngine()) return
+    // any plan served stops an older filling (only the plan playing now is filled)
     const gen = ++this.warmGen
+    if (plan.duration_s < WARM_MIN_S || !this.rustEngine()) return
     void (async () => {
       for (let t = 5; t < plan.duration_s && gen === this.warmGen && !this.closed; t += 5) {
         try { await this.seekState(plan, t, planId) } catch { return }

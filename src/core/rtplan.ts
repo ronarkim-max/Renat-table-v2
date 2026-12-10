@@ -118,15 +118,10 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
   // collisions or centre the realtime graph reads. While the live input is on, the workspace steps them on the
   // host as the signals come and sends the answers in place of the rendered ones (RtGraph.pushLiveExt).
   if (live.length) {
-    const liveIds = new Set(live.map(n => n.id)), fromLive = new Map<string, boolean>()
-    const reaches = (id: string, seen = new Set<string>()): boolean => {
-      if (liveIds.has(id)) return true
-      if (fromLive.has(id)) return fromLive.get(id)!
-      if (seen.has(id)) return false
-      seen.add(id)
-      const r = Object.values(c.edges).some(e => e.to.node === id && reaches(e.from.node, seen))
-      fromLive.set(id, r); return r
-    }
+    // every node downstream of a live take (forward from the takes, through feedback loops too)
+    const fromLive = new Set(live.map(n => n.id)), queue = [...fromLive]
+    while (queue.length) { const id = queue.pop()!; for (const e of Object.values(c.edges)) if (e.from.node === id && !fromLive.has(e.to.node)) { fromLive.add(e.to.node); queue.push(e.to.node) } }
+    const reaches = (id: string) => fromLive.has(id)
     for (const n of Object.values(c.nodes)) {
       const e = reg.get(n.module)
       if (!e || !e.manifest.capabilities.includes('motion.collisions')) continue

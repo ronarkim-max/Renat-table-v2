@@ -122,6 +122,12 @@ test('live motion: stepped as the signals come (a live take moving the form), th
   assert.notDeepEqual(pushed.centre, whole.centre.slice(320 * 3, 360 * 3))
   // a start past the piece is refused (it would run that many rendered steps first)
   assert.equal(await s.liveMotion('pts', 1e9, []), null)
+  // the person's performance only: an agent's token is refused (it would restart or read the person's run)
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base } = await ready
+  t.after(() => server.close())
+  const res = await fetch(`${base}/api/live-motion`, { method: 'POST', headers: { 'x-renat-token': token, 'content-type': 'application/json' }, body: JSON.stringify({ node: 'pts', from: 0, sig: [0, 0, 0, 0] }) })
+  assert.equal(res.status, 403)
 })
 
 test('live motion in the audio thread: pushed collisions replace the rendered ones while the live input is on', async () => {
@@ -142,4 +148,26 @@ test('live motion in the audio thread: pushed collisions replace the rendered on
   assert.deepEqual([step(true), step(true), step(true)], [[2, 0.5], [0, 0.6], [3, 0.7]], 'pushed values, one control sample each, from now')
   assert.deepEqual(step(true), [0, -0.04], 'none pushed: no collision, the rendered centre')
   assert.deepEqual(step(false), [0, -0.05], 'live input off: the rendered values again')
+  // a looping piece: after the wrap the values pushed in the last pass are not played again, and new ones play now
+  const gl = new RtGraph({ ...plan, loop: true, duration_s: 0.1 }, 128); gl.setTapBuffer(tb)
+  const lstep = (live: boolean) => { gl.setLiveInput(live ? mic : null); gl.process([L, R], 80); return +tb[TAP_HEADER]!.toFixed(6) }
+  assert.ok(gl.pushLiveExt('pts', 'hits', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+  assert.deepEqual(Array.from({ length: 10 }, () => lstep(true)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.equal(lstep(true), 0, 'after the wrap: none pushed, nothing from the last pass')
+  gl.pushLiveExt('pts', 'hits', [42]); assert.equal(lstep(true), 42, 'pushed after the wrap: from now')
+})
+
+test('live motion far into a long piece: the run restarts there in pieces the engine takes', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const s = Session.create(join(tmp(t), 'w'), 'lmlong', 'Long'); t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const h = s.store.current.head
+  const node = (id: string, m: string, params: object): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  assert.ok(s.commit({ commandId: 'l', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'long', ops: [
+    ...['sweep_tube', 'points_motion'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 50, duration_s: 600 } as Op,
+    node('form', 'sweep_tube', { segments: 2, sides: 3, radius: 0, turns: 0, height: 0, tube: 0.1, depth: 0 }),
+    node('pts', 'points_motion', { motion: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0.5, motion_hz: 240 }),
+    { op: 'connect', edge: { id: 'a', from: { node: 'form', port: 'mesh' }, to: { node: 'pts', port: 'mesh' } } } as Op] }).ok)
+  const a = await s.liveMotion('pts', 120_000, [0, 0, 0, 0])
+  assert.ok(a, 'past 100,000 steps (the engine takes at most that many at once)')
+  assert.equal(a!.at, 120_001)
 })

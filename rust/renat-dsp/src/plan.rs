@@ -70,7 +70,8 @@ impl Steps {
     pub fn at_sample(&self, q: f64) -> f64 {
         if self.at.is_empty() || q < self.at[0] { return self.values.first().copied().unwrap_or(0.0) }
         let k = self.at.partition_point(|a| *a <= q);
-        self.values[k - 1]
+        // (a plan whose lists differ in length: the last value there is, never a panic in the audio callback)
+        self.values.get(k - 1).or(self.values.last()).copied().unwrap_or(0.0)
     }
 }
 impl LiveInput {

@@ -125,9 +125,10 @@ impl Graph {
         let now = ((self.t * self.plan.control_hz) / self.plan.audio_hz - 1e-9).ceil() as i64;
         let ahead = (self.plan.control_hz / 4.0).ceil() as i64;
         let Some((_, _, x)) = self.live_exts.iter_mut().find(|(n, p, _)| n == node && p == port) else { return false };
-        let mut at = x.to.max(now);
-        if at - now > ahead { at = now + ahead }
-        if at > x.to || at < x.from { x.from = at }
+        // the timeline went back (a loop's wrap, a repeat, a jump) or the queue ran too far ahead: start again from now
+        if now < x.from || x.to > now + ahead { x.from = now; x.to = now }
+        let at = x.to.max(now);
+        if at > x.to { x.from = at }
         let n = values.len().min(LIVE_EXT);
         for (i, v) in values.iter().take(n).enumerate() { x.buf[(at as usize + i) % LIVE_EXT] = *v }
         x.to = at + n as i64;
@@ -399,7 +400,11 @@ impl Graph {
             if fading { self.mon_left = self.mon_left.saturating_sub(m) }
             done += m;
             self.t += m as f64;
-            if self.plan.looping && self.t >= self.loop_len() { self.t = 0.0; self.rewind_splits() }
+            if self.plan.looping && self.t >= self.loop_len() {
+                self.t = 0.0; self.rewind_splits();
+                // live motions' values are by position in this pass: none carries into the next
+                for (_, _, x) in self.live_exts.iter_mut() { x.from = 0; x.to = 0 }
+            }
         }
         if !self.taps_paused {
             let ar = self.plan.audio_hz; let t_end = self.t / ar; let n = self.tap_src.len();
@@ -485,7 +490,7 @@ impl Graph {
             // a motion the audience moves: what the host computed, where it has come; else no collision / the rendered centre
             for i in 0..len {
                 let j = start as i64 + i as i64; let jd = j - f.delay as i64;
-                f.scratch[i] = if j >= x.from && j < x.to { x.buf[(j as usize) % LIVE_EXT] } else if x.hold && jd >= 0 && (jd as usize) < ext.len() { ext[jd as usize] } else { 0.0 };
+                f.scratch[i] = if jd >= x.from && jd < x.to { x.buf[(jd as usize) % LIVE_EXT] } else if x.hold && jd >= 0 && (jd as usize) < ext.len() { ext[jd as usize] } else { 0.0 };
             }
             return
         }

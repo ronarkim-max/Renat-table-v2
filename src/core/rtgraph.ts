@@ -623,9 +623,10 @@ export class RtGraph {
     const x = this.liveExts.get(`${node}\u0000${port}`)
     if (!x) return false
     const now = Math.ceil((this.t * this.plan.control_hz) / this.plan.audio_hz - 1e-9), ahead = Math.ceil(this.plan.control_hz / 4)
-    let at = Math.max(x.to, now)
-    if (at - now > ahead) at = now + ahead
-    if (at > x.to || at < x.from) x.from = at
+    // the timeline went back (a loop's wrap, a repeat, a jump) or the queue ran too far ahead: start again from now
+    if (now < x.from || x.to > now + ahead) { x.from = now; x.to = now }
+    const at = Math.max(x.to, now)
+    if (at > x.to) x.from = at
     const n = Math.min(values.length, LIVE_EXT)
     for (let i = 0; i < n; i++) x.buf[(at + i) % LIVE_EXT] = values[i]!
     x.to = at + n
@@ -678,7 +679,11 @@ export class RtGraph {
       if (fading) this.monLeft = Math.max(0, this.monLeft - m)
       done += m
       this.t += m
-      if (this.plan.loop && this.t >= this.loopLen) { this.t = 0; this.rewindSplits() }
+      if (this.plan.loop && this.t >= this.loopLen) {
+        this.t = 0; this.rewindSplits()
+        // live motions' values are by position in this pass: none carries into the next
+        for (const x of this.liveExts.values()) { x.from = 0; x.to = 0 }
+      }
     }
     // one history record per callback (not per sub-block: a short feedback delay would shrink it)
     const tb = this.tapsPaused ? null : this.tapBuf
@@ -811,7 +816,7 @@ export class RtGraph {
     const x = f.lx
     if (x && this.liveOn) {
       // a motion the audience moves: what the host computed, where it has come; else no collision / the rendered centre
-      for (let i = 0; i < len; i++) { const j = start + i; f.scratch[i] = j >= x.from && j < x.to ? x.buf[j % LIVE_EXT]! : x.hold && j - f.delay >= 0 && j - f.delay < ext.length ? ext[j - f.delay]! : 0 }
+      for (let i = 0; i < len; i++) { const j = start + i; const jd = j - f.delay; f.scratch[i] = jd >= x.from && jd < x.to ? x.buf[jd % LIVE_EXT]! : x.hold && jd >= 0 && jd < ext.length ? ext[jd]! : 0 }
       return
     }
     for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < ext.length ? ext[j]! : 0 }

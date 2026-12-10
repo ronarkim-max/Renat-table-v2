@@ -109,9 +109,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   const servePlan = (plan: RtPlan) => {
     const wire = { ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }
     const id = createHash('sha256').update(JSON.stringify(wire)).digest('hex').slice(0, 32)
-    const fresh = !served.has(id)
     served.delete(id); served.set(id, plan)
-    if (fresh) session.warmSeek(plan, id) // long pieces: jump checkpoints filled in the background
+    session.warmSeek(plan, id) // long pieces: jump checkpoints filled in the background (checkpoints kept are skipped)
     while (served.size > 6) served.delete(served.keys().next().value!)
     return { ...wire, sig: planSignature(plan), id }
   }
@@ -256,6 +255,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         return r ? json(200, { ...r, engine: 'rust' }) : json(503, { error: 'no Rust engine' })
       }
       if (req.method === 'POST' && p === '/api/live-motion') {
+        // the person's performance: the open page only (an agent's call would restart or read the person's live run)
+        if (principal !== 'human') return json(403, { error: 'live motion is the person\'s performance at the open page' })
         // a view's motion moved live (a take marked live drives it): the steps from `from` with the signals the
         // workspace sends (4 per step), answered with the collisions and centre of those steps (Session.liveMotion).
         // Nothing is kept in the work: the live run lives in the engine while the person plays.

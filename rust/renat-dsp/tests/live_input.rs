@@ -120,6 +120,28 @@ fn pushed_live_motion_replaces_the_rendered_collisions() {
     assert_eq!([step(&mut g, true), step(&mut g, true), step(&mut g, true)], [[2.0, 0.5], [0.0, 0.6], [3.0, 0.7]]);
     assert_eq!(step(&mut g, true), [0.0, -0.04], "none pushed: no collision, the rendered centre");
     assert_eq!(step(&mut g, false), [0.0, -0.05], "live input off: the rendered values again");
+    // a looping piece: after the wrap nothing from the last pass, and values pushed then play from now
+    let mut lp: RtPlan = serde_json::from_str(&serde_json::to_string(&g_plan_loop()).unwrap()).unwrap();
+    lp.duration_s = 0.1;
+    let mut gl = Graph::new(lp, 128).unwrap();
+    gl.set_tap_buffer(Some(vec![0.0; renat_dsp::graph::tap_buffer_size(2)]), true);
+    assert!(gl.push_live_ext("pts", "hits", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]));
+    let got: Vec<f64> = (0..10).map(|_| step(&mut gl, true)[0]).collect();
+    assert_eq!(got, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+    assert_eq!(step(&mut gl, true)[0], 0.0, "after the wrap: nothing from the last pass");
+    gl.push_live_ext("pts", "hits", &[42.0]);
+    assert_eq!(step(&mut gl, true)[0], 42.0, "pushed after the wrap: from now");
+}
+fn g_plan_loop() -> serde_json::Value {
+    let rendered: Vec<f64> = (0..100).map(|i| if i % 10 == 0 { 9.0 } else { 0.0 }).collect();
+    let centre: Vec<f64> = (0..100).map(|i| -(i as f64) / 100.0).collect();
+    let node = |id: &str| serde_json::json!({ "id": id, "kernel": "MapRange", "params": { "in_min": -100, "in_max": 100, "out_min": -100, "out_max": 100, "curve": 1, "clamp": false }, "seed": 0, "state": null, "domain": "control", "ins": ["in"], "outs": ["out"], "live": [] });
+    serde_json::json!({ "audio_hz": 8000, "control_hz": 100, "duration_s": 1, "loop": true,
+        "nodes": [node("h"), node("c")],
+        "edges": [{ "from": "pts", "fromPort": "hits", "to": "h", "toPort": "in", "delay": 0 }, { "from": "pts", "fromPort": "centre_z", "to": "c", "toPort": "in", "delay": 0 }],
+        "externals": [{ "node": "pts", "port": "hits", "domain": "control", "data": rendered }, { "node": "pts", "port": "centre_z", "domain": "control", "data": centre }], "outputs": [],
+        "live_motion": [{ "node": "pts", "hz": 240, "outs": ["hits", "centre_z"] }],
+        "taps": [{ "view": "v", "input": "a", "node": "h", "port": "out", "domain": "control" }, { "view": "v", "input": "b", "node": "c", "port": "out", "domain": "control" }] })
 }
 
 /// A take's time ranges while playing: its gain changes, and where `live` is off it plays its recording

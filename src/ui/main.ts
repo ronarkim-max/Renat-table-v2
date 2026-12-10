@@ -1124,7 +1124,7 @@ function liveFrame() {
  * the collisions and centre sent to the audio thread in place of the rendered ones. A control sample goes out
  * once all its steps are in (the steps of one control sample can come in two frames).
  */
-const lm = { busy: false, at: new Map<string, number>(), carry: new Map<string, { c: number; v: Record<string, number> }>() }
+const lm = { busy: false, at: new Map<string, number>(), carry: new Map<string, { c: number; v: Record<string, number> }>(), lastS: new Map<string, number[]>() }
 async function stepLiveMotion() {
   const plan = playingPlan, vals = live.values
   if (!liveIn || !audio || !plan?.live_motion?.length || lm.busy || !vals) return
@@ -1138,8 +1138,10 @@ async function stepLiveMotion() {
       if (from === undefined || want < from || want - from > m.hz) { from = Math.max(0, want - 1); lm.carry.delete(m.node) }
       if (want <= from) continue
       const s = [1, 2, 3, 4].map(k => { const i = live.taps.findIndex(t => t.view === m.node && t.input === `s${k}`); return i >= 0 ? vals[TAP_HEADER + i]! : 0 })
-      const sig: number[] = []
-      for (let k = from; k < want; k++) sig.push(...s)
+      // from the last frame's values to these, step by step (a moving solid then moves, not jolts at frame rate)
+      const was = lm.lastS.get(m.node) ?? s, sig: number[] = [], nSteps = want - from
+      for (let k = 1; k <= nSteps; k++) for (let j = 0; j < 4; j++) sig.push(was[j]! + (s[j]! - was[j]!) * (k / nSteps))
+      lm.lastS.set(m.node, s)
       const r = await api('/api/live-motion', { node: m.node, from, sig })
       if (!liveIn || !Array.isArray(r?.hits)) { lm.at.delete(m.node); continue }
       lm.at.set(m.node, r.at)
@@ -2539,7 +2541,7 @@ async function setLiveInput(on: boolean) {
     audio?.node.port.postMessage({ type: 'live-input', on: false })
     liveIn.src.disconnect(); for (const t of liveIn.stream.getTracks()) t.stop()
     liveIn = null
-    lm.at.clear(); lm.carry.clear()
+    lm.at.clear(); lm.carry.clear(); lm.lastS.clear()
   }
   $('live-in').setAttribute('aria-pressed', String(!!liveIn))
 }
