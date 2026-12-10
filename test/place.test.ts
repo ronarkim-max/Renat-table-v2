@@ -1,0 +1,56 @@
+/**
+ * Place (space in 3D): direction, distance and the time sound takes to arrive. Checked against physics, not
+ * against itself: a sound 1.715 m away arrives 5 ms late at 1/1.715 level; hard left is all left; a source
+ * receding at 20 m/s is heard at f·c/(c+v) (Doppler) with no clicks while its position is automated in steps;
+ * realtime = batch.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Engine } from '../src/core/engine.ts'
+import { RtGraph } from '../src/core/rtgraph.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import { WorkStore } from '../src/core/store.ts'
+import type { Op } from '../src/core/types.ts'
+import { cmd, tmp } from './helpers.ts'
+
+test('place: arrival time and level, direction, Doppler of a moving source, realtime = batch', async t => {
+  const s = WorkStore.create(tmp(t), 'place'); t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const node = (id: string, m: string, params: Record<string, unknown>): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, domain: 'audio', at: { x: 0, y: 0 } } })
+  const wire = (a: string, b: string, port = 'in'): Op => ({ op: 'connect', edge: { id: `${a}-${b}`, from: { node: a, port: 'out' }, to: { node: b, port } } })
+  assert.ok(s.commit(cmd(s, [...['oscillator', 'place'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op), { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 48000 } as Op,
+    node('lo', 'oscillator', { freq: 100 }), node('hi', 'oscillator', { freq: 1000 }),
+    node('near', 'place', { x: 0, y: 1.715 }), node('left', 'place', { x: -5, y: 0 }), node('away', 'place', { y: 1, glide_s: 0.02 }),
+    wire('lo', 'near'), wire('lo', 'left'), wire('hi', 'away'),
+    { op: 'setRegions', node: 'away', param: 'y', regions: [{ from_s: 0, to_s: 1, mode: 'ramp', amount: 1, to: 21 }] }])).ok)
+  const e = new Engine(s.registry); t.after(() => e.dispose())
+  const r = await e.render(s.current.content)
+  for (const [id, n] of Object.entries(r.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+  const o = (id: string, p: string) => r.nodes[id]!.outputs[p] as Float64Array, src = o('lo', 'out')
+  // 1.715 m: 1.715 / 343 = 5 ms = 240 samples late, level 1/1.715, centre (equal power)
+  let worst = 0
+  for (let k = 1000; k < 4000; k++) {
+    const want = src[k - 240]! / 1.715, got = Math.hypot(o('near', 'left')[k]!, o('near', 'right')[k]!) * Math.sign(o('near', 'left')[k]!)
+    worst = Math.max(worst, Math.abs(got - want))
+  }
+  assert.ok(worst < 1e-9, `arrives 5 ms late at 1/d (${worst})`)
+  assert.ok(o('left', 'right').every(x => Math.abs(x) < 1e-12) && Math.max(...o('left', 'left').slice(2000)) > 0.19, 'hard left: all in the left ear, 1/5 level')
+  // Doppler: zero crossings of the receding 1 kHz tone between 0.3 and 0.9 s
+  const a = o('away', 'left'), ups: number[] = []
+  for (let k = 0.3 * 48000; k < 0.9 * 48000; k++) if (a[k - 1]! < 0 && a[k]! >= 0) ups.push(k - 1 + a[k - 1]! / (a[k - 1]! - a[k]!))
+  const f = (ups.length - 1) / ((ups.at(-1)! - ups[0]!) / 48000), want = 1000 * 343 / (343 + 20)
+  assert.ok(Math.abs(f - want) < 0.5, `receding at 20 m/s: ${f.toFixed(2)} Hz, physics ${want.toFixed(2)} Hz`)
+  t.diagnostic(`doppler ${f.toFixed(3)} Hz vs ${want.toFixed(3)} Hz`)
+  // no clicks: the period never jumps although the position is automated in 10 ms steps
+  let jump = 0
+  for (let i = 2; i < ups.length; i++) jump = Math.max(jump, Math.abs((ups[i]! - ups[i - 1]!) - (ups[i - 1]! - ups[i - 2]!)))
+  assert.ok(jump < 0.05, `period change between cycles < 0.05 samples (${jump.toFixed(4)})`)
+  t.diagnostic(`worst period change ${jump.toFixed(4)} samples; arrival error ${worst}`)
+  // realtime = batch (the travel line and the glide continue across blocks)
+  const g = new RtGraph(buildRtPlan(s.current.content, s.registry, r, false), 128), blk = [new Float32Array(128), new Float32Array(128)]
+  g.monitor('away', 'left')
+  let d = 0
+  for (let i = 0; i < 48000; i += 128) { g.process(blk, 128); for (let j = 0; j < 128; j++) d = Math.max(d, Math.abs(blk[0]![j]! - a[i + j]!)) }
+  assert.ok(d < 1e-6, `realtime = batch (${d})`)
+  t.diagnostic(`realtime vs batch ${d}`)
+})

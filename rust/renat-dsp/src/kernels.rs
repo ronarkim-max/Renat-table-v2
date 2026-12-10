@@ -498,6 +498,68 @@ impl Kernel for Pan {
     }
 }
 
+/// A sound at a point in 3D (listener at the origin facing +y, z up): direction, arrival and level all at the retarded
+/// time τ = d(t − τ)/c (three fixed-point steps on a distance history: Doppler f·c/(c+v)), level 1/d, position gliding in two one-pole stages.
+pub struct Place { x: f64, y: f64, z: f64, glide_s: f64, rate: f64, k0: f64, pub buf: Vec<f64>, pub dh: Vec<f64>, pub qh: Vec<f64>, pub w: usize, pub sx: f64, pub sy: f64, pub sz: f64, pub ux: f64, pub uy: f64, pub uz: f64, pub primed: f64 }
+impl Place {
+    pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
+        let speed = p_num(p, "speed_ms");
+        let len = f64::max(4.0, (p_num(p, "max_dist_m") / speed * rate).ceil() + 4.0) as usize;
+        Place { x: p_num(p, "x"), y: p_num(p, "y"), z: p_num(p, "z"), glide_s: p_num(p, "glide_s"), rate, k0: rate / speed, buf: vec![0.0; len], dh: vec![0.0; len], qh: vec![0.0; len], w: 0, sx: 0.0, sy: 0.0, sz: 0.0, ux: 0.0, uy: 0.0, uz: 0.0, primed: 0.0 }
+    }
+}
+fn line_at(a: &[f64], w: usize, tau: f64) -> f64 {
+    let bl = a.len();
+    let mut r = w as f64 - tau;
+    if r < 0.0 { r += bl as f64 } // −1e-14 + len can round to len: wrap the index too
+    let kf = r.floor(); let fr = r - kf; let k = kf as usize; let k = if k >= bl { k - bl } else { k };
+    let (u, v) = (a[k], a[(k + 1) % bl]);
+    u + (v - u) * fr
+}
+impl Kernel for Place {
+    fn as_any(&self) -> &dyn Any { self }
+    fn copy_state(&mut self, from: &dyn Kernel) {
+        if let Some(o) = from.as_any().downcast_ref::<Place>() { if o.buf.len() == self.buf.len() { self.buf.copy_from_slice(&o.buf); self.dh.copy_from_slice(&o.dh); self.qh.copy_from_slice(&o.qh) } self.w = o.w; self.sx = o.sx; self.sy = o.sy; self.sz = o.sz; self.ux = o.ux; self.uy = o.uy; self.uz = o.uz; self.primed = o.primed; }
+    }
+    fn set(&mut self, id: &str, v: &Value) { match id { "x" => self.x = num(v), "y" => self.y = num(v), "z" => self.z = num(v), "glide_s" => self.glide_s = num(v), _ => {} } }
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let (x, xi, yi, zi) = (ins.first().copied().flatten(), ins.get(1).copied().flatten(), ins.get(2).copied().flatten(), ins.get(3).copied().flatten());
+        let (l, r) = outs.split_at_mut(1);
+        let (l, r) = (&mut *l[0], &mut *r[0]);
+        let bl = self.buf.len(); let max_d = (bl - 3) as f64; let k0 = self.k0;
+        let gl = if self.glide_s > 0.0 { libm::exp(-1.0 / (self.glide_s * self.rate)) } else { 0.0 };
+        for i in 0..n {
+            let tx = self.x + xi.map_or(0.0, |a| a[i]); let ty = self.y + yi.map_or(0.0, |a| a[i]); let tz = self.z + zi.map_or(0.0, |a| a[i]);
+            if self.primed != 0.0 {
+                self.ux = tx + (self.ux - tx) * gl; self.uy = ty + (self.uy - ty) * gl; self.uz = tz + (self.uz - tz) * gl;
+                self.sx = self.ux + (self.sx - self.ux) * gl; self.sy = self.uy + (self.sy - self.uy) * gl; self.sz = self.uz + (self.sz - self.uz) * gl;
+            } else { self.ux = tx; self.sx = tx; self.uy = ty; self.sy = ty; self.uz = tz; self.sz = tz }
+            let (px, py, pz) = (self.sx, self.sy, self.sz);
+            let h = (px * px + py * py).sqrt(); let d = (h * h + pz * pz).sqrt();
+            let q = if h > 0.0 { px / h } else { 0.0 };
+            if self.primed == 0.0 { self.dh.fill(d); self.qh.fill(q); self.primed = 1.0 }
+            self.buf[self.w] = x.map_or(0.0, |x| x[i]);
+            self.dh[self.w] = d;
+            self.qh[self.w] = q;
+            let mut tau = js_min(max_d, d * k0);
+            for _ in 0..3 { tau = js_min(max_d, line_at(&self.dh, self.w, tau) * k0) }
+            let g = line_at(&self.buf, self.w, tau) / js_max(1.0, tau / k0);
+            let th = (line_at(&self.qh, self.w, tau) + 1.0) * (std::f64::consts::PI / 4.0);
+            self.w = (self.w + 1) % bl;
+            l[i] = g * libm::cos(th); r[i] = g * libm::sin(th);
+        }
+    }
+    fn fields(&self) -> Map<String, Value> { obj(json!({ "w": self.w, "buf": self.buf, "dh": self.dh, "qh": self.qh, "sx": self.sx, "sy": self.sy, "sz": self.sz, "ux": self.ux, "uy": self.uy, "uz": self.uz, "primed": self.primed })) }
+    fn set_fields(&mut self, s: &Map<String, Value>) {
+        let fill = |dst: &mut Vec<f64>, k: &str| if let Some(b) = s.get(k).and_then(|v| v.as_array()) { if b.len() == dst.len() { for (d, v) in dst.iter_mut().zip(b) { *d = num(v) } } };
+        fill(&mut self.buf, "buf"); fill(&mut self.dh, "dh"); fill(&mut self.qh, "qh");
+        self.w = f(s, "w") as usize; self.sx = f(s, "sx"); self.sy = f(s, "sy"); self.sz = f(s, "sz"); self.ux = f(s, "ux"); self.uy = f(s, "uy"); self.uz = f(s, "uz"); self.primed = f(s, "primed");
+    }
+    fn restore(&mut self, s: &Value) {
+        if let Some(m) = s.as_object() { if m.get("buf").and_then(|v| v.as_array()).map(|b| b.len()) == Some(self.buf.len()) { self.set_fields(m) } }
+    }
+}
+
 /// Step sequencer; `v010`: a shorter list adopted mid-playback is not wrapped (steps 0.1.0).
 pub struct Steps { vals: Vec<f64>, on: Vec<u8>, len: usize, pub idx: f64, pub prev: f64, pub prev_r: f64, v010: bool }
 impl Steps {
@@ -573,6 +635,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Steps" => Box::new(Steps::new(p, version)),
         "Mix" => Box::new(Mix::new(p)),
         "Pan" => Box::new(Pan::new(p)),
+        "Place" => Box::new(Place::new(p, rate)),
         "Chance" => Box::new(Chance::new(p, seed, rate)),
         _ => return None,
     })

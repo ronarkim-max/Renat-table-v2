@@ -462,6 +462,72 @@ export class Pan implements RtKernel {
 }
 
 /**
+ * A sound at a point in 3D (metres, right-handed z-up, the listener at the origin facing +y: the same space
+ * a mesh view draws in). Everything heard is where the source was when the sound left it (retarded time
+ * τ = d(t − τ)/c, three fixed-point steps on a distance history): arrival, so a moving source is heard at
+ * f·c/(c + v) (Doppler as physics gives it, not the moving-listener approximation); level 1/d beyond 1 m;
+ * left–right (equal power on x / horizontal distance, from a direction history).
+ * The position glides (two one-pole stages, glide_s each: critically damped): a source has mass, and a
+ * position stepped by automation or a control signal would otherwise click or warble as the travel time jumps. Lines are sized once from max_dist_m;
+ * nothing is allocated in process().
+ */
+export class Place implements RtKernel {
+  p: any = {}
+  buf = new Float64Array(1)
+  dh = new Float64Array(1)
+  qh = new Float64Array(1)
+  w = 0
+  rate = 1
+  sx = 0
+  sy = 0
+  sz = 0
+  ux = 0
+  uy = 0
+  uz = 0
+  primed = 0
+  init(p: any, _s: number, rate: number) {
+    this.p = { ...p }; this.rate = rate
+    const B = Math.max(4, Math.ceil((p.max_dist_m / p.speed_ms) * rate) + 4)
+    this.buf = new Float64Array(B); this.dh = new Float64Array(B); this.qh = new Float64Array(B); this.w = 0; this.primed = 0
+  }
+  set(id: string, v: any) { if (id !== 'max_dist_m' && id !== 'speed_ms') this.p[id] = v }
+  /** a line read `tau` samples before the sample just written (linear) */
+  private at(a: Float64Array, tau: number): number {
+    const B = a.length
+    let r = this.w - tau
+    if (r < 0) r += B // −1e-14 + B can round to B: wrap the index too
+    const kf = Math.floor(r), f = r - kf, k = kf >= B ? kf - B : kf, u = a[k]!, v = a[(k + 1) % B]!
+    return u + (v - u) * f
+  }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], xi = ins[1], yi = ins[2], zi = ins[3], L = outs[0]!, R = outs[1]!, B = this.buf.length
+    const k0 = this.rate / this.p.speed_ms, maxD = B - 3, gl = this.p.glide_s > 0 ? Math.exp(-1 / (this.p.glide_s * this.rate)) : 0
+    for (let i = 0; i < n; i++) {
+      const tx = this.p.x + (xi ? xi[i]! : 0), ty = this.p.y + (yi ? yi[i]! : 0), tz = this.p.z + (zi ? zi[i]! : 0)
+      if (this.primed) {
+        this.ux = tx + (this.ux - tx) * gl; this.uy = ty + (this.uy - ty) * gl; this.uz = tz + (this.uz - tz) * gl
+        this.sx = this.ux + (this.sx - this.ux) * gl; this.sy = this.uy + (this.sy - this.uy) * gl; this.sz = this.uz + (this.sz - this.uz) * gl
+      } else { this.ux = this.sx = tx; this.uy = this.sy = ty; this.uz = this.sz = tz }
+      const px = this.sx, py = this.sy, pz = this.sz
+      const h = Math.sqrt(px * px + py * py), d = Math.sqrt(h * h + pz * pz)
+      const q = h > 0 ? px / h : 0
+      if (!this.primed) { this.dh.fill(d); this.qh.fill(q); this.primed = 1 } // it was there before the piece began
+      this.buf[this.w] = x ? x[i]! : 0
+      this.dh[this.w] = d
+      this.qh[this.w] = q
+      let tau = Math.min(maxD, d * k0)
+      for (let it = 0; it < 3; it++) tau = Math.min(maxD, this.at(this.dh, tau) * k0)
+      const g = this.at(this.buf, tau) / Math.max(1, tau / k0), th = (this.at(this.qh, tau) + 1) * (Math.PI / 4)
+      this.w = (this.w + 1) % B
+      L[i] = g * Math.cos(th); R[i] = g * Math.sin(th)
+    }
+  }
+  snapshot() { return { w: this.w, buf: Array.from(this.buf), dh: Array.from(this.dh), qh: Array.from(this.qh), sx: this.sx, sy: this.sy, sz: this.sz, ux: this.ux, uy: this.uy, uz: this.uz, primed: this.primed } }
+  restore(s: any) { if (s.buf.length === this.buf.length) { this.buf.set(s.buf); this.dh.set(s.dh); this.qh.set(s.qh); this.w = s.w; this.sx = s.sx; this.sy = s.sy; this.sz = s.sz; this.ux = s.ux; this.uy = s.uy; this.uz = s.uz; this.primed = s.primed } }
+  reset() { this.buf.fill(0); this.dh.fill(0); this.qh.fill(0); this.w = 0; this.primed = 0 }
+}
+
+/**
  * Step sequencer: a list of values (`values`, e.g. "55 65.4 73.4 -"; "-" is a rest that keeps the last
  * value with the gate off) advanced one step on each rising edge of `clock`; `reset` (rising edge) goes
  * back to the first step. Outputs the current value as a signal and a gate that follows the clock
@@ -523,5 +589,5 @@ export class AudioOut implements RtKernel {
 }
 
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place,
 }

@@ -297,6 +297,14 @@ const DEFS: Def[] = [
     parameters: [num('pos', 0, [-1, 1]), num('dist', 1, [0, 1000], 'm')],
   },
   {
+    // space in 3D: the same point a mesh view draws at; direction, distance level and arrival time (Doppler)
+    name: 'place', title: 'Place (3D position)', kernel: 'Place', capabilities: ['signal.space', 'signal.pan', POLY], stateful: true,
+    state_schema: { w: 'write index of the travel line', buf: 'the travel line (sound on its way)', dh: 'distance history (for the time the sound left)', qh: 'direction history', sx: 'gliding x', sy: 'gliding y', sz: 'gliding z', ux: 'first glide stage x', uy: 'first glide stage y', uz: 'first glide stage z', primed: '1 after the first sample' },
+    ports: [sig('in', 'in', '1', { optional: true }), sig('x', 'in', 'm', { optional: true }), sig('y', 'in', 'm', { optional: true }), sig('z', 'in', 'm', { optional: true }), sig('left', 'out'), sig('right', 'out')],
+    parameters: [num('x', 0, [-1000, 1000], 'm'), num('y', 1, [-1000, 1000], 'm'), num('z', 0, [-1000, 1000], 'm'),
+      num('glide_s', 0.005, [0, 10], 's'), num('speed_ms', 343, [1, 1e6], 'm/s', 'rebuild'), num('max_dist_m', 100, [0, 10000], 'm', 'rebuild')],
+  },
+  {
     // sensor: a recorded take (microphone today); the data lives beside the work, the node holds its hash
     name: 'take', title: 'Recorded take', kernel: Take, capabilities: ['signal.asset', 'signal.source', POLY], stateful: true,
     state_schema: { k: 'samples played' },

@@ -15,6 +15,7 @@ export const VARIANTS: Record<string, Record<string, unknown>[]> = {
   to_control: [{}, { mode: 'rms' }, { mode: 'peak' }],
   mix: [{ g1: 0.5, g4: -1, g8: 2, gain: 0.7 }],
   pan: [{}, { pos: -0.4, dist: 3 }],
+  place: [{}, { x: -3, y: 2, z: 1, speed_ms: 50, max_dist_m: 20, glide_s: 0 }],
   steps: [{ values: '3 - 1.5 7 2' }],
   chance: [{ rate_hz: 9, min_gap_s: 0.03, values: '1 2 5' }, { probability: 0.6, length_s: 0.01, lo: -2, hi: 2 }],
 }
