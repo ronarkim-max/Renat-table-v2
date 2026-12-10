@@ -19,15 +19,25 @@ use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOI
 /// p, t, s1..s4; negative inside), e.g. `p.z + 1` (the ground at z = −1) or `length(p) - 0.5` (a ball).
 /// After each step a point inside is moved out along the field's gradient (one Newton step, d / |∇f|) and its
 /// velocity into the surface is reflected: v −= (1 + bounce)(v·n)n. `bounce` 0 = it stops there, 1 = elastic.
-pub struct Solid<'a> { pub e: &'a Expr, pub bounce: f32 }
+/// `moving` (mesh_view ≥ 0.1.8): the surface's own speed counts — a point meets a sinking floor at their
+/// relative speed and keeps the floor's speed, instead of stopping dead (which made points resting on a moving
+/// solid leave and retouch it again and again). The surface's speed along the normal comes from the field one
+/// step before at the same place: u = −(f(p, t, s) − f(p, t − dt, s_prev)) / (|∇f| dt). `prev`: s1..s4 of the
+/// step before the run's first step (the first step of a piece: its own values).
+/// With `moving` also: a contact slower than [`STILL`] (relative to the surface) does not bounce and is not a
+/// new contact: below it a point rests on the solid (it would otherwise pop off a rising floor in tiny hops).
+pub struct Solid<'a> { pub e: &'a Expr, pub bounce: f32, pub moving: bool, pub prev: [f32; 4] }
+/// The resting speed (m/s) of mesh_view ≥ 0.1.8 solids.
+pub const STILL: f32 = 0.1;
 
 /// Central differences for the gradient (the same h, order and f32 arithmetic as the GPU kernel).
 const H: f32 = 1e-3;
 /// Returns the speed into the surface when the point was inside (0 if it was moving out), else None.
-fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4]) -> Option<f32> {
+fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4], sp: [f32; 4], dt: f32) -> Option<f32> {
     let f = |q: [f32; 3]| sd.e.eval(&Inputs { p: q, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
     let d = f(*p);
     if !(d < 0.0) { return None }
+    let d0 = if sd.moving { sd.e.eval(&Inputs { p: *p, n: [0.0; 3], t: t - dt, s: sp, r: [0.0; 3], l: [0.0; 3] }).as_f() } else { d };
     let mut g = [0f32; 3];
     for c in 0..3 { let (mut a, mut b) = (*p, *p); a[c] += H; b[c] -= H; g[c] = (f(a) - f(b)) / (2.0 * H) }
     let gl = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
@@ -35,16 +45,21 @@ fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4]) 
     let nn = [g[0] / gl, g[1] / gl, g[2] / gl];
     let k = d / gl;
     for c in 0..3 { p[c] -= nn[c] * k }
-    let vn = v[0] * nn[0] + v[1] * nn[1] + v[2] * nn[2];
-    if vn < 0.0 { let j = (1.0 + sd.bounce) * vn; for c in 0..3 { v[c] -= nn[c] * j } }
-    Some(f32::max(0.0, -vn))
+    let u = -(d - d0) / (gl * dt); // the surface's speed along the normal (0 for a still solid)
+    let vn = v[0] * nn[0] + v[1] * nn[1] + v[2] * nn[2] - u;
+    let rests = sd.moving && -vn < STILL;
+    if vn < 0.0 { let j = (1.0 + if rests { 0.0 } else { sd.bounce }) * vn; for c in 0..3 { v[c] -= nn[c] * j } }
+    Some(if rests { 0.0 } else { f32::max(0.0, -vn) })
 }
 /// The same in WGSL, for a kernel that has `p`, `v`, `t` and the step's `sg` in scope.
-fn collide_wgsl(bounce: f32) -> String {
+fn collide_wgsl(bounce: f32, moving: bool) -> String {
     let b = { let s = format!("{bounce:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } };
+    let d0 = if moving { "solid(p, vec3f(0.0), t - mu.dt, sp)" } else { "d" };
+    let bb = if moving { format!("select({b}, 0.0, -vn < {:?})", STILL) } else { b.clone() };
     format!(r#"    {{
       let d = solid(p, vec3f(0.0), t, sg);
       if (d < 0.0) {{
+        let d0 = {d0};
         let h = 1e-3;
         let g = vec3f(solid(p + vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(h, 0.0, 0.0), vec3f(0.0), t, sg),
                       solid(p + vec3f(0.0, h, 0.0), vec3f(0.0), t, sg) - solid(p - vec3f(0.0, h, 0.0), vec3f(0.0), t, sg),
@@ -53,8 +68,9 @@ fn collide_wgsl(bounce: f32) -> String {
         if (gl > 0.0) {{
           let nn = g / gl;
           p = p - nn * (d / gl);
-          let vn = v.x * nn.x + v.y * nn.y + v.z * nn.z;
-          if (vn < 0.0) {{ v = v - nn * ((1.0 + {b}) * vn); }}
+          let u = -(d - d0) / (gl * mu.dt);
+          let vn = v.x * nn.x + v.y * nn.y + v.z * nn.z - u;
+          if (vn < 0.0) {{ v = v - nn * ((1.0 + {bb}) * vn); }}
         }}
       }}
     }}
@@ -109,7 +125,7 @@ pub fn run_in(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], 
             let t = (from + k as u32) as f32 * dt;
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-            if let Some(sd) = solid { collide(sd, &mut p, &mut v, t, *s); }
+            if let Some(sd) = solid { collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); }
         }
         pt[0..3].copy_from_slice(&p); pt[4..7].copy_from_slice(&v);
     }
@@ -137,7 +153,7 @@ fn run_coupled(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32],
             let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l }).as_v3();
             let mut p2 = p;
             for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p2[c] += v[c] * dt }
-            if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s); }
+            if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); }
             state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p2); state[i * STRIDE + 3] = 1.0;
             state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v); state[i * STRIDE + 7] = 0.0;
         }
@@ -164,8 +180,8 @@ pub fn probe(e: &Expr, solid: &Solid, rest: &[f32], nb: Option<(&[u32], &[u32])>
                 let t = k as f32 * dt;
                 let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
                 for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-                let c = collide(solid, &mut p, &mut v, t, *s);
-                if let Some(sp) = c { if !touching[i] { hits[k] += 1; impact[k] += sp } }
+                let c = collide(solid, &mut p, &mut v, t, *s, if k == 0 { solid.prev } else { sig[k - 1] }, dt);
+                if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !solid.moving) { hits[k] += 1; impact[k] += sp } }
                 touching[i] = c.is_some();
             }
         }
@@ -178,8 +194,8 @@ pub fn probe(e: &Expr, solid: &Solid, rest: &[f32], nb: Option<(&[u32], &[u32])>
         let t = k as f32 * dt;
         for i in 0..n {
             let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
-            let c = collide(solid, &mut p, &mut v, t, *s);
-            if let Some(sp) = c { if !touching[i] { hits[k] += 1; impact[k] += sp } }
+            let c = collide(solid, &mut p, &mut v, t, *s, if k == 0 { solid.prev } else { sig[k - 1] }, dt);
+            if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !solid.moving) { hits[k] += 1; impact[k] += sp } }
             touching[i] = c.is_some();
             state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
         }
@@ -195,7 +211,7 @@ pub fn wgsl_in(e: &Expr, solid: Option<&Solid>) -> String {
     format!(r#"{}{}{}struct M {{ dt: f32, damp: f32, n: u32, start: u32, steps: u32 }}
 @group(0) @binding(0) var<uniform> mu: M;
 @group(0) @binding(1) var<storage, read_write> st: array<vec4f>;
-@group(0) @binding(2) var<storage, read> sig: array<vec4f>;
+@group(0) @binding(2) var<storage, read> sig: array<vec4f>; // [the step before, then one per step]
 @group(0) @binding(3) var<storage, read> rest: array<f32>;
 @compute @workgroup_size(64) fn motion(@builtin(global_invocation_id) id: vec3u) {{
   let i = id.x;
@@ -205,7 +221,8 @@ pub fn wgsl_in(e: &Expr, solid: Option<&Solid>) -> String {
   let r = vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u]);
   for (var k = 0u; k < mu.steps; k++) {{
     let t = f32(mu.start + k) * mu.dt;
-    let sg = sig[k];
+    let sg = sig[k + 1u];
+    let sp = sig[k];
     let a = force(p, v, t, sg, r, vec3f(0.0));
     v = (v + a * mu.dt) * mu.damp;
     p = p + v * mu.dt;
@@ -213,7 +230,7 @@ pub fn wgsl_in(e: &Expr, solid: Option<&Solid>) -> String {
   st[2u * i] = vec4f(p, 1.0);
   st[2u * i + 1u] = vec4f(v, 0.0);
 }}
-"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce)).unwrap_or_default())
+"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce, s.moving)).unwrap_or_default())
 }
 
 /// The kernel for a force that uses `l`: one step per dispatch, reading the state of the step before
@@ -245,7 +262,8 @@ pub fn wgsl_coupled_in(e: &Expr, solid: Option<&Solid>) -> String {
     l = (sp / c - p) - (sr / c - r);
   }}
   let t = f32(mu.step) * mu.dt;
-  let sg = sig[mu.k];
+  let sg = sig[mu.k + 1u];
+  let sp = sig[mu.k];
   let a = force(p, v, t, sg, r, l);
   v = (v + a * mu.dt) * mu.damp;
   var q = p + v * mu.dt;
@@ -256,7 +274,7 @@ pub fn wgsl_coupled_in(e: &Expr, solid: Option<&Solid>) -> String {
   dst[2u * i] = vec4f(q, 1.0);
   dst[2u * i + 1u] = vec4f(v, 0.0);
 }}
-"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce)).unwrap_or_default())
+"#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.map(|s| wgsl_fn(s.e, "solid")).unwrap_or_default(), solid.map(|s| collide_wgsl(s.bounce, s.moving)).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -340,7 +358,7 @@ mod tests {
         // last step's overshoot that the collision removes), loses height each bounce, and settles
         let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
         let g = crate::compile("p.z", crate::Ty::F).unwrap();
-        let sd = Solid { e: &g, bounce: 0.5 };
+        let sd = Solid { e: &g, bounce: 0.5, moving: false, prev: [0.0; 4] };
         let x0 = [0.0, 0.0, 1.0];
         let mut a = start(&x0);
         let dt = 1.0f32 / 240.0;
@@ -363,7 +381,7 @@ mod tests {
     fn a_ball_keeps_points_out_and_elastic_keeps_speed() {
         let e = compile_motion("vec3(0, 0, 0)").unwrap();
         let ball = crate::compile("length(p) - 0.5", crate::Ty::F).unwrap();
-        let sd = Solid { e: &ball, bounce: 1.0 };
+        let sd = Solid { e: &ball, bounce: 1.0, moving: false, prev: [0.0; 4] };
         let x0 = [-1.0, 0.0, 0.0];
         let mut a = start(&x0);
         a[4] = 2.0; // moving +x toward the ball
@@ -376,7 +394,7 @@ mod tests {
     fn probe_counts_each_bounce_once_and_not_the_resting_contact() {
         let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
         let g = crate::compile("p.z", crate::Ty::F).unwrap();
-        let sd = Solid { e: &g, bounce: 0.5 };
+        let sd = Solid { e: &g, bounce: 0.5, moving: false, prev: [0.0; 4] };
         // two points: one dropped from 1 m, one from 0.25 m
         let x0 = [0.0, 0.0, 1.0, 1.0, 0.0, 0.25];
         let (hits, impact) = probe(&e, &sd, &x0, None, 1.0 / 240.0, 1.0, &vec![[0f32; 4]; 2400]);
@@ -389,6 +407,25 @@ mod tests {
         let late: u32 = hits[2160..].iter().sum();
         assert_eq!(late, 0, "resting on the floor is not a hit");
         assert!(first.len() >= 6, "several bounces each: {first:?}");
+    }
+
+    #[test]
+    fn a_point_rides_a_sinking_floor_without_chattering() {
+        // the floor sinks at 0.2 m/s (s1 = t); counting the surface's speed, the resting point stays on it
+        let e = compile_motion("vec3(0, 0, -9.8)").unwrap();
+        let g = crate::compile("p.z + 1 + s1 * 0.2", crate::Ty::F).unwrap();
+        let x0 = [0.0, 0.0, 0.0];
+        let sig: Vec<[f32; 4]> = (0..2400).map(|k| [k as f32 / 240.0, 0.0, 0.0, 0.0]).collect();
+        let count = |moving: bool| { let sd = Solid { e: &g, bounce: 0.5, moving, prev: sig[0] }; probe(&e, &sd, &x0, None, 1.0 / 240.0, 1.0, &sig).0.iter().sum::<u32>() };
+        let (still, moving) = (count(false), count(true));
+        assert!(still > 50, "a still-surface rule chatters: {still}");
+        assert!(moving < 12, "with the surface's speed: the landing and its bounces only: {moving}");
+        // and it ends up riding down with the floor (at its speed)
+        let sd = Solid { e: &g, bounce: 0.5, moving: true, prev: sig[0] };
+        let mut a = start(&x0);
+        run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 240.0, 1.0, 0, &sig);
+        let floor = -1.0 - 0.2 * (2399.0 / 240.0);
+        assert!((a[2] - floor).abs() < 0.01 && (a[6] + 0.2).abs() < 0.02, "on the floor at {floor}: z {} vz {}", a[2], a[6]);
     }
 
 }

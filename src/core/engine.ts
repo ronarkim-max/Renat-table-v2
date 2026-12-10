@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CLOCK_HINT } from './primitives.ts'
-import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
+import { domainRate, effectiveManifest, movingSolid, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { canonical } from './jcs.ts'
 import { KernelInstance, type Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
@@ -29,9 +29,14 @@ export type NodeStatus = 'ok' | 'cached' | 'failed' | 'blocked'
  * A view's s1..s4 at each motion step (step k at time k / hz reads control sample ⌊k·rate/hz⌋), from its
  * `s*_now` outputs: what the collisions (engine) and the drawn motion (workspace, /api/motion-signals) step with.
  */
-export function motionSignals(out: Record<string, unknown>, n: number, rate: number, hz: number): Float32Array {
+export function motionSignals(out: Record<string, unknown>, n: number, rate: number, hz: number, smooth = false): Float32Array {
   const steps = Math.floor((n / rate) * hz + 1e-9), s = [1, 2, 3, 4].map(k => out[`s${k}_now`] as Float64Array | undefined), sig = new Float32Array(steps * 4)
-  for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); for (let j = 0; j < 4; j++) sig[k * 4 + j] = s[j]?.[c] ?? 0 }
+  for (let k = 0; k < steps; k++) {
+    // `smooth` (mesh_view ≥ 0.1.8): between control samples, linearly — a moving solid driven by a control
+    // signal then moves at its speed instead of in steps (each step was a jolt of the surface)
+    const x = (k / hz) * rate, c = Math.min(n - 1, Math.floor(x + 1e-9)), u = smooth && c + 1 < n ? x - c : 0
+    for (let j = 0; j < 4; j++) { const a = s[j]?.[c] ?? 0; sig[k * 4 + j] = u > 0 ? a + ((s[j]?.[c + 1] ?? 0) - a) * u : a }
+  }
   return sig
 }
 
@@ -190,9 +195,9 @@ export class Engine {
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
     const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz))
-    const sig = Array.from(motionSignals(out, n, rate, hz))
+    const sig = Array.from(motionSignals(out, n, rate, hz, movingSolid(man.module.version)))
     const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
-    const r = this.motionProbe({ cmd: 'motion_probe', src: motion, solid, bounce: Number(p['bounce'] ?? 0.5), positions: mesh.vertices.flat(), faces, dt, damp, from: 0, sig })
+    const r = this.motionProbe({ cmd: 'motion_probe', src: motion, solid, bounce: Number(p['bounce'] ?? 0.5), moving: movingSolid(man.module.version), positions: mesh.vertices.flat(), faces, dt, damp, from: 0, sig })
     for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); hits[c]! += r.hits[k] ?? 0; impact[c]! += r.impact[k] ?? 0 }
     return { hits, impact }
   }

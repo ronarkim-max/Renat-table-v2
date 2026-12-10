@@ -194,9 +194,12 @@ export class MeshRenderer {
    * Advance every point sig.length / 4 steps from step `start` (sig: s1..s4 per step). dt, damp: the f32
    * values the CPU reference gets. Long stretches go in pieces of 1024 steps (one submit each).
    */
-  async stepMotion(kernel: string, start: number, sig: Float32Array, dt: number, damp: number): Promise<void> {
+  async stepMotion(kernel: string, start: number, sig: Float32Array, dt: number, damp: number, prev?: Float32Array): Promise<void> {
     if (!this.st) return
-    if (kernel.includes('fn motion_step')) return this.stepCoupled(kernel, start, sig, dt, damp)
+    // the kernels read the step before each step too (a moving solid's speed): the buffer starts one step early
+    const pre = new Float32Array(sig.length + 4)
+    pre.set(prev && prev.length >= 4 ? prev.subarray(0, 4) : sig.subarray(0, 4), 0); pre.set(sig, 4)
+    if (kernel.includes('fn motion_step')) return this.stepCoupled(kernel, start, pre, dt, damp)
     const dev = this.device
     let pipe = this.kernels.get(kernel)
     if (!pipe) {
@@ -206,7 +209,7 @@ export class MeshRenderer {
     }
     this.mu ??= dev.createBuffer({ size: 32, usage: GPU.UNIFORM | GPU.COPY_DST })
     const n = this.startState.length / 8, CH = 1024
-    if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: CH * 16, usage: GPU.STORAGE | GPU.COPY_DST })
+    if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: (CH + 1) * 16, usage: GPU.STORAGE | GPU.COPY_DST })
     const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.mu } }, { binding: 1, resource: { buffer: this.st } }, { binding: 2, resource: { buffer: this.sigBuf } }, { binding: 3, resource: { buffer: this.vbuf } }] })
     const steps = sig.length / 4
     for (let k = 0; k < steps; k += CH) {
@@ -214,7 +217,7 @@ export class MeshRenderer {
       const head = new ArrayBuffer(32), f = new Float32Array(head), u = new Uint32Array(head)
       f[0] = dt; f[1] = damp; u[2] = n; u[3] = start + k; u[4] = m
       dev.queue.writeBuffer(this.mu, 0, head)
-      dev.queue.writeBuffer(this.sigBuf, 0, sig.subarray(k * 4, (k + m) * 4))
+      dev.queue.writeBuffer(this.sigBuf, 0, pre.subarray(k * 4, (k + m + 1) * 4))
       const enc = dev.createCommandEncoder(), pass = enc.beginComputePass()
       pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
       dev.queue.submit([enc.finish()])
@@ -228,7 +231,8 @@ export class MeshRenderer {
   private coupled: { kernel: string; pipe: any; layout: any } | null = null
   private st2: any = null
   private muDyn: any = null
-  private async stepCoupled(kernel: string, start: number, sig: Float32Array, dt: number, damp: number): Promise<void> {
+  /** `pre`: the step before `start`, then one entry per step (as stepMotion makes it) */
+  private async stepCoupled(kernel: string, start: number, pre: Float32Array, dt: number, damp: number): Promise<void> {
     const dev = this.device, STAGE = (globalThis as any).GPUShaderStage ?? { COMPUTE: 4 }, CH = 1024, n = this.startState.length / 8
     if (this.coupled?.kernel !== kernel) {
       const ro = { type: 'read-only-storage' }
@@ -241,18 +245,18 @@ export class MeshRenderer {
     const { pipe, layout } = this.coupled
     if (!this.st2 || this.st2.size !== this.st.size) { this.st2?.destroy(); this.st2 = dev.createBuffer({ size: this.st.size, usage: GPU.STORAGE | GPU.COPY_SRC | GPU.COPY_DST }) }
     this.muDyn ??= dev.createBuffer({ size: CH * 256, usage: GPU.UNIFORM | GPU.COPY_DST })
-    if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: CH * 16, usage: GPU.STORAGE | GPU.COPY_DST })
+    if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: (CH + 1) * 16, usage: GPU.STORAGE | GPU.COPY_DST })
     const B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
     const common = [B(3, this.sigBuf), B(4, this.vbuf), B(5, this.nbOff), B(6, this.nbr)]
     const ab = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st), B(2, this.st2), ...common] })
     const ba = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st2), B(2, this.st), ...common] })
-    const steps = sig.length / 4
+    const steps = pre.length / 4 - 1
     let inSt2 = false
     for (let k0 = 0; k0 < steps; k0 += CH) {
       const m = Math.min(CH, steps - k0), mu = new ArrayBuffer(m * 256)
       for (let k = 0; k < m; k++) { const f = new Float32Array(mu, k * 256, 2), u = new Uint32Array(mu, k * 256 + 8, 3); f[0] = dt; f[1] = damp; u[0] = n; u[1] = start + k0 + k; u[2] = k }
       dev.queue.writeBuffer(this.muDyn, 0, mu)
-      dev.queue.writeBuffer(this.sigBuf, 0, sig.subarray(k0 * 4, (k0 + m) * 4))
+      dev.queue.writeBuffer(this.sigBuf, 0, pre.subarray(k0 * 4, (k0 + m + 1) * 4))
       const enc = dev.createCommandEncoder()
       for (let k = 0; k < m; k++) {
         const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, inSt2 ? ba : ab, [k * 256]); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()

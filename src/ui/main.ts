@@ -6,7 +6,7 @@
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
-import { applyOverride } from '../core/contract.ts'
+import { applyOverride, movingSolid } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -772,12 +772,13 @@ function lightOf(node: string): string | null {
   return v || null
 }
 /** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
-function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number } | null {
+function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number; moving: boolean } | null {
   const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
   const v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))) } : null
+  const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && movingSolid(mod.version) } : null
 }
 /** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
 function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
@@ -811,9 +812,14 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
     if (exact && (i + 1) * 4 <= exact.length) sig.set(exact.subarray(i * 4, i * 4 + 4), k * 4)
     else batchSignalsAt(node, i / m.hz, sig, k * 4)
   }
+  // the step before the first (a moving solid's speed): the same source, or the first step's own values at step 0
+  const prev = new Float32Array(4)
+  if (ms.step === 0) prev.set(sig.subarray(0, 4))
+  else if (exact && ms.step * 4 <= exact.length) prev.set(exact.subarray((ms.step - 1) * 4, ms.step * 4))
+  else batchSignalsAt(node, (ms.step - 1) / m.hz, prev, 0)
   ms.busy = true
   const from = ms.step
-  st.stepMotion(kernel, from, sig, Math.fround(1 / m.hz), Math.fround(Math.exp(-m.damping / m.hz)))
+  st.stepMotion(kernel, from, sig, Math.fround(1 / m.hz), Math.fround(Math.exp(-m.damping / m.hz)), prev)
     .then(() => { if (ms.key === key && ms.mesh === meshRef) ms.step = from + n }, () => {})
     .finally(() => { ms.busy = false; paintLane(el) })
 }
@@ -944,7 +950,7 @@ function paintLane(el: HTMLElement) {
         const c = viewControls(w.node)
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
-        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}` : '') : null
+        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}` : '') : null
         const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
         const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
         if (mo && mw) stepLaneMotion(el, st, w.node, mw, mo, m)

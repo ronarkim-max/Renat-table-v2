@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { FragmentLibrary } from '../core/fragments.ts'
 import { Session } from './session.ts'
 import { motionSignals, type RenderResult } from '../core/engine.ts'
+import { movingSolid } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -190,7 +191,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const q = url.searchParams, r = await session.render(), out = r.nodes[q.get('node') ?? '']?.outputs
         if (!out) return json(404, { error: 'no such node' })
         const c = session.store.current.content, rate = c.clock.rate_hz, n = Math.round(c.clock.duration_s * rate)
-        const sig = motionSignals(out, n, rate, Math.max(1, Math.min(1000, Math.round(Number(q.get('hz') ?? 60)))))
+        const nd = c.nodes[q.get('node') ?? ''], mod = nd ? c.modules[nd.module] : undefined
+        const sig = motionSignals(out, n, rate, Math.max(1, Math.min(1000, Math.round(Number(q.get('hz') ?? 60)))), !!mod && movingSolid(mod.version))
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash })
         return res.end(Buffer.from(sig.buffer, sig.byteOffset, sig.byteLength))
       }
@@ -241,7 +243,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // name=colour: the WGSL function is called `colour` (mesh_view `colour`)
         // name=motion: a force field, compiled to its compute kernel
         // (with solid=… and bounce=…: the points collide with that solid; the kernel carries it)
-        const q = url.searchParams, r = q.get('name') === 'motion' ? await session.compileMotion(q.get('src') ?? '', q.get('solid') ? { src: q.get('solid')!, bounce: Math.min(1, Math.max(0, Number(q.get('bounce') ?? 0.5))) } : undefined)
+        const q = url.searchParams, r = q.get('name') === 'motion' ? await session.compileMotion(q.get('src') ?? '', q.get('solid') ? { src: q.get('solid')!, bounce: Math.min(1, Math.max(0, Number(q.get('bounce') ?? 0.5))), moving: q.get('moving') === '1' } : undefined)
           : await session.compileField(q.get('src') ?? '', q.get('type') === 'f' ? 'f' : 'v3', q.get('name') === 'colour' ? 'colour' : q.get('name') === 'light' ? 'light' : 'field')
         return json(r.ok ? 200 : 422, r)
       }

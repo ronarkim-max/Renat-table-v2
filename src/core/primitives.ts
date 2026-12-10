@@ -354,6 +354,7 @@ const DEFS: Def[] = [
       // 0.1.5: the light each vertex gets, a vector toward the light (its length = intensity) of p (where the vertex
       // is drawn), n (the drawn surface's normal), t and s1..s4; "" = the fixed light
       { id: 'light', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.8: a moving solid's own speed counts (a point resting on a sinking floor rides it instead of chattering)
       // 0.1.6: a solid the moving points cannot enter, a signed distance of p, t, s1..s4 (< 0 inside: "p.z + 1" is
       // the ground at z = −1); a point inside is moved out and its velocity into the surface reflected, keeping
       // `bounce` of it (0 stops, 1 elastic). "" = none. Only with a motion

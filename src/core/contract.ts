@@ -219,3 +219,9 @@ export function checkManifestShape(man: Manifest): void {
   }
   if (!man.lifecycle.supports.includes('init')) throw new ContractError('manifest', 'lifecycle must support init')
 }
+
+/** mesh_view ≥ 0.1.8: a moving solid's own speed counts in its collisions (older pins: the still-surface rule). */
+export function movingSolid(version: string): boolean {
+  const [a, b, c] = version.split('.').map(Number)
+  return a! > 0 || b! > 1 || (b === 1 && c! >= 8)
+}

@@ -56,7 +56,7 @@ test('mesh_view hits and impact: collisions of the drawn motion, as signals', { 
   const { url: base } = await ready
   t.after(() => server.close())
   const got = new Float32Array(await (await fetch(`${base}/api/motion-signals?node=show&hz=240`, { headers: { 'x-renat-token': token } })).arrayBuffer())
-  const want = motionSignals(r.nodes['show']!.outputs, 800, 200, 240)
+  const want = motionSignals(r.nodes['show']!.outputs, 800, 200, 240, true)
   assert.equal(got.length, 4 * 960); assert.deepEqual(got, want)
   // no solid: silence (and no Rust call needed)
   const h2 = s.store.current.head

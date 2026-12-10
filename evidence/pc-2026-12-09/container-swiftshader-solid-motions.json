@@ -1,6 +1,6 @@
 {
  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
- "started": 1796867934569,
+ "started": 1796870081521,
  "adapter": {
   "vendor": "google",
   "architecture": "swiftshader",
@@ -553,21 +553,22 @@
     "motion": "vec3(0.0, 0.0, -9.8)",
     "solid": "p.z + 0.6 - s2 * 0.3",
     "bounce": 0.4,
+    "moving": true,
     "damping": 0.2,
     "steps": "120 + 120",
     "after_2s": {
      "max_abs": 0,
-     "moved_max": 2.279706835746765
+     "moved_max": 2.27970689535141
     },
     "after_4s": {
      "max_abs": 0,
-     "moved_max": 2.0535789728164673
+     "moved_max": 2.059476375579834
     },
     "pixels": {
      "pixels": 64000,
-     "covered_a": 3140,
-     "covered_b": 3138,
-     "coverage_diff": 4,
+     "covered_a": 3128,
+     "covered_b": 3130,
+     "coverage_diff": 6,
      "colour_max": 0,
      "colour_mean": 0,
      "colour_over_2": 0
@@ -577,6 +578,7 @@
     "motion": "(r - p) * 6.0 - normalize(r) * s1 * 30.0 + l * 40.0",
     "solid": "0.35 - length(p)",
     "bounce": 0,
+    "moving": true,
     "damping": 1,
     "steps": "120 + 120",
     "after_2s": {
@@ -601,7 +603,7 @@
  },
  "marks": [
   {
-   "t": 1796867934585,
+   "t": 1796870081534,
    "phase": "render-pixels"
   }
  ]
