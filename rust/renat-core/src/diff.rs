@@ -22,10 +22,27 @@ pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
     for (id, e) in &fe { if !truthy(te.get(id)) || !same(e, &te[id]) { ops.push(json!({ "op": "disconnect", "id": id })) } }
     let (fnodes, tnodes) = (obj(&from["nodes"]), obj(&to["nodes"]));
     for id in fnodes.keys() { if !truthy(tnodes.get(id)) { ops.push(json!({ "op": "removeNode", "id": id })) } }
+    // a protected captured state that anything below may drop: lift its protection first (the node's last op
+    // puts the protection the target has), then the clock before the nodes
+    let clock = !same(&or_null(from.get("clock")), &or_null(to.get("clock")));
+    let mut lifted: Map<String, Value> = Map::new();
+    for (id, f) in &fnodes {
+        let Some(n) = tnodes.get(id).filter(|n| truthy(Some(n))) else { continue };
+        let fprot = f["protected"].as_array().cloned().unwrap_or_default();
+        if !truthy(f.get("state")) || !fprot.iter().any(|p| p.as_str() == Some(crate::document::STATE_KEY)) { continue }
+        let dom = |x: &Value| or_null(x.get("domain"));
+        if clock || f["module"] != n["module"] || !crate::document::strict_eq_pub(f.get("seed"), n.get("seed")) || !crate::document::strict_eq_pub(Some(&dom(n)), Some(&dom(f)))
+            || !same(&or_null(f.get("params")), &or_null(n.get("params"))) || !same(&or_null(f.get("state")), &or_null(n.get("state"))) {
+            let prot: Vec<Value> = fprot.into_iter().filter(|p| p.as_str() != Some(crate::document::STATE_KEY)).collect();
+            ops.push(json!({ "op": "setProtected", "node": id, "params": prot }));
+            lifted.insert(id.clone(), json!(prot));
+        }
+    }
+    if clock { let mut o = Map::new(); o.insert("op".into(), json!("setClock")); for (k, v) in obj(&to["clock"]) { o.insert(k, v); } ops.push(Value::Object(o)) }
     for (id, n) in &tnodes {
         let Some(f) = fnodes.get(id).filter(|f| truthy(Some(f))) else { ops.push(json!({ "op": "addNode", "node": n })); continue };
-        let mut prot: Vec<Value> = f["protected"].as_array().cloned().unwrap_or_default();
-        let mut state = or_null(f.get("state"));
+        let mut prot: Vec<Value> = lifted.get(id).and_then(|p| p.as_array()).cloned().unwrap_or_else(|| f["protected"].as_array().cloned().unwrap_or_default());
+        let mut state = if clock { Value::Null } else { or_null(f.get("state")) };
         let (fp, np) = (obj(&f["params"]), obj(&n["params"]));
         let dropped = fp.keys().any(|k| !np.contains_key(k));
         if f["module"] != n["module"] || dropped {
@@ -77,7 +94,6 @@ pub fn diff_ops(from: &Value, to: &Value) -> Vec<Value> {
         }
     }
     for (id, e) in &te { if !truthy(fe.get(id)) || !same(&fe[id], e) { ops.push(json!({ "op": "connect", "edge": e })) } }
-    if !same(&or_null(from.get("clock")), &or_null(to.get("clock"))) { let mut o = Map::new(); o.insert("op".into(), json!("setClock")); for (k, v) in obj(&to["clock"]) { o.insert(k, v); } ops.push(Value::Object(o)) }
     if from["title"] != to["title"] { ops.push(json!({ "op": "setTitle", "title": to["title"] })) }
     let (fs, ts) = (obj(&from["surfaces"]), obj(&to["surfaces"]));
     for (id, s) in &ts { if !truthy(fs.get(id)) || !same(&fs[id], s) { ops.push(json!({ "op": "putSurface", "surface": s })) } }

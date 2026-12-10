@@ -22,6 +22,17 @@ pub struct Entry { pub manifest: Value, pub native: bool }
 pub type Registry = HashMap<String, Entry>;
 
 const POLYMORPHIC: &str = "signal.domain-polymorphic";
+/// In a node's `protected` list: its captured state is protected (src/core/document.ts STATE_KEY).
+pub const STATE_KEY: &str = "@state";
+fn restores(m: &Value) -> bool { m["lifecycle"]["supports"].as_array().is_some_and(|a| a.iter().any(|x| x == "restore")) }
+/// A protected captured state may not be dropped by the way (a seed, a module, a domain, a clock, a rebuild value,
+/// an agent's capture or clear) until a human lifts its protection.
+fn keep_state(n: &Value, id: &str, what: &str, at: &str) -> Result<(), OpError> {
+    if truthy(n.get("state")) && n["protected"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(STATE_KEY))) {
+        return err("protected", format!("the captured state of {id} is protected: {what} would drop it; lift its protection first"), at)
+    }
+    Ok(())
+}
 
 // ---------------------------------------------------------------- JavaScript value helpers
 
@@ -271,7 +282,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let Some(e) = reg.get(&module) else { return err("unknown-module", format!("module {module} not in registry"), at) };
                 let params = resolve_params(&e.manifest, &n["params"]).or_else(|(_, m)| err("param-invalid", m, at))?;
                 if !safe_int(n.get("seed")) { return err("invalid-seed", "seed must be an integer", at) }
-                for p in protected { let p = p.as_str().unwrap(); if param_spec(&e.manifest, p).is_none() { return err("unknown-param", format!("cannot protect unknown {p}"), at) } }
+                for p in protected { let p = p.as_str().unwrap(); if if p == STATE_KEY { !restores(&e.manifest) } else { param_spec(&e.manifest, p).is_none() } { return err("unknown-param", format!("cannot protect unknown {p}"), at) } }
                 let mut nn = n.clone();
                 nn["params"] = Value::Object(params);
                 nn["state"] = Value::Null;
@@ -305,7 +316,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let n = &mut c["nodes"][&id];
                 obj_mut(n, "params").insert(pid.clone(), op.get("value").cloned().unwrap_or(Value::Null));
                 let has_state = truthy(n.get("state"));
-                if p["update"] == "rebuild" && has_state { n["state"] = Value::Null; changed.insert(format!("node:{id}")); }
+                if p["update"] == "rebuild" && has_state { keep_state(n, &id, &format!("changing {pid}"), at)?; n["state"] = Value::Null; changed.insert(format!("node:{id}")); }
                 else { changed.insert(format!("node:{id}#{pid}")); }
             }
             "setProtected" => {
@@ -313,7 +324,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let Some(ps) = op.get("params").and_then(|p| p.as_array()).filter(|a| a.iter().all(|x| x.is_string())) else { return err("invalid-op", "params must be a list", at) };
                 let id = need_node(&c, op.get("node"))?;
                 let m = manifest_of(&c, &id)?;
-                for p in ps { let p = p.as_str().unwrap(); if param_spec(&m, p).is_none() { return err("unknown-param", format!("unknown parameter {p}"), at) } }
+                for p in ps { let p = p.as_str().unwrap(); if if p == STATE_KEY { !restores(&m) } else { param_spec(&m, p).is_none() } { return err("unknown-param", format!("unknown parameter {p}"), at) } }
                 let mut v: Vec<String> = ps.iter().map(|x| x.as_str().unwrap().to_string()).collect();
                 v.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16())); v.dedup();
                 c["nodes"][&id]["protected"] = json!(v);
@@ -444,6 +455,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
             "setSeed" => {
                 let id = need_node(&c, op.get("node"))?;
                 if !safe_int(op.get("seed")) { return err("invalid-seed", "seed must be an integer", at) }
+                keep_state(&c["nodes"][&id], &id, "a new seed", at)?;
                 c["nodes"][&id]["seed"] = op["seed"].clone();
                 c["nodes"][&id]["state"] = Value::Null;
                 changed.insert(format!("node:{id}"));
@@ -489,11 +501,13 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if !finite(st.get("at_s")) || st["at_s"].as_f64().unwrap() < 0.0 { return err("invalid-state", "bad capture time", at) }
                 let canon = crate::canonical_value(&st["value"]);
                 if utf16_len(&canon) > 1_000_000 { return err("state-too-large", "captured state over 1 MB", at) }
+                if !human { keep_state(&c["nodes"][&id], &id, "capturing over it", at)? }
                 c["nodes"][&id]["state"] = st;
                 changed.insert(format!("node:{id}"));
             }
             "clearState" => {
                 let id = need_node(&c, op.get("node"))?;
+                if !human { keep_state(&c["nodes"][&id], &id, "clearing it", at)? }
                 c["nodes"][&id]["state"] = Value::Null;
                 changed.insert(format!("node:{}", js_str(op.get("node"))));
             }
@@ -505,13 +519,14 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let m = &e.manifest;
                 let np = resolve_params(m, op.get("params").unwrap_or(&Value::Null)).or_else(|(_, msg)| err("param-invalid", msg, at))?;
                 let prot: Vec<String> = c["nodes"][&id]["protected"].as_array().map(|a| a.iter().map(|x| js_str(Some(x))).collect()).unwrap_or_default();
-                for p in &prot { if !human && (param_spec(m, p).is_none() || !strict_eq(np.get(p), c["nodes"][&id]["params"].get(p))) { return err("protected", format!("replacing the module would change protected {p}"), at) } }
+                for p in &prot { if p != STATE_KEY && !human && (param_spec(m, p).is_none() || !strict_eq(np.get(p), c["nodes"][&id]["params"].get(p))) { return err("protected", format!("replacing the module would change protected {p}"), at) } }
+                keep_state(&c["nodes"][&id], &id, "another module", at)?;
                 {
                     let n = &mut c["nodes"][&id];
                     n["params"] = Value::Object(np);
                     n["module"] = json!(to);
                     n["state"] = Value::Null;
-                    n["protected"] = json!(prot.iter().filter(|p| param_spec(m, p).is_some()).collect::<Vec<_>>());
+                    n["protected"] = json!(prot.iter().filter(|p| if p.as_str() == STATE_KEY { restores(m) } else { param_spec(m, p).is_some() }).collect::<Vec<_>>());
                 }
                 if let Some(es) = c["edges"].as_object() {
                     for (eid, e) in es {
@@ -526,6 +541,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let id = need_node(&c, op.get("node"))?;
                 let module = js_str(c["nodes"][&id].get("module"));
                 if !matches!(op["domain"].as_str(), Some("control" | "audio")) || !reg.get(&module).is_some_and(|e| caps_has(&e.manifest, POLYMORPHIC)) { return err("invalid-domain", "node is not domain-polymorphic", at) }
+                keep_state(&c["nodes"][&id], &id, "another domain", at)?;
                 c["nodes"][&id]["domain"] = op["domain"].clone();
                 c["nodes"][&id]["state"] = Value::Null;
                 changed.insert(format!("node:{id}"));
@@ -539,6 +555,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 if let Some(a) = &ah { if !is_int(Some(a)) || a.as_f64().unwrap() < 8000.0 || a.as_f64().unwrap() > 192000.0 { return err("invalid-clock", "audio_hz must be an integer 8000..192000", at) } }
                 if let Some(f) = &fh { if !(num(Some(f)).is_some_and(|x| x > 0.0 && x <= 1000.0)) { return err("invalid-clock", "frame_hz out of range", at) } }
                 if num(ah.as_ref()).unwrap_or(48000.0) * d > 60_000_000.0 { return err("invalid-clock", "audio render longer than 60M samples", at) }
+                if let Some(ns) = c["nodes"].as_object() { for (nid, n) in ns { keep_state(n, nid, "another clock", at)? } }
                 let mut ck = Map::new();
                 ck.insert("rate_hz".into(), op["rate_hz"].clone()); ck.insert("duration_s".into(), op["duration_s"].clone());
                 if let Some(a) = ah { ck.insert("audio_hz".into(), a); }

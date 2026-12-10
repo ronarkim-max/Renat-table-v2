@@ -10,6 +10,16 @@ import type { Registry } from './registry.ts'
 import type { ConstraintPin, Issue, NodeDoc, Op, Origin, SurfaceControl, WorkContent } from './types.ts'
 
 export const WORK_SCHEMA = 'renat.work/0.1' as const
+/**
+ * In a node's `protected` list: its captured state (Capture) is protected. Nothing drops it by the way — a seed,
+ * a module version, a domain, a clock, a rebuild-class value, an agent's capture or clear — until a human lifts the
+ * protection; a human may still capture over it or clear it on purpose. Only for modules that restore state.
+ */
+export const STATE_KEY = '@state'
+const protectsState = (n: { protected: string[]; state: unknown }) => !!n.state && n.protected.includes(STATE_KEY)
+const keepState = (n: { id: string; protected: string[]; state: unknown }, what: string, at: string) => {
+  if (protectsState(n)) throw new OpError('protected', `the captured state of ${n.id} is protected: ${what} would drop it; lift its protection first`, at)
+}
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 
 export function contentHash(c: WorkContent): string {
@@ -99,7 +109,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         let params
         try { params = resolveParams(m, n.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
         if (!Number.isSafeInteger(n.seed)) throw new OpError('invalid-seed', 'seed must be an integer', at)
-        for (const p of n.protected) if (!paramSpec(m, p)) throw new OpError('unknown-param', `cannot protect unknown ${p}`, at)
+        for (const p of n.protected) if (p === STATE_KEY ? !m.lifecycle.supports.includes('restore') : !paramSpec(m, p)) throw new OpError('unknown-param', `cannot protect unknown ${p}`, at)
         c.nodes[n.id] = { ...structuredClone(n), params, state: null }
         if (n.domain === undefined) delete c.nodes[n.id]!.domain
         changed.add(`node:${n.id}`)
@@ -130,7 +140,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (err) throw new OpError('param-invalid', err, at)
         n.params[op.param] = op.value
         // a rebuild-class parameter starts a new run: a captured state of the old setup is invalid
-        if (p.update === 'rebuild' && n.state) { n.state = null; changed.add(`node:${n.id}`) }
+        if (p.update === 'rebuild' && n.state) { keepState(n, `changing ${op.param}`, at); n.state = null; changed.add(`node:${n.id}`) }
         // one parameter: a finer key, so a later change of another parameter does not block a selective revert
         else changed.add(`node:${n.id}#${op.param}`)
         break
@@ -140,7 +150,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (!Array.isArray(op.params) || op.params.some(p => typeof p !== 'string')) throw new OpError('invalid-op', 'params must be a list', at)
         const n = node(op.node, at)
         const m = man(n)
-        for (const p of op.params) if (!paramSpec(m, p)) throw new OpError('unknown-param', `unknown parameter ${p}`, at)
+        for (const p of op.params) if (p === STATE_KEY ? !m.lifecycle.supports.includes('restore') : !paramSpec(m, p)) throw new OpError('unknown-param', `unknown parameter ${p}`, at)
         n.protected = [...new Set(op.params)].sort()
         changed.add(`node:${n.id}`)
         break
@@ -248,6 +258,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
       case 'setSeed': {
         const n = node(op.node, at)
         if (!Number.isSafeInteger(op.seed)) throw new OpError('invalid-seed', 'seed must be an integer', at)
+        keepState(n, 'a new seed', at)
         n.seed = op.seed
         n.state = null
         changed.add(`node:${n.id}`)
@@ -291,12 +302,15 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (op.state.module !== n.module) throw new OpError('state-module', 'state belongs to another module version', at)
         if (!Number.isFinite(op.state.at_s) || op.state.at_s < 0) throw new OpError('invalid-state', 'bad capture time', at)
         if (canonical(op.state.value).length > 1_000_000) throw new OpError('state-too-large', 'captured state over 1 MB', at)
+        if (!isHuman(origin)) keepState(n, 'capturing over it', at)
         n.state = structuredClone(op.state)
         changed.add(`node:${n.id}`)
         break
       }
       case 'clearState': {
-        node(op.node, at).state = null
+        const n = node(op.node, at)
+        if (!isHuman(origin)) keepState(n, 'clearing it', at)
+        n.state = null
         changed.add(`node:${op.node}`)
         break
       }
@@ -308,12 +322,13 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         let np
         try { np = resolveParams(m, op.params) } catch (e) { throw new OpError('param-invalid', (e as Error).message, at) }
         for (const p of n.protected) {
-          if (!isHuman(origin) && (!paramSpec(m, p) || np[p] !== n.params[p])) throw new OpError('protected', `replacing the module would change protected ${p}`, at)
+          if (p !== STATE_KEY && !isHuman(origin) && (!paramSpec(m, p) || np[p] !== n.params[p])) throw new OpError('protected', `replacing the module would change protected ${p}`, at)
         }
+        keepState(n, 'another module', at)
         n.params = np
         n.module = op.to
         n.state = null // state_migration across versions is opt-in per module; default is a clean start
-        n.protected = n.protected.filter(p => paramSpec(m, p))
+        n.protected = n.protected.filter(p => p === STATE_KEY ? m.lifecycle.supports.includes('restore') : paramSpec(m, p))
         for (const [eid, e] of Object.entries(c.edges)) {
           const ok = e.from.node === n.id ? portSpec(m, e.from.port, 'out') : e.to.node === n.id ? portSpec(m, e.to.port, 'in') : true
           if (!ok) throw new OpError('port-removed', `edge ${eid} uses a port the new version removed; disconnect it first`, at)
@@ -324,6 +339,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
       case 'setDomain': {
         const n = node(op.node, at)
         if (!['control', 'audio'].includes(op.domain) || !reg.get(n.module)?.manifest.capabilities.includes(POLYMORPHIC)) throw new OpError('invalid-domain', 'node is not domain-polymorphic', at)
+        keepState(n, 'another domain', at)
         n.domain = op.domain
         n.state = null
         changed.add(`node:${n.id}`)
@@ -336,6 +352,7 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
         if (ah !== undefined && (!Number.isInteger(ah) || ah < 8000 || ah > 192000)) throw new OpError('invalid-clock', 'audio_hz must be an integer 8000..192000', at)
         if (fh !== undefined && !(fh > 0 && fh <= 1000)) throw new OpError('invalid-clock', 'frame_hz out of range', at)
         if ((ah ?? 48000) * op.duration_s > 60_000_000) throw new OpError('invalid-clock', 'audio render longer than 60M samples', at)
+        for (const n of Object.values(c.nodes)) keepState(n, 'another clock', at)
         c.clock = { rate_hz: op.rate_hz, duration_s: op.duration_s, ...(ah !== undefined ? { audio_hz: ah } : {}), ...(fh !== undefined ? { frame_hz: fh } : {}) }
         for (const n of Object.values(c.nodes)) n.state = null
         changed.add('clock')

@@ -1,11 +1,12 @@
 /**
  * The typed commands that turn one work content into another: used to bring a saved version (or any
  * earlier revision) back as a candidate the human adopts in whole or in part, like any other proposal.
- * Ordered so that applying them in sequence (as a human) succeeds: pins first, then removals,
- * additions, per-node changes (protection lifted around protected value changes), connections, the
+ * Ordered so that applying them in sequence (as a human) succeeds: pins first, then removals, a protected
+ * captured state's protection lifted where it would be dropped, the clock, additions, per-node changes (protection lifted around protected value changes), connections, the
  * rest, and unpins last.
  */
 import { canonical } from './jcs.ts'
+import { STATE_KEY } from './document.ts'
 import type { Op, WorkContent } from './types.ts'
 
 const same = (a: unknown, b: unknown) => canonical(a as any) === canonical(b as any)
@@ -16,11 +17,25 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
   // edges that go or change: disconnect first (an input can hold one edge)
   for (const [id, e] of Object.entries(from.edges)) if (!to.edges[id] || !same(e, to.edges[id])) ops.push({ op: 'disconnect', id })
   for (const id of Object.keys(from.nodes)) if (!to.nodes[id]) ops.push({ op: 'removeNode', id })
+  // a protected captured state that anything below may drop (a clock, module, seed, domain, value or the state
+  // itself changes): lift its protection first; the node's last op puts the protection the target has
+  const clock = !same(from.clock, to.clock)
+  const lifted = new Map<string, string[]>()
+  for (const [id, f] of Object.entries(from.nodes)) {
+    const n = to.nodes[id]
+    if (!n || !f.state || !f.protected.includes(STATE_KEY)) continue
+    if (clock || f.module !== n.module || f.seed !== n.seed || (n.domain ?? null) !== (f.domain ?? null) || !same(f.params, n.params) || !same(f.state, n.state)) {
+      const prot = f.protected.filter(p => p !== STATE_KEY)
+      ops.push({ op: 'setProtected', node: id, params: [...prot] }); lifted.set(id, prot)
+    }
+  }
+  // the clock before the nodes: it clears every captured state, which the nodes then capture again
+  if (clock) ops.push({ op: 'setClock', ...structuredClone(to.clock) })
   for (const [id, n] of Object.entries(to.nodes)) {
     const f = from.nodes[id]
     if (!f) { ops.push({ op: 'addNode', node: structuredClone(n) }); continue }
     // track what the node looks like after each op, so the next one starts from the right place
-    let prot = [...f.protected], state = f.state
+    let prot = lifted.get(id) ?? [...f.protected], state = clock ? null : f.state
     const dropped = Object.keys(f.params).some(k => !(k in n.params))
     if (f.module !== n.module || dropped) {
       // another module (version or kind), or values that go back to defaults: set all values at once
@@ -48,7 +63,6 @@ export function diffOps(from: WorkContent, to: WorkContent): Op[] {
     }
   }
   for (const [id, e] of Object.entries(to.edges)) if (!from.edges[id] || !same(from.edges[id], e)) ops.push({ op: 'connect', edge: structuredClone(e) })
-  if (!same(from.clock, to.clock)) ops.push({ op: 'setClock', ...structuredClone(to.clock) })
   if (from.title !== to.title) ops.push({ op: 'setTitle', title: to.title })
   for (const [id, s] of Object.entries(to.surfaces)) if (!from.surfaces[id] || !same(from.surfaces[id], s)) ops.push({ op: 'putSurface', surface: structuredClone(s) })
   for (const id of Object.keys(from.surfaces)) if (!to.surfaces[id]) ops.push({ op: 'removeSurface', id })

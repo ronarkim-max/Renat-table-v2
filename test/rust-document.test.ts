@@ -64,7 +64,7 @@ test('Rust applyOps and validate = TypeScript on random person/agent command seq
         ops = [{ op: 'setParam', node: id, param: p.id, value: val(p) } as Op]
       } else if (r < 0.46) {
         const id = someNode(), p = someParam(id)
-        ops = [{ op: 'setProtected', node: id, params: R() < 0.8 ? [p.id] : [] } as Op]
+        ops = [{ op: 'setProtected', node: id, params: R() < 0.8 ? (R() < 0.4 ? [p.id, '@state'] : [p.id]) : R() < 0.4 ? ['@state'] : [] } as Op]
       } else if (r < 0.5) ops = [{ op: 'setPinned', node: someNode(), pinned: pick([true, false, true, 'yes']) } as Op]
       else if (r < 0.55) ops = [{ op: 'removeNode', id: someNode() } as Op]
       else if (r < 0.6) ops = [{ op: 'setNodeMeta', node: someNode(), ...(R() < 0.5 ? { label: pick(['a', 'é😂', 'L'.repeat(121)]) } : {}), ...(R() < 0.7 ? { at: { x: R() * 900 - 100, y: pick([R() * 600, 2.5, -2.5, 0.49999999999999994]) } } : {}) } as Op]
@@ -91,7 +91,7 @@ test('Rust applyOps and validate = TypeScript on random person/agent command seq
       else if (r < 0.94) ops = [{ op: 'setClock', rate_hz: pick([100, 200, 0, 50000, 1000]), duration_s: pick([1, 8, 4000, 0.5, 3000]), ...(R() < 0.5 ? { audio_hz: pick([48000, 44100, 1000, 48000.5]) } : {}), ...(R() < 0.2 ? { frame_hz: pick([60, 0, 2000]) } : {}) } as Op]
       else if (r < 0.95) ops = [{ op: 'setTitle', title: pick(['t', 'T'.repeat(201), 'é']) } as Op]
       else if (r < 0.958) ops = [{ op: 'clearState', node: someNode() } as Op]
-      else if (r < 0.965) { const id = someNode(); ops = [{ op: 'captureState', node: id, state: { module: R() < 0.85 ? c.nodes[id]?.module : 'other', at_s: pick([0.5, -1, 2]), value: { phase: R(), buf: [1, 2.5, -0] } } } as Op] }
+      else if (r < 0.97) { const id = someNode(); ops = [{ op: 'captureState', node: id, state: { module: R() < 0.85 ? c.nodes[id]?.module : 'other', at_s: pick([0.5, -1, 2]), value: { phase: R(), buf: [1, 2.5, -0] } } } as Op] }
       else if (r < 0.975) {
         const id = someNode(), e = entry(id)
         const others = natives.filter(x => x.manifest.module.id === e?.manifest.module.id || R() < 0.1)
@@ -107,6 +107,11 @@ test('Rust applyOps and validate = TypeScript on random person/agent command seq
       else ops = [{ op: 'teleport' } as unknown as Op]
       // sometimes two ops in one command (the second may fail after the first succeeded)
       if (R() < 0.1 && ids.length) ops.push({ op: 'setSeed', node: pick(ids), seed: 3 } as Op)
+      // sometimes a person captures a state and protects it first (what the later ops may try to drop)
+      if (R() < 0.08 && ids.length) {
+        const id = pick(ids), n = c.nodes[id]!
+        ops.unshift({ op: 'captureState', node: id, state: { module: n.module, at_s: 1, value: { phase: 0.5 } } } as Op, { op: 'setProtected', node: id, params: [...n.protected, '@state'] } as Op)
+      }
       let ts: any
       try { const { next, changed } = applyOps(c, ops, reg, origin as any); ts = { hash: contentHash(next), changed: [...changed].sort(), next } }
       catch (e) { ts = { error: { code: (e as any).code, message: (e as Error).message, at: e instanceof OpError ? e.at ?? null : null } } }

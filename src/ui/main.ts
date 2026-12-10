@@ -1750,7 +1750,15 @@ async function drawInspector() {
       const clr = document.createElement('button')
       clr.textContent = '처음 상태로'
       clr.onclick = () => commit(`${node.label}: 상태 초기화`, [{ op: 'clearState', node: selected! }])
-      row.append(clr)
+      // protect the captured state: nothing (a seed, a version, the clock, an agent) drops it by the way
+      const n = view!.content.nodes[selected!]!, on = n.protected.includes('@state')
+      const lock = document.createElement('button')
+      lock.className = 'lock' + (on ? ' on' : '')
+      lock.textContent = on ? '상태 보호됨' : '상태 보호'
+      lock.title = on ? '보호 해제 (사람만 가능): 씨앗·버전·시계를 바꾸면 이 상태가 지워집니다' : '씨앗·모듈 버전·시계 변경이나 AI가 이 상태를 지우지 못하게 합니다'
+      lock.setAttribute('aria-pressed', String(on))
+      lock.onclick = () => commit(`${node.label}: 상태 ${on ? '보호 해제' : '보호'}`, [{ op: 'setProtected', node: selected!, params: on ? n.protected.filter(p => p !== '@state') : [...n.protected, '@state'] }])
+      row.append(clr, lock)
     }
     b.append(row)
     root.append(b)
@@ -2343,7 +2351,7 @@ function describeOp(op: any): string {
   const name = n ? (n.label || n.id) : op.node ?? op.id ?? ''
   switch (op.op) {
     case 'setParam': return `${name} · ${op.param}: ${JSON.stringify(n?.params[op.param] ?? '기본값')} → ${JSON.stringify(op.value)}${n?.protected.includes(op.param) ? ' (보호됨)' : ''}`
-    case 'setProtected': return `${name} 보호 대상 → [${(op.params ?? []).join(', ')}]`
+    case 'setProtected': return `${name} 보호 대상 → [${(op.params ?? []).map((p: string) => p === '@state' ? '붙잡은 상태' : p).join(', ')}]`
     case 'setPinned': return `${name} 노드 ${op.pinned ? '고정' : '고정 해제'}`
     case 'putConstraint': return `관계 고정 ${op.constraint.id}`
     case 'removeConstraint': return `관계 해제 ${op.id}`
