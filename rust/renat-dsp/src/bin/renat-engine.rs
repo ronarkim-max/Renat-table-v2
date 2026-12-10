@@ -158,6 +158,15 @@ fn handle(req: &Value) -> Result<Value, String> {
                 Err(e) => json!({ "error": e.message, "at": e.at }),
             }).collect::<Vec<_>>() }))
         }
+        "field_mesh" => {
+            // the surface where a number field is zero (renat-ir polygon.rs): {"src","half","res"} → {"vertices","faces"}
+            let e = match renat_ir::compile(req["src"].as_str().unwrap_or(""), renat_ir::Ty::F) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
+            let half = req["half"].as_f64().unwrap_or(1.5) as f32;
+            let res = req["res"].as_u64().unwrap_or(32).clamp(2, 128) as usize;
+            if !(half > 0.0 && half.is_finite()) { return Err("half must be > 0".into()) }
+            let (v, f) = renat_ir::polygon::polygonize(&e, half, res);
+            Ok(json!({ "vertices": v, "faces": f }))
+        }
         "motion" | "motion_run" | "motion_probe" => {
             // a force field (mesh_view `motion`): the GPU kernel, or the CPU reference of `steps` steps
             let e = match renat_ir::compile_motion(req["src"].as_str().unwrap_or("")) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };

@@ -19,6 +19,7 @@
 
 | 능력 | 증거 | 등급 |
 |---|---|---|
+| **위상이 바뀌는 형상(`field_mesh`)**: 거리 식이 0인 곳을 Rust가 메시로(사면체 행진, 정점 공유, 사면체 부피로 면 방향). 공: 정점이 반지름 1에서 2 % 안, 닫힘, 부피 4π/3. 떨어진 공 둘 → 붙이면 하나, 도넛(오일러 4 → 2, 0). 메시 뷰에 바로 잇는다. 검사기 식 편집기, AI 틀린 식 거절 | `rust/renat-ir/src/polygon.rs`(시험 2), `test/field-mesh.test.ts`, [V2-IMPL-12](DECISIONS.md) | 시험 |
 | **방의 확산 잔향(`place` 0.1.3 `tail`)**: 방 크기에서 나오는 되먹임 지연망(8줄, 평균 자유 경로, Householder). 시험: 6×9×3 m 방의 임펄스 응답 T20이 Sabine 시간과 15 % 안(흡수 0.3, 0.6). TS = Rust(동등성 434경우, 상태 넘김 63경우). 0.1.2 보관 | `test/place.test.ts`, `test/sweep-cases.ts`, `scripts/rust-golden.ts` | 시험 |
 | **머리 모델(`place` 0.1.2 `head`)**: 패닝 대신 공 모양 머리(Brown & Duda 그늘 필터 + 머리 둘레 시간). 오른쪽 2 m의 소리: 먼 귀가 0.656 ms 늦고(식 그대로), 6 kHz는 먼 귀가 8 dB 넘게 작고 200 Hz는 2 dB 안. TS = Rust(동등성 420경우, 상태 넘김 포함). 함께 고침: TS `exportState`가 보통 배열 상태를 참조로 내보내던 것. 0.1.1 보관 | `test/place.test.ts`, `scripts/rust-golden.ts`, `test/sweep-cases.ts` | 시험 |
 | **방의 첫 반사(`place` 0.1.1)와 Rust 건너뛰기 상태 결함**: 벽 여섯 면까지(축마다 크기, 0 = 없음)의 거울상으로 첫 반사를 더한다. 시험: 앞 벽(6 m)·뒤 벽(10 m) 반사가 그 거리의 시간에 (1 − absorb)/d 크기로, 그 밖에는 아무것도 없음(오차 1e-9). TS = Rust(동등성 406경우 + 상태 넘김 61경우). **결함**: Rust 실시간 그래프의 상태 목록에 `place`가 없어 Rust가 계산한 건너뛰기 상태에서 빠졌다. 고쳤고, Rust 건너뛰기 뒤 TS가 끊김 없는 재생과 같게 이어 가는 시험을 넣었다(고치기 전 실패) | `test/place.test.ts`, `test/rust-engine.test.ts`, `scripts/rust-golden.ts`(상태 있는 primitive를 스피커에서 넘김), `test/sweep-cases.ts` | 시험 |

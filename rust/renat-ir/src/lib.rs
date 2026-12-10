@@ -309,6 +309,7 @@ fn rn_noise(q: vec3f) -> f32 {
 "#;
 
 pub mod motion;
+pub mod polygon;
 
 /// The expression language's version: shapes, colours and motions written in it mean the same in every
 /// runtime that declares it (the host refuses an engine with another).

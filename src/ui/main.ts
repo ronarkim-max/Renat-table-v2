@@ -1269,13 +1269,13 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   ta.setAttribute('aria-label', c.label)
   const note = document.createElement('div')
   note.className = 'expr-note'
-  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
+  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'field' ? 'p 위치 → 0인 곳이 표면(안쪽은 음수), 예: length(p) - 1 = 공, min(…, …) = 합치기' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
   const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'light' ? '비우면 고정된 빛' : c.id === 'solid' ? '비우면 부딪칠 것 없음(움직임 식과 함께 씀)' : '비우면 멈춤'
   let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
   const check = () => {
     const src = ta.value.trim(), my = ++seq
     if (!src || (c.id === 'shape' && src === 'p')) { note.textContent = `${empty} · ${names}`; note.classList.remove('bad'); return }
-    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' ? '&type=f' : `&name=${c.id}`}`).then((r: any) => {
+    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' || c.id === 'field' ? '&type=f' : `&name=${c.id}`}`).then((r: any) => {
       if (my !== seq) return
       if (r.ok) { note.textContent = `식 맞음${r.signals?.length ? ` · 신호 s${r.signals.join(', s')}` : ''}${r.uses_time ? ' · 시간' : ''} · ${names}`; note.classList.remove('bad') }
       else {
@@ -1447,7 +1447,8 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     row.append(label, sel, lock)
     return row
   }
-  if (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid')) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  const fieldShape = c.id === 'field' && view?.content.modules[view?.content.nodes[node]?.module ?? '']?.id === 'renat.prim.field_mesh'
+  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
   if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room

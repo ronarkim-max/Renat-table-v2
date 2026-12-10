@@ -184,7 +184,7 @@ export class Engine {
    * The collisions of a view's motion with its solid, step by step (the Rust engine's `motion_probe`, called
    * synchronously). Set by the host; without it a view whose motion has a solid fails (it needs Rust anyway).
    */
-  motionProbe: ((req: Record<string, unknown>) => { hits: number[]; impact: number[] }) | null = null
+  motionProbe: ((req: Record<string, unknown>) => { hits: number[]; impact: number[] }) | null = null  // also field_mesh (any synchronous Rust engine call)
 
   /** mesh_view ≥ 0.1.7 (motion.collisions): hits and impact from the same steps the view draws. */
   private collisions(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, out: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
@@ -209,6 +209,15 @@ export class Engine {
   /** A node's init values; a recorded take (capability signal.asset) also gets its data (`__data`, f32). */
   private initParams(man: Manifest, node: NodeDoc): Record<string, unknown> {
     const p: Record<string, unknown> = nodeParams(man, node)
+    if (man.capabilities.includes('geometry.field')) {
+      // the surface of a field (the Rust engine polygonizes it): vertices and triangles as a mesh
+      if (!this.motionProbe) throw new Error('a shape from a field needs the Rust engine')
+      const r = this.motionProbe({ cmd: 'field_mesh', src: String(p['field'] ?? ''), half: Number(p['size'] ?? 1.5), res: Number(p['res'] ?? 32) }) as unknown as { vertices: number[]; faces: number[] }
+      const vertices: number[][] = [], faces: number[][] = []
+      for (let i = 0; i < r.vertices.length; i += 3) vertices.push([r.vertices[i]!, r.vertices[i + 1]!, r.vertices[i + 2]!])
+      for (let i = 0; i < r.faces.length; i += 3) faces.push([r.faces[i]!, r.faces[i + 1]!, r.faces[i + 2]!])
+      return { ...p, __mesh: { vertices, faces } }
+    }
     if (!man.capabilities.includes('signal.asset')) return p
     const h = String(p['asset'] ?? '')
     if (!/^[0-9a-f]{64}$/.test(h)) return { ...p, __data: new Float32Array(0) }

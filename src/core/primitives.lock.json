@@ -51,6 +51,10 @@
   "version": "0.1.0",
   "sha256": "5c258b9a3288ca016a333d7b27ee10f8271164d041831155ee56d4b1d623b5cf"
  },
+ "field_mesh": {
+  "version": "0.1.0",
+  "sha256": "4890295e6169feecc6e55cc8f33a994ebe9b91c2e6e0b2e0386622c8fc4c37d5"
+ },
  "sweep_tube": {
   "version": "0.1.0",
   "sha256": "7a2ca7a2bb3222109213dd10c0083f1a1a49a98a282bc6d829d3dcfc48abcb5a"

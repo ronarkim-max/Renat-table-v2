@@ -446,16 +446,20 @@ export class Session extends EventEmitter {
   async badShapes(ops: readonly any[]): Promise<{ node: string; param: string; at?: number; error: string }[]> {
     if (!this.rustEngine()) return []
     const view = (h: unknown) => { try { return this.store.registry.get(String(h))?.manifest.module.id === 'renat.prim.mesh_view' } catch { return false } }
+    const fieldMesh = (h: unknown) => { try { return this.store.registry.get(String(h))?.manifest.module.id === 'renat.prim.field_mesh' } catch { return false } }
     const out: { node: string; param: string; at?: number; error: string }[] = []
     for (const o of ops) {
       let node: string | null = null
       const fields: [string, unknown][] = []
       if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light' || o.param === 'solid')) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
       else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light', 'solid']) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
+      // field_mesh: its field is a number expression too
+      else if (o?.op === 'setParam' && o.param === 'field' && fieldMesh(this.store.current.content.nodes[o.node]?.module)) { node = o.node; fields.push(['field', o.value]) }
+      else if (o?.op === 'addNode' && fieldMesh(o.node?.module) && typeof o.node?.params?.field === 'string') { node = o.node.id; fields.push(['field', o.node.params.field]) }
       if (node === null) continue
       for (const [param, src] of fields) {
         if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
-        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
+        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }

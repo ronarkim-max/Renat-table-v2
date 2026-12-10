@@ -1,0 +1,106 @@
+//! Shape from a field: the surface where a number field written in the same language is zero
+//! (`length(p) - 1` a ball, `max(abs(p.x), abs(p.y)) - 0.5` a column, any blend or noise of them), as a
+//! triangle mesh. A form whose topology the expression decides — holes, parts that join or split — which a
+//! fixed mesh moved vertex by vertex cannot give.
+//!
+//! Marching tetrahedra on a cube grid (each cell cut into six tetrahedra along its main diagonal: no case
+//! tables, no ambiguous faces). Vertices on grid edges are shared between the triangles that meet there (one
+//! per edge, by its two grid corners), so the mesh is connected: smooth normals and the motion's neighbour
+//! term work on it. Faces wind outward (the field grows outward). The field is read at t = 0 with s = 0.
+
+use crate::{Expr, Inputs};
+use std::collections::HashMap;
+
+/// The surface f(p) = 0 inside the cube [-half, half]³ sampled on res³ cells: (x, y, z per vertex, 3 indices per triangle).
+pub fn polygonize(e: &Expr, half: f32, res: usize) -> (Vec<f32>, Vec<u32>) {
+    let n = res + 1;
+    let step = 2.0 * half / res as f32;
+    let pos = |i: usize, j: usize, k: usize| [-half + i as f32 * step, -half + j as f32 * step, -half + k as f32 * step];
+    let mut val = vec![0f32; n * n * n];
+    let id = |i: usize, j: usize, k: usize| (i * n + j) * n + k;
+    for i in 0..n { for j in 0..n { for k in 0..n {
+        val[id(i, j, k)] = e.eval(&Inputs { p: pos(i, j, k), n: [0.0; 3], t: 0.0, s: [0.0; 4], r: [0.0; 3], l: [0.0; 3] }).as_f();
+    } } }
+    let (mut verts, mut faces) = (Vec::new(), Vec::new());
+    let mut on_edge: HashMap<(usize, usize), u32> = HashMap::new();
+    // the point where the field crosses zero on the grid edge a–b (shared)
+    let mut cut = |a: usize, b: usize, pa: [f32; 3], pb: [f32; 3], va: f32, vb: f32, verts: &mut Vec<f32>| -> u32 {
+        let key = if a < b { (a, b) } else { (b, a) };
+        *on_edge.entry(key).or_insert_with(|| {
+            let u = va / (va - vb);
+            for c in 0..3 { verts.push(pa[c] + (pb[c] - pa[c]) * u) }
+            (verts.len() / 3 - 1) as u32
+        })
+    };
+    // the six tetrahedra of a cube around its diagonal 0–6 (corners: bit 0 = x, bit 1 = y, bit 2 = z)
+    const C: [[usize; 3]; 8] = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+    const T: [[usize; 4]; 6] = [[0, 5, 1, 6], [0, 1, 2, 6], [0, 2, 3, 6], [0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6]];
+    for i in 0..res { for j in 0..res { for k in 0..res {
+        let g: Vec<usize> = C.iter().map(|c| id(i + c[0], j + c[1], k + c[2])).collect();
+        let p: Vec<[f32; 3]> = C.iter().map(|c| pos(i + c[0], j + c[1], k + c[2])).collect();
+        for t in T {
+            let ins: Vec<usize> = t.iter().copied().filter(|&q| val[g[q]] < 0.0).collect();
+            let outs: Vec<usize> = t.iter().copied().filter(|&q| val[g[q]] >= 0.0).collect();
+            if ins.is_empty() || outs.is_empty() { continue }
+            // orientation from the tetrahedron itself (exact grid corners), not from tiny triangles' normals:
+            // with (a, b, c, d) positively oriented, the triangles below face away from the inside corners
+            let det = |a: usize, b: usize, c: usize, d: usize| {
+                let (u, v, w) = ([p[b][0] - p[a][0], p[b][1] - p[a][1], p[b][2] - p[a][2]], [p[c][0] - p[a][0], p[c][1] - p[a][1], p[c][2] - p[a][2]], [p[d][0] - p[a][0], p[d][1] - p[a][1], p[d][2] - p[a][2]]);
+                u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0])
+            };
+            let mut e = |a: usize, b: usize| cut(g[a], g[b], p[a], p[b], val[g[a]], val[g[b]], &mut verts);
+            match ins.len() {
+                1 => {
+                    let (a, mut b, mut c, d) = (ins[0], outs[0], outs[1], outs[2]);
+                    if det(a, b, c, d) < 0.0 { std::mem::swap(&mut b, &mut c) }
+                    let (x, y, z) = (e(a, b), e(a, c), e(a, d)); faces.extend([x, y, z]);
+                }
+                3 => {
+                    let (o, mut b, mut c, d) = (outs[0], ins[0], ins[1], ins[2]);
+                    if det(o, b, c, d) < 0.0 { std::mem::swap(&mut b, &mut c) }
+                    let (x, y, z) = (e(o, b), e(o, c), e(o, d)); faces.extend([x, z, y]);
+                }
+                _ => {
+                    let (a, b, mut c, mut d) = (ins[0], ins[1], outs[0], outs[1]);
+                    if det(a, b, c, d) < 0.0 { std::mem::swap(&mut c, &mut d) }
+                    let (ac, ad, bc, bd) = (e(a, c), e(a, d), e(b, c), e(b, d));
+                    faces.extend([ac, ad, bd, ac, bd, bc]);
+                }
+            }
+        }
+    } } }
+    (verts, faces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{compile, Ty};
+
+    #[test]
+    fn a_ball_is_closed_round_and_faces_out() {
+        let e = compile("length(p) - 1", Ty::F).unwrap();
+        let (v, f) = polygonize(&e, 1.5, 24);
+        assert!(f.len() / 3 > 1000);
+        // every vertex on the sphere (within a grid cell's linear error)
+        for x in v.chunks(3) { let r = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt(); assert!((r - 1.0).abs() < 0.02, "radius {r}") }
+        // closed: every edge is used by exactly two triangles, once each way (a consistent outward winding)
+        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in f.chunks(3) { for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] { *edges.entry((a, b)).or_default() += 1 } }
+        for (&(a, b), &k) in &edges { assert_eq!(k, 1, "edge {a}-{b} twice the same way"); assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}-{b} has no partner") }
+        // outward: the signed volume is the ball's (4/3 π)
+        let mut vol = 0f64;
+        for t in f.chunks(3) { let p = |i: u32| [v[i as usize * 3] as f64, v[i as usize * 3 + 1] as f64, v[i as usize * 3 + 2] as f64]; let (a, b, c) = (p(t[0]), p(t[1]), p(t[2])); vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0 }
+        assert!((vol - 4.0 / 3.0 * std::f64::consts::PI).abs() < 0.05, "volume {vol}");
+    }
+
+    #[test]
+    fn topology_follows_the_field() {
+        // two balls apart = two pieces; moved together = one (Euler characteristic of closed surfaces: 2 per sphere)
+        let euler = |src: &str| { let (v, f) = polygonize(&compile(src, Ty::F).unwrap(), 2.0, 32); let mut es = std::collections::HashSet::new(); for t in f.chunks(3) { for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] { es.insert((a.min(b), a.max(b))); } } v.len() as i64 / 3 - es.len() as i64 + f.len() as i64 / 3 };
+        assert_eq!(euler("min(length(p - vec3(1, 0, 0)) - 0.6, length(p + vec3(1, 0, 0)) - 0.6)"), 4, "two spheres");
+        assert_eq!(euler("min(length(p - vec3(0.3, 0, 0)) - 0.6, length(p + vec3(0.3, 0, 0)) - 0.6)"), 2, "joined: one");
+        // a torus: one hole, Euler 0
+        assert_eq!(euler("length(vec3(length(vec3(p.x, p.y, 0)) - 1, p.z, 0)) - 0.35"), 0, "a torus");
+    }
+}

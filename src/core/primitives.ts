@@ -84,6 +84,18 @@ export class KernelInstance implements Instance {
   reset() { this.k?.reset?.(); return { reset: true } }
 }
 
+/**
+ * Shape from a field: the surface where `field` (a number expression of p, the same language as a view's
+ * shape and solid; negative inside) is zero, polygonized by the Rust engine (rust/renat-ir polygon.rs:
+ * marching tetrahedra, shared vertices, outward faces) inside the cube ±size on res³ cells. The engine hands
+ * the mesh in as `__mesh` (computed once per parameter set); the topology is the expression's to decide.
+ */
+class FieldMesh implements Instance {
+  p: any = {}
+  init(params: any) { this.p = params; return { ready: true } }
+  step() { return { mesh: this.p.__mesh ?? { vertices: [], faces: [] } } }
+}
+
 class SweepTube implements Instance {
   p: any = {}
   init(params: any) { this.p = params; return { ready: true } }
@@ -271,6 +283,14 @@ const DEFS: Def[] = [
     name: 'audio_out', title: 'Audio out', kernel: 'AudioOut', capabilities: ['io.audio-output'], stateful: false,
     ports: [audio('left', 'in', '1', { optional: true }), audio('right', 'in', '1', { optional: true }), audio('out_left', 'out'), audio('out_right', 'out')],
     parameters: [num('gain', 0.5, [0, 4]), { id: 'mute', type: 'boolean', default: false, update: 'live', modulatable: false }],
+  },
+  {
+    name: 'field_mesh', title: 'Shape from a field', kernel: FieldMesh, capabilities: ['geometry.mesh', 'geometry.field'], stateful: false,
+    ports: [{ id: 'mesh', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' }],
+    parameters: [
+      { id: 'field', type: 'string', default: 'length(p) - 1', update: 'rebuild', modulatable: false },
+      num('size', 1.5, [0.001, 1000], 'm', 'rebuild'), { id: 'res', type: 'integer', default: 32, range: [2, 128], update: 'rebuild', modulatable: false },
+    ],
   },
   {
     name: 'sweep_tube', title: 'Sweep tube', kernel: SweepTube, capabilities: ['geometry.mesh', 'geometry.sweep', 'map.time-to-form'], stateful: false,
