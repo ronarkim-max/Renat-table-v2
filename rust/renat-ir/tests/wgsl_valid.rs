@@ -81,7 +81,7 @@ fn motion_kernel_with_a_solid_validates() {
         let e = renat_ir::compile_motion(force).unwrap();
         let s = renat_ir::compile(solid, renat_ir::Ty::F).unwrap();
         for moving in [false, true] {
-        let sd = renat_ir::motion::Solid { e: &s, bounce: 0.6, moving, prev: [0.0; 4] };
+        let sd = renat_ir::motion::Solid { e: &s, bounce: 0.6, moving, prev: [0.0; 4], friction: if moving { 0.2 } else { 0.0 } };
         for shader in [renat_ir::motion::wgsl_in(&e, Some(&sd)), renat_ir::motion::wgsl_coupled_in(&e, Some(&sd))] {
             let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{force} / {solid}: {e:?}\n{shader}"));

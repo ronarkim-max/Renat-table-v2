@@ -56,6 +56,10 @@ test('agent shapes: a broken one is refused with its position, a good one applie
   assert.deepEqual(await s.badShapes([{ op: 'setParam', node: 'show', param: 'solid', value: 'p.z + 1 - s1' }]), [])
   const fall = await s.runMotion('vec3(0, 0, -9.8)', { positions: new Float32Array([0, 0, 0]) }, 1 / 120, 1, 0, new Float32Array(240 * 4), undefined, { src: 'p.z + 1', bounce: 0 })
   assert.ok(Math.abs(fall[2]! + 1) < 1e-3 && Math.abs(fall[6]!) < 1e-3, `dropped onto the ground at z = −1 and stopped there: z ${fall[2]} vz ${fall[6]}`)
+  // 0.1.9 friction: a point sliding on the ground slows to a stop
+  const slide = (friction: number) => s.runMotion('vec3(0, 0, -9.8)', { state: new Float32Array([0, 0, -1, 1, 2, 0, 0, 0]), rest: new Float32Array([0, 0, -1]) }, 1 / 240, 1, 0, new Float32Array(480 * 4), undefined, { src: 'p.z + 1', bounce: 0, moving: true, friction })
+  assert.ok(Math.abs((await slide(0))[4]! - 2) < 1e-3 && Math.abs((await slide(0.05))[4]!) < 1e-3, 'friction stops the slide')
+  assert.ok((await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z + 1', bounce: 0.3, friction: 0.1 })).ok)
   const kernel = await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z + 1', bounce: 0.3 })
   assert.ok(kernel.ok && kernel.wgsl.includes('fn solid(') && kernel.wgsl.includes('0.3'), 'the kernel carries the solid and its bounce')
   const badSolid = await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z +', bounce: 0.3 })

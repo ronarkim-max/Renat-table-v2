@@ -1,6 +1,6 @@
 {
  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
- "started": 1796870081521,
+ "started": 1796871330010,
  "adapter": {
   "vendor": "google",
   "architecture": "swiftshader",
@@ -550,10 +550,11 @@
     }
    },
    {
-    "motion": "vec3(0.0, 0.0, -9.8)",
+    "motion": "vec3(0.0, 0.0, -9.8) + vec3(s1, 0.0, 0.0) * 3.0",
     "solid": "p.z + 0.6 - s2 * 0.3",
     "bounce": 0.4,
     "moving": true,
+    "friction": 0.08,
     "damping": 0.2,
     "steps": "120 + 120",
     "after_2s": {
@@ -566,9 +567,9 @@
     },
     "pixels": {
      "pixels": 64000,
-     "covered_a": 3128,
-     "covered_b": 3130,
-     "coverage_diff": 6,
+     "covered_a": 3979,
+     "covered_b": 3980,
+     "coverage_diff": 7,
      "colour_max": 0,
      "colour_mean": 0,
      "colour_over_2": 0
@@ -579,31 +580,32 @@
     "solid": "0.35 - length(p)",
     "bounce": 0,
     "moving": true,
+    "friction": 0.08,
     "damping": 1,
     "steps": "120 + 120",
     "after_2s": {
-     "max_abs": 0.00001084059476852417,
-     "moved_max": 1.3925603032112122
+     "max_abs": 0.0000036656856536865234,
+     "moved_max": 1.3955499529838562
     },
     "after_4s": {
-     "max_abs": 0.001117328298278153,
-     "moved_max": 1.394910454750061
+     "max_abs": 0.0000047478824853897095,
+     "moved_max": 1.3963190615177155
     },
     "pixels": {
      "pixels": 64000,
-     "covered_a": 310,
-     "covered_b": 309,
-     "coverage_diff": 1,
-     "colour_max": 15,
-     "colour_mean": 0.508,
-     "colour_over_2": 6
+     "covered_a": 331,
+     "covered_b": 331,
+     "coverage_diff": 0,
+     "colour_max": 12,
+     "colour_mean": 0.544,
+     "colour_over_2": 5
     }
    }
   ]
  },
  "marks": [
   {
-   "t": 1796870081534,
+   "t": 1796871330028,
    "phase": "render-pixels"
   }
  ]

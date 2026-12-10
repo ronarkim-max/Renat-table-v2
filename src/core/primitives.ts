@@ -361,7 +361,9 @@ const DEFS: Def[] = [
       // the ground at z = −1); a point inside is moved out and its velocity into the surface reflected, keeping
       // `bounce` of it (0 stops, 1 elastic). "" = none. Only with a motion
       { id: 'solid', type: 'string', default: '', update: 'live', modulatable: false },
-      { id: 'bounce', type: 'number', default: 0.5, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'bounce', type: 'number', default: 0.5, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.9: while touching the solid, this share of the sliding speed goes each step (0 = slides freely)
+      { id: 'friction', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

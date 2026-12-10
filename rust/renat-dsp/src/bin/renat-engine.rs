@@ -170,7 +170,9 @@ fn handle(req: &Value) -> Result<Value, String> {
             let sig0: Vec<f32> = req["sig"].as_array().map(|a| a.iter().take(4).map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
             let pv: Vec<f32> = req["prev"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or(sig0);
             let prev = [pv.first().copied().unwrap_or(0.0), pv.get(1).copied().unwrap_or(0.0), pv.get(2).copied().unwrap_or(0.0), pv.get(3).copied().unwrap_or(0.0)];
-            let solid = solid_e.as_ref().map(|x| renat_ir::motion::Solid { e: x, bounce, moving, prev });
+            // "friction" (mesh_view ≥ 0.1.9): share of the sliding speed taken away per step while touching
+            let friction = (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0);
+            let solid = solid_e.as_ref().map(|x| renat_ir::motion::Solid { e: x, bounce, moving, prev, friction });
             let mut signals: Vec<u8> = e.signals.iter().chain(solid_e.iter().flat_map(|x| x.signals.iter())).map(|k| k + 1).collect();
             signals.sort_unstable(); signals.dedup();
             let uses_time = e.uses_time || solid_e.as_ref().is_some_and(|x| x.uses_time);
