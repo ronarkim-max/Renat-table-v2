@@ -83,14 +83,15 @@ pub fn port_spec<'a>(m: &'a Value, id: &str, dir: &str) -> Option<&'a Value> { p
 fn caps_has(m: &Value, c: &str) -> bool { m["capabilities"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(c))) }
 
 /// The manifest as this node runs it (polymorphic primitives move control ports to node.domain).
-pub fn effective_manifest(m: &Value, node: &Value) -> Value {
-    let Some(d) = node.get("domain").and_then(|d| d.as_str()) else { return m.clone() };
-    if !caps_has(m, POLYMORPHIC) { return m.clone() }
+pub fn effective_manifest<'a>(m: &'a Value, node: &Value) -> std::borrow::Cow<'a, Value> {
+    use std::borrow::Cow;
+    let Some(d) = node.get("domain").and_then(|d| d.as_str()) else { return Cow::Borrowed(m) };
+    if !caps_has(m, POLYMORPHIC) { return Cow::Borrowed(m) }
     let mut out = m.clone();
     if let Some(ports) = out["ports"].as_array_mut() {
         for p in ports { if p["type"] == "signal" && p["time_domain"] == "control" { p["time_domain"] = json!(d) } }
     }
-    out
+    Cow::Owned(out)
 }
 fn domain_rate(clock: &Value, d: &str) -> f64 {
     match d { "audio" => num(clock.get("audio_hz")).unwrap_or(48000.0), "frame" => num(clock.get("frame_hz")).unwrap_or(60.0), _ => num(clock.get("rate_hz")).unwrap_or(f64::NAN) }
@@ -196,7 +197,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
     let mut c = content.clone();
     let mut changed = IndexSet::new();
     let human = origin == "human";
-    let manifest_of = |c: &Value, nid: &str| -> Result<Value, OpError> {
+    let manifest_of = |c: &Value, nid: &str| -> Result<std::borrow::Cow<'_, Value>, OpError> {
         let n = &c["nodes"][nid];
         let h = js_str(n.get("module"));
         match reg.get(&h) { Some(e) => Ok(effective_manifest(&e.manifest, n)), None => err("unknown-module", format!("module {h} not in registry"), nid) }
@@ -482,7 +483,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let st = op.get("state").cloned().unwrap_or(Value::Null);
                 if !strict_eq(st.get("module"), c["nodes"][&id].get("module")) { return err("state-module", "state belongs to another module version", at) }
                 if !finite(st.get("at_s")) || st["at_s"].as_f64().unwrap() < 0.0 { return err("invalid-state", "bad capture time", at) }
-                let canon = crate::parse_strict(&serde_json::to_string(&st["value"]).unwrap()).map(|j| crate::canonical(&j)).unwrap_or_default();
+                let canon = crate::canonical_value(&st["value"]);
                 if utf16_len(&canon) > 1_000_000 { return err("state-too-large", "captured state over 1 MB", at) }
                 c["nodes"][&id]["state"] = st;
                 changed.insert(format!("node:{id}"));
@@ -643,10 +644,7 @@ pub fn constraint_holds(c: &Value, k: &Value, reg: &Registry) -> bool {
 }
 
 /// The work's hash: SHA-256 of its canonical JSON (= contentHash).
-pub fn content_hash(c: &Value) -> String {
-    let j = crate::parse_strict(&serde_json::to_string(c).unwrap()).expect("serde JSON is strict JSON");
-    crate::hash(&j)
-}
+pub fn content_hash(c: &Value) -> String { crate::sha256_hex(crate::canonical_value(c).as_bytes()) }
 
 /// One finding of [`validate`].
 #[derive(Debug, Clone, PartialEq)]
@@ -679,7 +677,7 @@ pub fn validate(c: &Value, reg: &Registry) -> (Vec<Issue>, Vec<Issue>) {
     if let Some(es) = c["edges"].as_object() {
         for e in es.values() {
             let eid = js_str(e.get("id"));
-            let side = |k: &str| -> Option<Value> { let n = c["nodes"].get(js_str(e.pointer(&format!("/{k}/node"))))?; let en = reg.get(&js_str(n.get("module")))?; Some(effective_manifest(&en.manifest, n)) };
+            let side = |k: &str| -> Option<std::borrow::Cow<'_, Value>> { let n = c["nodes"].get(js_str(e.pointer(&format!("/{k}/node"))))?; let en = reg.get(&js_str(n.get("module")))?; Some(effective_manifest(&en.manifest, n)) };
             let (Some(ma), Some(mb)) = (side("from"), side("to")) else { errors.push(issue("edge-dangling", format!("edge {eid} endpoint missing"), Some(eid))); continue };
             let (pa, pb) = (port_spec(&ma, &js_str(e.pointer("/from/port")), "out"), port_spec(&mb, &js_str(e.pointer("/to/port")), "in"));
             let (Some(pa), Some(pb)) = (pa, pb) else { errors.push(issue("unknown-port", format!("edge {eid} port missing"), Some(eid))); continue };

@@ -126,12 +126,20 @@ fn handle(req: &Value) -> Result<Value, String> {
                     "pending" => json!(st.pending(a["all"].as_bool() == Some(true))),
                     "history" => st.history(),
                     "head" => st.head(),
-                    "content" => st.content()?,
+                    "content" => (*st.content()?).clone(),
                     "saveVersion" => st.save_version(&s("label"), &s("origin"))?,
                     "versions" => json!(st.versions()),
                     "revert" => st.revert_step(a["seq"].as_i64().unwrap_or(-1), &s("by"), &a["expected"], a["includeLater"].as_bool() == Some(true), a["through"].as_i64().unwrap_or(a["seq"].as_i64().unwrap_or(-1))),
                     "offerVersion" => st.offer_version(&s("id"), &s("by")),
                     "diff" => json!(renat_core::diff::diff_ops(&a["from"], &a["to"])),
+                    "load" => (*st.load(&s("hash"))?).clone(),
+                    "preview" => match st.preview(&a["cmd"]) {
+                        Ok((next, changed)) => json!({ "ok": true, "next": next, "changed": changed }),
+                        Err((code, message, at)) => { let mut f = json!({ "ok": false, "code": code, "message": message }); if let Some(x) = at { f["at"] = json!(x) } f }
+                    },
+                    "issues" => { let c = st.content()?; let (e, w) = renat_core::document::validate(&c, &st.registry); let iss = |v: Vec<renat_core::document::Issue>| v.into_iter().map(|i| { let mut o = json!({ "code": i.code, "message": i.message }); if let Some(a) = i.at { o["at"] = json!(a) } o }).collect::<Vec<_>>(); json!({ "errors": iss(e), "warnings": iss(w) }) }
+                    "setRegistry" => { st.registry = reg(); json!({}) }
+                    "recovered" => st.recovered.clone(),
                     other => return Err(format!("unknown store call {other}")),
                 } }))
             })

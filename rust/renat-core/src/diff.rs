@@ -5,7 +5,7 @@
 use crate::document::js_str;
 use serde_json::{json, Map, Value};
 
-fn canon(v: &Value) -> String { crate::canonical(&crate::parse_strict(&serde_json::to_string(v).unwrap()).unwrap()) }
+fn canon(v: &Value) -> String { crate::canonical_value(v) }
 fn same(a: &Value, b: &Value) -> bool { canon(a) == canon(b) }
 fn obj(v: &Value) -> Map<String, Value> { v.as_object().cloned().unwrap_or_default() }
 fn truthy(v: Option<&Value>) -> bool {

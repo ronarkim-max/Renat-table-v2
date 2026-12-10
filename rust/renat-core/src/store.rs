@@ -38,7 +38,7 @@ pub struct Store {
     pending_by_command: HashMap<String, usize>,
     pending_by_payload: HashMap<String, usize>,
     versions: Vec<Value>,
-    cache: HashMap<String, Value>,
+    cache: HashMap<String, std::rc::Rc<Value>>,
     head: Value,
     pub recovered: Value,
 }
@@ -46,7 +46,7 @@ pub struct Store {
 const CONFLICT_CODES: &[&str] = &["stale", "protected", "forbidden", "pinned", "constraint"];
 
 fn sha_hex(s: &str) -> String { Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect() }
-fn canon(v: &Value) -> String { crate::canonical(&crate::parse_strict(&serde_json::to_string(v).unwrap()).expect("serde JSON is strict JSON")) }
+fn canon(v: &Value) -> String { crate::canonical_value(v) }
 fn fail(code: &str, message: impl Into<String>, head: &Value) -> Value { json!({ "ok": false, "code": code, "message": message.into(), "head": head }) }
 
 /// `new Date().toISOString()`
@@ -194,15 +194,17 @@ impl Store {
         let h = content_hash(c);
         let p = self.dir.join("snapshots").join(format!("{h}.json"));
         if !p.exists() { atomic_write(&p, &serde_json::to_string(c).unwrap()).map_err(|e| e.to_string())? }
-        self.cache.insert(h.clone(), c.clone());
+        self.cache.insert(h.clone(), std::rc::Rc::new(c.clone()));
         Ok(h)
     }
-    pub fn load(&mut self, hash: &str) -> Result<Value, String> {
+    /// A snapshot (shared: the store never changes one).
+    pub fn load(&mut self, hash: &str) -> Result<std::rc::Rc<Value>, String> {
         if let Some(c) = self.cache.get(hash) { return Ok(c.clone()) }
         let txt = fs::read_to_string(self.dir.join("snapshots").join(format!("{hash}.json"))).map_err(|e| e.to_string())?;
         let c: Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
         if content_hash(&c) != hash { return Err(format!("snapshot {hash} is corrupt")) }
         if self.cache.len() > 256 { self.cache.clear() }
+        let c = std::rc::Rc::new(c);
         self.cache.insert(hash.to_string(), c.clone());
         Ok(c)
     }
@@ -277,7 +279,7 @@ impl Store {
     }
 
     pub fn head(&self) -> Value { self.head.clone() }
-    pub fn content(&mut self) -> Result<Value, String> { let h = self.head["hash"].as_str().unwrap().to_string(); self.load(&h) }
+    pub fn content(&mut self) -> Result<std::rc::Rc<Value>, String> { let h = self.head["hash"].as_str().unwrap().to_string(); self.load(&h) }
 
     pub fn history(&self) -> Value {
         let v = |s: &Step| json!({ "label": s.label, "origin": s.origin, "first": s.first_seq, "last": s.last_seq });
@@ -374,7 +376,7 @@ impl Store {
 
     /// Candidates (waiting ones, or all), with `orphaned` and `needs` derived against the current head.
     pub fn pending(&mut self, all: bool) -> Vec<Value> {
-        let content = self.content().unwrap_or(Value::Null);
+        let content = self.content().unwrap_or_else(|_| std::rc::Rc::new(Value::Null));
         self.pending.iter().filter(|c| all || c["status"] == "pending").map(|c| {
             let mut x = c.clone();
             if x["status"] == "pending" {
@@ -564,7 +566,7 @@ impl Store {
         }
         if keys.iter().any(|k| k == "*") { return fail("not-revertible", "a later step records no change keys", &head) }
         let cur = match self.content() { Ok(c) => c, Err(e) => return fail("snapshot-corrupt", e, &head) };
-        let mut next = cur.clone();
+        let mut next = (*cur).clone();
         let rev: Vec<Value> = steps.iter().rev().cloned().collect();
         for e in &rev {
             let (before, left) = match (self.load(e["from"].as_str().unwrap_or("")), self.load(e["to"].as_str().unwrap_or(""))) { (Ok(a), Ok(b)) => (a, b), (Err(x), _) | (_, Err(x)) => return fail("snapshot-corrupt", x, &head) };

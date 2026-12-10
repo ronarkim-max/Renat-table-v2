@@ -51,7 +51,7 @@ export function files(dir: string, names: string[]): Record<string, string> {
 }
 
 let n = 0
-export function cmd(s: WorkStore, ops: Op[], extra: Partial<Command> = {}): Command {
+export function cmd(s: { current: { head: { revision: number; hash: string } } }, ops: Op[], extra: Partial<Command> = {}): Command {
   const h = s.current.head
   return { commandId: `t${process.pid}-${n++}`, expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'test', ops, ...extra }
 }

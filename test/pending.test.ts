@@ -13,7 +13,7 @@ import { Session } from '../src/host/session.ts'
 import type { Op } from '../src/core/types.ts'
 import { cmd, tmp } from './helpers.ts'
 
-function build(s: WorkStore) {
+function build(s: WorkStore | import("../src/host/rust-store.ts").RustWorkStore) {
   const osc = s.registry.native('renat.prim.oscillator')
   const h = osc.manifest.module.hash
   const r = s.commit(cmd(s, [

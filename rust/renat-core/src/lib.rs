@@ -186,6 +186,26 @@ fn write(v: &Json, out: &mut String) {
     }
 }
 
+/// The canonical form of a serde_json value directly (no text round trip): the store hashes every work.
+pub fn canonical_value(v: &serde_json::Value) -> String { let mut s = String::new(); write_value(v, &mut s); s }
+fn write_value(v: &serde_json::Value, out: &mut String) {
+    use serde_json::Value as V;
+    match v {
+        V::Null => out.push_str("null"),
+        V::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        V::Number(n) => out.push_str(&es_number(n.as_f64().unwrap_or(f64::NAN))),
+        V::String(s) => es_string(s, out),
+        V::Array(a) => { out.push('['); for (i, x) in a.iter().enumerate() { if i > 0 { out.push(',') } write_value(x, out) } out.push(']') }
+        V::Object(o) => {
+            let mut keys: Vec<(&String, &V)> = o.iter().collect();
+            keys.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            out.push('{');
+            for (i, (k, x)) in keys.into_iter().enumerate() { if i > 0 { out.push(',') } es_string(k, out); out.push(':'); write_value(x, out) }
+            out.push('}');
+        }
+    }
+}
+
 /// SHA-256 (hex) of the canonical form: the store's and the contract's hash of a JSON document.
 pub fn hash(v: &Json) -> String { hex(&Sha256::digest(canonical(v).as_bytes())) }
 pub fn sha256_hex(bytes: &[u8]) -> String { hex(&Sha256::digest(bytes)) }

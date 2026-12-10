@@ -17,6 +17,10 @@ import { Engine, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
+import { RustWorkStore } from './rust-store.ts'
+
+/** `RENAT_STORE=rust`: the work store runs in the Rust engine (same files, same rules; rust/renat-core store.rs). */
+const rustStore = () => process.env.RENAT_STORE === 'rust' && RustWorkStore.available()
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'
@@ -80,7 +84,7 @@ export interface Sweep {
 }
 
 export class Session extends EventEmitter {
-  readonly store: WorkStore
+  readonly store: WorkStore | RustWorkStore
   readonly engine: Engine
   readonly proposals = new Map<string, Proposal>()
   readonly tools = new Map<string, Tool>()
@@ -90,7 +94,7 @@ export class Session extends EventEmitter {
   /** Fragments shared by works (default ~/.renat-table/library, or RENAT_TABLE_LIBRARY; set by the host's --library). */
   library: FragmentLibrary
 
-  private constructor(store: WorkStore) {
+  private constructor(store: WorkStore | RustWorkStore) {
     super()
     this.store = store
     this.engine = new Engine(store.registry)
@@ -126,7 +130,7 @@ export class Session extends EventEmitter {
   }
 
   static open(dir: string, opts: { recover?: boolean } = {}): Session {
-    const s = new Session(WorkStore.open(dir, opts))
+    const s = new Session(rustStore() ? RustWorkStore.open(dir, opts) : WorkStore.open(dir, opts))
     s.loadProposals()
     if (existsSync(s.toolLog)) readJsonl<Tool>(s.toolLog, t => s.tools.set(t.id, t))
     return s
@@ -249,7 +253,7 @@ export class Session extends EventEmitter {
   }
 
   static create(dir: string, workId: string, title?: string): Session {
-    return new Session(WorkStore.create(dir, workId, title))
+    return new Session(rustStore() ? RustWorkStore.create(dir, workId, title) : WorkStore.create(dir, workId, title))
   }
 
   close(): void {
