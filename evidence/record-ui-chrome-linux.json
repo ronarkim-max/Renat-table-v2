@@ -13,7 +13,7 @@
      "take"
     ],
     "params": {
-     "asset": "ea1499a3c3c06a695f666cfe31e310ce92688de6cbbba85c6e1f6d4f5b434fc5",
+     "asset": "b8f35f65b3a3293d740db633d0c8f4bdff9cea7903fa3acf143ba160961c998e",
      "rate_hz": 44100,
      "gain": 1,
      "offset_s": 0
@@ -66,6 +66,36 @@
    "step": "no error shown",
    "passed": true,
    "detail": ""
+  },
+  {
+   "step": "camera shows it is on",
+   "passed": true
+  },
+  {
+   "step": "camera: two control takes at 60/s (brightness, movement) in one command",
+   "passed": true,
+   "detail": {
+    "labels": [
+     "\uce74\uba54\ub77c \ubc1d\uae30 2.1s",
+     "\uce74\uba54\ub77c \uc6c0\uc9c1\uc784 2.1s"
+    ],
+    "samples": 125
+   }
+  },
+  {
+   "step": "brightness in 0..1, the fake camera's picture moves (movement > 0)",
+   "passed": true,
+   "detail": {
+    "brightness": [
+     0.3964,
+     0.4527
+    ],
+    "movement_max": 0.056
+   }
+  },
+  {
+   "step": "one undo removes both camera nodes",
+   "passed": true
   },
   {
    "step": "after reopening the host: the take node renders the same",

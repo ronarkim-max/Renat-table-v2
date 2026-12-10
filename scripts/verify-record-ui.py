@@ -5,7 +5,8 @@
 The drone trial work → "녹음" (Chrome's fake microphone: a test tone) for ~1.5 s → "녹음 멈춤" → the take is kept
 beside the work (assets/<sha256>.f32, byte-identical when fetched back, not silent) and a `take` node holding only
 its hash is committed as the person's edit → the host renders it (a lane with sound in it) → the agent token may
-not record → undo removes the node, the take file stays → realtime playback can listen to the take alone → reopening the host keeps it all.
+not record → undo removes the node, the take file stays → realtime playback can listen to the take alone → the camera gives two control takes (brightness, movement)
+in one command, undone in one step → reopening the host keeps it all.
 """
 import hashlib, json, re, struct, subprocess, sys, tempfile, urllib.error, urllib.request
 from pathlib import Path
@@ -74,6 +75,27 @@ try:
         mon = [m for m in pg.evaluate("window.__in || []") if m.get("type") == "monitor"]
         check("realtime playback: the audio thread confirms listening to the take", bool(mon) and mon[-1].get("ok") and mon[-1].get("node") == new[0], mon[-1:] if mon else None)
         check("no error shown", "bad" not in (pg.get_attribute("#toast", "class") or ""), pg.locator("#toast").text_content())
+        # the camera: brightness and movement as two control takes (60/s), one command
+        pg.click("#sound")  # sound off (back to the editing state)
+        before2 = set(json.loads(get("/api/work"))["content"]["nodes"])
+        pg.click("#camera"); pg.wait_for_timeout(2200)
+        check("camera shows it is on", pg.get_attribute("#camera", "aria-pressed") == "true")
+        pg.click("#camera"); pg.wait_for_timeout(1500)
+        w2 = json.loads(get("/api/work")); n2 = w2["content"]["nodes"]
+        cams = [n2[k] for k in n2 if k not in before2]
+        series = {}
+        for c in cams:
+            h2 = c["params"]["asset"]; b2 = (work / "assets" / f"{h2}.f32").read_bytes()
+            series[c["label"].split(" ")[1]] = struct.unpack(f"<{len(b2) // 4}f", b2)
+        lum, mov = series.get("밝기", ()), series.get("움직임", ())
+        check("camera: two control takes at 60/s (brightness, movement) in one command",
+              len(cams) == 2 and all(c.get("domain") == "control" and c["params"]["rate_hz"] == 60 for c in cams) and 60 < len(lum) < 200 and len(mov) == len(lum),
+              {"labels": [c["label"] for c in cams], "samples": len(lum)})
+        check("brightness in 0..1, the fake camera's picture moves (movement > 0)", lum and 0 < min(lum) <= max(lum) <= 1 and max(mov) > 0.001,
+              {"brightness": [round(min(lum), 4), round(max(lum), 4)] if lum else None, "movement_max": round(max(mov), 4) if mov else None})
+        pg.click("#undo"); pg.wait_for_timeout(800)
+        check("one undo removes both camera nodes", not (set(json.loads(get("/api/work"))["content"]["nodes"]) - before2))
+        pg.click("#redo"); pg.wait_for_timeout(800)
         if shot: pg.screenshot(path=shot)
         b.close()
     srv.terminate(); srv.wait()

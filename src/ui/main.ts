@@ -2359,17 +2359,78 @@ async function stopRecording() {
   if (!n || !view) return toast('녹음된 소리가 없습니다', true)
   const all = new Float32Array(n); let o = 0
   for (const x of parts) { all.set(x, o); o += x.length }
-  const r = await fetch('/api/assets', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-renat-human': '1' }, body: all.buffer }).then(x => x.json())
-  if (!r.hash) return toast(`녹음을 저장하지 못했습니다: ${r.error ?? ''}`, true)
+  await placeTakes([{ data: all, rate: ctx.sampleRate, label: `녹음 ${(n / ctx.sampleRate).toFixed(1)}s`, domain: 'audio' }], '녹음 넣기')
+}
+/** Keep takes beside the work and place one `take` node per take, all in one command (one undo step). */
+async function placeTakes(takes: { data: Float32Array; rate: number; label: string; domain: 'audio' | 'control' }[], label: string) {
+  if (!view) return
   const m = view.palette.find(x => x.id === 'renat.prim.take')
   if (!m) return toast('녹음 노드(take)를 쓸 수 없습니다', true)
-  let id = 'take', k = 2
-  while (view.content.nodes[id]) id = `take_${k++}`
-  const c = Object.keys(view.content.nodes).length, ops: Op[] = []
+  const ops: Op[] = [], ids: string[] = []
   if (!view.content.modules[m.hash]) ops.push({ op: 'pinModule', pin: { id: m.id, version: m.version, hash: m.hash, runtime: m.runtime as any } })
-  ops.push({ op: 'addNode', node: { id, module: m.hash, label: `녹음 ${(n / ctx.sampleRate).toFixed(1)}s`, params: { asset: r.hash, rate_hz: ctx.sampleRate }, seed: 0, protected: [], state: null, domain: 'audio', at: { x: 40 + (c % 5) * 200, y: 30 + Math.floor(c / 5) * 90 } } as any })
-  if (await commit('녹음 넣기', ops)) select(id)
+  let c = Object.keys(view.content.nodes).length
+  for (const t of takes) {
+    const r = await fetch('/api/assets', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-renat-human': '1' }, body: t.data.buffer as ArrayBuffer }).then(x => x.json())
+    if (!r.hash) return toast(`녹음을 저장하지 못했습니다: ${r.error ?? ''}`, true)
+    let id = 'take', k = 2
+    while (view.content.nodes[id] || ids.includes(id)) id = `take_${k++}`
+    ids.push(id)
+    ops.push({ op: 'addNode', node: { id, module: m.hash, label: t.label, params: { asset: r.hash, rate_hz: t.rate }, seed: 0, protected: [], state: null, domain: t.domain, at: { x: 40 + (c % 5) * 200, y: 30 + Math.floor(c / 5) * 90 } } as any })
+    c++
+  }
+  if (await commit(label, ops)) select(ids[0]!)
 }
+
+// sensor → work: the camera as two control takes (mean brightness, amount of movement), 60 per second
+const CAM_HZ = 60
+let cam: { stream: MediaStream; video: HTMLVideoElement; t: number[]; lum: number[]; mov: number[]; stop: boolean } | null = null
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } })
+  const video = document.createElement('video')
+  video.muted = true; video.playsInline = true; video.srcObject = stream
+  await video.play()
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48
+  const g = cv.getContext('2d', { willReadFrequently: true })!
+  let prev: Float32Array | null = null
+  const c = { stream, video, t: [] as number[], lum: [] as number[], mov: [] as number[], stop: false }
+  cam = c
+  const frame = (now: number) => {
+    if (c.stop) return
+    g.drawImage(video, 0, 0, 64, 48)
+    const px = g.getImageData(0, 0, 64, 48).data, y = new Float32Array(64 * 48)
+    let sum = 0, diff = 0
+    for (let i = 0; i < y.length; i++) { y[i] = (0.2126 * px[i * 4]! + 0.7152 * px[i * 4 + 1]! + 0.0722 * px[i * 4 + 2]!) / 255; sum += y[i]!; if (prev) diff += Math.abs(y[i]! - prev[i]!) }
+    prev = y
+    c.t.push(now / 1000); c.lum.push(sum / y.length); c.mov.push(c.mov.length ? diff / y.length : 0)
+    next()
+  }
+  const next = () => ('requestVideoFrameCallback' in video ? (video as any).requestVideoFrameCallback((n: number) => frame(n)) : requestAnimationFrame(frame))
+  next()
+  $('camera').setAttribute('aria-pressed', 'true'); $('camera').textContent = '카메라 멈춤'
+}
+/** frames arrive unevenly: read both series at even times (linear between frames) */
+function evenly(t: number[], v: number[], hz: number): Float32Array {
+  const n = Math.max(0, Math.floor((t.at(-1)! - t[0]!) * hz)), o = new Float32Array(n)
+  let j = 0
+  for (let i = 0; i < n; i++) {
+    const at = t[0]! + i / hz
+    while (j + 1 < t.length - 1 && t[j + 1]! <= at) j++
+    const a = t[j]!, b = t[j + 1] ?? a, u = b > a ? Math.min(1, Math.max(0, (at - a) / (b - a))) : 0
+    o[i] = v[j]! + ((v[j + 1] ?? v[j]!) - v[j]!) * u
+  }
+  return o
+}
+async function stopCamera() {
+  if (!cam) return
+  const c = cam
+  cam = null; c.stop = true
+  c.stream.getTracks().forEach(t => t.stop())
+  $('camera').setAttribute('aria-pressed', 'false'); $('camera').textContent = '카메라'
+  if (c.t.length < 3) return toast('카메라 영상을 받지 못했습니다', true)
+  const lum = evenly(c.t, c.lum, CAM_HZ), mov = evenly(c.t, c.mov, CAM_HZ), sec = (lum.length / CAM_HZ).toFixed(1)
+  await placeTakes([{ data: lum, rate: CAM_HZ, label: `카메라 밝기 ${sec}s`, domain: 'control' }, { data: mov, rate: CAM_HZ, label: `카메라 움직임 ${sec}s`, domain: 'control' }], '카메라 넣기')
+}
+$('camera').onclick = () => (cam ? stopCamera() : startCamera()).catch(e => { toast(`카메라를 쓰지 못했습니다: ${e.message}`, true); cam?.stream.getTracks().forEach(t => t.stop()); cam = null; $('camera').setAttribute('aria-pressed', 'false'); $('camera').textContent = '카메라' })
 $('record').onclick = () => (rec ? stopRecording() : startRecording()).catch(e => { toast(`녹음하지 못했습니다: ${e.message}`, true); rec = null; $('record').setAttribute('aria-pressed', 'false'); $('record').textContent = '녹음' })
 $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
