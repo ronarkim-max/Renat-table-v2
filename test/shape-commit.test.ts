@@ -66,7 +66,7 @@ test('agent shapes: a broken one is refused with its position, a good one applie
   const column = new Float32Array([0, 0, 0, 0, 0, 0.05])
   const pair = await s.runMotion('vec3(0, 0, 0)', { positions: column }, 1 / 240, 1, 0, new Float32Array(10 * 4), undefined, { src: '', bounce: 0, spacing: 0.1 })
   assert.ok(Math.abs(pair[2]! - pair[10]!) <= 0.05 + 1e-6, 'closer than spacing at rest: kept at their rest distance, not pushed apart')
-  await assert.rejects(s.runMotion('vec3(0, 0, 0)', { positions: new Float32Array(3 * 5000) }, 1 / 60, 1, 0, new Float32Array(4), undefined, { src: '', bounce: 0, spacing: 0.1 }), /up to 4096 points/, 'a crowd is bounded')
+  await assert.rejects(s.runMotion('vec3(0, 0, 0)', { positions: new Float32Array(3 * 40000) }, 1 / 60, 1, 0, new Float32Array(4), undefined, { src: '', bounce: 0, spacing: 0.1 }), /up to 32768 points/, 'a crowd is bounded')
   const kernel = await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z + 1', bounce: 0.3 })
   assert.ok(kernel.ok && kernel.wgsl.includes('fn solid(') && kernel.wgsl.includes('0.3'), 'the kernel carries the solid and its bounce')
   const badSolid = await s.compileMotion('vec3(0, 0, -9.8)', { src: 'p.z +', bounce: 0.3 })

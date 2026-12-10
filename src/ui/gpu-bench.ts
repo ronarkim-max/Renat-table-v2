@@ -291,7 +291,9 @@ async function run() {
           // mesh_view 0.1.6 solids: falling onto a floor that rises with s2 (bounce 0.4), and a ball the form is pushed into
           ['vec3(0.0, 0.0, -9.8) + vec3(s1, 0.0, 0.0) * 3.0', 0.2, 'p.z + 0.6 - s2 * 0.3', 0.4], ['(r - p) * 6.0 - normalize(r) * s1 * 30.0 + l * 40.0', 1.0, '0.35 - length(p)', 0.0],
           // 0.1.11 a crowd: the form falls onto a floor and piles instead of flattening through itself
-          ['vec3(0.0, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.06]] as const) {
+          ['vec3(0.0, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.06],
+          // a wider spacing: many points per cell, the 27 cells overlap on the hash slots
+          ['vec3(s1, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.25]] as const) {
           const [src, damping] = row, solid = (row as readonly unknown[])[2] as string | undefined, bounce = (row as readonly unknown[])[3] as number | undefined
           const spacing = (row as readonly unknown[])[4] as number | undefined
           const sx = solid ? { solid, bounce, moving: true, friction: 0.08, ...(spacing ? { spacing } : {}) } : {}

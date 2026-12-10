@@ -31,13 +31,14 @@ use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOI
 /// `spacing` (mesh_view ≥ 0.1.11; 0 = none): the points keep this far from each other (not closer than they
 /// were at rest), each pushed half the overlap away from where the others were the step before and their
 /// approach removed — a crowd that piles instead of passing through itself. The CPU finds the close pairs in a
-/// grid ([`Grid`], bit-identical to all pairs); the GPU kernel still compares all pairs, hence [`CROWD_MAX`].
+/// grid ([`Grid`]), the GPU in one built each step; both sum in the all-pairs order (bit-identical to all pairs).
 /// `e` None: no solid surface, only the spacing.
 pub struct Solid<'a> { pub e: Option<&'a Expr>, pub bounce: f32, pub moving: bool, pub prev: [f32; 4], pub friction: f32, pub spacing: f32 }
 /// The resting speed (m/s) of mesh_view ≥ 0.1.8 solids.
 pub const STILL: f32 = 0.1;
-/// The most points a crowd (`spacing`) runs on: the GPU kernel compares all pairs each step.
-pub const CROWD_MAX: usize = 4096;
+/// The most points a crowd (`spacing`) runs on: both the CPU and the GPU find the close pairs in a grid, but the
+/// CPU reference (the sound of the collisions) still costs tens of ms a step at this size.
+pub const CROWD_MAX: usize = 32768;
 
 /// Central differences for the gradient (the same h, order and f32 arithmetic as the GPU kernel).
 const H: f32 = 1e-3;
@@ -92,11 +93,41 @@ fn collide_wgsl(bounce: f32, moving: bool, friction: f32) -> String {
 "#)
 }
 /// The crowd in WGSL (the coupled kernel: `q` the new position, `v`, `r`; `src` the step before), as [`run_coupled`].
+/// The pairs come from a grid built each step by the `crowd_*` entry points ([`crowd_bins_wgsl`]): the 27 cells
+/// around the point plus the far-out points, merged in ascending index — the all-pairs order, so the sums are
+/// bit-identical to comparing all pairs (as on the CPU, [`Grid`]). A point that is itself far out compares all.
 fn crowd_wgsl(spacing: f32) -> String {
-    let sp = { let s = format!("{spacing:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } };
+    let sp = wgsl_f32(spacing);
     format!(r#"  {{
     var push = vec3f(0.0); var dv = vec3f(0.0);
-    for (var j = 0u; j < mu.n; j++) {{
+    let cc = crowd_cell(q);
+    var cur: array<u32, 28>; var end: array<u32, 28>;
+    let m = arrayLength(&cbeg) - 2u;
+    if (cc.w == 0) {{
+      var r = 0u;
+      for (var dz = -1; dz <= 1; dz++) {{ for (var dy = -1; dy <= 1; dy++) {{ for (var dx = -1; dx <= 1; dx++) {{
+        let h = crowd_hash(cc.xyz + vec3i(dx, dy, dz), m);
+        cur[r] = cbeg[h]; end[r] = cbeg[h + 1u]; r++;
+      }} }} }}
+      cur[27] = cbeg[m]; end[27] = cbeg[m + 1u];
+    }} else if (cc.w == 1) {{
+      // far out: every point, in order (the far list's slot holds nothing special here)
+      for (var r = 0u; r < 28u; r++) {{ cur[r] = 0u; end[r] = 0u; }}
+    }} else {{
+      for (var r = 0u; r < 28u; r++) {{ cur[r] = 0u; end[r] = 0u; }}
+    }}
+    var jall = 0u;
+    loop {{
+      var j = 0xffffffffu;
+      if (cc.w == 1) {{
+        if (jall >= mu.n) {{ break; }}
+        j = jall; jall++;
+      }} else {{
+        for (var r = 0u; r < 28u; r++) {{ if (cur[r] < end[r]) {{ j = min(j, citems[cur[r]]); }} }}
+        if (j == 0xffffffffu) {{ break; }}
+        // the same cell can appear twice (two neighbours on one hash slot): step past it everywhere
+        for (var r = 0u; r < 28u; r++) {{ if (cur[r] < end[r] && citems[cur[r]] == j) {{ cur[r]++; }} }}
+      }}
       if (j == i) {{ continue; }}
       let dvec = q - src[2u * j].xyz;
       let d = sqrt(dvec.x * dvec.x + dvec.y * dvec.y + dvec.z * dvec.z);
@@ -112,6 +143,90 @@ fn crowd_wgsl(spacing: f32) -> String {
     }}
     q = q + push; v = v + dv;
   }}
+"#)
+}
+fn wgsl_f32(x: f32) -> String { let s = format!("{x:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
+
+/// The GPU grid's cell size relative to `spacing`: a larger margin than the CPU's ([`Grid`]) for WGSL's
+/// division (2.5 ulp); cells only decide which pairs are compared, never the result.
+const GPU_CELL: f32 = 1.01;
+/// Beyond this many cells from the origin a point is "far out" on the GPU (f32 cell numbers): it is compared
+/// with every point, and every point with it.
+const GPU_REACH: f32 = 2048.0;
+/// The grid of the GPU crowd, in the coupled kernel's module: the cell and hash functions (also used by the
+/// crowd block) and, in group 1, five passes run before each step over the step before (`bsrc`):
+/// `crowd_clear` (cnt = 0), `crowd_count` (each point's slot: its cell's hash, `m` = far out, none = not finite),
+/// `crowd_scan` (one workgroup: `cbeg` = the slots' starts, `m + 2` entries), `crowd_fill` (indices into
+/// `citems`), `crowd_sort` (each slot ascending: the atomics' order does not matter). `bu` = { n, m }, m a power of two.
+pub fn crowd_bins_wgsl(spacing: f32) -> String {
+    let cs = wgsl_f32(spacing * GPU_CELL);
+    let reach = wgsl_f32(GPU_REACH);
+    format!(r#"
+// w: 0 in the grid, 1 far out, 2 not finite
+fn crowd_cell(p: vec3f) -> vec4i {{
+  let b = bitcast<vec3u>(p) & vec3u(0x7f800000u);
+  if (any(b == vec3u(0x7f800000u))) {{ return vec4i(0, 0, 0, 2); }}
+  let c = floor(p / {cs});
+  if (any(abs(c) >= vec3f({reach}))) {{ return vec4i(0, 0, 0, 1); }}
+  return vec4i(vec3i(c), 0);
+}}
+fn crowd_hash(c: vec3i, m: u32) -> u32 {{
+  let u = bitcast<vec3u>(c);
+  return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & (m - 1u);
+}}
+@group(0) @binding(7) var<storage, read> cbeg: array<u32>;
+@group(0) @binding(8) var<storage, read> citems: array<u32>;
+struct BU {{ n: u32, m: u32 }}
+@group(1) @binding(0) var<uniform> bu: BU;
+@group(1) @binding(1) var<storage, read> bsrc: array<vec4f>;
+@group(1) @binding(2) var<storage, read_write> cnt: array<atomic<u32>>;
+@group(1) @binding(3) var<storage, read_write> bbeg: array<u32>;
+@group(1) @binding(4) var<storage, read_write> bitems: array<u32>;
+@group(1) @binding(5) var<storage, read_write> bslot: array<u32>;
+@compute @workgroup_size(64) fn crowd_clear(@builtin(global_invocation_id) id: vec3u) {{
+  if (id.x <= bu.m) {{ atomicStore(&cnt[id.x], 0u); }}
+}}
+@compute @workgroup_size(64) fn crowd_count(@builtin(global_invocation_id) id: vec3u) {{
+  let j = id.x;
+  if (j >= bu.n) {{ return; }}
+  let c = crowd_cell(bsrc[2u * j].xyz);
+  var s = 0xffffffffu;
+  if (c.w == 0) {{ s = crowd_hash(c.xyz, bu.m); }} else if (c.w == 1) {{ s = bu.m; }}
+  bslot[j] = s;
+  if (s != 0xffffffffu) {{ atomicAdd(&cnt[s], 1u); }}
+}}
+var<workgroup> part: array<u32, 256>;
+@compute @workgroup_size(256) fn crowd_scan(@builtin(local_invocation_id) lid: vec3u) {{
+  let total = bu.m + 1u;
+  let per = (total + 255u) / 256u;
+  let a = min(lid.x * per, total); let b = min(a + per, total);
+  var sum = 0u;
+  for (var h = a; h < b; h++) {{ sum += atomicLoad(&cnt[h]); }}
+  part[lid.x] = sum;
+  workgroupBarrier();
+  if (lid.x == 0u) {{ var acc = 0u; for (var w = 0u; w < 256u; w++) {{ let x = part[w]; part[w] = acc; acc += x; }} }}
+  workgroupBarrier();
+  var at = part[lid.x];
+  for (var h = a; h < b; h++) {{ bbeg[h] = at; at += atomicLoad(&cnt[h]); atomicStore(&cnt[h], 0u); }}
+  if (lid.x == 255u) {{ bbeg[total] = at; }}
+}}
+@compute @workgroup_size(64) fn crowd_fill(@builtin(global_invocation_id) id: vec3u) {{
+  let j = id.x;
+  if (j >= bu.n) {{ return; }}
+  let s = bslot[j];
+  if (s == 0xffffffffu) {{ return; }}
+  bitems[bbeg[s] + atomicAdd(&cnt[s], 1u)] = j;
+}}
+@compute @workgroup_size(64) fn crowd_sort(@builtin(global_invocation_id) id: vec3u) {{
+  let h = id.x;
+  if (h > bu.m) {{ return; }}
+  let a = bbeg[h]; let b = bbeg[h + 1u];
+  for (var x = a + 1u; x < b; x++) {{
+    let k = bitems[x]; var y = x;
+    while (y > a && bitems[y - 1u] > k) {{ bitems[y] = bitems[y - 1u]; y--; }}
+    bitems[y] = k;
+  }}
+}}
 "#)
 }
 /// The noise helper once, whether the force, the solid or both use it.
@@ -402,7 +517,7 @@ pub fn wgsl_coupled_in(e: &Expr, solid: Option<&Solid>) -> String {
   dst[2u * i + 1u] = vec4f(v, 0.0);
 }}
 "#, noise_for(e, solid), wgsl_fn_sig(e, "force", true), solid.and_then(|s| s.e).map(|x| wgsl_fn(x, "solid")).unwrap_or_default(), solid.filter(|s| s.e.is_some()).map(|s| collide_wgsl(s.bounce, s.moving, s.friction)).unwrap_or_default(),
-    solid.filter(|s| s.spacing > 0.0).map(|s| crowd_wgsl(s.spacing)).unwrap_or_default())
+    solid.filter(|s| s.spacing > 0.0).map(|s| crowd_wgsl(s.spacing)).unwrap_or_default()) + &solid.filter(|s| s.spacing > 0.0).map(|s| crowd_bins_wgsl(s.spacing)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -638,7 +753,7 @@ mod tests {
     #[test]
     #[ignore]
     fn crowd_grid_speed() {
-        for n in [1000usize, 4096, 20000] {
+        for n in [1000usize, 4096, 20000, 32768] {
             let rest = heap(n, 0.02, 7);
             let none = |_: &mut [f32]| {};
             let time = |grid: bool, steps: usize| { let t0 = std::time::Instant::now(); crowd_bits(&rest, 0.02, steps, grid, &none); t0.elapsed().as_secs_f64() * 1e3 / steps as f64 };

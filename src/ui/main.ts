@@ -984,13 +984,13 @@ function paintLane(el: HTMLElement) {
         const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', (mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}${mo.friction > 0 ? `&friction=${mo.friction}` : ''}` : '') + (mo.spacing > 0 ? `&spacing=${mo.spacing}${mo.moving && !mo.solid ? '&moving=1' : ''}` : '')) : null
         const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
         const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
-        // a crowd compares all pairs each step (rust/renat-ir motion.rs CROWD_MAX): larger forms do not move
-        const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 4096
+        // a crowd's size bound (rust/renat-ir motion.rs CROWD_MAX): larger forms do not move
+        const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
         if (mo && mw && !tooMany) stepLaneMotion(el, st, w.node, mw, mo, m)
         const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
         const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''
-        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${say(li, fl, '빛 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}${tooMany ? ` · 점끼리 간격은 정점 4096개까지(이 형상 ${m.vertices.length}개): 움직이지 않음` : ''}`
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${say(li, fl, '빛 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}${tooMany ? ` · 점끼리 간격은 정점 32768개까지(이 형상 ${m.vertices.length}개): 움직이지 않음` : ''}`
       } else {
         st.draw(v.yaw, v.pitch)
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`

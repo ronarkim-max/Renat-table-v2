@@ -228,28 +228,53 @@ export class MeshRenderer {
    * A force that uses its neighbours (`l`): one dispatch per step, each reading the step before (ping-pong
    * between st and st2), the step's values at a dynamic offset of one uniform buffer. Ends in st.
    */
-  private coupled: { kernel: string; pipe: any; layout: any } | null = null
+  private coupled: { kernel: string; pipe: any; layout: any; bins: CrowdBins | null } | null = null
+  private crowdBufs: { n: number; m: number; bu: any; cnt: any; beg: any; items: any; slot: any } | null = null
   private st2: any = null
   private muDyn: any = null
   /** `pre`: the step before `start`, then one entry per step (as stepMotion makes it) */
   private async stepCoupled(kernel: string, start: number, pre: Float32Array, dt: number, damp: number): Promise<void> {
     const dev = this.device, STAGE = (globalThis as any).GPUShaderStage ?? { COMPUTE: 4 }, CH = 1024, n = this.startState.length / 8
+    const crowd = kernel.includes('fn crowd_count')
     if (this.coupled?.kernel !== kernel) {
       const ro = { type: 'read-only-storage' }
       const layout = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: STAGE.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true } },
         { binding: 1, visibility: STAGE.COMPUTE, buffer: ro }, { binding: 2, visibility: STAGE.COMPUTE, buffer: { type: 'storage' } },
-        ...[3, 4, 5, 6].map(b => ({ binding: b, visibility: STAGE.COMPUTE, buffer: ro }))] })
-      const pipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module: dev.createShaderModule({ code: kernel }), entryPoint: 'motion_step' } })
-      this.coupled = { kernel, pipe, layout }
+        ...[3, 4, 5, 6, ...(crowd ? [7, 8] : [])].map(b => ({ binding: b, visibility: STAGE.COMPUTE, buffer: ro }))] })
+      const module = dev.createShaderModule({ code: kernel })
+      const pipe = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint: 'motion_step' } })
+      let bins: CrowdBins | null = null
+      if (crowd) {
+        // the crowd's grid (rust/renat-ir motion.rs crowd_bins_wgsl): five passes over the step before, in group 1
+        const rw = { type: 'storage' }
+        const blayout = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: STAGE.COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: STAGE.COMPUTE, buffer: ro },
+          ...[2, 3, 4, 5].map(b => ({ binding: b, visibility: STAGE.COMPUTE, buffer: rw }))] })
+        const none = dev.createBindGroupLayout({ entries: [] })
+        const pl = dev.createPipelineLayout({ bindGroupLayouts: [none, blayout] })
+        const P = (entryPoint: string) => dev.createComputePipeline({ layout: pl, compute: { module, entryPoint } })
+        bins = { layout: blayout, empty: dev.createBindGroup({ layout: none, entries: [] }), clear: P('crowd_clear'), count: P('crowd_count'), scan: P('crowd_scan'), fill: P('crowd_fill'), sort: P('crowd_sort') }
+      }
+      this.coupled = { kernel, pipe, layout, bins }
     }
-    const { pipe, layout } = this.coupled
+    const { pipe, layout, bins } = this.coupled
     if (!this.st2 || this.st2.size !== this.st.size) { this.st2?.destroy(); this.st2 = dev.createBuffer({ size: this.st.size, usage: GPU.STORAGE | GPU.COPY_SRC | GPU.COPY_DST }) }
     this.muDyn ??= dev.createBuffer({ size: CH * 256, usage: GPU.UNIFORM | GPU.COPY_DST })
     if (!this.sigBuf) this.sigBuf = dev.createBuffer({ size: (CH + 1) * 16, usage: GPU.STORAGE | GPU.COPY_DST })
     const B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
-    const common = [B(3, this.sigBuf), B(4, this.vbuf), B(5, this.nbOff), B(6, this.nbr)]
+    let cb = this.crowdBufs
+    if (bins && (!cb || cb.n !== n)) {
+      // m: hash slots, a power of two at least twice the points; slot m holds the far-out points
+      let m = 64; while (m < 2 * n) m *= 2
+      for (const b of cb ? [cb.bu, cb.cnt, cb.beg, cb.items, cb.slot] : []) b.destroy()
+      const S = (bytes: number) => dev.createBuffer({ size: Math.max(16, bytes), usage: GPU.STORAGE | GPU.COPY_DST })
+      cb = this.crowdBufs = { n, m, bu: dev.createBuffer({ size: 16, usage: GPU.UNIFORM | GPU.COPY_DST }), cnt: S((m + 1) * 4), beg: S((m + 2) * 4), items: S(n * 4), slot: S(n * 4) }
+      dev.queue.writeBuffer(cb.bu, 0, new Uint32Array([n, m, 0, 0]))
+    }
+    const common = [B(3, this.sigBuf), B(4, this.vbuf), B(5, this.nbOff), B(6, this.nbr), ...(bins && cb ? [B(7, cb.beg), B(8, cb.items)] : [])]
     const ab = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st), B(2, this.st2), ...common] })
     const ba = dev.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.muDyn, size: 32 } }, B(1, this.st2), B(2, this.st), ...common] })
+    const binsOf = (src: any) => bins && cb ? dev.createBindGroup({ layout: bins.layout, entries: [B(0, cb.bu), B(1, src), B(2, cb.cnt), B(3, cb.beg), B(4, cb.items), B(5, cb.slot)] }) : null
+    const binA = binsOf(this.st), binB = binsOf(this.st2)
     const steps = pre.length / 4 - 1
     let inSt2 = false
     for (let k0 = 0; k0 < steps; k0 += CH) {
@@ -259,6 +284,13 @@ export class MeshRenderer {
       dev.queue.writeBuffer(this.sigBuf, 0, pre.subarray(k0 * 4, (k0 + m + 1) * 4))
       const enc = dev.createCommandEncoder()
       for (let k = 0; k < m; k++) {
+        if (bins && cb) {
+          // the grid of the step before (the state this step reads)
+          const bg = inSt2 ? binB : binA
+          for (const [p, groups] of [[bins.clear, Math.ceil((cb.m + 1) / 64)], [bins.count, Math.ceil(n / 64)], [bins.scan, 1], [bins.fill, Math.ceil(n / 64)], [bins.sort, Math.ceil((cb.m + 1) / 64)]] as const) {
+            const bp = enc.beginComputePass(); bp.setPipeline(p); bp.setBindGroup(0, bins.empty); bp.setBindGroup(1, bg); bp.dispatchWorkgroups(groups); bp.end()
+          }
+        }
         const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, inSt2 ? ba : ab, [k * 256]); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
         inSt2 = !inSt2
       }
@@ -429,3 +461,6 @@ export function hueTint(h: number): number[] {
   const f = (n: number) => { const k = (n + x * 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)) }
   return [f(0), f(8), f(4)]
 }
+
+/** the crowd grid's pipelines (one module with the step) */
+interface CrowdBins { layout: any; empty: any; clear: any; count: any; scan: any; fill: any; sort: any }
