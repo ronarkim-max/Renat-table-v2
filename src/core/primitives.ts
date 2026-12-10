@@ -169,10 +169,13 @@ class Take implements Instance {
   setParam(id: string, v: unknown) { this.p = { ...this.p, [id]: v } }
   step(_inputs: any, n: number, rate_hz: number) {
     const o = new Float64Array(n), d = this.d, g = Number(this.p.gain), r = Number(this.p.rate_hz), off = Number(this.p.offset_s)
+    // 0.1.1 trim: skip `start_s` into the recording, play `length_s` of it (0 = to its end)
+    const skip = Number(this.p.start_s ?? 0) * r, len = Number(this.p.length_s ?? 0) * r
+    const end = len > 0 ? Math.min(d.length, skip + len) : d.length
     for (let i = 0; i < n; i++) {
-      const x = ((this.k + i) / rate_hz - off) * r, j = Math.floor(x)
-      if (j < 0 || j >= d.length) continue
-      const a = d[j]!, b = j + 1 < d.length ? d[j + 1]! : 0
+      const x = ((this.k + i) / rate_hz - off) * r + skip, j = Math.floor(x)
+      if (x < skip || j < 0 || j >= end) continue
+      const a = d[j]!, b = j + 1 < end ? d[j + 1]! : 0
       o[i] = g * (a + (b - a) * (x - j))
     }
     this.k += n
@@ -338,7 +341,9 @@ const DEFS: Def[] = [
     state_schema: { k: 'samples played' },
     ports: [sig('out', 'out')],
     parameters: [{ id: 'asset', type: 'string', default: '', update: 'rebuild', modulatable: false },
-      num('rate_hz', 48000, [1, 384000], 'Hz', 'rebuild'), num('gain', 1, [0, 4]), num('offset_s', 0, [0, 3600], 's')],
+      num('rate_hz', 48000, [1, 384000], 'Hz', 'rebuild'), num('gain', 1, [0, 4]), num('offset_s', 0, [0, 3600], 's'),
+      // 0.1.1: trim — where in the recording to start, and how much of it (0 = to its end)
+      num('start_s', 0, [0, 3600], 's'), num('length_s', 0, [0, 3600], 's')],
   },
   {
     name: 'chance', title: 'Random events', kernel: 'Chance', capabilities: ['signal.random', 'signal.trigger', POLY], stateful: true,

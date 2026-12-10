@@ -90,3 +90,16 @@ test('take: realtime playback hears it alone (listen) and through the speakers, 
   for (let i = 0; i < 4800; i += 128) { g2.process(blk, 128); for (let j = 0; j < 128 && i + j < 4800; j++) d2 = Math.max(d2, Math.abs(blk[0]![j]! - ref[i + j]!)) }
   assert.ok(d2 < 1e-6, `through the speakers = the batch render (${d2})`)
 })
+
+test('take 0.1.1 trim: start into the recording, a length of it; 0.1.0 unchanged', () => {
+  const make = primitives().find(x => x.manifest.module.id === 'renat.prim.take')!.create
+  const data = Float32Array.from({ length: 100 }, (_, i) => i) // 1 s at 100 Hz: value = sample index
+  const run = (p: Record<string, number>) => { const k = make(); k.init({ asset: 'x', rate_hz: 100, gain: 1, offset_s: 0, start_s: 0, length_s: 0, ...p, __data: data }, 0); return (k.step({}, 150, 100) as Record<string, Float64Array>)['out']! }
+  const whole = run({})
+  assert.equal(whole[10], 10); assert.equal(whole[120], 0)
+  const cut = run({ start_s: 0.2, length_s: 0.3, offset_s: 0.5 })
+  assert.equal(cut[49], 0, 'before its place in the piece: silence')
+  assert.equal(cut[50], 20, 'begins 0.2 s into the recording')
+  assert.equal(cut[78], 48)
+  assert.ok(cut.slice(80).every(x => x === 0), 'after 0.3 s of it: silence')
+})
