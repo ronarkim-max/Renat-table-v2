@@ -185,6 +185,11 @@ impl LiveGraph {
         r
     }
 
+    /// This callback's live input for the playing graph (and one waiting to take over); a jump's silent run gets none.
+    pub fn set_live_input(&mut self, x: Option<&[f32]>) {
+        if let Some(g) = self.g.as_mut() { g.set_live_input(x) }
+        if let Some(p) = self.pending.as_mut() { p.next.set_live_input(x) }
+    }
     pub fn set_param(&mut self, node: &str, id: &str, v: &Value) {
         if let Some(g) = self.g.as_mut() { g.set_param(node, id, v) }
         if let Some(p) = self.pending.as_mut() { p.next.set_param(node, id, v) }

@@ -103,3 +103,35 @@ test('take 0.1.1 trim: start into the recording, a length of it; 0.1.0 unchanged
   assert.equal(cut[78], 48)
   assert.ok(cut.slice(80).every(x => x === 0), 'after 0.3 s of it: silence')
 })
+
+test('take 0.1.2 live: while playing, a live input in place of the recording (TS and Rust graphs); without one, the recording', async t => {
+  const dir = tmp(t), s = WorkStore.create(dir, 'live'); t.after(() => s.close())
+  const H = (m: string) => s.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const AR = 8000, rec = Array.from({ length: AR }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 300 * i) / AR))
+  const h = keep(dir, rec)
+  assert.ok(s.commit(cmd(s, [...['take', 'audio_out'].map(m => ({ op: 'pinModule', pin: s.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: AR },
+    { op: 'addNode', node: { id: 'mic', module: H('take'), label: 'mic', params: { asset: h, rate_hz: AR, gain: 0.5, live: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+    { op: 'addNode', node: { id: 'spk', module: H('audio_out'), label: 'spk', params: { gain: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'connect', edge: { id: 'l', from: { node: 'mic', port: 'out' }, to: { node: 'spk', port: 'left' } } }])).ok)
+  const e = new Engine(s.registry); t.after(() => e.dispose()); e.assetDir = join(dir, 'assets')
+  const r = await e.render(s.current.content)
+  const batch = r.nodes['mic']!.outputs['out'] as Float64Array
+  assert.ok(Math.abs(batch[100]! - 0.25 * Math.sin((2 * Math.PI * 300 * 100) / AR)) < 1e-6, 'the batch render plays the recording (gain 0.5)')
+  const plan = buildRtPlan(s.current.content, s.registry, r, false)
+  assert.deepEqual(plan.live_inputs, [{ node: 'mic', port: 'out', gain: 0.5 }])
+  const g = new RtGraph(plan, 128)
+  const L = new Float32Array(128), R = new Float32Array(128)
+  // no live input: the recording
+  g.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - batch[i]!) < 1e-6, `recording at ${i}`)
+  // a live input: it, at the take's gain, sample for sample with the callback
+  const mic = Float32Array.from({ length: 128 }, (_, i) => Math.fround(0.8 * Math.cos(i / 5)))
+  g.setLiveInput(mic); g.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - 0.5 * mic[i]!) < 1e-6, `live at ${i}`)
+  // off again: the recording where the piece is now
+  g.setLiveInput(null); g.process([L, R], 128)
+  for (let i = 0; i < 128; i++) assert.ok(Math.abs(L[i]! - batch[256 + i]!) < 1e-6, `recording again at ${i}`)
+  // the same plan in the Rust graph (when built): written for rust/renat-dsp tests/live_input.rs
+  if (process.env.RENAT_LIVE_PLAN) writeFileSync(process.env.RENAT_LIVE_PLAN, JSON.stringify({ ...plan, externals: plan.externals.map(x => ({ ...x, data: Array.from(x.data) })) }))
+})

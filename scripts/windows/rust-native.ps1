@@ -37,6 +37,6 @@ function Step($name, [scriptblock]$b) {
   Step 'native playback (5 s, gain 0.1)' { & (Join-Path $repo 'rust\target\release\renat-play.exe') $plan 5 0.1 }
   Remove-Item $plan -ErrorAction SilentlyContinue
   Step 'parity TS = Rust (npm run check:rust)' { node scripts/rust-check.ts 2>&1 | Select-Object -Last 40 }
-  Step 'TS tests with the Rust store (npm test)' { npm test 2>&1 | Select-Object -Last 12 }
+  Step 'TS tests with the Rust store (npm test)' { npm test 2>&1 | Select-String -Pattern '^# (pass|fail)|^not ok|Error:' | Select-Object -First 40 }
 } *>&1 | Out-File -Encoding utf8 $log
 'done' | Out-File $done

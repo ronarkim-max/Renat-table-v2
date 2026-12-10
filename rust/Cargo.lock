@@ -732,8 +732,10 @@ name = "renat-core"
 version = "0.1.0"
 dependencies = [
  "indexmap",
+ "libc",
  "serde_json",
  "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

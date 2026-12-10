@@ -52,4 +52,8 @@ pub struct RtPlan {
     #[serde(default)] pub externals: Vec<External>,
     #[serde(default)] pub outputs: Vec<Output>,
     #[serde(default)] pub taps: Option<Vec<Tap>>,
+    /// externals that a live input replaces while one is given (a take marked live: the audience, the room)
+    #[serde(default)] pub live_inputs: Vec<LiveInput>,
 }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct LiveInput { pub node: String, pub port: String, pub gain: f64 }

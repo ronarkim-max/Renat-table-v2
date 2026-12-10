@@ -22,6 +22,8 @@ struct Feed {
     scratch: Vec<f64>,
     ext: Option<Vec<f64>>,
     ext_audio: bool,
+    /// a live input replaces this external while one is given (its gain)
+    live: Option<f64>,
     internal: bool,
     ahead: bool,
 }
@@ -83,6 +85,10 @@ pub struct Graph {
     tap_src: Vec<(isize, isize, Option<Vec<f64>>, bool)>,
     /// test/verification only: record every output sample of one node (allocates while recording)
     pub record: Option<(usize, Vec<Vec<f64>>)>,
+    /// this callback's live input (set_live_input), where the current sub-block starts in it, and whether one is given
+    live_buf: Vec<f64>,
+    live_on: bool,
+    live_off: usize,
 }
 
 // SAFETY: raw input pointers only point into buffers owned by the same Graph and are rebuilt before use.
@@ -91,7 +97,18 @@ unsafe impl Send for Graph {}
 #[derive(Debug)]
 pub struct PlanError(pub String);
 
+/// The most frames of live input one callback carries (set_live_input).
+pub const LIVE_MAX: usize = 8192;
+
 impl Graph {
+    /// This callback's live input (the next `process` call's frames), or none: then a take marked live plays its
+    /// recording. Copies into a fixed buffer (no allocation).
+    pub fn set_live_input(&mut self, x: Option<&[f32]>) {
+        match x {
+            Some(x) => { let n = x.len().min(LIVE_MAX); for i in 0..n { self.live_buf[i] = x[i] as f64 } self.live_on = true }
+            None => self.live_on = false,
+        }
+    }
     pub fn index(&self, id: &str) -> Option<usize> { self.n.iter().position(|x| x.id == id) }
 
     pub fn new(plan: RtPlan, max_block: usize) -> Result<Graph, PlanError> {
@@ -129,17 +146,18 @@ impl Graph {
             for port in &plan.nodes[i].ins {
                 let scratch = vec![0.0; scratch_len];
                 let e = plan.edges.iter().find(|x| x.to == plan.nodes[i].id && &x.to_port == port);
-                let none = |scratch| Feed { src: -1, src_port: 0, delay: 0, ring: None, scratch, ext: None, ext_audio: false, internal: false, ahead: false };
+                let none = |scratch| Feed { src: -1, src_port: 0, delay: 0, ring: None, scratch, ext: None, ext_audio: false, live: None, internal: false, ahead: false };
                 let Some(e) = e else { feeds.push(none(scratch)); continue };
                 if let Some(x) = plan.externals.iter().find(|x| x.node == e.from && x.port == e.from_port) {
-                    feeds.push(Feed { src: -1, src_port: 0, delay: e.delay as usize, ring: None, scratch, ext: Some(x.data.clone()), ext_audio: x.domain == "audio", internal: false, ahead: false });
+                    let live = plan.live_inputs.iter().find(|l| l.node == x.node && l.port == x.port && x.domain == "audio").map(|l| l.gain);
+                    feeds.push(Feed { src: -1, src_port: 0, delay: e.delay as usize, ring: None, scratch, ext: Some(x.data.clone()), ext_audio: x.domain == "audio", live, internal: false, ahead: false });
                     continue;
                 }
                 let Some(si) = plan.nodes.iter().position(|x| x.id == e.from) else { feeds.push(none(scratch)); continue };
                 let sp = plan.nodes[si].outs.iter().position(|x| *x == e.from_port).unwrap_or(0);
                 let d = e.delay as usize;
                 let ring = if d > 0 { Some(Ring { buf: vec![0.0; d + scratch_len + 1], w: 0 }) } else { None };
-                feeds.push(Feed { src: si as isize, src_port: sp, delay: d, ring, scratch, ext: None, ext_audio: false, internal: false, ahead: false });
+                feeds.push(Feed { src: si as isize, src_port: sp, delay: d, ring, scratch, ext: None, ext_audio: false, live: None, internal: false, ahead: false });
             }
             n[i].feeds = feeds;
         }
@@ -149,6 +167,7 @@ impl Graph {
             ext_audio,
             monitor_fade: 0, mon: None, mon_from: None, mon_left: 0, mon_total: 1, watch_node: -1, watch_out: 0, watch_prev: f64::NAN, edge_seen: false,
             taps_paused: false, tap_buf: None, tap_src: vec![], record: None,
+            live_buf: vec![0.0; LIVE_MAX], live_on: false, live_off: 0,
         };
         g.rewind_splits();
         g.plan_schedule()?;
@@ -310,6 +329,7 @@ impl Graph {
             let mut m = usize::min(self.sub, frames - done);
             if self.split_at < self.splits.len() { m = usize::min(m, (self.splits[self.split_at].pos - self.t) as usize) }
             if self.plan.looping { m = usize::min(m, f64::max(1.0, self.loop_len() - self.t) as usize) }
+            self.live_off = done;
             self.step(m);
             let fading = self.mon_left > 0; let f0 = self.mon_total - self.mon_left;
             for side in 0..(if fading { 2 } else { 1 }) {
@@ -405,7 +425,12 @@ impl Graph {
                 let f = &mut self.n[o].feeds[k];
                 let audio = f.ext_audio; let len = if audio { m } else { ctl }; let start = if audio { t } else { c_start };
                 let ext = f.ext.as_ref().unwrap();
-                for i in 0..len { let j = start + i as isize - f.delay as isize; f.scratch[i] = if j >= 0 && (j as usize) < ext.len() { ext[j as usize] } else { 0.0 } }
+                if let (Some(g), true) = (f.live, self.live_on) {
+                    // the live input in place of the take, sample for sample with this callback
+                    for i in 0..len { f.scratch[i] = g * self.live_buf.get(self.live_off + i).copied().unwrap_or(0.0) }
+                } else {
+                    for i in 0..len { let j = start + i as isize - f.delay as isize; f.scratch[i] = if j >= 0 && (j as usize) < ext.len() { ext[j as usize] } else { 0.0 } }
+                }
                 let p = f.scratch.as_ptr(); let sl = f.scratch.len();
                 self.n[o].ins[k] = (p, sl); self.n[o].in_n[k] = len;
                 continue;

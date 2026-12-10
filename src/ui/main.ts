@@ -1167,7 +1167,7 @@ async function startAudio() {
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   const ctx = new AudioContext({ sampleRate: plan.audio_hz, latencyHint: 'interactive' })
   await ctx.audioWorklet.addModule('worklet.js')
-  const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
+  const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
   node.connect(ctx.destination)
   node.port.onmessage = e => {
     if (e.data.type === 'time' && typeof e.data.peak === 'number') showLevel(e.data.peak)
@@ -1236,6 +1236,7 @@ async function stopAudio() {
   lastPlan = null
   if (!audio) return
   const a = audio
+  if (liveIn) { for (const t of liveIn.stream.getTracks()) t.stop(); liveIn = null; $('live-in').setAttribute('aria-pressed', 'false') }
   audio = null // the page is stopped from here on (a second stop does nothing)
   // fade out first (~5 ms in the audio thread), then close the device: no click
   try { a.node.port.postMessage({ type: 'fadeout' }); await new Promise(r => setTimeout(r, 30)) } catch { /* closing anyway */ }
@@ -2468,6 +2469,27 @@ $('add').onclick = async () => {
 $('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '되돌리지 못했습니다'), true); refresh() }
 $('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '다시 실행하지 못했습니다'), true); refresh() }
 $('monitor-off').onclick = () => listenTo(null)
+// live input: while playing, the microphone in place of the takes marked live (take 0.1.2 `live`); the batch
+// render and export keep the recordings — record the performance to keep it
+let liveIn: { stream: MediaStream; src: MediaStreamAudioSourceNode } | null = null
+async function setLiveInput(on: boolean) {
+  if (on) {
+    if (!audio) { toast('먼저 재생을 시작하세요', true); return }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+    const src = audio.ctx.createMediaStreamSource(stream)
+    src.connect(audio.node)
+    liveIn = { stream, src }
+    audio.node.port.postMessage({ type: 'live-input', on: true })
+    const marked = view ? Object.values(view.content.nodes).filter(n => view!.content.modules[n.module]?.id === 'renat.prim.take' && Number(n.params['live'] ?? 0) >= 0.5).length : 0
+    toast(marked ? `실시간 입력: '실시간'으로 표시한 녹음 ${marked}개 대신 마이크가 들립니다` : "실시간 입력이 켜졌습니다. 녹음 노드의 '실시간' 값을 1로 하면 그 자리에서 마이크가 들립니다")
+  } else if (liveIn) {
+    audio?.node.port.postMessage({ type: 'live-input', on: false })
+    liveIn.src.disconnect(); for (const t of liveIn.stream.getTracks()) t.stop()
+    liveIn = null
+  }
+  $('live-in').setAttribute('aria-pressed', String(!!liveIn))
+}
+$('live-in').onclick = () => { setLiveInput(!liveIn).catch(e => toast(`마이크를 열지 못했습니다: ${(e as Error).message}`, true)) }
 // sensor → work: a microphone take, kept beside the work (assets/<sha256>.f32) and placed as a `take` node
 let rec: { ctx: AudioContext; stream: MediaStream; node: ScriptProcessorNode; parts: Float32Array[] } | null = null
 async function startRecording() {

@@ -8,3 +8,9 @@ description = "Table's work core in Rust: RFC 8785 canonical JSON (the shared co
 sha2 = "0.10"
 indexmap = "2"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+# whether the process holding a work's lock is still running (a crashed engine's lock is taken over)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+[target.'cfg(all(unix, not(target_os = "linux")))'.dependencies]
+libc = "0.2"

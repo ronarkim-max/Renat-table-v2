@@ -72,7 +72,7 @@
   "sha256": "c999604ab9fbe0a1f9b3dd6f870dfd75e89f745a2c42235ac5f7bba89112e544"
  },
  "take": {
-  "version": "0.1.1",
+  "version": "0.1.2",
   "sha256": "be86f2a4470a27db53b831e61a133b9deca408822015ce3a6acf2f83fcfca070"
  },
  "chance": {

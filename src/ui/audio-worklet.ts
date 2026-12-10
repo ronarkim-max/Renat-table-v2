@@ -121,12 +121,16 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         this.port.postMessage({ type: 'monitor', ok, node: this.live.monitored, asked: m.node ?? null })
       } else if (m.type === 'param') this.live.setParam(m.node, m.id, m.value)
       else if (m.type === 'run') this.on = m.on
+      else if (m.type === 'live-input') this.liveIn = Boolean(m.on)
     }
   }
-  process(_in: Float32Array[][], outputs: Float32Array[][]): boolean {
+  /** a live input (microphone) is connected and takes marked live play it */
+  private liveIn = false
+  process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const out = outputs[0]
     if (!out || !this.live.g || !this.on) return true
     const frames = out[0]!.length
+    this.live.setLiveInput(this.liveIn ? inputs[0]?.[0] ?? null : null)
     // a seek and a repeat's first approach both run a fresh graph silently: both are kept within time
     const ff = this.live.fastForwarding, loopFF = ff && this.live.seeking === null
     if (ff) this.live.ffBlocks = this.pace.blocks()

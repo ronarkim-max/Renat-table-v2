@@ -348,7 +348,10 @@ const DEFS: Def[] = [
     parameters: [{ id: 'asset', type: 'string', default: '', update: 'rebuild', modulatable: false },
       num('rate_hz', 48000, [1, 384000], 'Hz', 'rebuild'), num('gain', 1, [0, 4]), num('offset_s', 0, [0, 3600], 's'),
       // 0.1.1: trim — where in the recording to start, and how much of it (0 = to its end)
-      num('start_s', 0, [0, 3600], 's'), num('length_s', 0, [0, 3600], 's')],
+      num('start_s', 0, [0, 3600], 's'), num('length_s', 0, [0, 3600], 's'),
+      // 0.1.2: 1 = while playing, the live input (microphone: the audience, the room) in place of the recording;
+      // the batch render and export keep the recording (record the performance to keep it)
+      { id: 'live', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
   {
     name: 'chance', title: 'Random events', kernel: 'Chance', capabilities: ['signal.random', 'signal.trigger', POLY], stateful: true,

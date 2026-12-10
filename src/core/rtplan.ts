@@ -80,6 +80,12 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       if (p.direction === 'out' && out instanceof Float64Array && !plan.externals.some(x => x.node === n.id && x.port === p.id)) plan.externals.push({ node: n.id, port: p.id, domain: 'audio', data: out })
     }
   }
+  // takes marked live: the live input replaces their recording while one is given (take 0.1.2 `live`)
+  const live = Object.values(c.nodes).filter(n => {
+    const m = reg.get(n.module)
+    return m?.manifest.module.id === 'renat.prim.take' && Number(nodeParams(effectiveManifest(m.manifest, n), n)['live'] ?? 0) >= 0.5
+  })
+  if (live.length) plan.live_inputs = live.map(n => ({ node: n.id, port: 'out', gain: Number(nodeParams(effectiveManifest(reg.get(n.module)!.manifest, n), n)['gain'] ?? 1) }))
   // live view inputs: what a mesh_view node is connected to, read by the workspace every frame
   plan.taps = []
   for (const n of Object.values(c.nodes)) {

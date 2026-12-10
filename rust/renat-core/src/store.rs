@@ -125,7 +125,7 @@ impl Store {
             Ok(mut f) => { let _ = write!(f, "{}", std::process::id()); Ok(()) }
             Err(_) => {
                 let pid: u32 = fs::read_to_string(&p).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-                let alive = pid != std::process::id() && pid != 0 && (cfg!(not(target_os = "linux")) || Path::new(&format!("/proc/{pid}")).exists());
+                let alive = pid != std::process::id() && pid != 0 && pid_alive(pid);
                 if alive { return Err(format!("work is open in process {pid}")) }
                 fs::write(&p, std::process::id().to_string()).map_err(|e| e.to_string())
             }
@@ -650,4 +650,33 @@ fn move_tail(path: &Path, k: usize) -> Result<String, String> {
     let f = OpenOptions::new().write(true).open(path).map_err(|e| e.to_string())?;
     f.set_len(offset as u64).map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?;
     Ok(file)
+}
+
+/// Is process `pid` still running? A lock left by a process that is gone (a crashed engine) is taken over.
+/// Linux: /proc; Windows: the process can be opened and has not exited; other Unix: kill(pid, 0).
+fn pid_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    { Path::new(&format!("/proc/{pid}")).exists() }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        // SAFETY: plain Win32 calls on a handle we open and close here
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() { return false }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code) != 0;
+            CloseHandle(h);
+            ok && code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        // SAFETY: signal 0 only checks that the process exists
+        let r = unsafe { libc::kill(pid as i32, 0) };
+        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(any(unix, windows)))]
+    { let _ = pid; true }
 }

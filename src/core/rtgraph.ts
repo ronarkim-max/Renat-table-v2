@@ -49,6 +49,8 @@ export interface RtPlan {
    * output, or a pre-rendered external. Published after every block into the tap buffer.
    */
   taps?: RtTap[]
+  /** externals that a live input replaces while one is given (a take marked live: the audience, the room) */
+  live_inputs?: { node: string; port: string; gain: number }[]
 }
 
 export interface RtTap { view: string; input: string; node: string; port: string; domain: 'audio' | 'control'; ext?: boolean }
@@ -136,7 +138,7 @@ interface NodeRt {
   ins: (Float64Array | null)[]
   inN: number[]
   /** for each input: [source, outIndex, delay, ring, scratch] */
-  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; internal?: boolean; ahead?: boolean }[]
+  feeds: { src: number; srcPort: number; delay: number; ring: Ring | null; scratch: Float64Array; ext: Float64Array | null; extDomain: string; live?: number; internal?: boolean; ahead?: boolean }[]
   produced: number
   /** reads a faster domain than it runs at (to_control): process every block */
   consumesOtherDomain: boolean
@@ -210,7 +212,10 @@ export class RtGraph {
         const scratch = new Float64Array(Math.max(maxBlock, ctlMax))
         if (!e) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
         const ext = plan.externals.find(x => x.node === e.from && x.port === e.fromPort)
-        if (ext) return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain }
+        if (ext) {
+          const live = ext.domain === 'audio' ? plan.live_inputs?.find(l => l.node === ext.node && l.port === ext.port) : undefined
+          return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: live.gain } : {}) }
+        }
         const si = this.index.get(e.from)
         if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
         const src = this.n[si]!
@@ -548,6 +553,17 @@ export class RtGraph {
    * without it the timeline position stands in. `offset`: write from this index of the channel buffers
    * (the second half of a callback split at a scheduled plan swap).
    */
+  /** this callback's live input (set before `process`; none: a take marked live plays its recording) */
+  private liveBuf = new Float64Array(8192)
+  private liveOn = false
+  private liveOff = 0
+  /** The next `process` call's live input (its frames), or null. Copies into a fixed buffer (no allocation). */
+  setLiveInput(x: Float32Array | null): void {
+    if (!x) { this.liveOn = false; return }
+    const n = Math.min(x.length, this.liveBuf.length)
+    for (let i = 0; i < n; i++) this.liveBuf[i] = x[i]!
+    this.liveOn = true
+  }
   process(out: Float32Array[], frames: number, clock?: number, offset = 0): void {
     const t0 = this.t
     for (const ch of out) ch.fill(0, offset, offset + frames)
@@ -560,6 +576,7 @@ export class RtGraph {
       if (this.splitAt < sp.length) m = Math.min(m, sp[this.splitAt]!.pos - this.t)
       // a looping piece wraps exactly at its end: never run a block past it (the overshoot would be lost)
       if (this.plan.loop) m = Math.min(m, Math.max(1, this.loopLen - this.t))
+      this.liveOff = done
       this.step(m)
       const me = this.monExt, mf = this.monLeft > 0 ? this.monFromExt : null
       if (me) for (let i = 0; i < m; i++) { const q = this.t + i; this.monBuf[i] = q < me.length ? me[q]! : 0 }
@@ -642,7 +659,9 @@ export class RtGraph {
         if (f.ext) {
           const len = f.extDomain === 'audio' ? m : counts.control
           const start = f.extDomain === 'audio' ? this.t : cStart
-          for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < f.ext.length ? f.ext[j]! : 0 }
+          // a take marked live: the live input in its place, sample for sample with this callback
+          if (f.live !== undefined && this.liveOn) for (let i = 0; i < len; i++) f.scratch[i] = f.live * (this.liveBuf[this.liveOff + i] ?? 0)
+          else for (let i = 0; i < len; i++) { const j = start + i - f.delay; f.scratch[i] = j >= 0 && j < f.ext.length ? f.ext[j]! : 0 }
           node.ins[k] = f.scratch; node.inN[k] = len
           continue
         }
