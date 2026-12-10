@@ -442,6 +442,26 @@ export class Mix implements RtKernel {
 }
 
 /**
+ * Pan (space): a mono signal placed between left and right, and at a distance. Position x = pos (+ the
+ * `pos` input), −1 left … 1 right, equal-power (cos/sin of (x + 1)·π/4); distance d = dist (+ input) in m,
+ * level 1/max(1, d). No smoothing: a jumping position steps (smooth it upstream, e.g. slew).
+ */
+export class Pan implements RtKernel {
+  p: any = {}
+  init(p: any) { this.p = { ...p } }
+  set(id: string, v: any) { this.p[id] = v }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], pi = ins[1], di = ins[2], L = outs[0]!, R = outs[1]!, pos = this.p.pos, dist = this.p.dist
+    for (let i = 0; i < n; i++) {
+      const v = x ? x[i]! : 0
+      const q = Math.min(1, Math.max(-1, pos + (pi ? pi[i]! : 0))), d = Math.max(1, dist + (di ? di[i]! : 0))
+      const th = (q + 1) * (Math.PI / 4), g = v / d
+      L[i] = g * Math.cos(th); R[i] = g * Math.sin(th)
+    }
+  }
+}
+
+/**
  * Step sequencer: a list of values (`values`, e.g. "55 65.4 73.4 -"; "-" is a rest that keeps the last
  * value with the gate off) advanced one step on each rising edge of `clock`; `reset` (rising edge) goes
  * back to the first step. Outputs the current value as a signal and a gate that follows the clock
@@ -503,5 +523,5 @@ export class AudioOut implements RtKernel {
 }
 
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan,
 }

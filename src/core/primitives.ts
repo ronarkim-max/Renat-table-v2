@@ -267,6 +267,12 @@ const DEFS: Def[] = [
     parameters: [...[1, 2, 3, 4, 5, 6, 7, 8].map(k => num(`g${k}`, 1, [-4, 4])), num('gain', 1, [0, 4])],
   },
   {
+    // space: where a sound is (left–right, distance), the same position a view can draw
+    name: 'pan', title: 'Pan (position, distance)', kernel: 'Pan', capabilities: ['signal.space', 'signal.pan', POLY], stateful: false,
+    ports: [sig('in', 'in', '1', { optional: true }), sig('pos', 'in', '1', { optional: true }), sig('dist', 'in', 'm', { optional: true }), sig('left', 'out'), sig('right', 'out')],
+    parameters: [num('pos', 0, [-1, 1]), num('dist', 1, [0, 1000], 'm')],
+  },
+  {
     name: 'chance', title: 'Random events', kernel: 'Chance', capabilities: ['signal.random', 'signal.trigger', POLY], stateful: true,
     state_schema: { k: 'sample index', since: 'samples since the last fire', left: 'gate samples left', prev: 'last clock input', val: 'held value' },
     ports: [sig('clock', 'in', '1', { optional: true }), sig('gate', 'out'), sig('value', 'out')],

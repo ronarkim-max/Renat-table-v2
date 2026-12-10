@@ -477,6 +477,27 @@ impl Kernel for Mix {
     }
 }
 
+/// Pan (space): equal-power left–right placement and 1/max(1, d) distance level (= Pan in kernels.ts).
+pub struct Pan { pos: f64, dist: f64 }
+impl Pan { pub fn new(p: &Map<String, Value>) -> Self { Pan { pos: p_num(p, "pos"), dist: p_num(p, "dist") } } }
+impl Kernel for Pan {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, id: &str, v: &Value) { match id { "pos" => self.pos = num(v), "dist" => self.dist = num(v), _ => {} } }
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let (x, pi, di) = (ins.first().copied().flatten(), ins.get(1).copied().flatten(), ins.get(2).copied().flatten());
+        let (l, r) = outs.split_at_mut(1);
+        let (l, r) = (&mut *l[0], &mut *r[0]);
+        for i in 0..n {
+            let v = x.map_or(0.0, |x| x[i]);
+            let q = f64::min(1.0, f64::max(-1.0, self.pos + pi.map_or(0.0, |a| a[i])));
+            let d = f64::max(1.0, self.dist + di.map_or(0.0, |a| a[i]));
+            let th = (q + 1.0) * (std::f64::consts::PI / 4.0);
+            let g = v / d;
+            l[i] = g * libm::cos(th); r[i] = g * libm::sin(th);
+        }
+    }
+}
+
 /// Step sequencer; `v010`: a shorter list adopted mid-playback is not wrapped (steps 0.1.0).
 pub struct Steps { vals: Vec<f64>, on: Vec<u8>, len: usize, pub idx: f64, pub prev: f64, pub prev_r: f64, v010: bool }
 impl Steps {
@@ -551,6 +572,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "ToControl" => Box::new(ToControl::new(p, rate, in_rate)),
         "Steps" => Box::new(Steps::new(p, version)),
         "Mix" => Box::new(Mix::new(p)),
+        "Pan" => Box::new(Pan::new(p)),
         "Chance" => Box::new(Chance::new(p, seed, rate)),
         _ => return None,
     })
