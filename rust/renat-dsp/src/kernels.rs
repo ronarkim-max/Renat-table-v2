@@ -85,19 +85,32 @@ enum Shape { Sine, Triangle, Saw, Square }
 fn shape_of(s: &str) -> Shape { match s { "sine" => Shape::Sine, "saw" => Shape::Saw, "square" => Shape::Square, _ => Shape::Triangle } }
 
 /// Oscillator 0.1.2 (`phase_mod`); `v010`: 0.1.0 (wraps the phase once per block); `v011`: no phase input.
-pub struct Oscillator { freq: f64, amp: f64, offset: f64, phase0: f64, shape: Shape, bandlimit: bool, pub phase: f64, rate: f64, v010: bool, phase_input: bool }
+pub struct Oscillator { freq: f64, amp: f64, offset: f64, phase0: f64, shape: Shape, bandlimit: bool, pub phase: f64, rate: f64, v010: bool, phase_input: bool,
+    // 0.1.3 dezipper (kernels.ts Oscillator): amp and offset go to a new value in a straight line over smooth_s
+    dezip: bool, smooth_s: f64, a: f64, o: f64, da: f64, dof: f64, left: f64 }
 impl Oscillator {
     pub fn new(p: &Map<String, Value>, rate: f64, version: &str) -> Self {
+        let dezip = !matches!(version, "0.1.0" | "0.1.1" | "0.1.2");
         Oscillator { freq: p_num(p, "freq"), amp: p_num(p, "amp"), offset: p_num(p, "offset"), phase0: p_num(p, "phase"), shape: shape_of(p_str(p, "shape")),
-            bandlimit: truthy(p.get("bandlimit")), phase: p_num(p, "phase"), rate, v010: version == "0.1.0", phase_input: version != "0.1.0" && version != "0.1.1" }
+            bandlimit: truthy(p.get("bandlimit")), phase: p_num(p, "phase"), rate, v010: version == "0.1.0", phase_input: version != "0.1.0" && version != "0.1.1",
+            dezip, smooth_s: if dezip { p_num(p, "smooth_s") } else { 0.0 }, a: p_num(p, "amp"), o: p_num(p, "offset"), da: 0.0, dof: 0.0, left: 0.0 }
+    }
+    fn glide(&mut self) {
+        let n = f64::max(0.0, (self.smooth_s * self.rate).round());
+        if n < 1.0 { self.a = self.amp; self.o = self.offset; self.left = 0.0; return }
+        self.left = n; self.da = (self.amp - self.a) / n; self.dof = (self.offset - self.o) / n;
     }
 }
 impl Kernel for Oscillator {
     fn as_any(&self) -> &dyn Any { self }
-    fn copy_state(&mut self, from: &dyn Kernel) { if let Some(o) = from.as_any().downcast_ref::<Oscillator>() { self.phase = o.phase; } }
+    fn copy_state(&mut self, from: &dyn Kernel) {
+        if let Some(o) = from.as_any().downcast_ref::<Oscillator>() { self.phase = o.phase; if self.dezip && o.dezip { self.a = o.a; self.o = o.o; self.da = o.da; self.dof = o.dof; self.left = o.left; } }
+    }
     fn set(&mut self, id: &str, v: &Value) {
         match id { "freq" => self.freq = num(v), "amp" => self.amp = num(v), "offset" => self.offset = num(v), "phase" => self.phase0 = num(v),
-            "shape" => self.shape = shape_of(v.as_str().unwrap_or("")), "bandlimit" => self.bandlimit = matches!(v, Value::Bool(true)), _ => {} }
+            "shape" => self.shape = shape_of(v.as_str().unwrap_or("")), "bandlimit" => self.bandlimit = matches!(v, Value::Bool(true)),
+            "smooth_s" if self.dezip => self.smooth_s = num(v), _ => {} }
+        if self.dezip && (id == "amp" || id == "offset") { self.glide() }
     }
     fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
         let fm = ins.first().copied().flatten();
@@ -113,15 +126,30 @@ impl Kernel for Oscillator {
                 Shape::Square => (if x < 0.5 { 1.0 } else { -1.0 }) + if self.bandlimit { blep(x, dt) - blep((x + 0.5) % 1.0, dt) } else { 0.0 },
                 Shape::Triangle => 1.0 - 4.0 * (x - 0.5).abs(),
             };
-            out[i] = self.offset + self.amp * w;
+            if self.dezip {
+                if self.left > 0.0 { self.left -= 1.0; if self.left == 0.0 { self.a = self.amp; self.o = self.offset } else { self.a += self.da; self.o += self.dof } }
+                out[i] = self.o + self.a * w;
+            } else { out[i] = self.offset + self.amp * w; }
             self.phase += dt;
             if !self.v010 && self.phase >= 1.0 { self.phase -= self.phase.floor() }
         }
         if self.v010 { self.phase -= self.phase.floor() }
     }
-    fn fields(&self) -> Map<String, Value> { obj(json!({ "phase": self.phase })) }
-    fn set_fields(&mut self, s: &Map<String, Value>) { self.phase = f(s, "phase") }
-    fn restore(&mut self, s: &Value) { if let Some(o) = s.as_object() { self.phase = f(o, "phase") } }
+    fn fields(&self) -> Map<String, Value> {
+        if self.dezip { obj(json!({ "phase": self.phase, "a": self.a, "o": self.o, "da": self.da, "dof": self.dof, "left": self.left })) } else { obj(json!({ "phase": self.phase })) }
+    }
+    fn set_fields(&mut self, s: &Map<String, Value>) {
+        self.phase = f(s, "phase");
+        if self.dezip && s.contains_key("a") { self.a = f(s, "a"); self.o = f(s, "o"); self.da = f(s, "da"); self.dof = f(s, "dof"); self.left = f(s, "left"); }
+    }
+    fn restore(&mut self, s: &Value) {
+        let Some(o) = s.as_object() else { return };
+        self.phase = f(o, "phase");
+        if !self.dezip { return }
+        // (a state captured before 0.1.3 has only the phase: the values stand where they are set)
+        if o.contains_key("a") { self.a = f(o, "a"); self.o = f(o, "o"); self.da = f(o, "da"); self.dof = f(o, "dof"); self.left = f(o, "left"); }
+        else { self.a = self.amp; self.o = self.offset; self.left = 0.0; }
+    }
 }
 
 pub struct Noise { amp: f64, nrate: f64, white: bool, seed: u32, pub t: f64, pub k: f64, rate: f64 }

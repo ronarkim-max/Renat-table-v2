@@ -219,12 +219,14 @@ const audio = (id: string, d: 'in' | 'out', unit = '1', extra: Partial<PortSpec>
 const DEFS: Def[] = [
   {
     name: 'oscillator', title: 'Oscillator', kernel: 'Oscillator', capabilities: ['signal.generate', 'signal.periodic', POLY], stateful: true,
-    state_schema: { phase: 'cycles' },
+    state_schema: { phase: 'cycles', a: '1', o: '1', da: '1', dof: '1', left: 'samples' },
     ports: [sig('freq_mod', 'in', 'Hz', { optional: true }), sig('phase_mod', 'in', '1', { optional: true }), sig('out', 'out')],
     parameters: [
       num('freq', 0.5, [0, 20000], 'Hz'), num('amp', 1, [null, null]), num('offset', 0, [null, null]),
       num('phase', 0, [0, 1], '1', 'rebuild'), ENUM('shape', 'sine', ['sine', 'triangle', 'saw', 'square']),
       { id: 'bandlimit', type: 'boolean', default: false, update: 'live', modulatable: false },
+      // 0.1.3: amp and offset changes go in a straight line over this long (0: at once, as before 0.1.3)
+      num('smooth_s', 0.005, [0, 1], 's'),
     ],
   },
   {

@@ -32,11 +32,20 @@ export class Oscillator implements RtKernel {
   p: any = {}
   phase = 0
   rate = 1
-  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.rate = rate; this.phase = p.phase }
-  set(id: string, v: any) { this.p[id] = v }
+  // 0.1.3 dezipper: `amp` and `offset` go to a new value in a straight line over `smooth_s` (a ramp drawn in time
+  // ranges arrives one control sample at a time: without this it is a staircase, heard as a buzz on fast swells)
+  a = 0; o = 0; da = 0; dof = 0; left = 0
+  init(p: any, _s: number, rate: number) { this.p = { ...p }; this.rate = rate; this.phase = p.phase; this.a = p.amp; this.o = p.offset; this.left = 0 }
+  set(id: string, v: any) {
+    this.p[id] = v
+    if (id !== 'amp' && id !== 'offset') return
+    const n = Math.max(0, Math.round(Number(this.p.smooth_s ?? 0) * this.rate))
+    if (n < 1) { this.a = this.p.amp; this.o = this.p.offset; this.left = 0; return }
+    this.left = n; this.da = (this.p.amp - this.a) / n; this.dof = (this.p.offset - this.o) / n
+  }
   process(ins: (Float64Array | null)[], _inN: number[], outs: Float64Array[], n: number) {
     const fm = ins[0], pm = ins[1], out = outs[0]!
-    const { freq, amp, offset, shape } = this.p
+    const { freq, shape } = this.p
     const blepOn = this.p.bandlimit === true
     for (let i = 0; i < n; i++) {
       // phase_mod (cycles) shifts the waveform without changing the running phase: the pitch stays
@@ -49,16 +58,22 @@ export class Oscillator implements RtKernel {
       else if (shape === 'saw') w = 2 * x - 1 - (blepOn ? blep(x, dt) : 0)
       else if (shape === 'square') w = (x < 0.5 ? 1 : -1) + (blepOn ? blep(x, dt) - blep((x + 0.5) % 1, dt) : 0)
       else w = 1 - 4 * Math.abs(x - 0.5)
-      out[i] = offset + amp * w
+      if (this.left > 0) { this.left--; if (this.left === 0) { this.a = this.p.amp; this.o = this.p.offset } else { this.a += this.da; this.o += this.dof } }
+      out[i] = this.o + this.a * w
       // wrap every sample: the same phase sequence whatever the block split (0.1.0 wrapped per block,
       // so a whole-timeline batch and 128-sample realtime blocks could disagree at exact integer phases)
       this.phase += dt
       if (this.phase >= 1) this.phase -= Math.floor(this.phase)
     }
   }
-  snapshot() { return { phase: this.phase } }
-  restore(s: any) { this.phase = Number(s.phase) }
-  reset() { this.phase = this.p.phase }
+  snapshot() { return { phase: this.phase, a: this.a, o: this.o, da: this.da, dof: this.dof, left: this.left } }
+  restore(s: any) {
+    this.phase = Number(s.phase)
+    // (a state captured before 0.1.3 has only the phase: the values stand where they are set)
+    if (s.a === undefined) { this.a = this.p.amp; this.o = this.p.offset; this.left = 0; return }
+    this.a = Number(s.a); this.o = Number(s.o); this.da = Number(s.da); this.dof = Number(s.dof); this.left = Number(s.left)
+  }
+  reset() { this.phase = this.p.phase; this.a = this.p.amp; this.o = this.p.offset; this.left = 0 }
 }
 
 /** Seeded noise: `smooth` (cosine-interpolated value noise at `rate` Hz) or `white` (per sample). */

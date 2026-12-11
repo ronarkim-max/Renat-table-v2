@@ -94,7 +94,7 @@ test('oscillator ≥ 0.1.1: same output whatever the block split (naive saw at e
   for (let i = 0; i < ow.length; i++) if (Math.abs(ow[i]! - ob[i]!) > 0.5) jumps++
   assert.ok(jumps > 0, '0.1.0 had the block-size dependence (kept as it was for works pinned to it)')
   const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.oscillator')!.manifest
-  assert.equal(cur.module.version, '0.1.2')
+  assert.equal(cur.module.version, '0.1.3')
   assert.notEqual(cur.module.hash, old.manifest.module.hash)
 })
 
