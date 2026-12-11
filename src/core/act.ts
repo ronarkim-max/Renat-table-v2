@@ -24,6 +24,7 @@
  */
 import { autoLayout } from './layout.ts'
 import { applyOps } from './document.ts'
+import { diffOps } from './diff.ts'
 import { effectiveManifest, paramSpec, portCompatibility, POLYMORPHIC, resolveParams } from './contract.ts'
 import type { Registry, ModuleEntry } from './registry.ts'
 import type { EdgeDoc, Manifest, NodeDoc, Op, ParamValue, WorkContent } from './types.ts'
@@ -407,6 +408,54 @@ function edgeId(c: WorkContent, from: { node: string; port: string }, to: { node
 
 // ---------------------------------------------------------------- writing a work as Act
 
+/** The nodes a view `around` some nodes shows: them and what is within `depth` connections. */
+export function actScope(c: WorkContent, around: string[], depth = 1): Set<string> {
+  const keep = new Set(around.filter(id => c.nodes[id]))
+  for (let d = 0; d < depth; d++) {
+    const add: string[] = []
+    for (const e of Object.values(c.edges)) if (keep.has(e.from.node) || keep.has(e.to.node)) add.push(e.from.node, e.to.node)
+    for (const x of add) keep.add(x)
+  }
+  return keep
+}
+
+/**
+ * Make the work (or the nodes in `scope`, as a view showed them) what the Act text says: the text is the
+ * whole of that part — nodes it leaves out go, new ones come, values and connections change to match. The
+ * result is the ordinary minimal commands (diffOps), so nodes that stay keep everything Act does not show
+ * (protection, pins, overrides, time ranges, captured state, place), connections to nodes outside the part
+ * stay, and unchanged connections keep their ids. This is how a person edits the text of a view and applies it.
+ */
+export function reconcileAct(content: WorkContent, reg: Registry, text: string, scope?: Set<string>): ActResult {
+  const inScope = scope ?? new Set(Object.keys(content.nodes))
+  const base: WorkContent = structuredClone(content)
+  for (const id of inScope) delete base.nodes[id]
+  for (const [id, e] of Object.entries(base.edges)) if (inScope.has(e.from.node) || inScope.has(e.to.node)) delete base.edges[id]
+  const low = lowerAct(base, reg, text)
+  if (!low.ok) return low
+  let target: WorkContent
+  try { target = applyOps(base, low.ops, reg, 'human').next } catch (e) { return { ok: false, errors: [{ line: 0, message: (e as Error).message }] } }
+  for (const [id, n] of Object.entries(target.nodes)) {
+    const was = content.nodes[id]
+    if (!was || was.module !== n.module) continue
+    n.protected = [...was.protected]; n.at = { ...was.at }; n.state = was.state ? structuredClone(was.state) : null
+    if (was.pinned) n.pinned = true; else delete n.pinned
+    if (was.overrides) n.overrides = structuredClone(was.overrides); else delete n.overrides
+    if (was.regions) n.regions = structuredClone(was.regions); else delete n.regions
+  }
+  // connections the text did not show (to nodes outside the part) come back; a same connection keeps its id
+  const key = (e: EdgeDoc) => `${e.from.node}.${e.from.port}>${e.to.node}.${e.to.port}:${e.delay ?? 0}`
+  const orig = new Map(Object.values(content.edges).map(e => [key(e), e]))
+  for (const [id, e] of Object.entries(target.edges)) { const o = orig.get(key(e)); if (o && o.id !== id && !target.edges[o.id]) { delete target.edges[id]; target.edges[o.id] = structuredClone(o) } }
+  for (const e of Object.values(content.edges)) {
+    if (!(inScope.has(e.from.node) !== inScope.has(e.to.node))) continue
+    if (!target.nodes[e.from.node] || !target.nodes[e.to.node] || target.edges[e.id]) continue
+    if (Object.values(target.edges).some(x => x.to.node === e.to.node && x.to.port === e.to.port)) continue
+    target.edges[e.id] = structuredClone(e)
+  }
+  return { ok: true, ops: diffOps(content, target), names: low.names }
+}
+
 const fmt = (v: ParamValue): string => (typeof v === 'string' ? JSON.stringify(v) : String(v))
 const isWord = (s: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)
 
@@ -417,13 +466,7 @@ const isWord = (s: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)
  * (overrides, time ranges, constraints, surfaces) are listed as comments, not commands.
  */
 export function renderAct(c: WorkContent, reg: Registry, opts: { around?: string[]; depth?: number } = {}): string {
-  let keep: Set<string> | null = null
-  if (opts.around?.length) {
-    keep = new Set(opts.around.filter(id => c.nodes[id]))
-    for (let d = 0; d < (opts.depth ?? 1); d++) for (const e of Object.values(c.edges)) {
-      if (keep.has(e.from.node) || keep.has(e.to.node)) { keep.add(e.from.node); keep.add(e.to.node) }
-    }
-  }
+  const keep = opts.around?.length ? actScope(c, opts.around, opts.depth ?? 1) : null
   const ids = Object.keys(c.nodes).filter(id => !keep || keep.has(id)).sort()
   const lines: string[] = []
   for (const id of ids) {

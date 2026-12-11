@@ -205,3 +205,4 @@ a.button:hover { border-color: var(--dim); }
 .arc-row:hover canvas, .arc-row:focus-visible canvas { outline: 1px solid var(--human, #6cf); }
 .arc-label { font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: .4rem; }
 .arc-row canvas { width: 100%; height: 22px; display: block; }
+#act-text { width: 100%; box-sizing: border-box; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; resize: vertical; }

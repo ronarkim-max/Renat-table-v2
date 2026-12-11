@@ -17,7 +17,7 @@ import { motionSignals, type RenderResult } from '../core/engine.ts'
 import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import type { ParamValue } from '../core/types.ts'
-import { actDigest, actGbnf, actSpec, lowerAct, renderAct } from '../core/act.ts'
+import { actDigest, actGbnf, actScope, actSpec, lowerAct, reconcileAct, renderAct } from '../core/act.ts'
 import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -405,13 +405,17 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const origin = originOf(b.origin)
         if (typeof b.commandId === 'string' && RESERVED_COMMAND_ID.test(b.commandId)) return json(400, { ok: false, code: 'invalid-command', message: 'reserved commandId prefix' })
         const before = session.store.current.content
-        const low = lowerAct(before, session.store.registry, String(b.text ?? ''))
+        // replace: the text is the whole work (or the part around b.around within b.depth, as GET /api/act showed it)
+        const low = b.replace ? reconcileAct(before, session.store.registry, String(b.text ?? ''), Array.isArray(b.around) && b.around.length ? actScope(before, b.around.map(String), Math.max(0, Math.min(8, Number(b.depth ?? 1)))) : undefined) : lowerAct(before, session.store.registry, String(b.text ?? ''))
         if (!low.ok) return json(422, { ok: false, code: 'act-error', errors: low.errors })
         if (!low.ops.length) return json(200, { ok: true, head: session.store.current.head, digest: '' })
-        const label = `act: ${String(b.text ?? '').split('\n').find(x => x.trim() && !x.trim().startsWith('#'))?.trim().slice(0, 60) ?? ''}`
+        // the history line says what changes (the digest), not the first line of the text
+        let wouldBe: string
+        try { wouldBe = actDigest(before, applyOps(before, low.ops, session.store.registry, 'human').next) } catch { wouldBe = '' }
+        const label = `act: ${wouldBe.slice(0, 80) || String(b.text ?? '').trim().split('\n')[0]!.slice(0, 60)}`
         if (b.dry) {
           const pv = session.store.preview({ commandId: 'act-dry', expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops }) as any
-          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: actDigest(before, applyOps(before, low.ops, session.store.registry, 'human').next), preview: pv })
+          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: wouldBe, preview: pv })
         }
         if (origin !== 'human') {
           const bad = await session.badShapes(low.ops)

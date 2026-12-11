@@ -215,3 +215,33 @@ test('the host: an agent reads the work as Act, writes Act (one revision, digest
   const g = await (await fetch(`${base}/api/act/grammar`, { headers: H })).text()
   assert.match(g, /^add ::= /m)
 })
+
+test('a person edits the text of a view and applies it: only what they changed changes, the rest is kept', async t => {
+  const { reconcileAct, actScope } = await import('../src/core/act.ts')
+  const s = Session.create(tmp(t), 'act8'); t.after(() => s.close())
+  let h = s.store.current.head
+  const r = lowerAct(s.store.current.content, s.store.registry, PIECE + 'protect lp.freq\n')
+  assert.ok(r.ok)
+  assert.ok(s.commit({ commandId: 'a', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'p', ops: r.ops }).ok)
+  const c = s.store.current.content, reg = s.store.registry
+  // unchanged text: nothing to do
+  const same = reconcileAct(c, reg, renderAct(c, reg))
+  assert.ok(same.ok && same.ops.length === 0, JSON.stringify(same))
+  const sameP = reconcileAct(c, reg, renderAct(c, reg, { around: ['lfo'], depth: 1 }), actScope(c, ['lfo'], 1))
+  assert.ok(sameP.ok && sameP.ops.length === 0, JSON.stringify(sameP))
+  // the view around the LFO, edited: a new rate, the LFO replaced by a slower noise, a value of the filter
+  const view = renderAct(c, reg, { around: ['lfo'], depth: 1 })
+  const edited = view.replace(/^lfo = .*$/m, 'wob = noise(amp=0.2)').replace(/^lfo\.out -> lp\.cutoff_mod$/m, 'wob -> lp.cutoff_mod').replace(/freq=800/, 'freq=650')
+  const rr = reconcileAct(c, reg, edited, actScope(c, ['lfo'], 1))
+  assert.ok(rr.ok, JSON.stringify(rr))
+  h = s.store.current.head
+  assert.ok(s.commit({ commandId: 'b', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'edit', ops: rr.ok ? rr.ops : [] }).ok)
+  const d = s.store.current.content
+  assert.ok(!d.nodes.lfo && d.nodes.wob)
+  assert.equal(d.nodes.lp!.params.freq, 650)
+  assert.deepEqual(d.nodes.lp!.protected, ['freq'], 'the protection the text does not show is kept')
+  assert.deepEqual(d.nodes.lp!.at, c.nodes.lp!.at, 'and its place')
+  // connections from the part to nodes outside it (osc -> lp, lp -> spk) are still there, with their ids
+  for (const e of Object.values(c.edges).filter(e => e.from.node !== 'lfo')) assert.ok(d.edges[e.id], e.id)
+  assert.equal(Object.values(d.edges).filter(e => e.from.node === 'wob' && e.to.node === 'lp').length, 1)
+})

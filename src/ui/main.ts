@@ -2729,3 +2729,25 @@ $('loudness').onclick = async () => {
   const g = r.suggested_gain_db
   toast(`음량 ${r.integrated_lufs} LUFS · 표본 사이 최댓값 ${r.true_peak_dbtp} dBTP${r.samples_at_or_over_full_scale ? ` · 꽉 찬 표본 ${r.samples_at_or_over_full_scale}` : ''}${r.lr_correlation === 1 ? ' · 모노' : ''}. −16 LUFS로 맞추려면 출력 이득 ${g > 0 ? '+' : ''}${g} dB${g < r.target_lufs - r.integrated_lufs - 0.01 ? '(최댓값 때문에 덜)' : ''}`)
 }
+
+// ---------------------------------------------------------------- the work as text (Act)
+// the same structure as the graph, in a few lines: read it (the selected node and its neighbours, or the
+// whole work), change it, apply it (one undo step). Nodes left out of the text go; what the text does not
+// show (protection, place, overrides, time ranges) stays.
+let actAround: string[] = []
+async function actLoad() {
+  actAround = selected ? [selected] : []
+  const q = actAround.length ? `?around=${encodeURIComponent(actAround.join(','))}&depth=1` : ''
+  const r = await fetch(`/api/act${q}`)
+  ;($('act-text') as HTMLTextAreaElement).value = r.ok ? await r.text() : ''
+  $('act-scope').textContent = actAround.length ? `${actAround[0]}와 이웃` : '작품 전체'
+  $('act-result').textContent = ''
+}
+async function actApply() {
+  if (!view) return
+  const r = await api('/api/act', { text: ($('act-text') as HTMLTextAreaElement).value, replace: true, ...(actAround.length ? { around: actAround, depth: 1 } : {}), expected: { revision: view.head.revision, hash: view.head.hash } })
+  if (r.ok) { $('act-result').textContent = r.digest ? `바뀜: ${r.digest}` : '바뀐 것 없음'; await refresh(); await actLoad() }
+  else $('act-result').textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
+}
+$('act-load').onclick = () => void actLoad()
+$('act-apply').onclick = () => void actApply()
