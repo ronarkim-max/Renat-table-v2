@@ -51,3 +51,17 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 ## 식 언어 문법 (제약 디코딩)
 
 `GET /api/grammar?kind=shape|number|motion` → `{ format: "gbnf", grammar, examples }`. 형상(`mesh_view` `shape`, vec3: `p`, `n`, `t`, `s1..s4`, `pi`), 수(f32), 움직임(`motion`, vec3: `p`, `v`, `r`, `l`, …)의 문법이다. llama.cpp 등에서 이 문법으로 디코딩하면 Table이 그 자리에서 컴파일하는 식만 나온다(타입 포함). 크기 한도(4000자, 1024부분, 깊이 64)는 디코더의 토큰 한도로 두고, Table은 그래도 컴파일 때 확인한다. 읽기 전용이며 에이전트도 쓸 수 있다.
+
+## Act (짧은 글로 읽고 쓰기)
+
+- `GET /api/act/spec` — 문장과 모듈 이름(짧게). `?module=oscillator` — 그 모듈의 입력·출력·값.
+- `GET /api/act` — 작품을 Act로(기본값과 다른 값만). `?around=a,b&depth=1` — 그 노드와 이웃만, 바깥 연결 수는 주석.
+- `POST /api/act` `{ text, expected: { revision, hash }, origin, commandId?, dry? }` — 한 revision으로 적용, 답은 `{ ok, head, digest }`(예: `+osc ~lp.freq=900 +osc.out->lp.in`). 오류는 `422 { errors: [{ line, message }] }`이고 아무것도 바뀌지 않는다. 보호 충돌은 `/api/commit`과 같이 대기 후보.
+
+```
+osc = oscillator(freq=110, amp=0.6, shape=saw)
+lp = filter(freq=800)
+spk = audio_out(gain=0.4)
+osc -> lp.in
+lp.out -> spk.left, spk.right
+```

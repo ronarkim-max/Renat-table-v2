@@ -1,0 +1,504 @@
+/**
+ * Act — a short, line-based text for editing a work, lowered to the ordinary typed commands (Op[]) and
+ * committed as one revision through the same store rules (protection, pending, undo). It is not a second
+ * document: the World Graph stays the one source, and `renderAct` writes any part of it back as Act text, so
+ * a person and RENAT AI read and edit the same structure in the same few lines.
+ *
+ * Ideas taken from existing work instead of invented here: Sculta's `name = expr` statements, keyword
+ * selectors instead of guessed indices, strict transactional evaluation (any error: nothing applies) and a
+ * delta-first result (what changed, collapsed); the "typed return shape" finding of code-mode tool studies
+ * (the reply keeps its types); scoped subgraphs instead of the whole work (HDSL-style local retrieval).
+ *
+ *   osc = oscillator(freq=220, amp=0.5)      add a node (module by its short name; `@audio` / `@control`;
+ *                                            the node's own seed=3, label="Bass" may follow the values)
+ *   osc.freq = 330                           set a value (number, "text", true/false, or an enum word)
+ *   osc.out -> spk.left, spk.right           connect (ports may be left out when only one fits)
+ *   osc.out -> fold.in delay=1               a delayed (feedback) connection
+ *   del osc.out -> spk.left   del osc        remove a connection, a node (with its connections)
+ *   protect osc.freq osc.amp   unprotect osc.freq
+ *   title "Night tide"   clock rate=200 duration=8 audio=48000
+ *
+ * New nodes are made first, then the other lines run in the order written. A node is named by its id, by "its label" in quotes, or by [module] when exactly one node runs that
+ * module; more than one match is an error that lists them (never a guess). `#` starts a comment; `;` also
+ * ends a statement.
+ */
+import { autoLayout } from './layout.ts'
+import { applyOps } from './document.ts'
+import { effectiveManifest, paramSpec, portCompatibility, POLYMORPHIC, resolveParams } from './contract.ts'
+import type { Registry, ModuleEntry } from './registry.ts'
+import type { EdgeDoc, Manifest, NodeDoc, Op, ParamValue, WorkContent } from './types.ts'
+
+export interface ActError { line: number; message: string }
+export type ActResult = { ok: true; ops: Op[]; names: Record<string, string> } | { ok: false; errors: ActError[] }
+
+// ---------------------------------------------------------------- tokens
+
+type Tok = { k: 'id' | 'num' | 'str' | 'sym'; v: string }
+function lex(s: string): Tok[] | string {
+  const out: Tok[] = []
+  let i = 0
+  while (i < s.length) {
+    const c = s[i]!
+    if (c === ' ' || c === '\t') { i++; continue }
+    if (c === '"') {
+      let j = i + 1, v = ''
+      while (j < s.length && s[j] !== '"') { if (s[j] === '\\' && j + 1 < s.length) { v += s[j + 1]; j += 2 } else v += s[j++] }
+      if (j >= s.length) return 'a text in quotes is not closed'
+      out.push({ k: 'str', v }); i = j + 1; continue
+    }
+    const num = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?/.exec(s.slice(i))
+    if (num && (c !== '-' || !out.length || out[out.length - 1]!.k === 'sym' && out[out.length - 1]!.v !== ']' && out[out.length - 1]!.v !== ')')) { out.push({ k: 'num', v: num[0] }); i += num[0].length; continue }
+    const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(i))
+    if (id) { out.push({ k: 'id', v: id[0] }); i += id[0].length; continue }
+    if (s.startsWith('->', i)) { out.push({ k: 'sym', v: '->' }); i += 2; continue }
+    if ('=(),.[]@'.includes(c)) { out.push({ k: 'sym', v: c }); i++; continue }
+    return `unexpected '${c}'`
+  }
+  return out
+}
+
+/** Statements: one per line (or `;`), `#` comments; each keeps its line number. */
+function statements(text: string): { line: number; toks: Tok[] | string }[] {
+  const out: { line: number; toks: Tok[] | string }[] = []
+  text.split('\n').forEach((raw, n) => {
+    // a # inside quotes is text
+    let s = '', q = false
+    for (const ch of raw) { if (ch === '"') q = !q; if (ch === '#' && !q) break; s += ch }
+    let part = '', inQ = false
+    for (const ch of s + ';') {
+      if (ch === '"') inQ = !inQ
+      if (ch === ';' && !inQ) { if (part.trim()) out.push({ line: n + 1, toks: lex(part.trim()) }); part = '' } else part += ch
+    }
+  })
+  return out
+}
+
+// ---------------------------------------------------------------- names
+
+/** The short name a module is written by: the last part of its id (`renat.prim.oscillator` → `oscillator`). */
+export function shortName(id: string): string { return id.split('.').at(-1) ?? id }
+
+function findModule(c: WorkContent, reg: Registry, name: string): ModuleEntry | string {
+  const ids = new Set<string>()
+  for (const e of reg.list()) if (e.manifest.module.id === name || shortName(e.manifest.module.id) === name) ids.add(e.manifest.module.id)
+  if (!ids.size) return `no module ${name}`
+  if (ids.size > 1) return `${name} is more than one module: ${[...ids].sort().join(', ')} (write the full id)`
+  const id = [...ids][0]!
+  // the current native version (an older one is named with version="…"), else the one this work pins, else
+  // the newest stored one
+  const native = reg.list().find(e => e.kind === 'native' && !e.archived && e.manifest.module.id === id)
+  if (native) return native
+  const pinned = Object.values(c.modules).filter(p => p.id === id)
+  if (pinned.length === 1) return reg.get(pinned[0]!.hash) ?? `module ${id} is pinned but not available`
+  const stored = reg.list().filter(e => e.manifest.module.id === id).sort((a, b) => cmpVersion(b.manifest.module.version, a.manifest.module.version))
+  return stored[0] ?? `no module ${name}`
+}
+function cmpVersion(a: string, b: string): number { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0 }
+
+// ---------------------------------------------------------------- domains
+
+/**
+ * Which new domain-polymorphic nodes (added without @audio/@control) run at audio rate: those joined to an
+ * audio port, directly or through other such nodes. Decided over the whole text before any command, so the
+ * order of the lines does not matter.
+ */
+function inferAudio(stmts: { toks: Tok[] | string }[], c: WorkContent, reg: Registry): Set<string> {
+  const free = new Set<string>() // polymorphic, added here, no domain written
+  const fixed = new Map<string, Manifest>() // the rest: their ports' domains are what they are
+  for (const [id, n] of Object.entries(c.nodes)) { const e = reg.get(n.module); if (e) fixed.set(id, effectiveManifest(e.manifest, n)) }
+  const links: [string, string | undefined, string, string | undefined][] = []
+  for (const st of stmts) {
+    const t = st.toks
+    if (typeof t === 'string' || !t.length) continue
+    if (t[0]!.k === 'id' && t[1]?.v === '=' && t[2]?.k === 'id' && t[3]?.v === '(') {
+      const e = findModule(c, reg, t[2].v)
+      if (typeof e === 'string') continue
+      const at = t.findIndex(x => x.v === '@'), d = at > 0 ? t[at + 1]?.v : undefined
+      if (e.manifest.capabilities.includes(POLYMORPHIC) && !d) free.add(t[0]!.v)
+      else fixed.set(t[0]!.v, effectiveManifest(e.manifest, { ...(d === 'audio' || d === 'control' ? { domain: d } : {}) }))
+      continue
+    }
+    const arrow = t.findIndex(x => x.v === '->')
+    if (arrow > 0 && t[0]!.v !== 'del') {
+      const end = (a: number, b: number): [string, string | undefined] | null => {
+        const x = t.slice(a, b)
+        if (x[0]?.k !== 'id') return null // labels and [module] name nodes that exist already: fixed
+        return [x[0].v, x[1]?.v === '.' ? x[2]?.v : undefined]
+      }
+      const from = end(0, arrow)
+      let i = arrow + 1
+      while (i < t.length && from) {
+        let j = i
+        while (j < t.length && t[j]!.v !== ',') j++
+        const to = end(i, j)
+        if (to && to[0] !== 'delay') links.push([from[0], from[1], to[0], to[1]])
+        i = j + 1
+      }
+    }
+  }
+  const audio = new Set<string>()
+  const isAudio = (id: string, port: string | undefined, dir: 'in' | 'out'): boolean => {
+    if (free.has(id)) return audio.has(id)
+    const m = fixed.get(id)
+    if (!m) return false
+    const ps = m.ports.filter(p => p.direction === dir && p.type === 'signal' && (!port || p.id === port))
+    return ps.length > 0 && ps.every(p => p.time_domain === 'audio')
+  }
+  for (let changed = true; changed;) {
+    changed = false
+    for (const [a, ap, b, bp] of links) {
+      if (free.has(a) && !audio.has(a) && isAudio(b, bp, 'in')) { audio.add(a); changed = true }
+      if (free.has(b) && !audio.has(b) && isAudio(a, ap, 'out')) { audio.add(b); changed = true }
+    }
+  }
+  return audio
+}
+
+// ---------------------------------------------------------------- lowering
+
+/**
+ * Lower Act text to commands against `content`. Strict: any error and no command is returned. New nodes are
+ * placed by the workspace's auto layout. A new domain-polymorphic node joined (directly or through others) to
+ * an audio port runs at audio rate unless the text set `@control` ([`inferAudio`]).
+ */
+export function lowerAct(content: WorkContent, reg: Registry, text: string): ActResult {
+  const errors: ActError[] = []
+  const ops: Op[] = []
+  // lowering checks structure (names, types, ports); protection and pins are the commit's to enforce, with
+  // its own outcome for each author (a waiting candidate for an agent), so they are lifted in this copy only
+  let c: WorkContent = { ...content, nodes: Object.fromEntries(Object.entries(content.nodes).map(([k, n]) => [k, { ...n, protected: [], pinned: false }])) }
+  const names: Record<string, string> = {}
+  const added = new Set<string>()
+  const man = (nodeId: string): Manifest | null => { const n = c.nodes[nodeId]; const e = n && reg.get(n.module); return e && n ? effectiveManifest(e.manifest, n) : null }
+  const step = (line: number, op: Op): boolean => {
+    try { c = applyOps(c, [op], reg, 'human').next; ops.push(op); return true } catch (e) { errors.push({ line, message: (e as Error).message }); return false }
+  }
+  const nodeRef = (toks: Tok[], i: number): { id: string; next: number } | string => {
+    const t = toks[i]
+    if (!t) return 'a node is missing'
+    if (t.k === 'str') {
+      const m = Object.values(c.nodes).filter(n => n.label === t.v)
+      if (m.length === 1) return { id: m[0]!.id, next: i + 1 }
+      return m.length ? `"${t.v}" names ${m.length} nodes: ${m.map(n => n.id).join(', ')}` : `no node labelled "${t.v}"`
+    }
+    if (t.k === 'sym' && t.v === '[') {
+      const mod = toks[i + 1], close = toks[i + 2]
+      if (mod?.k !== 'id' || close?.v !== ']') return 'write [module]'
+      const m = Object.values(c.nodes).filter(n => { const p = c.modules[n.module]; return p && (p.id === mod.v || shortName(p.id) === mod.v) })
+      if (m.length === 1) return { id: m[0]!.id, next: i + 3 }
+      return m.length ? `[${mod.v}] matches ${m.length} nodes: ${m.map(n => n.id).join(', ')}` : `no node runs ${mod.v}`
+    }
+    if (t.k === 'id') { if (c.nodes[t.v]) return { id: t.v, next: i + 1 }; return `no node ${t.v}` }
+    return `expected a node, found '${t.v}'`
+  }
+  // a node with an optional .port
+  const endpoint = (toks: Tok[], i: number): { id: string; port?: string; next: number } | string => {
+    const r = nodeRef(toks, i)
+    if (typeof r === 'string') return r
+    if (toks[r.next]?.v === '.' && toks[r.next + 1]?.k === 'id') return { id: r.id, port: toks[r.next + 1]!.v, next: r.next + 2 }
+    return r
+  }
+  const value = (t: Tok | undefined, spec: ReturnType<typeof paramSpec>): ParamValue | string => {
+    if (!t) return 'a value is missing'
+    if (t.k === 'num') return Number(t.v)
+    if (t.k === 'str') return t.v
+    if (t.k === 'id') { if (t.v === 'true') return true; if (t.v === 'false') return false; if (spec?.type === 'enum') return t.v; return `${t.v}: write text in quotes` }
+    return `unexpected '${t.v}'`
+  }
+  const choosePort = (nodeId: string, dir: 'in' | 'out', other?: { node: string; port: string }): string => {
+    const m = man(nodeId)!
+    let ps = m.ports.filter(p => p.direction === dir)
+    if (dir === 'in') ps = ps.filter(p => !Object.values(c.edges).some(e => e.to.node === nodeId && e.to.port === p.id))
+    if (other) {
+      const om = man(other.node)!, op = om.ports.find(p => p.id === other.port && p.direction !== dir)
+      if (op) ps = ps.filter(p => p.type === op.type)
+    }
+    if (ps.length === 1) return ps[0]!.id
+    throw new Error(ps.length ? `${nodeId}: which ${dir === 'in' ? 'input' : 'output'}? ${ps.map(p => `${nodeId}.${p.id}`).join(', ')}` : `${nodeId} has no free ${dir === 'in' ? 'input' : 'output'} that fits`)
+  }
+  // new nodes first (in the order written), then every other statement in the order written: a line may use
+  // a node made further down
+  const all = statements(text)
+  const isAdd = (x: { toks: Tok[] | string }) => typeof x.toks !== 'string' && x.toks[0]?.k === 'id' && x.toks[1]?.v === '=' && x.toks[2]?.k === 'id' && x.toks[3]?.v === '('
+  const stmts = [...all.filter(isAdd), ...all.filter(x => !isAdd(x))]
+  const audioNodes = inferAudio(stmts, c, reg)
+  for (const st of stmts) {
+    const before = errors.length
+    const err = (m: string) => errors.push({ line: st.line, message: m })
+    if (typeof st.toks === 'string') { err(st.toks); continue }
+    const t = st.toks
+    try {
+      const w = t[0]!.v
+      // title "…"
+      if (w === 'title' && t[0]!.k === 'id' && t[1]?.k === 'str') { step(st.line, { op: 'setTitle', title: t[1].v }); continue }
+      // clock rate=… duration=… audio=… frame=…
+      if (w === 'clock' && t[0]!.k === 'id' && t[1]?.k === 'id') {
+        const kv = pairs(t, 1)
+        if (typeof kv === 'string') { err(kv); continue }
+        const n = (k: string) => (kv[k] !== undefined ? Number(kv[k]) : undefined)
+        step(st.line, { op: 'setClock', rate_hz: n('rate') ?? c.clock.rate_hz, duration_s: n('duration') ?? c.clock.duration_s, ...(n('audio') ?? c.clock.audio_hz ? { audio_hz: n('audio') ?? c.clock.audio_hz } : {}), ...(n('frame') ?? c.clock.frame_hz ? { frame_hz: n('frame') ?? c.clock.frame_hz } : {}) })
+        continue
+      }
+      // protect / unprotect a.p b.q
+      if ((w === 'protect' || w === 'unprotect') && t[0]!.k === 'id') {
+        const want = new Map<string, Set<string>>()
+        let i = 1
+        while (i < t.length) {
+          const e = endpoint(t, i)
+          if (typeof e === 'string' || !e.port) { err(typeof e === 'string' ? e : 'write node.value'); break }
+          const node = c.nodes[e.id]!
+          if (!paramSpec(man(e.id)!, e.port)) { err(`${e.id} has no value ${e.port}`); break }
+          if (!want.has(e.id)) want.set(e.id, new Set(content.nodes[e.id]?.protected ?? []))
+          void node
+          if (w === 'protect') want.get(e.id)!.add(e.port); else want.get(e.id)!.delete(e.port)
+          i = e.next
+        }
+        if (errors.length === before) for (const [id, ps] of want) step(st.line, { op: 'setProtected', node: id, params: [...ps].sort() })
+        continue
+      }
+      // del a.x -> b.y   |   del a
+      if (w === 'del' && t[0]!.k === 'id') {
+        const a = endpoint(t, 1)
+        if (typeof a === 'string') { err(a); continue }
+        if (t[a.next]?.v === '->') {
+          const b = endpoint(t, a.next + 1)
+          if (typeof b === 'string') { err(b); continue }
+          const hit = Object.values(c.edges).filter(e => e.from.node === a.id && (!a.port || e.from.port === a.port) && e.to.node === b.id && (!b.port || e.to.port === b.port))
+          if (!hit.length) { err(`no connection ${a.id}${a.port ? '.' + a.port : ''} -> ${b.id}${b.port ? '.' + b.port : ''}`); continue }
+          for (const e of hit) step(st.line, { op: 'disconnect', id: e.id })
+        } else if (a.next === t.length && !a.port) {
+          // its connections go first (each its own command, so a protected one stops it with its reason)
+          for (const e of Object.values(c.edges).filter(e => e.from.node === a.id || e.to.node === a.id)) if (!step(st.line, { op: 'disconnect', id: e.id })) break
+          if (errors.length === before) step(st.line, { op: 'removeNode', id: a.id })
+        } else err('write del node, or del a.out -> b.in')
+        continue
+      }
+      // name = module(k=v, …) [@domain]
+      if (t[0]!.k === 'id' && t[1]?.v === '=' && t[2]?.k === 'id' && t[3]?.v === '(') {
+        const id = t[0]!.v
+        if (c.nodes[id]) { err(`${id} already exists (set its values with ${id}.value = …)`); continue }
+        let e = findModule(c, reg, t[2].v)
+        if (typeof e === 'string') { err(e); continue }
+        // version="0.1.11": an older (kept) version of the module, as a work pinned to it runs it
+        const vi = t.findIndex((x, k) => k > 3 && x.k === 'id' && x.v === 'version' && t[k + 1]?.v === '=' && t[k + 2]?.k === 'str')
+        if (vi > 0 && !paramSpec(e.manifest, 'version')) {
+          const want = t[vi + 2]!.v, mid = e.manifest.module.id
+          const hit = reg.list().find(x => x.manifest.module.id === mid && x.manifest.module.version === want)
+          if (!hit) { err(`${t[2].v} has no version ${want} here`); continue }
+          e = hit
+        }
+        let i = 4
+        const given: Record<string, ParamValue> = {}
+        let seed = 0, label = id
+        while (t[i] && t[i]!.v !== ')') {
+          if (t[i]!.k !== 'id' || t[i + 1]?.v !== '=') { err(`write ${t[2].v}(name=value, …)`); break }
+          // seed= and label= belong to the node, not the module (unless the module has a value so named)
+          if (t[i]!.v === 'seed' && !paramSpec(e.manifest, 'seed') && t[i + 2]?.k === 'num') { seed = Number(t[i + 2]!.v); i += 3; if (t[i]?.v === ',') i++; continue }
+          if (t[i]!.v === 'label' && !paramSpec(e.manifest, 'label') && t[i + 2]?.k === 'str') { label = t[i + 2]!.v; i += 3; if (t[i]?.v === ',') i++; continue }
+          if (t[i]!.v === 'version' && !paramSpec(e.manifest, 'version') && t[i + 2]?.k === 'str') { i += 3; if (t[i]?.v === ',') i++; continue }
+          const spec = paramSpec(e.manifest, t[i]!.v)
+          if (!spec) { err(`${t[2].v} has no value ${t[i]!.v} (it has ${e.manifest.parameters.map(p => p.id).join(', ')})`); break }
+          const v = value(t[i + 2], spec)
+          if (typeof v === 'string' && t[i + 2]?.k !== 'str' && !(spec.type === 'enum' && t[i + 2]?.k === 'id')) { err(v); break }
+          given[t[i]!.v] = v as ParamValue
+          i += 3
+          if (t[i]?.v === ',') i++
+        }
+        if (errors.length > before) continue
+        if (t[i]?.v !== ')') { err("missing ')'"); continue }
+        i++
+        let domain: 'audio' | 'control' | undefined = audioNodes.has(id) ? 'audio' : undefined
+        if (t[i]?.v === '@') {
+          const d = t[i + 1]?.v
+          if (d !== 'audio' && d !== 'control') { err('write @audio or @control'); continue }
+          if (!e.manifest.capabilities.includes(POLYMORPHIC)) { err(`${t[2].v} runs at one rate; it takes no @${d}`); continue }
+          domain = d; i += 2
+        }
+        if (i !== t.length) { err(`unexpected '${t[i]!.v}'`); continue }
+        let params: Record<string, ParamValue>
+        try { params = resolveParams(e.manifest, given) } catch (x) { err((x as Error).message); continue }
+        // only what was written is kept in the document (the rest are the module's defaults)
+        void params
+        const h = e.manifest.module.hash
+        if (!c.modules[h]) step(st.line, { op: 'pinModule', pin: reg.pinOf(h) })
+        const node: NodeDoc = { id, module: h, label, params: given, seed, protected: [], state: null, at: { x: 0, y: 0 }, ...(domain ? { domain } : {}) }
+        if (step(st.line, { op: 'addNode', node })) added.add(id)
+        continue
+      }
+      // a.p = v
+      {
+        const a = endpoint(t, 0)
+        if (typeof a !== 'string' && a.port && t[a.next]?.v === '=' && !paramSpec(man(a.id)!, a.port) && (a.port === 'seed' || a.port === 'label')) {
+          const v = t[a.next + 1]
+          if (a.port === 'seed' && v?.k === 'num') step(st.line, { op: 'setSeed', node: a.id, seed: Number(v.v) })
+          else if (a.port === 'label' && v?.k === 'str') step(st.line, { op: 'setNodeMeta', node: a.id, label: v.v })
+          else err(`write ${a.id}.${a.port} = ${a.port === 'seed' ? 'a number' : '"text"'}`)
+          continue
+        }
+        if (typeof a !== 'string' && a.port && t[a.next]?.v === '=') {
+          const spec = paramSpec(man(a.id)!, a.port)
+          if (!spec) { err(`${a.id} has no value ${a.port} (it has ${man(a.id)!.parameters.map(p => p.id).join(', ')})`); continue }
+          const v = value(t[a.next + 1], spec)
+          if (typeof v === 'string' && t[a.next + 1]?.k !== 'str' && !(spec.type === 'enum' && t[a.next + 1]?.k === 'id')) { err(v); continue }
+          if (a.next + 2 !== t.length) { err(`unexpected '${t[a.next + 2]!.v}'`); continue }
+          step(st.line, { op: 'setParam', node: a.id, param: a.port, value: v as ParamValue })
+          continue
+        }
+        // a.x -> b.y, c.z [delay=n]
+        if (typeof a !== 'string' && t[a.next]?.v === '->') {
+          let i = a.next + 1
+          const targets: { id: string; port?: string }[] = []
+          let delay: number | undefined
+          while (i < t.length) {
+            if (t[i]!.k === 'id' && t[i]!.v === 'delay' && t[i + 1]?.v === '=' && t[i + 2]?.k === 'num') { delay = Number(t[i + 2]!.v); i += 3; continue }
+            const b = endpoint(t, i)
+            if (typeof b === 'string') { err(b); break }
+            targets.push(b); i = b.next
+            if (t[i]?.v === ',') i++
+          }
+          if (errors.length > before) continue
+          if (!targets.length) { err('connect to what?'); continue }
+          for (const b of targets) {
+            const fromPort = a.port ?? choosePort(a.id, 'out', b.port ? { node: b.id, port: b.port } : undefined)
+            const toPort = b.port ?? choosePort(b.id, 'in', { node: a.id, port: fromPort })
+            const from = { node: a.id, port: fromPort }, to = { node: b.id, port: toPort }
+            const fp = man(a.id)!.ports.find(p => p.id === fromPort && p.direction === 'out'), tp = man(b.id)!.ports.find(p => p.id === toPort && p.direction === 'in')
+            if (!fp) { err(`${a.id} has no output ${fromPort}`); break }
+            if (!tp) { err(`${b.id} has no input ${toPort}`); break }
+            const pc = portCompatibility(fp, tp)
+            if (pc.errors.length) { err(`${a.id}.${fromPort} -> ${b.id}.${toPort}: ${pc.errors.map(x => x.message).join('; ')}`); break }
+            // the input's old connection gives way (an input takes one connection)
+            for (const old of Object.values(c.edges)) if (old.to.node === b.id && old.to.port === toPort) step(st.line, { op: 'disconnect', id: old.id })
+            const edge: EdgeDoc = { id: edgeId(c, from, to), from, to, ...(delay ? { delay } : {}) }
+            step(st.line, { op: 'connect', edge })
+          }
+          continue
+        }
+        if (typeof a === 'string' && t[0]!.k !== 'id') { err(a); continue }
+      }
+      err(`not an Act statement: ${t.map(x => (x.k === 'str' ? JSON.stringify(x.v) : x.v)).join(' ')}`)
+    } catch (e) { errors.push({ line: st.line, message: (e as Error).message }) }
+  }
+  if (errors.length) return { ok: false, errors }
+  // place the new nodes (the same layout as the workspace's tidy)
+  if (added.size) {
+    const pos = autoLayout(c, id => { const m = man(id); return { ins: m?.ports.filter(p => p.direction === 'in').length ?? 1, outs: m?.ports.filter(p => p.direction === 'out').length ?? 1 } }, [...added])
+    for (const op of ops) if (op.op === 'addNode' && pos[op.node.id]) op.node = { ...op.node, at: pos[op.node.id]! }
+  }
+  for (const id of added) names[id] = id
+  return { ok: true, ops, names }
+}
+
+function pairs(t: Tok[], i: number): Record<string, string> | string {
+  const out: Record<string, string> = {}
+  while (i < t.length) {
+    if (t[i]!.k !== 'id' || t[i + 1]?.v !== '=' || t[i + 2]?.k !== 'num') return 'write name=number'
+    out[t[i]!.v] = t[i + 2]!.v; i += 3
+  }
+  return out
+}
+
+function edgeId(c: WorkContent, from: { node: string; port: string }, to: { node: string; port: string }): string {
+  const base = `e_${from.node}_${from.port}_${to.node}_${to.port}`.replace(/[^A-Za-z0-9_-]/g, '_')
+  let id = base, k = 2
+  while (c.edges[id]) id = `${base}_${k++}`
+  return id
+}
+
+// ---------------------------------------------------------------- writing a work as Act
+
+const fmt = (v: ParamValue): string => (typeof v === 'string' ? JSON.stringify(v) : String(v))
+const isWord = (s: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)
+
+/**
+ * The work (or the part within `depth` connections of `around`) as Act text: nodes with the values that differ
+ * from their module's defaults, then connections. Applying it to a work without those nodes rebuilds the same
+ * graph (`test/act.test.ts`). Protections and the things only a person may set
+ * (overrides, time ranges, constraints, surfaces) are listed as comments, not commands.
+ */
+export function renderAct(c: WorkContent, reg: Registry, opts: { around?: string[]; depth?: number } = {}): string {
+  let keep: Set<string> | null = null
+  if (opts.around?.length) {
+    keep = new Set(opts.around.filter(id => c.nodes[id]))
+    for (let d = 0; d < (opts.depth ?? 1); d++) for (const e of Object.values(c.edges)) {
+      if (keep.has(e.from.node) || keep.has(e.to.node)) { keep.add(e.from.node); keep.add(e.to.node) }
+    }
+  }
+  const ids = Object.keys(c.nodes).filter(id => !keep || keep.has(id)).sort()
+  const lines: string[] = []
+  for (const id of ids) {
+    const n = c.nodes[id]!, e = reg.get(n.module), pin = c.modules[n.module]
+    const name = pin ? shortName(pin.id) : '?'
+    const ref = isWord(id) ? id : JSON.stringify(n.label)
+    const args = Object.entries(n.params).filter(([k, v]) => { const s = e && paramSpec(e.manifest, k); return !s || s.default !== v }).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${fmt(v)}`)
+    // a node on another version than the one Act would choose by name says which
+    const cur = pin && findModule({ ...c, modules: {} }, reg, pin.id)
+    if (pin && typeof cur !== 'string' && cur && cur.manifest.module.hash !== pin.hash) args.push(`version=${JSON.stringify(pin.version)}`)
+    if (n.seed) args.push(`seed=${n.seed}`)
+    if (n.label !== id) args.push(`label=${JSON.stringify(n.label)}`)
+    const notes: string[] = []
+    if (n.protected.length) notes.push(`protected ${n.protected.join(' ')}`)
+    if (n.pinned) notes.push('pinned')
+    if (Object.keys(n.overrides ?? {}).length) notes.push(`overrides ${Object.keys(n.overrides!).join(' ')}`)
+    if (Object.keys(n.regions ?? {}).length) notes.push(`time ranges ${Object.keys(n.regions!).join(' ')}`)
+    lines.push(`${ref} = ${name}(${args.join(', ')})${n.domain ? ` @${n.domain}` : ''}${notes.length ? `  # ${notes.join('; ')}` : ''}`)
+  }
+  const ref = (id: string) => (isWord(id) ? id : JSON.stringify(c.nodes[id]?.label ?? id))
+  for (const e of Object.values(c.edges).filter(e => !keep || (keep.has(e.from.node) && keep.has(e.to.node))).sort((a, b) => a.id.localeCompare(b.id))) {
+    lines.push(`${ref(e.from.node)}.${e.from.port} -> ${ref(e.to.node)}.${e.to.port}${e.delay ? ` delay=${e.delay}` : ''}`)
+  }
+  if (keep) {
+    const outside = Object.values(c.edges).filter(e => keep!.has(e.from.node) !== keep!.has(e.to.node)).length
+    if (outside) lines.push(`# ${outside} more connection(s) to nodes outside this view`)
+  }
+  return lines.join('\n') + (lines.length ? '\n' : '')
+}
+
+// ---------------------------------------------------------------- help and results
+
+/** Lazy help: the statements and the module names (short); with a module name, its inputs, outputs and values. */
+export function actSpec(reg: Registry, module?: string): string {
+  if (!module) {
+    const names = [...new Set(reg.list().filter(e => !e.archived).map(e => shortName(e.manifest.module.id)))].sort()
+    return [
+      'Act: one statement per line, applied together or not at all (one undo step).',
+      'n = module(k=v, ...) [@audio|@control]   n.k = v   a.out -> b.in, c.in [delay=1]',
+      'del n   del a.out -> b.in   protect n.k   unprotect n.k   title "..."   clock rate=200 duration=8 audio=48000',
+      'nodes: id, "label", or [module] when one node runs it. values: 1.5, "text", true, enum words. ports may be left out when only one fits.',
+      `modules: ${names.join(' ')}`,
+      'details: spec <module>',
+    ].join('\n')
+  }
+  const e = reg.list().filter(x => !x.archived && (x.manifest.module.id === module || shortName(x.manifest.module.id) === module))
+  if (!e.length) return `no module ${module}`
+  const m = e[0]!.manifest
+  const port = (p: Manifest['ports'][number]) => `${p.id}${p.type !== 'signal' ? `:${p.type}` : ''}${p.unit && p.unit !== '1' ? `[${p.unit}]` : ''}${p.time_domain === 'audio' ? '~' : ''}${p.optional ? '?' : ''}`
+  const val = (p: Manifest['parameters'][number]) => `${p.id}=${typeof p.default === 'string' ? JSON.stringify(p.default) : p.default}${p.type === 'enum' ? ` {${(p.choices ?? []).join('|')}}` : p.range ? ` [${p.range[0] ?? ''}..${p.range[1] ?? ''}]` : ''}${p.unit && p.unit !== '1' ? ` ${p.unit}` : ''}`
+  return [
+    `${shortName(m.module.id)} ${m.module.version}${m.module.title ? ` — ${m.module.title}` : ''}${m.capabilities.includes(POLYMORPHIC) ? ' (@audio or @control)' : ''}`,
+    `in: ${m.ports.filter(p => p.direction === 'in').map(port).join(' ') || '-'}`,
+    `out: ${m.ports.filter(p => p.direction === 'out').map(port).join(' ') || '-'}`,
+    `values: ${m.parameters.map(val).join(', ') || '-'}`,
+  ].join('\n')
+}
+
+/** What a commit changed, in a few words: +added ~changed −removed nodes and connections. */
+export function actDigest(before: WorkContent, after: WorkContent): string {
+  const out: string[] = []
+  for (const id of Object.keys(after.nodes)) if (!before.nodes[id]) out.push(`+${id}`)
+  for (const id of Object.keys(before.nodes)) if (!after.nodes[id]) out.push(`-${id}`)
+  for (const [id, n] of Object.entries(after.nodes)) {
+    const b = before.nodes[id]
+    if (!b) continue
+    for (const k of new Set([...Object.keys(n.params), ...Object.keys(b.params)])) if (JSON.stringify(n.params[k]) !== JSON.stringify(b.params[k])) out.push(`~${id}.${k}=${n.params[k] === undefined ? 'default' : fmt(n.params[k]!)}`)
+    if (JSON.stringify(n.protected) !== JSON.stringify(b.protected)) out.push(`~${id} protected ${n.protected.join(' ') || '-'}`)
+    if (n.domain !== b.domain) out.push(`~${id} @${n.domain ?? 'default'}`)
+  }
+  const ek = (e: EdgeDoc) => `${e.from.node}.${e.from.port}->${e.to.node}.${e.to.port}${e.delay ? ` delay=${e.delay}` : ''}`
+  const be = new Set(Object.values(before.edges).map(ek)), ae = new Set(Object.values(after.edges).map(ek))
+  for (const k of ae) if (!be.has(k)) out.push(`+${k}`)
+  for (const k of be) if (!ae.has(k)) out.push(`-${k}`)
+  if (before.title !== after.title) out.push(`title ${JSON.stringify(after.title)}`)
+  if (JSON.stringify(before.clock) !== JSON.stringify(after.clock)) out.push(`clock ${after.clock.rate_hz}/${after.clock.duration_s}s`)
+  return out.join(' ')
+}

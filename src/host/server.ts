@@ -17,6 +17,8 @@ import { motionSignals, type RenderResult } from '../core/engine.ts'
 import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import type { ParamValue } from '../core/types.ts'
+import { actDigest, actSpec, lowerAct, renderAct } from '../core/act.ts'
+import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
 import { noteOf, pitchAt } from '../core/features.ts'
@@ -139,6 +141,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
 
   const server = createServer(async (req, res) => {
     const json = (status: number, data: unknown) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)) }
+    const text = (status: number, body: string) => { res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(body) }
     try {
       const hostHdr = (req.headers.host ?? '').replace(/:\d+$/, '')
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostHdr)) return json(421, { error: 'host not allowed' })
@@ -340,6 +343,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       // the expression language as a typed grammar (GBNF) for constrained decoding: an AI writes only expressions
       // Table compiles (?kind=shape|number|motion). Read-only; agents may.
+      // the work (or the part around some nodes) as Act text, and the lazy help
+      if (req.method === 'GET' && p === '/api/act') { const q = url.searchParams; return text(200, renderAct(session.store.current.content, session.store.registry, { ...(q.get('around') ? { around: q.get('around')!.split(',') } : {}), ...(q.has('depth') ? { depth: Math.max(0, Math.min(8, Number(q.get('depth')))) } : {}) })) }
+      if (req.method === 'GET' && p === '/api/act/spec') return text(200, actSpec(session.store.registry, url.searchParams.get('module') ?? undefined))
       if (req.method === 'GET' && p === '/api/grammar') { const r = await session.grammar(url.searchParams.get('kind') ?? 'shape'); return json(r.ok ? 200 : 422, r) }
       if (req.method === 'GET' && p === '/api/library/tools') return json(200, session.library.tools())
       const fg = req.method === 'GET' ? p.match(/^\/api\/fragments\/([0-9a-f]{16})$/) : null
@@ -388,6 +394,26 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
           if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}`, shapes: bad })
         }
         const r = session.commit({ ...b, origin }); return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/act') {
+        // Act text (src/core/act.ts) → the ordinary typed commands → one commit under the same rules as /api/commit
+        const origin = originOf(b.origin)
+        if (typeof b.commandId === 'string' && RESERVED_COMMAND_ID.test(b.commandId)) return json(400, { ok: false, code: 'invalid-command', message: 'reserved commandId prefix' })
+        const before = session.store.current.content
+        const low = lowerAct(before, session.store.registry, String(b.text ?? ''))
+        if (!low.ok) return json(422, { ok: false, code: 'act-error', errors: low.errors })
+        if (!low.ops.length) return json(200, { ok: true, head: session.store.current.head, digest: '' })
+        const label = `act: ${String(b.text ?? '').split('\n').find(x => x.trim() && !x.trim().startsWith('#'))?.trim().slice(0, 60) ?? ''}`
+        if (b.dry) {
+          const pv = session.store.preview({ commandId: 'act-dry', expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops }) as any
+          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: actDigest(before, applyOps(before, low.ops, session.store.registry, 'human').next), preview: pv })
+        }
+        if (origin !== 'human') {
+          const bad = await session.badShapes(low.ops)
+          if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}` })
+        }
+        const r = session.commit({ commandId: typeof b.commandId === 'string' ? b.commandId : `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops })
+        return json(r.ok ? 200 : 409, r.ok ? { ok: true, head: r.head, digest: actDigest(before, session.store.current.content) } : r)
       }
       if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
       if (p === '/api/sensitivity') {
