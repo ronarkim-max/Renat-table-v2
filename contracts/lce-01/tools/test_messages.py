@@ -16,3 +16,18 @@ def test_bounds_message_shows_observed():
 
 def test_passing_check_unchanged():
     assert c.check("out", [0.5], [{"check": "bounds", "min": 0, "max": 1}]) == []
+
+
+def test_resume_check_names_a_missing_step():
+    """A fixture whose @resume_equals_uninterrupted names a step the case did not run fails with a reason (it crashed)."""
+    case = {"id": "r", "expect": {"@resume_equals_uninterrupted": {"a": 0, "b": [1, 5], "port": "out", "atol": 0}}}
+    res = {"results": [{"op": "step", "ok": True, "value": {"out": [1.0]}}, {"op": "step", "ok": True, "value": {"out": [1.0]}}]}
+    r = c.score_case({}, case, res)
+    assert not r["ok"] and "step 5 does not exist (the case ran 2 step(s))" in r["fails"][0]
+
+
+def test_resume_check_names_a_missing_port():
+    case = {"id": "r", "expect": {"@resume_equals_uninterrupted": {"a": 0, "b": [1], "port": "out", "atol": 0}}}
+    res = {"results": [{"op": "step", "ok": True, "value": {"out": [1.0]}}, {"op": "step", "ok": True, "value": {"x": [1.0]}}]}
+    r = c.score_case({}, case, res)
+    assert not r["ok"] and "step 1 has no output 'out'" in r["fails"][0]

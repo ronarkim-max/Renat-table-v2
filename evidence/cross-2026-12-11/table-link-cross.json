@@ -1,0 +1,67 @@
+{
+ "what": "RENAT AI genesis.table_link (branch genesis/integration-01 a6e4b2f) against this Table host (Rust store): protection, conflict-pending, abrupt stop and reopen",
+ "renat_ai_tests": "tests/test_lce01.py, tests/test_table_link.py (incl. TableEndToEnd idea -> applied capability -> AI-free reopen) and contracts/lce-01/tools against this Table (claude/v2-p0-03 after eecd399): 19 passed, 1 skipped (ES6 number file not provided)",
+ "result": {
+  "passed": true,
+  "steps": [
+   {
+    "step": "the link reads the work (agent token)",
+    "passed": true,
+    "detail": {
+     "revision": 3,
+     "nodes": 23
+    }
+   },
+   {
+    "step": "the person protects a value",
+    "passed": true
+   },
+   {
+    "step": "an agent command on the protected value is not applied: a pending candidate (409 conflict-pending)",
+    "passed": true,
+    "detail": {
+     "ok": false,
+     "code": "conflict-pending",
+     "message": "not applied (protected: parameter freq is protected); kept as conflict-pending candidate pc-8a09895ab94d for a human to adopt or reject",
+     "pending": "pc-8a09895ab94d",
+     "reason": {
+      "code": "protected",
+      "message": "parameter freq is protected"
+     },
+     "head": {
+      "workId": "drone",
+      "branch": "main",
+      "revision": 4,
+      "hash": "0b3b675dff6144bfcb76f9ea9c000d5b52f8b633325b13daea15288a2938d0d3"
+     },
+     "http_status": 409
+    }
+   },
+   {
+    "step": "the work is unchanged and the person's value kept",
+    "passed": true,
+    "detail": {
+     "freq": 55
+    }
+   },
+   {
+    "step": "the candidate waits for the person",
+    "passed": true,
+    "detail": {
+     "pending": 1
+    }
+   },
+   {
+    "step": "after an abrupt stop and reopen: same head, protection and the pending candidate kept",
+    "passed": true,
+    "detail": {
+     "pending": 1
+    }
+   },
+   {
+    "step": "an agent command on an unprotected value applies",
+    "passed": true
+   }
+  ]
+ }
+}

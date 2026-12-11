@@ -133,7 +133,15 @@ export class RustWorkStore {
   static open(dir: string, opts: { recover?: boolean } = {}): RustWorkStore {
     const s = new RustWorkStore(dir, new RustSync(RustEngine.locate()!))
     try {
-      const r = s.rs.call({ cmd: 'store_open', dir, recover: !!opts.recover, registry: s.manifests() })
+      // a host that just died leaves its engine to notice the closed pipe and exit: a reopen right after waits
+      // for that (up to 3 s) instead of failing on its lock; a work really open elsewhere still fails after it
+      let r: any
+      for (let i = 0; ; i++) {
+        try { r = s.rs.call({ cmd: 'store_open', dir, recover: !!opts.recover, registry: s.manifests() }); break } catch (e) {
+          if (i >= 60 || !/work is open in process/.test((e as Error).message)) throw e
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+        }
+      }
       s.handle = r.handle; s.head = r.head; s.regSig = s.sig()
       s.recovered = r.recovered ?? null
     } catch (e) { s.rs.close(); throw new Error((e as Error).message.replace(/^rust engine: /, '')) }

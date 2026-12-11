@@ -444,9 +444,19 @@ def score_case(fx: dict, case: dict, res: dict) -> dict:
             last = steps[-1] if steps else {}
             for port, spec in case.get("expect", {}).items():
                 if port == "@resume_equals_uninterrupted":
+                    # the fixture names steps by index: one that is not there is a fixture error, said as such
+                    idx = [spec.get("a")] + list(spec.get("b", []))
+                    bad = [i for i in idx if not isinstance(i, int) or not -len(steps) <= i < len(steps)]
+                    missing = [i for i in idx if i not in bad and spec.get("port") not in steps[i]]
+                    if bad:
+                        fails.append(f"@resume_equals_uninterrupted: step {bad[0]} does not exist (the case ran {len(steps)} step(s))")
+                        continue
+                    if missing:
+                        fails.append(f"@resume_equals_uninterrupted: step {missing[0]} has no output {spec.get('port')!r}")
+                        continue
                     a = np.asarray(steps[spec["a"]][spec["port"]])
                     b = np.concatenate([np.asarray(steps[i][spec["port"]]) for i in spec["b"]])
-                    if not np.allclose(a, b, atol=spec["atol"], rtol=0):
+                    if a.shape != b.shape or not np.allclose(a, b, atol=spec["atol"], rtol=0):
                         fails.append("snapshot/restore resume differs from uninterrupted run")
                 elif port not in last:
                     fails.append(f"missing output {port}")
