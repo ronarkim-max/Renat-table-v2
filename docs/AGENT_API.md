@@ -16,7 +16,7 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 | `GET /api/work` | 머리(revision·hash), 작품 내용, 노드별 조작 표면, 쓸 수 있는 모듈 목록(`palette`: hash·id·version·capabilities), 문제, 기록, 대기 후보 |
 | `GET /api/module/<hash>` | 모듈 매니페스트 전체(포트·값·단위·범위·갱신 방식)와 소스 |
 
-모듈은 능력(`capabilities`)으로 찾는다. 예: `signal.space`(`place`, 3D 위치·방·머리), `signal.asset`(`take`, 녹음·실시간 입력), `motion.collisions`·`motion.rev1`(`points_motion`, 뷰 없는 움직임·충돌·관측; `mesh_view`는 `view.mesh`로 화면과 함께), `signal.filter`, `signal.envelope`.
+모듈은 능력(`capabilities`)으로 찾는다. 예: `signal.space`(`place`, 3D 위치·방·머리), `signal.asset`(`take`, 녹음·실시간 입력), `motion.collisions`·`motion.rev2`(`points_motion` 0.1.1, 뷰 없는 움직임·충돌·관측; 0.1.0은 `motion.rev1`; `mesh_view`는 `view.mesh`로 화면과 함께), `signal.filter`, `signal.envelope`.
 
 ## 실행하고 관측하기 (작품을 바꾸지 않음)
 

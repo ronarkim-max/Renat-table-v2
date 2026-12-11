@@ -222,19 +222,22 @@ export function checkManifestShape(man: Manifest): void {
 
 /** mesh_view ≥ 0.1.8: a moving solid's own speed counts in its collisions (older pins: the still-surface rule). */
 /** mesh_view ≥ 0.1.12: the motion revision 1 (rust/renat-ir motion.rs `Solid::rev`: a dense crowd shares its push out). */
+/** mesh_view ≥ 0.1.13: revision 2 (the crowd's sums in fixed point, motion.rs `to_fix`; any order, same bits). */
 export function motionRev(version: string): number {
   const [a, b, c] = version.split('.').map(Number)
-  return a! > 0 || b! > 1 || (b === 1 && c! >= 12) ? 1 : 0
+  if (a! > 0 || b! > 1 || (b === 1 && c! >= 13)) return 2
+  return b === 1 && c! >= 12 ? 1 : 0
 }
 /** The motion flags of a part that moves points (motion.rs): mesh_view by its version; a part declaring
- *  `motion.rev1` (points_motion) has the current rules (a moving solid, revision 1). */
+ *  `motion.rev1` / `motion.rev2` (points_motion 0.1.0 / 0.1.1) has a moving solid and that revision. */
 export function motionFlags(man: { module: { version: string }; capabilities: string[] }): { moving: boolean; rev: number } {
+  if (man.capabilities.includes('motion.rev2')) return { moving: true, rev: 2 }
   if (man.capabilities.includes('motion.rev1')) return { moving: true, rev: 1 }
   return { moving: movingSolid(man.module.version), rev: motionRev(man.module.version) }
 }
 /** The same from a module pin (id, version) where the manifest is not at hand (the workspace, a host route). */
 export function motionFlagsOfPin(pin: { id: string; version: string }): { moving: boolean; rev: number } {
-  if (pin.id === 'renat.prim.points_motion') return { moving: true, rev: 1 }
+  if (pin.id === 'renat.prim.points_motion') return { moving: true, rev: pin.version === '0.1.0' ? 1 : 2 }
   return { moving: movingSolid(pin.version), rev: motionRev(pin.version) }
 }
 export function movingSolid(version: string): boolean {

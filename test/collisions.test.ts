@@ -71,7 +71,7 @@ test('mesh_view hits and impact: collisions of the drawn motion, as signals', { 
   assert.ok(Math.abs((r2.nodes['show']!.outputs['centre_z'] as Float64Array)[799]! + 9.8 * 8) < 1, 'no solid: it keeps falling, and the centre says so')
 })
 
-test('points_motion: mesh_view\'s physics without a view — the same hits, impact and centre as mesh_view 0.1.12', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+test('points_motion: mesh_view\'s physics without a view — the same hits, impact and centre as mesh_view 0.1.13', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
   const s = Session.create(join(tmp(t), 'w'), 'pm', 'Points'); t.after(() => s.close())
   const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
   const h = s.store.current.head

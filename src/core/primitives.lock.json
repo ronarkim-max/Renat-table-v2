@@ -72,7 +72,7 @@
   "sha256": "c999604ab9fbe0a1f9b3dd6f870dfd75e89f745a2c42235ac5f7bba89112e544"
  },
  "points_motion": {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "sha256": "63a4b2e1c4100cee682089b15e7f1969c219b99c29da0d98d1c857431f20c53f"
  },
  "take": {
@@ -88,7 +88,7 @@
   "sha256": "c1d22714f98c0f960b1bc684ac05ec24e2899d0075060026f8f12c37f0869e28"
  },
  "mesh_view": {
-  "version": "0.1.12",
+  "version": "0.1.13",
   "sha256": "bf1a469c54f5573378f03f54279424a3dba7deb5e8ab4263153fae51e59af666"
  }
 }

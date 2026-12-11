@@ -358,7 +358,7 @@ const DEFS: Def[] = [
     // the physics of mesh_view as a part of its own (independent review 2026-12-10, A1): a form's points under a
     // force field, a solid, a crowd — as sound (hits, impact) and place (centre), with no view needed. The same
     // Rust steps as mesh_view 0.1.12 (a moving solid's speed, the shared crowd push, exact gradient)
-    name: 'points_motion', title: 'Points in motion', kernel: PointsMotion, capabilities: ['motion.collisions', 'motion.rev1'], stateful: false,
+    name: 'points_motion', title: 'Points in motion', kernel: PointsMotion, capabilities: ['motion.collisions', 'motion.rev2'], stateful: false, // 0.1.1: motion revision 2 (as mesh_view 0.1.13)
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
       ...[1, 2, 3, 4].map(k => sig(`s${k}`, 'in', '1', { optional: true })),
@@ -443,6 +443,8 @@ const DEFS: Def[] = [
       // through itself. 0 = none. Up to 32768 points (the close pairs are found in a grid).
       // 0.1.12: a point pushed by more than 3 others takes 3 / count of their push (a dense crowd blew apart),
       // and the solid's gradient is multiplied by 1 / 2h (the GPU matched the CPU only then)
+      // 0.1.13: the crowd's sums in fixed point (any order gives the same bits): the GPU walks the cells without
+      // merging them into the all-pairs order, which was three quarters of a large crowd's step (GTX 1660)
       { id: 'spacing', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]

@@ -13,6 +13,8 @@
  * No imports but types: this module is bundled into the AudioWorklet with the realtime graph.
  */
 import type { Manifest } from '../types.ts'
+import * as points_motion_0_1_0 from './points_motion@0.1.0.ts'
+import * as mesh_view_0_1_12 from './mesh_view@0.1.12.ts'
 import * as oscillator_0_1_2 from './oscillator@0.1.2.ts'
 import * as take_0_1_1 from './take@0.1.1.ts'
 import * as place_0_1_5 from './place@0.1.5.ts'
@@ -55,6 +57,8 @@ export interface ArchivedPrimitive {
 export const archivedKernelKey = (a: ArchivedPrimitive) => `${a.manifest.source.entrypoint.replace(/^native:/, '')}@${a.manifest.module.version}`
 
 export const ARCHIVE: ArchivedPrimitive[] = [
+  { manifest: points_motion_0_1_0.manifest, kernel: points_motion_0_1_0.kernel, realtime: points_motion_0_1_0.realtime, source: points_motion_0_1_0.source },
+  { manifest: mesh_view_0_1_12.manifest, kernel: mesh_view_0_1_12.kernel, realtime: mesh_view_0_1_12.realtime, source: mesh_view_0_1_12.source },
   { manifest: oscillator_0_1_2.manifest, kernel: oscillator_0_1_2.kernel, realtime: oscillator_0_1_2.realtime, source: oscillator_0_1_2.source },
   { manifest: take_0_1_1.manifest, kernel: take_0_1_1.kernel, realtime: take_0_1_1.realtime, source: take_0_1_1.source },
   { manifest: place_0_1_5.manifest, kernel: place_0_1_5.kernel, realtime: place_0_1_5.realtime, source: place_0_1_5.source },
