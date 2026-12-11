@@ -2267,8 +2267,11 @@ function drawProposals() {
     if (p.status === 'validated') {
       const acts = d.querySelector('.acts')!
       const a = document.createElement('button'); a.className = 'primary'; a.textContent = '작품에 적용'; a.dataset.apply = p.id
+      const tr = document.createElement('button'); tr.textContent = '적용 전에 재기'; tr.dataset.trial = p.id
       const r = document.createElement('button'); r.textContent = '거절'; r.dataset.reject = p.id
-      acts.append(a, r)
+      acts.append(a, tr, r)
+      const t = trials.get(p.id)
+      if (t) { const q = document.createElement('p'); q.className = 'ev trial'; q.textContent = t; d.append(q) }
     }
     root.append(d)
   }
@@ -2276,7 +2279,25 @@ function drawProposals() {
   if (!window.matchMedia('(min-width: 1400px)').matches) drawInspector()
 }
 
+// what trying a proposal in a copy of the work measured (nothing in the work changes): proposal id → one line
+const trials = new Map<string, string>()
+function trialLine(r: any): string {
+  if (!r.ok) return `재지 못했습니다: ${r.message ?? r.code}`
+  const a = r.speaker?.now, b = r.speaker?.with_proposal
+  if (!b) return r.error ? `새 노드 오류: ${r.error}` : '스피커에 닿지 않습니다 (연결 제안 없음)'
+  const f = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? '—' : x.toFixed(d))
+  const lufs = `음량 ${f(a?.integrated_lufs)} → ${f(b.integrated_lufs)} LUFS`
+  const peak = `최고 ${f(b.true_peak_dbtp)} dBTP`
+  const bright = a?.crossings_hz ? `밝기(영교차) ×${f(b.crossings_hz / a.crossings_hz, 2)}` : `영교차 ${f(b.crossings_hz, 0)} Hz`
+  return `미리 잰 값: ${lufs} · ${peak} · ${bright}${r.error ? ` · 새 노드 오류: ${r.error}` : ''}`
+}
+
 function wireProposalButtons(root: HTMLElement) {
+  root.querySelectorAll<HTMLButtonElement>('[data-trial]').forEach(b => (b.onclick = async () => {
+    b.disabled = true; b.textContent = '재는 중…'
+    trials.set(b.dataset.trial!, trialLine(await api(`/api/proposals/${b.dataset.trial}/trial`, {})))
+    drawProposals()
+  }))
   root.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach(b => (b.onclick = async () => {
     const r = await api(`/api/proposals/${b.dataset.apply}/apply`, { by: 'human', expected: { revision: view!.head.revision, hash: view!.head.hash } })
     if (r.ok) { toast('새 기능을 작품에 적용했습니다. 되돌리기로 취소할 수 있습니다.'); selected = r.node } else toast(refusal(r, '적용하지 못했습니다'), true)
