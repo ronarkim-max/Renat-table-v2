@@ -65,7 +65,7 @@ test('sensitivity: each numeric value nudged ±5 %, the change in level and pitc
   assert.equal(by.amp!.protected, true, 'a protected value is not nudged')
   assert.ok(Math.abs(by.offset!.d_rms_db!) < 3 && (by.offset!.d_pitch_cents ?? 0) < 1, JSON.stringify(by.offset))
   assert.equal(r.values[0]!.param, 'freq', 'strongest first')
-  assert.ok(r.values.every(v => ['freq', 'amp', 'offset', 'phase'].includes(v.param)), 'numbers only (not shape, bandlimit)')
+  assert.ok(r.values.every(v => ['freq', 'amp', 'offset', 'phase', 'smooth_s'].includes(v.param)), 'numbers only (not shape, bandlimit)')
 })
 
 test('a grid of two values: every pair rendered; the interaction is measurable (filter cutoff × resonance)', async t => {
