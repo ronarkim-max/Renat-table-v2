@@ -1,0 +1,135 @@
+{
+ "tool": "scripts/sound-quality.ts (BS.1770 K-weighting, gated LUFS; 4x true peak); self-test: 1 kHz -20 dBFS stereo = -19.99 LUFS",
+ "measured": {
+  "audience": {
+   "seconds": 6,
+   "integrated_lufs": -10.24,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -0.96,
+   "true_peak_dbtp": -0.95,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    -8.97e-05,
+    -8.97e-05
+   ],
+   "lr_correlation": 1
+  },
+  "audience-bowl": {
+   "seconds": 6,
+   "integrated_lufs": -17.24,
+   "silent_blocks": 0.825,
+   "sample_peak_dbfs": -6.07,
+   "true_peak_dbtp": -1.2,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    3.27e-05,
+    3.27e-05
+   ],
+   "lr_correlation": 1
+  },
+  "drone-piece": {
+   "seconds": 60,
+   "integrated_lufs": -15.29,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -5.49,
+   "true_peak_dbtp": -5.49,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    0.000436,
+    0.000436
+   ],
+   "lr_correlation": 1
+  },
+  "falling-drum": {
+   "seconds": 12,
+   "integrated_lufs": -11.62,
+   "silent_blocks": 0.504,
+   "sample_peak_dbfs": -6.03,
+   "true_peak_dbtp": -0.81,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    5.82e-05,
+    5.82e-05
+   ],
+   "lr_correlation": 1
+  },
+  "fly-by": {
+   "seconds": 4,
+   "integrated_lufs": -20.42,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -9.55,
+   "true_peak_dbtp": -9.55,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    6.9e-05,
+    1.29e-05
+   ],
+   "lr_correlation": 0.454
+  },
+  "pluck-piece": {
+   "seconds": 6,
+   "integrated_lufs": -31.92,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -6.27,
+   "true_peak_dbtp": -2.69,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    0.000117,
+    0.000117
+   ],
+   "lr_correlation": 1
+  },
+  "pulse-piece": {
+   "seconds": 16,
+   "integrated_lufs": -16.24,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -6.6,
+   "true_peak_dbtp": -6.6,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    0.00117,
+    0.00117
+   ],
+   "lr_correlation": 1
+  },
+  "sidechain": {
+   "seconds": 4,
+   "integrated_lufs": -14.95,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -1.72,
+   "true_peak_dbtp": -1.71,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    2.14e-05,
+    2.14e-05
+   ],
+   "lr_correlation": 1
+  },
+  "small-room": {
+   "seconds": 6,
+   "integrated_lufs": -21.94,
+   "silent_blocks": 0.684,
+   "sample_peak_dbfs": -6.95,
+   "true_peak_dbtp": -3.5,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    3.78e-05,
+    5.75e-05
+   ],
+   "lr_correlation": 0.137
+  },
+  "tempo-piece": {
+   "seconds": 40,
+   "integrated_lufs": -18.55,
+   "silent_blocks": 0,
+   "sample_peak_dbfs": -5.8,
+   "true_peak_dbtp": -5.76,
+   "samples_at_or_over_full_scale": 0,
+   "dc_offset": [
+    0.000361,
+    0.000361
+   ],
+   "lr_correlation": 1
+  }
+ }
+}
