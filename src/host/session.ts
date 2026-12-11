@@ -2,7 +2,7 @@ import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
-import { measure } from '../core/loudness.ts'
+import { measure, measure as measureLoudness } from '../core/loudness.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
 /**
@@ -15,7 +15,7 @@ import { join, normalize, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
 import { Engine, motionRequest, motionSignals, type RenderResult } from '../core/engine.ts'
-import { validateWithSharedTool, verifyStored } from '../core/registry.ts'
+import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { RustWorkStore } from './rust-store.ts'
@@ -37,7 +37,7 @@ import { applyOps } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
 import { resolveParams } from '../core/contract.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
-import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc } from '../core/types.ts'
+import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc, WorkContent } from '../core/types.ts'
 
 export interface ProposalInput {
   intent: string
@@ -951,16 +951,8 @@ export class Session extends EventEmitter {
     return p
   }
 
-  /**
-   * Apply a validated proposal as ONE undoable transaction: admit (copy into the work's module store),
-   * pin, add or replace a node, make the suggested connections and surface. Requires an explicit
-   * decision (`by`), recorded in the history label.
-   */
-  apply(id: string, by: string, expected: { revision: number; hash: string }, overrides: { nodeId?: string; connect?: boolean; surface?: boolean } = {}): CommitResult & { node?: string } {
-    const p = this.proposals.get(id)
-    const head = this.store.current.head
-    if (!p || p.status !== 'validated' || !p.manifest) return { ok: false, code: 'not-applicable', message: 'proposal is not validated', head }
-    const entry = this.store.registry.admit(this.stagingDir(id))
+  /** The ops that put a validated proposal into the work (its module pinned, its node added or put in place, its connections and surface). */
+  private proposalOps(p: Proposal, entry: ModuleEntry, overrides: { nodeId?: string; connect?: boolean; surface?: boolean; params?: Record<string, ParamValue> }): { ops: Op[]; nodeId: string } {
     const hash = entry.manifest.module.hash
     const content = this.store.current.content
     const s = p.suggest ?? {}
@@ -970,7 +962,7 @@ export class Session extends EventEmitter {
     if (s.replace && content.nodes[s.replace]) {
       nodeId = s.replace
       const keep = Object.fromEntries(Object.entries(content.nodes[nodeId]!.params).filter(([k]) => entry.manifest.parameters.some(x => x.id === k)))
-      ops.push({ op: 'replaceModule', node: nodeId, to: hash, params: { ...keep, ...(s.node?.params ?? {}) } })
+      ops.push({ op: 'replaceModule', node: nodeId, to: hash, params: { ...keep, ...(s.node?.params ?? {}), ...(overrides.params ?? {}) } })
     } else {
       const base = (overrides.nodeId ?? s.node?.id ?? entry.manifest.module.id.split('.').at(-1) ?? 'node').replace(/[^A-Za-z0-9_-]/g, '_')
       nodeId = /^[A-Za-z]/.test(base) ? base : `n_${base}`
@@ -978,7 +970,7 @@ export class Session extends EventEmitter {
       while (content.nodes[nodeId]) nodeId = `${base}_${k++}`
       const node: NodeDoc = {
         id: nodeId, module: hash, label: s.node?.label ?? entry.manifest.module.title ?? nodeId,
-        params: s.node?.params ?? {}, seed: 0, protected: [], state: null, at: s.node?.at ?? { x: 80, y: 80 },
+        params: { ...(s.node?.params ?? {}), ...(overrides.params ?? {}) }, seed: 0, protected: [], state: null, at: s.node?.at ?? { x: 80, y: 80 },
       }
       ops.push({ op: 'addNode', node })
     }
@@ -997,6 +989,20 @@ export class Session extends EventEmitter {
       const surf = JSON.parse(JSON.stringify(s.surface).replaceAll('"$new"', JSON.stringify(nodeId)))
       ops.push({ op: 'putSurface', surface: { ...surf, origin: p.origin } })
     }
+    return { ops, nodeId }
+  }
+
+  /**
+   * Apply a validated proposal as ONE undoable transaction: admit (copy into the work's module store),
+   * pin, add or replace a node, make the suggested connections and surface. Requires an explicit
+   * decision (`by`), recorded in the history label.
+   */
+  apply(id: string, by: string, expected: { revision: number; hash: string }, overrides: { nodeId?: string; connect?: boolean; surface?: boolean } = {}): CommitResult & { node?: string } {
+    const p = this.proposals.get(id)
+    const head = this.store.current.head
+    if (!p || p.status !== 'validated' || !p.manifest) return { ok: false, code: 'not-applicable', message: 'proposal is not validated', head }
+    const entry = this.store.registry.admit(this.stagingDir(id))
+    const { ops, nodeId } = this.proposalOps(p, entry, overrides)
     // a human approval acting now: a conflict means the approver re-reads, not a new candidate
     const r = this.store.commit({
       commandId: `apply-${id}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: p.origin,
@@ -1011,6 +1017,54 @@ export class Session extends EventEmitter {
       rmSync(this.stagingDir(id), { recursive: true, force: true })
     }
     return { ...r, node: nodeId }
+  }
+
+  /**
+   * Try a validated proposal without applying it: the work with the proposal put in (as `apply` would: its node,
+   * connections; `params` for the node may differ, to try values) rendered and measured against the work as it
+   * is — the speaker's loudness, level, brightness and pitch, and every output of the new node. RENAT AI's
+   * invent → run → observe → revise loop runs on this before a person is asked; nothing in the work changes and
+   * the module is not admitted (it is used where it is staged, then dropped from memory).
+   */
+  async trialProposal(id: string, opts: { params?: Record<string, ParamValue>; connect?: boolean } = {}) {
+    const p = this.proposals.get(id)
+    if (!p || p.status !== 'validated' || !p.manifest) return { ok: false as const, code: 'not-applicable', message: 'proposal is not validated' }
+    const reg = this.store.registry, st = reg.stage(this.stagingDir(id))
+    try {
+      const entry = reg.get(st.hash)!
+      const { content } = this.store.current
+      let next: WorkContent, nodeId: string
+      try {
+        const o = this.proposalOps(p, entry, { connect: opts.connect, params: opts.params, surface: false })
+        nodeId = o.nodeId
+        // trying is not applying: the copy may go where the person's protections would stop an agent's command
+        const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
+        next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next
+      } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
+      this.sweepEngine ??= this.makeEngine()
+      const d = content.clock.duration_s
+      const speaker = async (c: WorkContent, r: RenderResult) => {
+        const rate = domainRate(c.clock, 'audio'), n = Math.round(rate * d), L = new Float64Array(n), R = new Float64Array(n)
+        let any = false
+        for (const [nid, node] of Object.entries(c.nodes)) {
+          if (reg.get(node.module)?.manifest.module.id !== 'renat.prim.audio_out') continue
+          const l = r.nodes[nid]?.outputs['out_left'], rr = r.nodes[nid]?.outputs['out_right']
+          if (l instanceof Float64Array) { any = true; for (let i = 0; i < Math.min(n, l.length); i++) L[i]! += l[i]! }
+          if (rr instanceof Float64Array) for (let i = 0; i < Math.min(n, rr.length); i++) R[i]! += rr[i]!
+        }
+        if (!any) return null
+        const f = signalFeatures(L, rate, 0, n, true)
+        return { ...measureLoudness(L, R, rate), rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null, pitch_hz: f.pitch_hz, crossings_hz: f.crossings_hz }
+      }
+      const rNow = await this.render(), rTry = await this.sweepEngine.render(next)
+      const outs: Record<string, unknown> = {}
+      for (const [port, v] of Object.entries(rTry.nodes[nodeId]?.outputs ?? {})) {
+        if (v instanceof Float64Array) { const f = signalFeatures(v, v.length / d, 0, v.length, true); outs[port] = { ...f, rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null } }
+        else if (v && typeof v === 'object' && Array.isArray((v as any).vertices)) outs[port] = { mesh: meshFeatures(v as any) }
+      }
+      return { ok: true as const, node: nodeId, error: rTry.nodes[nodeId]?.error ?? null, outputs: outs, speaker: { now: await speaker(content, rNow), with_proposal: await speaker(next, rTry) } }
+    } catch (e) { return { ok: false as const, code: 'render-failed', message: (e as Error).message } }
+    finally { if (st.added) reg.unstage(st.hash) }
   }
 
   reject(id: string): boolean {

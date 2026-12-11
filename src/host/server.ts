@@ -393,6 +393,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         return json(r.ok ? 200 : 409, r)
       }
       if (p === '/api/proposals') { const r = await session.propose({ ...b, origin: principal === 'human' ? 'human' : originOf(b.origin) }); return json(200, { ...r, manifest: undefined }) }
+      // try a validated proposal in a copy of the work and measure it: an agent may (it changes nothing)
+      const tr = p.match(/^\/api\/proposals\/([\w-]+)\/trial$/)
+      if (tr) { const r = await session.trialProposal(tr[1]!, { params: b.params, connect: b.connect }); return json(r.ok ? 200 : 409, r) }
       const m = p.match(/^\/api\/proposals\/([\w-]+)\/(apply|reject)$/)
       if (m) {
         if (principal !== 'human') return json(403, { error: 'applying or rejecting a capability is a human decision' })

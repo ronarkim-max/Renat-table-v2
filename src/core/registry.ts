@@ -94,6 +94,18 @@ export class Registry {
     return this.entries.get(hash)
   }
 
+  /**
+   * A proposal's module, verified where it is staged, usable in memory for a trial (nothing copied into the
+   * work's store; `unstage` takes it out again). Returns its hash, and whether it was added (false: already here).
+   */
+  stage(dir: string): { hash: string; added: boolean } {
+    const man = verifyStored(dir)
+    if (this.entries.has(man.module.hash)) return { hash: man.module.hash, added: false }
+    this.entries.set(man.module.hash, { manifest: man, kind: 'stored', dir })
+    return { hash: man.module.hash, added: true }
+  }
+  unstage(hash: string): void { const e = this.entries.get(hash); if (e?.kind === 'stored' && this.storeDir && e.dir && !e.dir.startsWith(this.storeDir)) this.entries.delete(hash) }
+
   list(): ModuleEntry[] {
     return [...this.entries.values()]
   }

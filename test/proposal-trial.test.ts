@@ -1,0 +1,97 @@
+/**
+ * The invent → run → observe → revise loop before a person is asked: an agent proposes a module, tries it in
+ * a copy of the work with different values, reads what each does to the speaker (loudness, brightness, pitch)
+ * and to the new node's outputs, and only then the person applies one. Trying changes nothing: no revision,
+ * no module admitted into the work's store, protections untouched.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Session } from '../src/host/session.ts'
+import type { Op } from '../src/core/types.ts'
+import { files, makeModule, sig, tmp } from './helpers.ts'
+
+// a sine wavefolder: drive folds the wave back on itself (more drive, more upper partials)
+const FOLD = `import numpy as np
+class Fold:
+    """Sine wavefolder: out = sin(drive * pi/2 * in)."""
+    def init(self, p, seed):
+        self.d = float(p["drive"]); return {"ready": True}
+    def step(self, inputs, n, rate_hz):
+        x = inputs.get("in", np.zeros(n))
+        return {"out": np.sin(self.d * np.pi / 2 * x)}
+    def snapshot(self): return {}
+    def restore(self, s): return {"restored": True}
+    def reset(self): return {"reset": True}
+`
+const NAMES = ['module.json', 'module.py', 'fixture.json']
+const audio = (id: string, dir: 'in' | 'out', extra = {}) => sig(id, dir, '1', { time_domain: 'audio', ...extra })
+
+function foldModule(dir: string) {
+  return makeModule(dir, {
+    id: 'ai.sine_fold', title: 'Sine fold', cls: 'Fold', code: FOLD,
+    supports: ['init', 'step', 'snapshot', 'restore', 'reset'],
+    ports: [audio('in', 'in', { optional: true }), audio('out', 'out')],
+    params: [{ id: 'drive', type: 'number', default: 1, range: [0, 20], update: 'rebuild' }],
+    fixture: { id: 'ai.sine_fold', cases: [{ id: 'bounded', params: {}, n: 256, rate_hz: 48000, expect: { out: [{ check: 'bounds', min: -1, max: 1 }, { check: 'finite' }] } }] },
+  })
+}
+
+test('an agent tries its proposal with two values, reads the difference, and nothing in the work changes', async t => {
+  const work = tmp(t)
+  const s = Session.create(work, 'trial1')
+  t.after(() => s.close())
+  const reg = s.store.registry
+  const osc = reg.native('renat.prim.oscillator').manifest.module.hash, spk = reg.native('renat.prim.audio_out').manifest.module.hash
+  let h = s.store.current.head
+  assert.ok(s.commit({ commandId: 'b', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'tone', ops: [
+    { op: 'pinModule', pin: reg.pinOf(osc) }, { op: 'pinModule', pin: reg.pinOf(spk) }, { op: 'setClock', rate_hz: 100, duration_s: 1, audio_hz: 48000 } as Op,
+    { op: 'addNode', node: { id: 'tone', module: osc, label: 'Tone', params: { freq: 220, amp: 0.8 }, seed: 0, protected: ['amp'], state: null, at: { x: 0, y: 0 }, domain: 'audio' } },
+    { op: 'addNode', node: { id: 'spk', module: spk, label: 'Speaker', params: { gain: 0.5 }, seed: 0, protected: [], state: null, at: { x: 300, y: 0 } } },
+    { op: 'connect', edge: { id: 'e0', from: { node: 'tone', port: 'out' }, to: { node: 'spk', port: 'left' } } },
+  ] }).ok)
+  h = s.store.current.head
+  const p = await s.propose({
+    intent: 'fold the tone so it brightens as drive rises', origin: 'ai:inventor(test)',
+    files: files(foldModule(join(tmp(t), 'fold')), NAMES),
+    suggest: { node: { id: 'fold', label: 'Fold' }, connect: [
+      { from: { node: 'tone', port: 'out' }, to: { node: '$new', port: 'in' } },
+      { from: { node: '$new', port: 'out' }, to: { node: 'spk', port: 'left' } },
+    ] },
+  })
+  assert.equal(p.status, 'validated', p.error)
+  const storeBefore = existsSync(join(work, 'modules')) ? readdirSync(join(work, 'modules')).length : 0
+
+  const soft = await s.trialProposal(p.id, { params: { drive: 0.5 } })
+  const hard = await s.trialProposal(p.id, { params: { drive: 6 } })
+  assert.ok(soft.ok && hard.ok, JSON.stringify(soft.ok ? hard : soft))
+  assert.equal(soft.error, null)
+  // the speaker now vs with the proposal: the same tone without it, a brighter one with more drive
+  assert.ok(soft.speaker.now && soft.speaker.with_proposal && hard.speaker.with_proposal)
+  assert.equal(soft.speaker.now.pitch_hz && Math.round(soft.speaker.now.pitch_hz), 220)
+  const cross = (x: any) => x.crossings_hz as number
+  assert.ok(cross(hard.speaker.with_proposal) > 3 * cross(soft.speaker.with_proposal), `${cross(hard.speaker.with_proposal)} vs ${cross(soft.speaker.with_proposal)}`)
+  assert.ok(Number.isFinite(hard.speaker.with_proposal.integrated_lufs))
+  assert.ok((soft.outputs as any).out, 'the new node\'s own output is measured too')
+
+  // nothing changed: same head, no module admitted, the proposal still waits for a person, protection kept
+  assert.deepEqual(s.store.current.head, h)
+  assert.equal(existsSync(join(work, 'modules')) ? readdirSync(join(work, 'modules')).length : 0, storeBefore)
+  assert.equal(s.store.registry.get(p.module!.hash), undefined, 'the staged module is dropped from memory after the trial')
+  assert.equal(s.proposals.get(p.id)!.status, 'validated')
+  assert.deepEqual(s.store.current.content.nodes.tone!.protected, ['amp'])
+
+  // the person applies it (with the agent's preferred value as a direct edit afterwards)
+  const r = s.apply(p.id, 'human', { revision: h.revision, hash: h.hash })
+  assert.ok(r.ok, JSON.stringify(r))
+  const out = await s.render()
+  assert.equal(out.nodes.fold!.status, 'ok')
+})
+
+test('a proposal that is not validated cannot be tried', async t => {
+  const s = Session.create(tmp(t), 'trial2')
+  t.after(() => s.close())
+  const r = await s.trialProposal('p-none')
+  assert.equal(r.ok, false)
+})
