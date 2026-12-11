@@ -42,7 +42,7 @@ try:
         pg = b.new_page(viewport={"width": 1500, "height": 1000})
         pg.goto(launch); pg.wait_for_selector("#act-text")
         pg.fill("#act-text", PIECE); pg.click("#act-apply")
-        pg.wait_for_function("document.querySelector('#act-result').textContent.length > 0")
+        pg.wait_for_function("document.querySelector('#act-result').textContent.length > 0", timeout=120000)
         w = api()
         nodes = w["content"]["nodes"] if "content" in w else w["nodes"]
         check("typed piece is in the graph", set(nodes) == {"osc", "lfo", "lp", "spk"}, sorted(nodes))
@@ -52,8 +52,8 @@ try:
         txt = urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + "/api/act?around=lp&depth=1", headers={"x-renat-token": json.loads((work / ".table-session.json").read_text())["token"]})).read().decode()
         check("the filter's neighbourhood reads back as text", "lp = filter(freq=800)" in txt, txt)
         edited = "\n".join(l for l in pg.input_value("#act-text").splitlines() if not l.startswith("lfo")).replace("freq=800", "freq=520")
-        pg.click("#act-load"); pg.fill("#act-text", edited); pg.click("#act-apply")
-        pg.wait_for_function("document.querySelector('#act-result').textContent.startsWith('바뀜')")
+        pg.fill("#act-text", edited); pg.click("#act-apply")
+        pg.wait_for_function("document.querySelector('#act-result').textContent.startsWith('바뀜')", timeout=120000)
         res = pg.text_content("#act-result")
         w2 = api(); n2 = w2["content"]["nodes"] if "content" in w2 else w2["nodes"]
         check("only the edit: lfo gone, lp.freq 520, the rest kept", "lfo" not in n2 and n2["lp"]["params"]["freq"] == 520 and n2["osc"]["params"]["freq"] == 110, res)

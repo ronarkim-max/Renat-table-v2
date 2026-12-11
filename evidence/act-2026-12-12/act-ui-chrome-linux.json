@@ -1,0 +1,33 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "typed piece is in the graph",
+   "passed": true,
+   "detail": [
+    "lfo",
+    "lp",
+    "osc",
+    "spk"
+   ]
+  },
+  {
+   "step": "osc runs at audio rate (it feeds the speaker)",
+   "passed": true
+  },
+  {
+   "step": "the filter's neighbourhood reads back as text",
+   "passed": true,
+   "detail": "lfo = oscillator() @audio\nlp = filter(freq=800) @audio\nosc = oscillator(amp=0.6, freq=110, shape=\"saw\") @audio\nspk = audio_out(gain=0.4)\nlfo.out -> lp.cutoff_mod\nlp.out -> spk.left\nlp.out -> spk.right\nosc.out -> lp.in\n"
+  },
+  {
+   "step": "only the edit: lfo gone, lp.freq 520, the rest kept",
+   "passed": true,
+   "detail": "바뀜: +osc +lfo +lp +spk +osc.out->lp.in +lfo.out->lp.cutoff_mod +lp.out->spk.left +lp.out->spk.right"
+  },
+  {
+   "step": "one undo brings it back",
+   "passed": true
+  }
+ ]
+}

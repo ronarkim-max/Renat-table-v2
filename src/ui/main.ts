@@ -2735,18 +2735,18 @@ $('loudness').onclick = async () => {
 // whole work), change it, apply it (one undo step). Nodes left out of the text go; what the text does not
 // show (protection, place, overrides, time ranges) stays.
 let actAround: string[] = []
-async function actLoad() {
+async function actLoad(keepResult = false) {
   actAround = selected ? [selected] : []
   const q = actAround.length ? `?around=${encodeURIComponent(actAround.join(','))}&depth=1` : ''
   const r = await fetch(`/api/act${q}`)
   ;($('act-text') as HTMLTextAreaElement).value = r.ok ? await r.text() : ''
   $('act-scope').textContent = actAround.length ? `${actAround[0]}와 이웃` : '작품 전체'
-  $('act-result').textContent = ''
+  if (!keepResult) $('act-result').textContent = ''
 }
 async function actApply() {
   if (!view) return
   const r = await api('/api/act', { text: ($('act-text') as HTMLTextAreaElement).value, replace: true, ...(actAround.length ? { around: actAround, depth: 1 } : {}), expected: { revision: view.head.revision, hash: view.head.hash } })
-  if (r.ok) { $('act-result').textContent = r.digest ? `바뀜: ${r.digest}` : '바뀐 것 없음'; await refresh(); await actLoad() }
+  if (r.ok) { await refresh(); await actLoad(true); $('act-result').textContent = r.digest ? `바뀜: ${r.digest}` : '바뀐 것 없음' }
   else $('act-result').textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
 }
 $('act-load').onclick = () => void actLoad()
