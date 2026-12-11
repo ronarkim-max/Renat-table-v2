@@ -248,3 +248,23 @@ test('a person edits the text of a view and applies it: only what they changed c
   for (const e of Object.values(c.edges).filter(e => e.from.node !== 'lfo')) assert.ok(d.edges[e.id], e.id)
   assert.equal(Object.values(d.edges).filter(e => e.from.node === 'wob' && e.to.node === 'lp').length, 1)
 })
+
+test('loops: eight partials in four lines; errors keep the source line; a runaway loop is an error', async t => {
+  const s = Session.create(tmp(t), 'act9'); t.after(() => s.close())
+  const text = `spk = audio_out(gain=0.2)
+mixer = mix()
+for i in 1..8:
+  p{i} = oscillator(freq={110 * i}, amp={1 / i})
+  p{i}.out -> mixer.in{i}
+mixer.out -> spk.left, spk.right   # {not substituted in a comment}`
+  const r = lowerAct(s.store.current.content, s.store.registry, text)
+  if (!r.ok) { const spec = actSpec(s.store.registry, 'mix'); assert.fail(JSON.stringify(r.errors) + '\n' + spec) }
+  const c = applyOps(s.store.current.content, r.ops, s.store.registry, 'human').next
+  assert.equal(c.nodes.p8!.params.freq, 880)
+  assert.equal(c.nodes.p3!.params.amp, +(1 / 3).toPrecision(9))
+  assert.equal(Object.values(c.edges).filter(e => e.to.node === 'mixer').length, 8)
+  const one = lowerAct(s.store.current.content, s.store.registry, 'for i in 1..3: q{i} = oscillator(freq={i * 100)')
+  assert.ok(!one.ok && one.errors[0]!.line === 1 && /not closed/.test(one.errors[0]!.message), JSON.stringify(one))
+  const big = lowerAct(s.store.current.content, s.store.registry, 'for i in 1..100000: q{i} = oscillator()')
+  assert.ok(!big.ok && /more than 4096/.test(big.errors[0]!.message))
+})

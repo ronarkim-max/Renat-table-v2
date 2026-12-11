@@ -36,6 +36,7 @@ export type ActResult = { ok: true; ops: Op[]; names: Record<string, string> } |
 
 type Tok = { k: 'id' | 'num' | 'str' | 'sym'; v: string }
 function lex(s: string): Tok[] | string {
+  if (s.startsWith('\u0000')) return s.slice(1)
   const out: Tok[] = []
   let i = 0
   while (i < s.length) {
@@ -61,17 +62,79 @@ function lex(s: string): Tok[] | string {
 /** Statements: one per line (or `;`), `#` comments; each keeps its line number. */
 function statements(text: string): { line: number; toks: Tok[] | string }[] {
   const out: { line: number; toks: Tok[] | string }[] = []
-  text.split('\n').forEach((raw, n) => {
+  for (const { line, text: raw } of expand(text)) {
     // a # inside quotes is text
     let s = '', q = false
     for (const ch of raw) { if (ch === '"') q = !q; if (ch === '#' && !q) break; s += ch }
     let part = '', inQ = false
     for (const ch of s + ';') {
       if (ch === '"') inQ = !inQ
-      if (ch === ';' && !inQ) { if (part.trim()) out.push({ line: n + 1, toks: lex(part.trim()) }); part = '' } else part += ch
+      if (ch === ';' && !inQ) { if (part.trim()) out.push({ line, toks: lex(part.trim()) }); part = '' } else part += ch
     }
-  })
+  }
   return out
+}
+
+/** At most this many statements come out of loops (a typo like 1..100000 is an error, not a hang). */
+export const ACT_MAX_EXPANDED = 4096
+
+/**
+ * Loops — a little procedural compression (Sculta's comprehensions): `for i in 1..4: v{i} = oscillator(freq={110 * i})`
+ * repeats the rest of the line for i = 1, 2, 3, 4; `{…}` is arithmetic on the loop names (+ − × / % and
+ * parentheses; a whole number is written without a point). A `for` line with nothing after the colon repeats
+ * the lines below that are indented deeper. Loops nest. Errors keep the line number of the source line.
+ */
+function expand(text: string): { line: number; text: string }[] {
+  const src = text.split('\n').map((t, i) => ({ line: i + 1, text: t }))
+  const out: { line: number; text: string }[] = []
+  const indent = (t: string) => t.length - t.trimStart().length
+  const run = (lines: typeof src, env: Record<string, number>) => {
+    for (let i = 0; i < lines.length; i++) {
+      const { line, text: t } = lines[i]!
+      const m = /^\s*for\s+([A-Za-z_]\w*)\s+in\s+(.+?)\.\.(.+?)\s*:(.*)$/.exec(t)
+      if (!m) { out.push({ line, text: subst(t, env, line) }); if (out.length > ACT_MAX_EXPANDED) throw new Error(`line ${line}: more than ${ACT_MAX_EXPANDED} statements from loops`); continue }
+      const a = arith(m[2]!, env, line), b = arith(m[3]!, env, line)
+      if (!Number.isInteger(a) || !Number.isInteger(b)) throw new Error(`line ${line}: a loop runs over whole numbers`)
+      let body: typeof src
+      if (m[4]!.trim()) body = [{ line, text: m[4]! }]
+      else { const d = indent(t); let j = i + 1; while (j < lines.length && (lines[j]!.text.trim() === '' || indent(lines[j]!.text) > d)) j++; body = lines.slice(i + 1, j); i = j - 1 }
+      for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? 1 : -1) run(body, { ...env, [m[1]!]: v })
+    }
+  }
+  try { run(src, {}) } catch (e) { const m = /^line (\d+): (.*)$/.exec((e as Error).message); return [{ line: m ? Number(m[1]) : 0, text: `\u0000${m ? m[2] : (e as Error).message}` }] }
+  return out
+}
+function subst(t: string, env: Record<string, number>, line: number): string {
+  if (!t.includes('{')) return t
+  let out = '', q = false
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]!
+    if (c === '"') q = !q
+    if (c === '#' && !q) { out += t.slice(i); break }
+    if (c === '{' && !q) { const j = t.indexOf('}', i); if (j < 0) throw new Error(`line ${line}: '{' is not closed`); const v = arith(t.slice(i + 1, j), env, line); out += Number.isInteger(v) ? String(v) : String(+v.toPrecision(9)); i = j; continue }
+    out += c
+  }
+  return out
+}
+/** + − × / % and parentheses over numbers and the loop names. */
+function arith(s: string, env: Record<string, number>, line: number): number {
+  let i = 0
+  const ws = () => { while (s[i] === ' ') i++ }
+  const fail = (m: string): never => { throw new Error(`line ${line}: ${m} in {${s}}`) }
+  const prim = (): number => {
+    ws()
+    if (s[i] === '(') { i++; const v = sum(); ws(); if (s[i++] !== ')') fail("missing ')'"); return v }
+    if (s[i] === '-') { i++; return -prim() }
+    const n = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i)); if (n) { i += n[0].length; return Number(n[0]) }
+    const id = /^[A-Za-z_]\w*/.exec(s.slice(i)); if (id) { i += id[0].length; if (!(id[0] in env)) fail(`no loop name ${id[0]}`); return env[id[0]]! }
+    return fail('expected a number')
+  }
+  const prod = (): number => { let v = prim(); for (;;) { ws(); const c = s[i]; if (c === '*' || c === '/' || c === '%') { i++; const w = prim(); v = c === '*' ? v * w : c === '/' ? v / w : v % w } else return v } }
+  const sum = (): number => { let v = prod(); for (;;) { ws(); const c = s[i]; if (c === '+' || c === '-') { i++; const w = prod(); v = c === '+' ? v + w : v - w } else return v } }
+  const v = sum(); ws()
+  if (i !== s.length) fail(`unexpected '${s[i]}'`)
+  if (!Number.isFinite(v)) fail('not a finite number')
+  return v
 }
 
 // ---------------------------------------------------------------- names

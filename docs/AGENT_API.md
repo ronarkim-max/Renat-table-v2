@@ -59,6 +59,8 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 - `GET /api/act` — 작품을 Act로(기본값과 다른 값만). `?around=a,b&depth=1` — 그 노드와 이웃만, 바깥 연결 수는 주석.
 - `POST /api/act` `{ text, expected: { revision, hash }, origin, commandId?, dry?, replace?, around?, depth? }` — `replace: true`면 글이 작품 전체(또는 `around`/`depth`의 부분)의 모습이 된다(선언형). `probe: ["lp.out"]`를 함께 보내면 적용 뒤(또는 `dry`면 적용했을 때)의 그 출력 요약을 `probes`로 같이 돌려준다(바꾸고 보기를 한 번에). — 한 revision으로 적용, 답은 `{ ok, head, digest }`(예: `+osc ~lp.freq=900 +osc.out->lp.in`). 오류는 `422 { errors: [{ line, message }] }`이고 아무것도 바뀌지 않는다. 보호 충돌은 `/api/commit`과 같이 대기 후보.
 
+반복(절차적 압축): `for i in 1..8: p{i} = oscillator(freq={110 * i}, amp={1 / i})` — 콜론 뒤가 비면 아래 더 들여쓴 줄들을 반복. `{…}`는 반복 이름의 사칙·나머지 계산. 반복에서 나오는 문장은 4096개까지.
+
 ```
 osc = oscillator(freq=110, amp=0.6, shape=saw)
 lp = filter(freq=800)
