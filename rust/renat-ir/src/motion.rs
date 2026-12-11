@@ -954,6 +954,36 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn crowd_slot_occupancy() {
+        // the GPU crowd's hash slots (crowd_bins_wgsl: cells of spacing × 1.01, m ≥ 2n a power of two): how many
+        // points share a slot at rest and after the pile falls (the per-slot insertion sort is O(k²) in it)
+        let rest = tube(120, 24);
+        let e = compile_motion("vec3(sin(p.y * 3.0), cos(p.x * 2.0), -9.8)").unwrap();
+        let g = crate::compile("p.z + 0.2", crate::Ty::F).unwrap();
+        for spacing in [0.06f32, 0.25] {
+            let sd = Solid { e: Some(&g), bounce: 0.3, moving: false, prev: [0.0; 4], friction: 0.2, spacing, rev: 1 };
+            let n = rest.len() / 3; let m = (2 * n).next_power_of_two();
+            let occ = |st: &[f32]| {
+                let mut c = vec![0u32; m]; let cs = spacing * 1.01;
+                for i in 0..n {
+                    let q = [0, 1, 2].map(|k| (st[i * STRIDE + k] / cs).floor() as i32 as u32);
+                    let h = ((q[0].wrapping_mul(73856093)) ^ (q[1].wrapping_mul(19349663)) ^ (q[2].wrapping_mul(83492791))) as usize & (m - 1);
+                    c[h] += 1;
+                }
+                let sq: u64 = c.iter().map(|k| (*k as u64) * (*k as u64)).sum();
+                (c.iter().copied().max().unwrap(), sq as f64 / n as f64)
+            };
+            let mut st = start(&rest);
+            let a = occ(&st);
+            let off = vec![0u32; n + 1];
+            run_coupled_with(&e, Some(&sd), &mut st, &rest, &off, &[], 1.0 / 240.0, 0.999, 0, &vec![[0f32; 4]; 480], &mut |_, _, _, _| {}, true);
+            let b = occ(&st);
+            println!("spacing {spacing}: max points in a slot {} -> {}, sort work per point (sum k²/n) {:.1} -> {:.1}", a.0, b.0, a.1, b.1);
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn pile_speed() {
         // trial 17's pile: 2880 points of a tube, spacing 0.25, rev 1, falling onto a floor
         let rest = tube(120, 24);
