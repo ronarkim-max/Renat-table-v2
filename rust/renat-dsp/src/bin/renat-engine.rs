@@ -195,8 +195,8 @@ fn handle(req: &Value) -> Result<Value, String> {
             let prev = [pv.first().copied().unwrap_or(0.0), pv.get(1).copied().unwrap_or(0.0), pv.get(2).copied().unwrap_or(0.0), pv.get(3).copied().unwrap_or(0.0)];
             // "friction" (mesh_view ≥ 0.1.9): share of the sliding speed taken away per step while touching
             let friction = (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0);
-            // "rev" (mesh_view ≥ 0.1.12: 1): a dense crowd shares its push out; the gradient by multiplication
-            let rev = req["rev"].as_u64().unwrap_or(0).min(1) as u8;
+            // "rev" (mesh_view ≥ 0.1.12: 1): a dense crowd shares its push out; the gradient by multiplication; 2 (≥ 0.1.13): the crowd sums in fixed point
+            let rev = req["rev"].as_u64().unwrap_or(0).min(2) as u8;
             // "spacing" (mesh_view ≥ 0.1.11): the points keep apart (close pairs found in a grid); a crowd needs no solid surface
             let spacing = (req["spacing"].as_f64().unwrap_or(0.0) as f32).max(0.0);
             let solid = if solid_e.is_some() || spacing > 0.0 { Some(renat_ir::motion::Solid { e: solid_e.as_ref(), bounce, moving, prev, friction, spacing, rev }) } else { None };
@@ -260,7 +260,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
             let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
             let live = Live { bounce: (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), moving: req["moving"].as_bool() == Some(true), friction: (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0),
-                rev: req["rev"].as_u64().unwrap_or(0).min(1) as u8, spacing, run: renat_ir::motion::Observer::new(&rest, prev), rest, nb, e, solid_e,
+                rev: req["rev"].as_u64().unwrap_or(0).min(2) as u8, spacing, run: renat_ir::motion::Observer::new(&rest, prev), rest, nb, e, solid_e,
                 dt: req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32, damp: req["damp"].as_f64().unwrap_or(1.0) as f32 };
             let id = NEXT_RUN.with(|n| { let v = n.get(); n.set(v + 1); v });
             RUNS.with(|r| { let mut r = r.borrow_mut(); r.push((id, live)); while r.len() > 8 { r.remove(0); } });

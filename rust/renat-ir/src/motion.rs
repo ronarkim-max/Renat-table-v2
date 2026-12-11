@@ -40,6 +40,39 @@ use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOI
 pub struct Solid<'a> { pub e: Option<&'a Expr>, pub bounce: f32, pub moving: bool, pub prev: [f32; 4], pub friction: f32, pub spacing: f32, pub rev: u8 }
 /// Above this many pushing neighbours a crowd point (rev ≥ 1) takes a share of their push.
 pub const CROWD_SHARE: f32 = 3.0;
+
+/// rev ≥ 2: the crowd's sums in fixed point (2^-32 m, 64 bits), so their order does not matter — the GPU walks the
+/// 27 cells one after another instead of merging them into the all-pairs order, which cost three quarters of a
+/// 32768-point step on a GTX 1660 (evidence/pc-gpu-2026-12-11). Integer adds are exact in any order, and both
+/// conversions below use integer operations on the f32 bits only (no float conversion a GPU may round otherwise),
+/// so the CPU and the GPU agree bit for bit. Each term is truncated toward zero to 2^-32; a sum is rounded to the
+/// nearest f32 (ties to even). Terms beyond ±2^30 saturate there (not reached by a crowd's pushes and approach speeds).
+pub fn to_fix(x: f32) -> i64 {
+    let b = x.to_bits();
+    let e = ((b >> 23) & 0xff) as i32;
+    if e == 0 || e == 255 { return 0 }
+    let m = ((b & 0x7f_ffff) | 0x80_0000) as u64;
+    let sh = (e - 118).min(37); // value · 2^32 = m · 2^(e − 150 + 32)
+    let mag = if sh >= 0 { m << sh } else if sh > -32 { m >> (-sh) } else { 0 };
+    if b >> 31 == 1 { (mag as i64).wrapping_neg() } else { mag as i64 }
+}
+/// A fixed-point sum (see [`to_fix`]) as the nearest f32, ties to even.
+pub fn from_fix(s: i64) -> f32 {
+    if s == 0 { return 0.0 }
+    let neg = s < 0;
+    let mag = s.unsigned_abs();
+    let p = 63 - mag.leading_zeros(); // the top bit
+    let (mut mant, mut ex) = if p <= 23 { (mag << (23 - p), p + 95) } else {
+        let k = p - 23;
+        let mut m = mag >> k;
+        let rem = mag & ((1u64 << k) - 1);
+        let half = 1u64 << (k - 1);
+        if rem > half || (rem == half && m & 1 == 1) { m += 1 }
+        (m, p + 95)
+    };
+    if mant >> 24 != 0 { mant >>= 1; ex += 1 }
+    f32::from_bits(((neg as u32) << 31) | (ex << 23) | (mant as u32 & 0x7f_ffff))
+}
 /// The resting speed (m/s) of mesh_view ≥ 0.1.8 solids.
 pub const STILL: f32 = 0.1;
 /// The most points a crowd (`spacing`) runs on: both the CPU and the GPU find the close pairs in a grid, but the
@@ -112,6 +145,7 @@ fn crowd_wgsl(spacing: f32, rev: u8) -> String {
     let sp = wgsl_f32(spacing);
     let far = wgsl_f32(((spacing as f64 * 1.001).powi(2)) as f32);
     let share = if rev >= 1 { format!("    if (f32(cnt) > {0}) {{ let k = xdiv({0}, f32(cnt)); push = push * k; dv = dv * k; }}\n", wgsl_f32(CROWD_SHARE)) } else { String::new() };
+    if rev >= 2 { return crowd_wgsl_fix(&sp, &far, &share) }
     format!(r#"  {{
     var push = vec3f(0.0); var dv = vec3f(0.0); var cnt = 0u;
     let cc = crowd_cell(q);
@@ -167,6 +201,94 @@ fn crowd_wgsl(spacing: f32, rev: u8) -> String {
   }}
 "#)
 }
+/// rev ≥ 2: the 27 cells one after another (a slot two neighbours share is walked once) and the far-out points,
+/// the sums in fixed point ([`to_fix`]): the same result as the CPU in any order.
+fn crowd_wgsl_fix(sp: &str, far: &str, share: &str) -> String {
+    format!(r#"  {{
+    var f0 = vec2u(0u); var f1 = vec2u(0u); var f2 = vec2u(0u); var g0 = vec2u(0u); var g1 = vec2u(0u); var g2 = vec2u(0u);
+    var cnt = 0u;
+    let cc = crowd_cell(q);
+    let m = arrayLength(&cbeg) - 2u;
+    for (var c = 0; c < 28; c++) {{
+      var a = 0u; var b = 0u;
+      if (cc.w == 1) {{ if (c > 0) {{ break; }} b = mu.n; }}
+      else if (cc.w != 0) {{ break; }}
+      else if (c == 27) {{ a = cbeg[m]; b = cbeg[m + 1u]; }}
+      else {{
+        let h = crowd_hash(cc.xyz + vec3i(c % 3 - 1, (c / 3) % 3 - 1, c / 9 - 1), m);
+        var dup = false;
+        for (var c2 = 0; c2 < c; c2++) {{ if (crowd_hash(cc.xyz + vec3i(c2 % 3 - 1, (c2 / 3) % 3 - 1, c2 / 9 - 1), m) == h) {{ dup = true; break; }} }}
+        if (dup) {{ continue; }}
+        a = cbeg[h]; b = cbeg[h + 1u];
+      }}
+      for (var x = a; x < b; x++) {{
+        var j = x; var pj = vec3f(0.0); var vj = vec3f(0.0); var rj = vec3f(0.0);
+        if (cc.w == 1) {{ pj = src[2u * j].xyz; vj = src[2u * j + 1u].xyz; rj = vec3f(rest[3u * j], rest[3u * j + 1u], rest[3u * j + 2u]); }}
+        else {{ j = citem(x); pj = csorted[3u * x].xyz; vj = csorted[3u * x + 1u].xyz; rj = csorted[3u * x + 2u].xyz; }}
+        if (j == i) {{ continue; }}
+        let dvec = q - pj;
+        let dd = dvec.x * dvec.x + dvec.y * dvec.y + dvec.z * dvec.z;
+        if (!(dd < {far})) {{ continue; }}
+        let d = xsqrt(dd);
+        let rq = r - rj;
+        let goal = min({sp}, xsqrt(rq.x * rq.x + rq.y * rq.y + rq.z * rq.z));
+        if (d < goal && d > 1e-6) {{
+          cnt++;
+          let nn = xdiv3(dvec, d);
+          let tp = nn * ((goal - d) * 0.5);
+          f0 = fx_add(f0, fx_of(tp.x)); f1 = fx_add(f1, fx_of(tp.y)); f2 = fx_add(f2, fx_of(tp.z));
+          let w = v - vj;
+          let vr = w.x * nn.x + w.y * nn.y + w.z * nn.z;
+          if (vr < 0.0) {{ let tv = nn * (vr * 0.5); g0 = fx_add(g0, fx_neg(fx_of(tv.x))); g1 = fx_add(g1, fx_neg(fx_of(tv.y))); g2 = fx_add(g2, fx_neg(fx_of(tv.z))); }}
+        }}
+      }}
+    }}
+    var push = vec3f(fx_f32(f0), fx_f32(f1), fx_f32(f2)); var dv = vec3f(fx_f32(g0), fx_f32(g1), fx_f32(g2));
+{share}    q = q + push; v = v + dv;
+  }}
+"#)
+}
+/// [`to_fix`] / [`from_fix`] in WGSL: 64-bit two's complement as (lo, hi), integer operations only.
+const FIX_WGSL: &str = r#"
+fn fx_neg(a: vec2u) -> vec2u { let lo = ~a.x + 1u; return vec2u(lo, ~a.y + select(0u, 1u, lo == 0u)); }
+fn fx_add(a: vec2u, b: vec2u) -> vec2u { let lo = a.x + b.x; return vec2u(lo, a.y + b.y + select(0u, 1u, lo < a.x)); }
+fn fx_of(x: f32) -> vec2u {
+  let b = bitcast<u32>(x);
+  let e = i32((b >> 23u) & 0xffu);
+  if (e == 0 || e == 255) { return vec2u(0u); }
+  let m = (b & 0x7fffffu) | 0x800000u;
+  let sh = min(e - 118, 37);
+  var r = vec2u(0u);
+  if (sh >= 32) { r = vec2u(0u, m << u32(sh - 32)); }
+  else if (sh > 0) { r = vec2u(m << u32(sh), m >> u32(32 - sh)); }
+  else if (sh == 0) { r = vec2u(m, 0u); }
+  else if (sh > -32) { r = vec2u(m >> u32(-sh), 0u); }
+  if ((b >> 31u) == 1u) { r = fx_neg(r); }
+  return r;
+}
+fn fx_f32(s: vec2u) -> f32 {
+  if (s.x == 0u && s.y == 0u) { return 0.0; }
+  let neg = (s.y >> 31u) == 1u;
+  var a = s; if (neg) { a = fx_neg(s); }
+  var p = 0u;
+  if (a.y != 0u) { p = 63u - countLeadingZeros(a.y); } else { p = 31u - countLeadingZeros(a.x); }
+  var ex = p + 95u; var mant = 0u;
+  if (p <= 23u) { mant = a.x << (23u - p); }
+  else {
+    let k = p - 23u;
+    var mm = 0u;
+    if (k < 32u) { mm = (a.x >> k) | (a.y << (32u - k)); } else { mm = a.y >> (k - 32u); }
+    var gt = false; var eq = false;
+    if (k < 32u) { let rem = a.x & ((1u << k) - 1u); let half = 1u << (k - 1u); gt = rem > half; eq = rem == half; }
+    else if (k == 32u) { gt = a.x > 0x80000000u; eq = a.x == 0x80000000u; }
+    else { let rh = a.y & ((1u << (k - 32u)) - 1u); let hh = 1u << (k - 33u); gt = rh > hh || (rh == hh && a.x != 0u); eq = rh == hh && a.x == 0u; }
+    if (gt || (eq && (mm & 1u) == 1u)) { mm += 1u; }
+    mant = mm;
+  }
+  if ((mant >> 24u) != 0u) { mant = mant >> 1u; ex += 1u; }
+  return bitcast<f32>((select(0u, 1u, neg) << 31u) | (ex << 23u) | (mant & 0x7fffffu));
+}
+"#;
 fn wgsl_f32(x: f32) -> String { let s = format!("{x:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
 
 /// The GPU grid's cell size relative to `spacing`: a larger margin than the CPU's ([`Grid`]) for WGSL's
@@ -183,7 +305,7 @@ const GPU_REACH: f32 = 2048.0;
 pub fn crowd_bins_wgsl(spacing: f32) -> String {
     let cs = wgsl_f32(spacing * GPU_CELL);
     let reach = wgsl_f32(GPU_REACH);
-    format!(r#"
+    FIX_WGSL.to_string() + &format!(r#"
 // w: 0 in the grid, 1 far out, 2 not finite
 fn crowd_cell(p: vec3f) -> vec4i {{
   let b = bitcast<vec3u>(p) & vec3u(0x7f800000u);
@@ -431,6 +553,7 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
             if spacing > 0.0 {
                 // the crowd: away from where the others were a step ago, not closer than at rest
                 let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
+                let (mut fpush, mut fdv) = ([0i64; 3], [0i64; 3]);
                 let mut cnt = 0u32;
                 let all: Vec<usize>;
                 let near: &[usize] = match grid_r { Some(g) => g.near_cached(&p2, cand), None => { all = (0..n).collect(); &all } };
@@ -443,11 +566,17 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
                     if d < goal && d > 1e-6 {
                         cnt += 1;
                         let nn = [dvec[0] / d, dvec[1] / d, dvec[2] / d];
-                        for c in 0..3 { push[c] += nn[c] * (goal - d) * 0.5 }
                         let vr = (v[0] - prev[q * STRIDE + 4]) * nn[0] + (v[1] - prev[q * STRIDE + 5]) * nn[1] + (v[2] - prev[q * STRIDE + 6]) * nn[2];
-                        if vr < 0.0 { for c in 0..3 { dv[c] -= nn[c] * vr * 0.5 } }
+                        if rev >= 2 {
+                            for c in 0..3 { fpush[c] = fpush[c].wrapping_add(to_fix(nn[c] * ((goal - d) * 0.5))) }
+                            if vr < 0.0 { for c in 0..3 { fdv[c] = fdv[c].wrapping_sub(to_fix(nn[c] * (vr * 0.5))) } }
+                        } else {
+                            for c in 0..3 { push[c] += nn[c] * (goal - d) * 0.5 }
+                            if vr < 0.0 { for c in 0..3 { dv[c] -= nn[c] * vr * 0.5 } }
+                        }
                     }
                 }
+                if rev >= 2 { for c in 0..3 { push[c] = from_fix(fpush[c]); dv[c] = from_fix(fdv[c]) } }
                 if rev >= 1 && cnt as f32 > CROWD_SHARE { let k = CROWD_SHARE / cnt as f32; for c in 0..3 { push[c] *= k; dv[c] *= k } }
                 for c in 0..3 { p2[c] += push[c]; v[c] += dv[c] }
             }
@@ -890,6 +1019,50 @@ mod tests {
         run_coupled_with(&e, Some(&sd), &mut st, rest, &off, &[], 1.0 / 240.0, 0.999, 0, &vec![[0f32; 4]; steps], &mut |_, _, _, _| {}, grid);
         st.iter().map(|x| x.to_bits()).collect()
     }
+
+    #[test]
+    fn fixed_point_terms_and_sums() {
+        // a term: truncated toward zero to 2^-32, exact when it already is a multiple of it
+        for x in [0.0f32, 1.0, -1.0, 0.5, 1e-3, -2.5e-7, 123.456, -7.0e5, 1.0e-12, f32::MIN_POSITIVE] {
+            let want = (x as f64 * 4294967296.0).trunc() as i64;
+            assert_eq!(to_fix(x), want, "{x}");
+        }
+        assert_eq!(to_fix(f32::NAN), 0); assert_eq!(to_fix(f32::INFINITY), 0);
+        // a sum back: the nearest f32, ties to even (checked against f64, exact for |s| < 2^53)
+        let mut seed = 7u64;
+        let mut rnd = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); seed };
+        for _ in 0..200_000 {
+            let bits = rnd() % 52 + 1;
+            let s = ((rnd() >> 12) & ((1u64 << bits) - 1)) as i64 * if rnd() & 1 == 0 { 1 } else { -1 };
+            assert_eq!(from_fix(s).to_bits(), (((s as f64) / 4294967296.0f64) as f32).to_bits(), "{s}");
+        }
+        // ties to even exactly at the halfway point (2^24 + 1 at scale 1 → 2^24; 2^24 + 3 → 2^24 + 4)
+        assert_eq!(from_fix(((1i64 << 24) + 1) << 32), 16777216.0);
+        assert_eq!(from_fix(((1i64 << 24) + 3) << 32), 16777220.0);
+        // order does not matter
+        let terms: Vec<f32> = (0..1000).map(|k| ((k as f32) * 0.37).sin() * 1e-3).collect();
+        let a = terms.iter().fold(0i64, |s, t| s.wrapping_add(to_fix(*t)));
+        let b = terms.iter().rev().fold(0i64, |s, t| s.wrapping_add(to_fix(*t)));
+        assert_eq!(from_fix(a).to_bits(), from_fix(b).to_bits());
+    }
+
+    #[test]
+    fn rev2_crowd_grid_equals_all_pairs_and_piles() {
+        for (n, sp, seed) in [(300usize, 0.1f32, 1u64), (500, 0.05, 2)] {
+            let rest = heap(n, sp, seed);
+            let none = |_: &mut [f32]| {};
+            assert_eq!(crowd_bits_rev(&rest, sp, 120, true, &none, 2), crowd_bits_rev(&rest, sp, 120, false, &none, 2), "n {n} spacing {sp}");
+        }
+        let rest = heap(200, 0.1, 5);
+        let odd = |st: &mut [f32]| { st[3 * STRIDE] = f32::NAN; st[5 * STRIDE + 1] = f32::INFINITY; st[11 * STRIDE] = 3.0e8 };
+        assert_eq!(crowd_bits_rev(&rest, 0.1, 60, true, &odd, 2), crowd_bits_rev(&rest, 0.1, 60, false, &odd, 2), "not finite, far out");
+        // close to rev 1 (the same physics, the sums rounded once instead of term by term)
+        let rest = heap(300, 0.1, 9);
+        let (a, b) = (crowd_bits_rev(&rest, 0.1, 30, true, &none_fn, 1), crowd_bits_rev(&rest, 0.1, 30, true, &none_fn, 2));
+        let worst = a.iter().zip(&b).map(|(x, y)| (f32::from_bits(*x) - f32::from_bits(*y)).abs()).fold(0f32, f32::max);
+        assert!(worst < 1e-3, "rev 1 vs rev 2 after 30 steps: {worst}");
+    }
+    fn none_fn(_: &mut [f32]) {}
 
     #[test]
     fn the_crowd_grid_is_bit_identical_to_all_pairs() {

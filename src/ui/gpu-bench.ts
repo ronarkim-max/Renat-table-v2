@@ -294,7 +294,9 @@ async function run() {
           ['vec3(0.0, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.06],
           // 0.1.12 (rev 1): a wider spacing, pushed sideways by s1 — a dense pile (many points per cell, the 27 cells
           // overlap on hash slots) that blew apart before rev 1
-          ['vec3(s1, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.25, 1]] as const) {
+          ['vec3(s1, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.25, 1],
+          // 0.1.13 (rev 2): the same pile, the crowd's sums in fixed point and the cells walked one after another
+          ['vec3(s1, 0.0, -9.8)', 0.5, 'p.z + 0.4', 0.0, 0.25, 2]] as const) {
           const [src, damping] = row, solid = (row as readonly unknown[])[2] as string | undefined, bounce = (row as readonly unknown[])[3] as number | undefined
           const spacing = (row as readonly unknown[])[4] as number | undefined
           const rev = (row as readonly unknown[])[5] as number | undefined
@@ -334,6 +336,8 @@ async function run() {
           motions.push({ motion: code, ...sx, damping, steps: '120 + 120', after_2s: diff(g1, c1), after_4s: diff(g2, c2), pixels: comparePixels(g, c), ...(spacing ? { grid_vs_all_pairs } : {}) })
         }
       } catch (e) { motions.push({ skipped: String(e) }) }
+      // ?motions: stop after the motion checks (GPU against the CPU reference), e.g. on a software GPU
+      if (qs.has('motions')) { r.motions = motions; await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return }
       // a large crowd's step time on this GPU (the grid: count, scan, fill, sort, step): points in a box at a density
       // of about 15 neighbours within the spacing, falling onto a floor (SwiftShader: a small one, few steps)
       try {
@@ -343,8 +347,11 @@ async function run() {
         const falling = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0, moving: true, friction: 0.1, spacing: sp, rev: 1 })
         // and held still (no force, no solid): the density stays what it was, so the cost per point should not grow
         const still = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, 0.0)', spacing: sp, rev: 1 })
+        // rev 2 (mesh_view 0.1.13): the sums in fixed point, the cells walked without the merge
+        const falling2 = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 1.0', bounce: 0, moving: true, friction: 0.1, spacing: sp, rev: 2 })
+        const still2 = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, 0.0)', spacing: sp, rev: 2 })
         const crowd_timing: unknown[] = []
-        for (const [what, k] of [['falling onto a floor', falling], ['still', still]] as const) for (const n of sizes) {
+        for (const [what, k] of [['falling onto a floor', falling], ['still', still], ['falling onto a floor (rev 2)', falling2], ['still (rev 2)', still2]] as const) for (const n of sizes) {
           const side = Math.cbrt(n * (4 / 3) * Math.PI * sp ** 3 / 15)
           let seed = n
           const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
