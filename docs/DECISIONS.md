@@ -262,4 +262,5 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 결정: `Session.trialProposal(id, {params, connect})`와 `POST /api/proposals/<id>/trial`(에이전트 허용; 아무것도 바꾸지 않음). 검증된 제안을 `apply`와 같은 조작(`proposalOps`로 공통화)으로 작품의 사본에 넣고 렌더해, 스피커의 지금/제안 후 측정(LUFS·true peak·RMS·피치·영교차율)과 새 노드 출력의 특징을 돌려준다.
 - 지키는 것: revision 없음, 모듈은 작품 저장소에 들이지 않고 staging 자리에서 메모리에만 올렸다가 내림, 제안은 계속 사람의 결정을 기다림. 사본에서만 보호를 풀고(듣는 것은 채택이 아님 — `pendingForRealtime`과 같은 규칙) 원래 작품의 보호는 그대로.
 - 근거: `test/proposal-trial.test.ts` — AI가 만든 사인 wavefolder를 drive 0.5와 6으로 시험해 밝기(영교차율) 차이를 읽고, 작품 head·모듈 저장소·보호·제안 상태가 그대로임을 확인한 뒤 사람이 적용.
-- 남은 것: UI에서 시험 결과를 보이고 들려주기(지금은 API), RENAT AI 쪽 루프가 이 경로를 쓰도록 하는 것(공통 계약 밖, RENAT AI 저장소 작업).
+- 듣기: `GET /api/proposals/<id>/realtime-plan?params=…` — 같은 사본의 실시간 계획(대기 후보·스윕 후보 듣기와 같은 방식). UI 제안 카드에 「적용 전에 듣기」「적용 전에 재기」.
+- 남은 것: RENAT AI 쪽 루프가 이 경로를 쓰도록 하는 것(공통 계약 밖, RENAT AI 저장소 작업).

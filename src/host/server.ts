@@ -16,6 +16,7 @@ import { Session } from './session.ts'
 import { motionSignals, type RenderResult } from '../core/engine.ts'
 import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
+import type { ParamValue } from '../core/types.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
 import { noteOf, pitchAt } from '../core/features.ts'
@@ -312,6 +313,16 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if ('error' in r) return json(409, { code: 'invalid-op', message: r.error })
         const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
         return json(200, servePlan(plan))
+      }
+      const pr = req.method === 'GET' ? p.match(/^\/api\/proposals\/([\w-]+)\/realtime-plan$/) : null
+      if (pr) {
+        // listen to a validated proposal before applying it (?params={"drive":4}); the work is not changed
+        let params: Record<string, ParamValue> | undefined
+        try { params = url.searchParams.has('params') ? JSON.parse(url.searchParams.get('params')!) : undefined } catch { return json(400, { error: 'params is not JSON' }) }
+        const r = await session.proposalRealtimePlan(pr[1]!, params)
+        if (!r) return json(404, { error: 'no validated proposal' })
+        if ('error' in r) return json(409, { code: 'invalid-op', message: r.error })
+        return json(200, servePlan(r))
       }
       const sc = req.method === 'GET' ? p.match(/^\/api\/sweeps\/([\w-]+)\/(\d+)\/realtime-plan$/) : null
       if (sc) {

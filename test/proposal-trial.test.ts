@@ -82,6 +82,13 @@ test('an agent tries its proposal with two values, reads the difference, and not
   assert.equal(s.proposals.get(p.id)!.status, 'validated')
   assert.deepEqual(s.store.current.content.nodes.tone!.protected, ['amp'])
 
+  // listening to it before applying: a realtime plan with the fold node, and again nothing changes
+  const plan = await s.proposalRealtimePlan(p.id, { drive: 6 })
+  assert.ok(plan && !('error' in plan), JSON.stringify(plan))
+  assert.ok(JSON.stringify(plan).includes('fold'))
+  assert.deepEqual(s.store.current.head, h)
+  assert.equal(s.store.registry.get(p.module!.hash), undefined)
+
   // the person applies it (with the agent's preferred value as a direct edit afterwards)
   const r = s.apply(p.id, 'human', { revision: h.revision, hash: h.hash })
   assert.ok(r.ok, JSON.stringify(r))

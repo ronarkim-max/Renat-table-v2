@@ -1020,6 +1020,26 @@ export class Session extends EventEmitter {
   }
 
   /**
+   * Listen to a validated proposal (with `params` for its node) before applying it: the realtime plan of the
+   * work with the proposal put in a copy. Its module is used where it is staged and dropped again; the work,
+   * the module store and the proposal are unchanged.
+   */
+  async proposalRealtimePlan(id: string, params?: Record<string, ParamValue>): Promise<RtPlan | { error: string } | null> {
+    const p = this.proposals.get(id)
+    if (!p || p.status !== 'validated' || !p.manifest) return null
+    const reg = this.store.registry, st = reg.stage(this.stagingDir(id))
+    try {
+      const { content } = this.store.current
+      const o = this.proposalOps(p, reg.get(st.hash)!, { params, surface: false })
+      const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
+      const next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next
+      const render = await this.engine.render(next, { only: realtimeBatchNodes(next, reg), urgent: true })
+      return buildRtPlan(next, reg, render, true)
+    } catch (e) { return { error: (e as Error).message } }
+    finally { if (st.added) reg.unstage(st.hash) }
+  }
+
+  /**
    * Try a validated proposal without applying it: the work with the proposal put in (as `apply` would: its node,
    * connections; `params` for the node may differ, to try values) rendered and measured against the work as it
    * is — the speaker's loudness, level, brightness and pitch, and every output of the new node. RENAT AI's

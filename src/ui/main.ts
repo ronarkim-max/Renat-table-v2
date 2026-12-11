@@ -2268,8 +2268,9 @@ function drawProposals() {
       const acts = d.querySelector('.acts')!
       const a = document.createElement('button'); a.className = 'primary'; a.textContent = '작품에 적용'; a.dataset.apply = p.id
       const tr = document.createElement('button'); tr.textContent = '적용 전에 재기'; tr.dataset.trial = p.id
+      const ls = document.createElement('button'); ls.textContent = '적용 전에 듣기'; ls.dataset.listen = p.id
       const r = document.createElement('button'); r.textContent = '거절'; r.dataset.reject = p.id
-      acts.append(a, tr, r)
+      acts.append(a, ls, tr, r)
       const t = trials.get(p.id)
       if (t) { const q = document.createElement('p'); q.className = 'ev trial'; q.textContent = t; d.append(q) }
     }
@@ -2293,6 +2294,10 @@ function trialLine(r: any): string {
 }
 
 function wireProposalButtons(root: HTMLElement) {
+  root.querySelectorAll<HTMLButtonElement>('[data-listen]').forEach(b => (b.onclick = () => {
+    const p = proposals.find(x => x.id === b.dataset.listen)
+    void listenAlternative(`proposal:${b.dataset.listen}`, `제안 "${p?.module?.title ?? p?.module?.id ?? b.dataset.listen}"`, `/api/proposals/${encodeURIComponent(b.dataset.listen!)}/realtime-plan`)
+  }))
   root.querySelectorAll<HTMLButtonElement>('[data-trial]').forEach(b => (b.onclick = async () => {
     b.disabled = true; b.textContent = '재는 중…'
     trials.set(b.dataset.trial!, trialLine(await api(`/api/proposals/${b.dataset.trial}/trial`, {})))
