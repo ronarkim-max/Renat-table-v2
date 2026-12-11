@@ -359,6 +359,28 @@ async function run() {
           crowd_timing.push({ what, points: n, steps, ms_per_step: Math.round(ms * 1000) / 1000, steps_per_60hz_frame: Math.floor(1000 / 60 / ms) })
         }
         r.crowd_timing = crowd_timing
+        // where a crowd step's time goes: each pass left out in turn (the motion is then wrong; only the time is read)
+        const crowd_profile: unknown[] = []
+        for (const n of sizes) {
+          const side = Math.cbrt(n * (4 / 3) * Math.PI * sp ** 3 / 15)
+          let seed = n
+          const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
+          const pts = new Float32Array(n * 3)
+          for (let i = 0; i < n; i++) { pts[i * 3] = Math.fround((rnd() - 0.5) * side); pts[i * 3 + 1] = Math.fround((rnd() - 0.5) * side); pts[i * 3 + 2] = Math.fround(rnd() * side - 0.9) }
+          const time = async (skip: string[]) => {
+            pr.setMesh(pts, new Uint32Array([0, 0, 0])); pr.resetMotion()
+            ;(pr as any).skipPasses = skip.length ? new Set(skip) : null
+            const sig = new Float32Array(steps * 4)
+            await pr.stepMotion(falling.wgsl, 0, sig.subarray(0, 4), dt, damp)
+            const t0 = performance.now(); await pr.stepMotion(falling.wgsl, 1, sig, dt, damp)
+            ;(pr as any).skipPasses = null
+            return (performance.now() - t0) / steps
+          }
+          const full = await time([]), row: Record<string, number> = { points: n, full_ms: Math.round(full * 1000) / 1000 }
+          for (const p of ['clear', 'count', 'scan', 'fill', 'sort', 'step']) row[`without_${p}_ms`] = Math.round((await time([p])) * 1000) / 1000
+          crowd_profile.push(row)
+        }
+        r.crowd_profile = crowd_profile
       } catch (e) { r.crowd_timing = { skipped: String(e) } }
       // division and square root on this GPU: the raw WGSL operators and the corrected ones (motion.rs EXACT_WGSL)
       // against IEEE f32 (JavaScript's double result rounded to f32 is exactly rounded for f32 operands)

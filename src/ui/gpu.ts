@@ -229,6 +229,11 @@ export class MeshRenderer {
    * between st and st2), the step's values at a dynamic offset of one uniform buffer. Ends in st.
    */
   private coupled: { kernel: string; pipe: any; layout: any; bins: CrowdBins | null } | null = null
+  /**
+   * Profiling only (the GPU bench): passes of a crowd step left out, to time each by what leaving it out saves
+   * (clear, count, scan, fill, sort, step). The motion is then wrong; never set in the workspace.
+   */
+  skipPasses: Set<string> | null = null
   private crowdBufs: { n: number; m: number; bu: any; cnt: any; beg: any; items: any; slot: any; sorted: any } | null = null
   private st2: any = null
   private muDyn: any = null
@@ -287,11 +292,12 @@ export class MeshRenderer {
         if (bins && cb) {
           // the grid of the step before (the state this step reads)
           const bg = inSt2 ? binB : binA
-          for (const [p, groups] of [[bins.clear, Math.ceil((cb.m + 1) / 64)], [bins.count, Math.ceil(n / 64)], [bins.scan, 1], [bins.fill, Math.ceil(n / 64)], [bins.sort, Math.ceil((cb.m + 1) / 64)]] as const) {
+          for (const [name, p, groups] of [['clear', bins.clear, Math.ceil((cb.m + 1) / 64)], ['count', bins.count, Math.ceil(n / 64)], ['scan', bins.scan, 1], ['fill', bins.fill, Math.ceil(n / 64)], ['sort', bins.sort, Math.ceil((cb.m + 1) / 64)]] as const) {
+            if (this.skipPasses?.has(name)) continue
             const bp = enc.beginComputePass(); bp.setPipeline(p); bp.setBindGroup(0, bins.empty); bp.setBindGroup(1, bg); bp.dispatchWorkgroups(groups); bp.end()
           }
         }
-        const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, inSt2 ? ba : ab, [k * 256]); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
+        if (!this.skipPasses?.has('step')) { const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, inSt2 ? ba : ab, [k * 256]); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end() }
         inSt2 = !inSt2
       }
       dev.queue.submit([enc.finish()])
