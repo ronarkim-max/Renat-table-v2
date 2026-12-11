@@ -1,0 +1,29 @@
+{
+ "nodes": 28,
+ "edges": 29,
+ "failed": [],
+ "written_chars": 1974,
+ "typed_commands_chars": 13130,
+ "read_back_chars": 1780,
+ "audio_nodes": [
+  "kOsc",
+  "kVca",
+  "hNoise",
+  "hHp",
+  "hVca",
+  "bOsc",
+  "bLp",
+  "pad1",
+  "pad2",
+  "pad3",
+  "mix",
+  "soft"
+ ],
+ "probes": [
+  "kVca.out audio 48000/s 16s | rms -18dB peak 0.90 pitch - zc 35Hz | rms/8: -18 -18 -18 -18 -18 -18 -18 -18 | pitch/8: - - - - - - - - | onsets 32 (0 0.49 0.99 1.49 1.99 2.49 2.99 3.49 3.99 4.49 4.99 5.49 5.99 6.49 6.99 7.49 …)",
+  "hVca.out audio 48000/s 16s | rms -34dB peak 0.36 pitch - zc 5208Hz | rms/8: -34 -34 -34 -34 -34 -34 -34 -34 | pitch/8: - - - - - - - - | onsets 64 (0.11 0.36 0.61 0.86 1.11 1.36 1.61 1.86 2.11 2.36 2.61 2.86 3.11 3.36 3.61 3.86 …)",
+  "bLp.out audio 48000/s 16s | rms -13dB peak 0.64 pitch 65Hz zc 61Hz | rms/8: -13 -13 -13 -13 -13 -13 -13 -13 | pitch/8: 55 65 73 49 55 65 73 49 | onsets 1 (0)",
+  "spk.out_left audio 48000/s 16s | rms -17dB peak 0.47 pitch - zc 301Hz | rms/8: -17 -17 -17 -17 -17 -17 -17 -17 | pitch/8: - - - - - - - - | onsets 23 (0 0.5 2 3 4 5.5 6.5 7 7.5 8 8.5 9 9.5 10 10.5 11 …)"
+ ],
+ "bass_after_edit": "bLp.out audio 48000/s 16s | rms -14dB peak 0.65 pitch 73Hz zc 68Hz | rms/8: -14 -13 -14 -14 -14 -13 -14 -14 | pitch/8: 55 82 73 62 55 82 73 62 | onsets 1 (0)"
+}

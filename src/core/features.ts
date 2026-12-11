@@ -15,7 +15,9 @@ export function pitchAt(v: Float64Array, rate: number, a: number, n: number): { 
   const vals: number[] = []; for (let L = minLag; L <= maxLag; L++) vals.push(ac(L))
   const best = Math.max(...vals)
   let k = vals.findIndex((x, i) => x >= 0.8 * best && i > 0 && x >= vals[i - 1]! && x >= (vals[i + 1] ?? -Infinity))
-  if (k < 0) k = vals.indexOf(best)
+  // no peak inside the range: the strongest at an end of it is not a period (a chirp, a fading hit, a
+  // tone below 20 Hz) — no pitch rather than the range's edge
+  if (k < 0) { k = vals.indexOf(best); if (k <= 0 || k >= vals.length - 1) return null }
   const y0 = vals[k - 1] ?? vals[k]!, y1 = vals[k]!, y2 = vals[k + 1] ?? vals[k]!, d = y0 - 2 * y1 + y2
   const lag = minLag + k + (d !== 0 ? (0.5 * (y0 - y2)) / d : 0)
   return { hz: rate / lag, clarity: y1 / e0 }

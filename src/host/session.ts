@@ -590,16 +590,23 @@ export class Session extends EventEmitter {
     const d = c.clock.duration_s, rate = v.length / d, audio = op.time_domain === 'audio'
     const f = signalFeatures(v, rate, 0, v.length, audio)
     const k = Math.max(1, Math.min(64, Math.round(segs))), len = Math.floor(v.length / k)
-    const seg = Array.from({ length: k }, (_, i) => signalFeatures(v, rate, i * len, len, audio))
-    const fr = Math.max(1, Math.round(rate * 0.01)), onsets: number[] = []
-    let quiet = -120, last = -1 // silence before the piece: a sound at 0 s is an onset
-    for (let i = 0; i + fr <= v.length; i += fr) {
-      let s2 = 0; for (let j = i; j < i + fr; j++) s2 += v[j]! * v[j]!
-      const db = 10 * Math.log10(s2 / fr + 1e-20)
-      if (db > -40 && db > quiet + 6 && (last < 0 || (i - last) / rate >= 0.05)) { onsets.push(+(i / rate).toFixed(3)); last = i; quiet = db }
-      quiet = Math.min(quiet, db)
-      if (db < quiet + 3) quiet = db
+    // each stretch's pitch is read on 0.15 s in its middle (features.ts): where that bit is near silence (a
+    // decayed hit) the period is noise, so it is left out
+    const quietAt = (a: number, n: number) => { const m = Math.min(n, Math.round(0.15 * rate)), st = a + Math.floor((n - m) / 2); let s2 = 0; for (let j = st; j < st + m; j++) s2 += v[j]! * v[j]!; return 10 * Math.log10(s2 / Math.max(1, m) + 1e-20) < -50 }
+    const seg = Array.from({ length: k }, (_, i) => { const x = signalFeatures(v, rate, i * len, len, audio); return quietAt(i * len, len) ? { ...x, pitch_hz: null } : x })
+    // onsets: 20 ms energy frames every 10 ms (longer than a bass period, so its ripple is not a hit), a frame
+    // 6 dB above the quietest of the three before it, above −40 dB, at least 50 ms after the last one
+    const win = Math.max(1, Math.round(rate * 0.02)), hop = Math.max(1, Math.round(rate * 0.01)), onsets: number[] = [], dbs: number[] = []
+    let last = -Infinity
+    for (let i = 0; i + win <= v.length; i += hop) {
+      let s2 = 0; for (let j = i; j < i + win; j++) s2 += v[j]! * v[j]!
+      const db = 10 * Math.log10(s2 / win + 1e-20), k = dbs.length
+      dbs.push(db)
+      const before = k === 0 ? -120 : Math.min(...dbs.slice(Math.max(0, k - 3), k))
+      if (db > -40 && db > before + 6 && (i - last) / rate >= 0.05) { onsets.push(+(i / rate).toFixed(3)); last = i }
     }
+    const ps = seg.map(x => x.pitch_hz).filter((x): x is number => x !== null).sort((x, y) => x - y)
+    f.pitch_hz = ps.length * 2 > seg.length ? ps[ps.length >> 1]! : null // one stretch can land on a change of note
     const r1 = (x: number | null) => (x === null || !Number.isFinite(x) ? '-' : String(Math.round(x)))
     const line = `${node}.${op.id} ${op.time_domain} ${Math.round(rate)}/s ${d}s | rms ${r1(f.rms_db)}dB peak ${f.peak.toFixed(2)} pitch ${f.pitch_hz ? Math.round(f.pitch_hz) + 'Hz' : '-'} zc ${Math.round(f.crossings_hz)}Hz | rms/${k}: ${seg.map(x => r1(x.rms_db)).join(' ')}${audio ? ` | pitch/${k}: ${seg.map(x => (x.pitch_hz ? Math.round(x.pitch_hz) : '-')).join(' ')}` : ''} | onsets ${onsets.length}${onsets.length ? ` (${onsets.slice(0, 16).join(' ')}${onsets.length > 16 ? ' …' : ''})` : ''}`
     const json = (x: typeof f) => ({ ...x, rms_db: Number.isFinite(x.rms_db) ? x.rms_db : null })

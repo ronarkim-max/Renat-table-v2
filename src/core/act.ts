@@ -80,7 +80,7 @@ export const ACT_MAX_EXPANDED = 4096
 
 /**
  * Loops — a little procedural compression (Sculta's comprehensions): `for i in 1..4: v{i} = oscillator(freq={110 * i})`
- * repeats the rest of the line for i = 1, 2, 3, 4; `{…}` is arithmetic on the loop names (+ − × / % and
+ * repeats the rest of the line for i = 1, 2, 3, 4; `for i, f in [220, 261.63]:` runs over a list (i from 1); `{…}` is arithmetic on the loop names (+ − × / % and
  * parentheses; a whole number is written without a point). A `for` line with nothing after the colon repeats
  * the lines below that are indented deeper. Loops nest. Errors keep the line number of the source line.
  */
@@ -91,6 +91,16 @@ function expand(text: string): { line: number; text: string }[] {
   const run = (lines: typeof src, env: Record<string, number>) => {
     for (let i = 0; i < lines.length; i++) {
       const { line, text: t } = lines[i]!
+      // for f in [220, 261.63, 329.63]:   or   for i, f in [...]: (i counts from 1)
+      const ml = /^\s*for\s+(?:([A-Za-z_]\w*)\s*,\s*)?([A-Za-z_]\w*)\s+in\s+\[([^\]]*)\]\s*:(.*)$/.exec(t)
+      if (ml) {
+        const items = ml[3]!.split(',').map(x => x.trim()).filter(Boolean).map(x => arith(x, env, line))
+        let body: typeof src
+        if (ml[4]!.trim()) body = [{ line, text: ml[4]! }]
+        else { const d = indent(t); let j = i + 1; while (j < lines.length && (lines[j]!.text.trim() === '' || indent(lines[j]!.text) > d)) j++; body = lines.slice(i + 1, j); i = j - 1 }
+        items.forEach((v, k) => run(body, { ...env, ...(ml[1] ? { [ml[1]]: k + 1 } : {}), [ml[2]!]: v }))
+        continue
+      }
       const m = /^\s*for\s+([A-Za-z_]\w*)\s+in\s+(.+?)\.\.(.+?)\s*:(.*)$/.exec(t)
       if (!m) { out.push({ line, text: subst(t, env, line) }); if (out.length > ACT_MAX_EXPANDED) throw new Error(`line ${line}: more than ${ACT_MAX_EXPANDED} statements from loops`); continue }
       const a = arith(m[2]!, env, line), b = arith(m[3]!, env, line)
