@@ -1,5 +1,8 @@
 # 통합 아키텍처 — 초기 가설
 
+## 2026-12-12 — 표현·컨텍스트·실행 초경량화
+[Sculta 및 다매체 공개 연구 조사](TECHNOLOGY_PORTFOLIO.md#2026-12-12--ai-native-표현실행-초경량화-sculta-및-다매체-기술-흡수). 기존 3-Primitive Core 위의 간결한 typed action/DSL/semantic selector 후보는 현재 Op/graph로 lowering하고 별도 정본/스케줄러/런타임을 만들지 않는다. 부분 그래프·반환 타입·검증된 delta/digest·상세 핸들로 AI의 정보 처리 비용 절감, 인간 raw/UI와 round trip·pin/Override/undo·불확실 참조의 pending 보존. 목표 기반 실행/cache 및 작은 전문 커널은 실제 병목과 시간/상태/품질 보존 조건에 따라 흡수. 실시간 callback과 AI/컴파일/외부 I/O 분리 유지. 문서 설계, 구현/효과 미검증.
+
 ## 2026-12-06 — 세 가지 핵심 구조와 직접 편집 보호
 2026-12-06 최종 외부 검토 반영 · 현행 개발 지침. 아래 개정 사항이 이전 실행 순서·시간 목표와 충돌하면 우선한다. 기존 목표·권한·잠금 평가·역사 기록은 보존한다. 이는 설계 확정이며 구현/실측 완료가 아니다.
 - World Graph & Revision: Creative State/UCR/Typed Creative IR은 한 작품의 정본과 그 실행·교환 표현이다. ID, 타입/단위/좌표/시간, 법칙, 자산, 보호 범위, revision/스냅샷/로그의 의미를 공유한다. 서로 다른 표현을 두 정본으로 동기화하지 않는다.
