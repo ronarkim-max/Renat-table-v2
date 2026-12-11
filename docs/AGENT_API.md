@@ -28,6 +28,7 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 | `POST /api/preview` | 명령을 적용하면 무엇이 바뀌는지(커밋하지 않음) |
 | `POST /api/sweep`, `POST /api/sensitivity` | 값 하나(또는 둘의 격자)를 바꿔 가며 렌더하고 특징을 잰다(커밋하지 않음) |
 | `GET /api/export.wav` | 스피커 출력 WAV |
+| `GET /api/loudness?target=-16` | 스피커 출력의 BS.1770 음량(LUFS), 표본 사이 최댓값(dBTP), 좌우 상관, 목표 음량으로 가는 출력 이득 제안(최댓값 −1 dBTP 안) |
 
 ## 고치기
 

@@ -176,6 +176,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
       if (req.method === 'GET' && p === '/api/about') return json(200, session.about())
+      if (req.method === 'GET' && p === '/api/loudness') {
+        // how loud the speaker output is, and the gain toward a target (default -16 LUFS); changes nothing
+        const t = Number(url.searchParams.get('target') ?? -16)
+        return json(200, await session.loudness(Number.isFinite(t) ? Math.max(-60, Math.min(0, t)) : -16))
+      }
       if (req.method === 'POST' && p === '/api/assets') {
         // a recorded take from a sensor (raw f32 LE). Only the person at the workspace records.
         if (principal !== 'human') return json(403, { error: 'only the person at the workspace records takes' })

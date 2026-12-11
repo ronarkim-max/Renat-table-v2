@@ -2693,3 +2693,13 @@ loadVersions()
 loadTools()
 loadFragments()
 loadCaptures()
+
+// how loud the work is (measured on the host; nothing changes): the integrated loudness, the true peak, and the
+// output gain that would bring it to -16 LUFS without going over -1 dBTP
+$('loudness').onclick = async () => {
+  const r = await api('/api/loudness')
+  if (!r || r.status >= 400 || r.integrated_lufs === undefined) { toast(r?.error ?? '음량을 재지 못했습니다', true); return }
+  if (r.integrated_lufs === null) { toast('소리가 거의 없습니다(−70 LUFS 아래)'); return }
+  const g = r.suggested_gain_db
+  toast(`음량 ${r.integrated_lufs} LUFS · 표본 사이 최댓값 ${r.true_peak_dbtp} dBTP${r.samples_at_or_over_full_scale ? ` · 꽉 찬 표본 ${r.samples_at_or_over_full_scale}` : ''}${r.lr_correlation === 1 ? ' · 모노' : ''}. −16 LUFS로 맞추려면 출력 이득 ${g > 0 ? '+' : ''}${g} dB${g < r.target_lufs - r.integrated_lufs - 0.01 ? '(최댓값 때문에 덜)' : ''}`)
+}

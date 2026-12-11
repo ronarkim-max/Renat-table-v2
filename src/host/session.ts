@@ -2,6 +2,7 @@ import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
+import { measure } from '../core/loudness.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
 /**
@@ -623,6 +624,20 @@ export class Session extends EventEmitter {
     }
     return { left, right, rate, revisionHash: hash ?? head.hash }
   }
+
+  /**
+   * How loud the work's speaker output is (BS.1770 integrated LUFS, true peak, correlation...) and the gain that
+   * would bring it to `target` LUFS without its true peak going over -1 dBTP: a measure and a suggestion, nothing
+   * is changed. Kept per revision.
+   */
+  async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null }> {
+    const head = this.store.current.head
+    if (this.lastLoudness?.hash !== head.hash) { const a = await this.audio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate) } }
+    const m = this.lastLoudness.m
+    const g = m.integrated_lufs === null ? null : Math.min(target - m.integrated_lufs, m.true_peak_dbtp === null ? Infinity : -1 - m.true_peak_dbtp)
+    return { ...m, revisionHash: head.hash, target_lufs: target, suggested_gain_db: g === null ? null : +g.toFixed(2) }
+  }
+  private lastLoudness: { hash: string; m: ReturnType<typeof measure> } | null = null
 
   /** A WAV of the speaker output, whole or [from_s, to_s), of the current or a given revision. */
   async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string } | { ok: false; message: string }> {
