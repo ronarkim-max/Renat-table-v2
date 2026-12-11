@@ -17,7 +17,7 @@ import { motionSignals, type RenderResult } from '../core/engine.ts'
 import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import type { ParamValue } from '../core/types.ts'
-import { actDigest, actSpec, lowerAct, renderAct } from '../core/act.ts'
+import { actDigest, actGbnf, actSpec, lowerAct, renderAct } from '../core/act.ts'
 import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -345,6 +345,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       // Table compiles (?kind=shape|number|motion). Read-only; agents may.
       // the work (or the part around some nodes) as Act text, and the lazy help
       if (req.method === 'GET' && p === '/api/act') { const q = url.searchParams; return text(200, renderAct(session.store.current.content, session.store.registry, { ...(q.get('around') ? { around: q.get('around')!.split(',') } : {}), ...(q.has('depth') ? { depth: Math.max(0, Math.min(8, Number(q.get('depth')))) } : {}) })) }
+      if (req.method === 'GET' && p === '/api/act/grammar') return text(200, actGbnf(session.store.registry))
       if (req.method === 'GET' && p === '/api/act/spec') return text(200, actSpec(session.store.registry, url.searchParams.get('module') ?? undefined))
       if (req.method === 'GET' && p === '/api/grammar') { const r = await session.grammar(url.searchParams.get('kind') ?? 'shape'); return json(r.ok ? 200 : 422, r) }
       if (req.method === 'GET' && p === '/api/library/tools') return json(200, session.library.tools())

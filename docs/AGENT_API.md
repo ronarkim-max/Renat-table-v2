@@ -54,6 +54,7 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 
 ## Act (짧은 글로 읽고 쓰기)
 
+- `GET /api/act/grammar` — 제약 디코딩용 GBNF(모듈별 값 이름·종류까지).
 - `GET /api/act/spec` — 문장과 모듈 이름(짧게). `?module=oscillator` — 그 모듈의 입력·출력·값.
 - `GET /api/act` — 작품을 Act로(기본값과 다른 값만). `?around=a,b&depth=1` — 그 노드와 이웃만, 바깥 연결 수는 주석.
 - `POST /api/act` `{ text, expected: { revision, hash }, origin, commandId?, dry? }` — 한 revision으로 적용, 답은 `{ ok, head, digest }`(예: `+osc ~lp.freq=900 +osc.out->lp.in`). 오류는 `422 { errors: [{ line, message }] }`이고 아무것도 바뀌지 않는다. 보호 충돌은 `/api/commit`과 같이 대기 후보.

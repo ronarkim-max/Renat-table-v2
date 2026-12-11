@@ -502,3 +502,52 @@ export function actDigest(before: WorkContent, after: WorkContent): string {
   if (JSON.stringify(before.clock) !== JSON.stringify(after.clock)) out.push(`clock ${after.clock.rate_hz}/${after.clock.duration_s}s`)
   return out.join(' ')
 }
+
+// ---------------------------------------------------------------- grammar for constrained decoding
+
+const gq = (s: string) => JSON.stringify(s)
+const ruleName = (s: string) => s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'x'
+
+/**
+ * A GBNF grammar (llama.cpp's format) of Act for this registry: a model decoding under it writes only
+ * statements whose module names, value names and value kinds exist (`oscillator(` is followed only by
+ * oscillator's values, an enum value only by its choices). Names of nodes and ports are free words here
+ * (they depend on earlier lines), so those are still checked when the text is applied.
+ */
+export function actGbnf(reg: Registry): string {
+  const mods = new Map<string, Manifest>()
+  for (const e of reg.list()) if (!e.archived) { const n = shortName(e.manifest.module.id); if (!mods.has(n)) mods.set(n, e.manifest) }
+  const lines: string[] = [
+    'root ::= (stmt "\\n")+',
+    'stmt ::= add | set | link | del | prot | title | clock',
+    'ws ::= " "?',
+    'name ::= [a-zA-Z] [a-zA-Z0-9_]{0,31}',
+    'node ::= name | "\\"" [^"\\n]{1,40} "\\"" | "[" name "]"',
+    'end ::= node ("." name)?',
+    'num ::= "-"? [0-9]{1,9} ("." [0-9]{1,6})? ([eE] [-+]? [0-9]{1,2})?',
+    'str ::= "\\"" [^"\\n\\\\]{0,200} "\\""',
+    'int ::= "-"? [0-9]{1,9}',
+    'val ::= num | str | "true" | "false" | name',
+    'set ::= node "." name ws "=" ws val',
+    'link ::= end ws "->" ws end (ws "," ws end){0,7} (" delay=" [1-9] [0-9]{0,4})?',
+    'del ::= "del " (end ws "->" ws end | node)',
+    'prot ::= ("protect" | "unprotect") (" " node "." name){1,8}',
+    'title ::= "title " str',
+    'clock ::= "clock" (" " ("rate" | "duration" | "audio" | "frame") "=" num){1,4}',
+    'node-args ::= ("seed=" [0-9]{1,9} | "label=" str)',
+  ]
+  const adds: string[] = []
+  for (const [n, m] of [...mods].sort(([a], [b]) => a.localeCompare(b))) {
+    const r = ruleName(n)
+    const args = m.parameters.map(p => {
+      const v = p.type === 'enum' ? `(${(p.choices ?? []).map(x => gq(String(x))).join(' | ')})` : p.type === 'boolean' ? '("true" | "false")' : p.type === 'string' ? 'str' : p.type === 'integer' ? 'int' : 'num'
+      return `${gq(p.id + '=')} ${v}`
+    })
+    args.push('node-args')
+    lines.push(`arg-${r} ::= ${args.length > 1 ? `(${args.join(' | ')})` : args[0]}`)
+    const dom = m.capabilities.includes(POLYMORPHIC) ? ' (" @audio" | " @control")?' : ''
+    adds.push(`${gq(n + '(')} (arg-${r} ("," ws arg-${r}){0,15})? ")"${dom}`)
+  }
+  lines.push(`add ::= name ws "=" ws (${adds.join(' | ')})`)
+  return lines.join('\n') + '\n'
+}

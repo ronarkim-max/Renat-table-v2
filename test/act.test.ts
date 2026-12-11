@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { actDigest, actSpec, lowerAct, renderAct } from '../src/core/act.ts'
+import { actDigest, actGbnf, actSpec, lowerAct, renderAct } from '../src/core/act.ts'
 import { applyOps } from '../src/core/document.ts'
 import { Session } from '../src/host/session.ts'
 import { tmp } from './helpers.ts'
@@ -124,4 +124,94 @@ test('the lazy help is short: statements and names, details per module', () => {
     assert.match(osc, /^in: freq_mod\[Hz\]\? phase_mod\?/m)
     assert.match(osc, /shape="sine" \{sine\|triangle\|saw\|square\}/)
   } finally { s.close() }
+})
+
+// a sampler for the GBNF subset actGbnf writes (rules, |, groups, ? * + {m,n}, "literals", [classes])
+function sampler(g: string, seed: number) {
+  const rules = new Map<string, string>()
+  for (const l of g.trim().split('\n')) { const i = l.indexOf(' ::= '); rules.set(l.slice(0, i), l.slice(i + 5)) }
+  let x = seed >>> 0 || 1
+  const rnd = (n: number) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+  type N = { k: 'lit'; v: string } | { k: 'cls'; neg: boolean; set: [number, number][] } | { k: 'ref'; v: string } | { k: 'alt'; v: N[][] } | { k: 'rep'; n: N; lo: number; hi: number }
+  const parse = (s: string): N => {
+    let i = 0
+    const seq = (): N[] => {
+      const out: N[] = []
+      for (;;) {
+        while (s[i] === ' ') i++
+        if (i >= s.length || s[i] === '|' || s[i] === ')') return out
+        let n: N
+        if (s[i] === '"') { let v = ''; i++; while (s[i] !== '"') { if (s[i] === '\\') { i++; v += s[i] === 'n' ? '\n' : s[i]; } else v += s[i]; i++ } i++; n = { k: 'lit', v } }
+        else if (s[i] === '[') { i++; const neg = s[i] === '^'; if (neg) i++; const set: [number, number][] = []; while (s[i] !== ']') { let a = s[i]!; if (a === '\\') { i++; a = s[i] === 'n' ? '\n' : s[i]! } i++; let b = a; if (s[i] === '-' && s[i + 1] !== ']') { i++; b = s[i]!; if (b === '\\') { i++; b = s[i] === 'n' ? '\n' : s[i]! } i++ } set.push([a.charCodeAt(0), b.charCodeAt(0)]) } i++; n = { k: 'cls', neg, set } }
+        else if (s[i] === '(') { i++; const alts: N[][] = [seq()]; while (s[i] === '|') { i++; alts.push(seq()) } i++; n = { k: 'alt', v: alts } }
+        else { const m = /^[a-z0-9-]+/.exec(s.slice(i))!; i += m[0].length; n = { k: 'ref', v: m[0] } }
+        if (s[i] === '?') { i++; n = { k: 'rep', n, lo: 0, hi: 1 } } else if (s[i] === '*') { i++; n = { k: 'rep', n, lo: 0, hi: 3 } } else if (s[i] === '+') { i++; n = { k: 'rep', n, lo: 1, hi: 3 } }
+        else if (s[i] === '{') { const m = /^\{(\d+),(\d+)\}/.exec(s.slice(i))!; i += m[0].length; n = { k: 'rep', n, lo: +m[1]!, hi: Math.min(+m[2]!, +m[1]! + 3) } }
+        out.push(n)
+      }
+    }
+    const alts: N[][] = [seq()]
+    while (s[i] === '|') { i++; alts.push(seq()) }
+    return { k: 'alt', v: alts }
+  }
+  const parsed = new Map([...rules].map(([k, v]) => [k, parse(v)]))
+  const gen = (n: N): string => {
+    switch (n.k) {
+      case 'lit': return n.v
+      case 'ref': return gen(parsed.get(n.v)!)
+      case 'alt': return n.v[rnd(n.v.length)]!.map(gen).join('')
+      case 'rep': { let o = ''; const k = n.lo + rnd(n.hi - n.lo + 1); for (let j = 0; j < k; j++) o += gen(n.n); return o }
+      case 'cls': {
+        if (n.neg) { for (;;) { const c = 32 + rnd(95); if (!n.set.some(([a, b]) => c >= a && c <= b)) return String.fromCharCode(c) } }
+        const [a, b] = n.set[rnd(n.set.length)]!; return String.fromCharCode(a + rnd(b - a + 1))
+      }
+    }
+  }
+  return (rule: string) => gen(parsed.get(rule)!)
+}
+
+test('the Act grammar: every node it lets a model write names a real module with real values of the right kind', () => {
+  const s = Session.create(tmp({ after() {} } as any), 'act6')
+  try {
+    const g = actGbnf(s.store.registry)
+    assert.match(g, /^root ::= /)
+    assert.match(g, /"oscillator\(" \(arg-oscillator/)
+    let ok = 0
+    for (let k = 1; k <= 600; k++) {
+      const line = sampler(g, k)('add')
+      const r = lowerAct(s.store.current.content, s.store.registry, line)
+      if (r.ok) { ok++; continue }
+      // only a number outside its range may fail (the grammar does not know ranges)
+      for (const e of r.errors) assert.match(e.message, /outside \[/, `${line}\n${JSON.stringify(r.errors)}`)
+    }
+    assert.ok(ok > 300, String(ok))
+  } finally { s.close() }
+})
+
+test('the host: an agent reads the work as Act, writes Act (one revision, digest), a bad line changes nothing', async t => {
+  const { startServer } = await import('../src/host/server.ts')
+  const s = Session.create(tmp(t), 'act7'); t.after(() => s.close())
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base } = await ready
+  t.after(() => server.close())
+  const H = { 'x-renat-token': token, 'content-type': 'application/json' }
+  const head = () => s.store.current.head
+  const post = async (body: object) => { const r = await fetch(`${base}/api/act`, { method: 'POST', headers: H, body: JSON.stringify({ origin: 'ai:test', expected: { revision: head().revision, hash: head().hash }, ...body }) }); return { status: r.status, body: await r.json() } }
+  const spec = await (await fetch(`${base}/api/act/spec?module=filter`, { headers: H })).text()
+  assert.match(spec, /^values: .*freq=/m)
+  const w = await post({ text: 'osc = oscillator(freq=220)\nlp = filter(freq=900)\nosc -> lp.in' })
+  assert.equal(w.status, 200, JSON.stringify(w.body))
+  assert.match(w.body.digest, /\+osc .*\+lp .*\+osc\.out->lp\.in/)
+  assert.equal(s.store.current.content.nodes.osc!.label, 'osc')
+  const dry = await post({ text: 'lp.freq = 1200', dry: true })
+  assert.equal(dry.body.digest, '~lp.freq=1200')
+  assert.equal(s.store.current.content.nodes.lp!.params.freq, 900, 'dry changes nothing')
+  const before = head()
+  const bad = await post({ text: 'lp.freq = 1200\nlp.nope = 3' })
+  assert.equal(bad.status, 422); assert.equal(bad.body.errors[0].line, 2)
+  assert.deepEqual(head(), before)
+  const view = await (await fetch(`${base}/api/act?around=lp&depth=0`, { headers: H })).text()
+  assert.equal(view, 'lp = filter(freq=900) @control\n# 1 more connection(s) to nodes outside this view\n'.replace(' @control', s.store.current.content.nodes.lp!.domain ? ` @${s.store.current.content.nodes.lp!.domain}` : ''))
+  const g = await (await fetch(`${base}/api/act/grammar`, { headers: H })).text()
+  assert.match(g, /^add ::= /m)
 })
