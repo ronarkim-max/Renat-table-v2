@@ -44,7 +44,7 @@ test('oscillator 0.1.3: a 0.2 s swell has no staircase (sidebands below -90 dB);
 
 test('oscillator 0.1.3: a captured state in the middle of a glide continues it exactly (kernel restore)', async () => {
   const { KERNELS } = await import('../src/core/kernels.ts')
-  const K = KERNELS['Oscillator']!
+  const K = KERNELS['Oscillator'] as unknown as new () => { init: Function; set: Function; process: Function; snapshot: () => any; restore: (s: any) => void }
   const p = { freq: 440, amp: 0, offset: 0, phase: 0, shape: 'sine', bandlimit: false, smooth_s: 0.005 }
   const a = new K(); a.init(p, 0, 48000, 128)
   const buf = [new Float64Array(128)]
