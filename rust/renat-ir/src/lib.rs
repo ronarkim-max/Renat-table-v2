@@ -190,6 +190,8 @@ fn map3(a: Val, b: Val, c: Val, f: impl Fn(f32, f32, f32) -> f32) -> Val {
 fn wfract(x: f32) -> f32 { x - x.floor() }
 fn wsign(x: f32) -> f32 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
 fn smooth(e0: f32, e1: f32, x: f32) -> f32 { let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// The range of [`noise3`] (interpolations of hashes in [−1, 1]), with room for f32 rounding.
+pub(crate) fn noise_bounds() -> (f64, f64) { (-1.000001, 1.000001) }
 /// Value noise on the integer lattice with smooth interpolation, from an integer hash (same in WGSL).
 pub fn noise3(p: [f32; 3]) -> f32 {
     let h = |x: i32, y: i32, z: i32| -> f32 {
@@ -310,6 +312,7 @@ fn rn_noise(q: vec3f) -> f32 {
 
 pub mod motion;
 pub mod grammar;
+pub mod interval;
 pub mod polygon;
 
 /// The expression language's version: shapes, colours and motions written in it mean the same in every
