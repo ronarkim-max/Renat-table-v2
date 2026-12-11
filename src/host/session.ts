@@ -573,8 +573,8 @@ export class Session extends EventEmitter {
    * at least 50 ms apart). Renders only what the output depends on (the engine's per-node cache keeps the rest).
    * One line of text for a model, the numbers for a program. Nothing changes.
    */
-  async probe(node: string, port: string | undefined, segs = 8): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
-    const c = this.store.current.content
+  async probe(node: string, port: string | undefined, segs = 8, content?: WorkContent): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
+    const c = content ?? this.store.current.content
     const n = c.nodes[node]
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${node}` }
     const e = this.store.registry.get(n.module)

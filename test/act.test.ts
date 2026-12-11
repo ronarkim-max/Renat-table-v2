@@ -205,6 +205,9 @@ test('the host: an agent reads the work as Act, writes Act (one revision, digest
   assert.equal(s.store.current.content.nodes.osc!.label, 'osc')
   const dry = await post({ text: 'lp.freq = 1200', dry: true })
   assert.equal(dry.body.digest, '~lp.freq=1200')
+  // the change and a look at its result in one round: the would-be output, measured
+  const dp = await post({ text: 'lp.freq = 1200', dry: true, probe: ['lp.out'] })
+  assert.match(dp.body.probes[0], /^lp\.out /)
   assert.equal(s.store.current.content.nodes.lp!.params.freq, 900, 'dry changes nothing')
   const before = head()
   const bad = await post({ text: 'lp.freq = 1200\nlp.nope = 3' })

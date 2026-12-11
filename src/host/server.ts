@@ -415,14 +415,17 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const label = `act: ${wouldBe.slice(0, 80) || String(b.text ?? '').trim().split('\n')[0]!.slice(0, 60)}`
         if (b.dry) {
           const pv = session.store.preview({ commandId: 'act-dry', expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops }) as any
-          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: wouldBe, preview: pv })
+          // probe: what the named outputs would sound like with the change (one round instead of three)
+          const probes = Array.isArray(b.probe) ? await Promise.all(b.probe.slice(0, 8).map(async (x: unknown) => { const [nd, pt] = String(x).split('.'); const r = await session.probe(nd!, pt, 8, applyOps(before, low.ops, session.store.registry, 'human').next); return r.ok ? r.line : `${nd}: ${r.message}` })) : undefined
+          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: wouldBe, preview: pv, ...(probes ? { probes } : {}) })
         }
         if (origin !== 'human') {
           const bad = await session.badShapes(low.ops)
           if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}` })
         }
         const r = session.commit({ commandId: typeof b.commandId === 'string' ? b.commandId : `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops })
-        return json(r.ok ? 200 : 409, r.ok ? { ok: true, head: r.head, digest: actDigest(before, session.store.current.content) } : r)
+        const probes = r.ok && Array.isArray(b.probe) ? await Promise.all(b.probe.slice(0, 8).map(async (x: unknown) => { const [nd, pt] = String(x).split('.'); const q = await session.probe(nd!, pt); return q.ok ? q.line : `${nd}: ${q.message}` })) : undefined
+        return json(r.ok ? 200 : 409, r.ok ? { ok: true, head: r.head, digest: actDigest(before, session.store.current.content), ...(probes ? { probes } : {}) } : r)
       }
       if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
       if (p === '/api/sensitivity') {
