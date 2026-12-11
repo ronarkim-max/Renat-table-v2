@@ -29,14 +29,14 @@
    "step": "the collisions go to the audio thread, about one control sample each 5 ms",
    "passed": true,
    "detail": {
-    "control_samples_in_4s": 789
+    "control_samples_in_4s": 786
    }
   },
   {
    "step": "the beeps lift the points: they collide again",
    "passed": true,
    "detail": {
-    "hits_in_4s": 961
+    "hits_in_4s": 1504
    }
   },
   {
