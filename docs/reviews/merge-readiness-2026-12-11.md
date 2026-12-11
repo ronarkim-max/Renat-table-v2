@@ -19,3 +19,18 @@
 ## 병합하면 main에 들어가는 것(요약)
 
 Rust 코어(DSP·저장소·문서 명령·식 언어·움직임), Rust 저장소가 기본값, 실시간 관객 입력(소리·화면·물리), 상태 보호(`@state`), `points_motion`, 공간 소리(`place`), 위상이 바뀌는 형상(`field_mesh`), 센서 녹음, 네이티브 플레이어, 시험 1~19의 기록. V1과 다른 브랜치는 바꾸지 않는다.
+
+## 병합 (2026-12-11 22:4x KST)
+
+사용자 지시(2026-12-11 18:51): "RENAT AI의 최신 구현 브랜치와 공통 계약을 비교하고, lce_conformance.py 및 test_messages.py의 불일치를 해결한 뒤 양쪽 호환 시험을 수행해라. 주요 회귀와 보호·복구 문제를 확인한 후 main에 병합해도 된다. 병합은 제품 완성이나 출시 승인을 의미하지 않는다."
+
+| 조건 | 결과 |
+|---|---|
+| 공통 계약 비교 | RENAT AI `genesis/integration-01` a6e4b2f와 비교: 34개 중 `tools/lce_conformance.py`만 다르고 `test_messages.py`가 없음. Table 쪽 도구가 없는 걸음·포트를 이름으로 알리도록 고치고 시험 추가 |
+| 양쪽 호환 시험 | Table 계약으로 RENAT AI 시험 24 통과·1 건너뜀(맞추기 전 19), RENAT AI 전체 80 통과·9 건너뜀, `table_link` 교차 7/7 — [evidence/cross-2026-12-11](../../evidence/cross-2026-12-11/README.md) |
+| 보호·복구 | 보호 → 409 대기 후보 → 작품 불변 → 강제 종료·재열기 뒤 head·보호·후보 유지. 교차 시험이 찾은 재열기 잠금 경쟁은 고침(`test/rust-store-restart.test.ts`). 드래그 체크포인트의 충돌 복구 시험(`test/drag-checkpoints.test.ts`) |
+| 주요 회귀 | 컨테이너 `npm run check` 240 통과, PC 8d7f617 `node --test` 238 통과·실패 0 및 네이티브 단계 모두 exit 0(위 evidence/pc-2026-12-11) |
+
+- 방법: `main`을 이 문서 커밋으로 빨리 감기(병합 커밋·force 없음). V1과 다른 브랜치는 바꾸지 않음. PC 확인 뒤의 349a665(제안 듣기, 호스트 경로 1개·UI 버튼)는 컨테이너 `npm run check` 240 통과로만 확인.
+- **병합은 제품 완성이나 출시 승인이 아니다.**
+- 남은 것: RENAT AI 저장소의 계약 사본 갱신(커밋 070f1b9, 패치로 전달; 이 세션의 RENAT AI push는 자동 승인에서 거부됨), 사람이 듣고 보는 확인, GTX 1660 패스별 GPU 측정.
