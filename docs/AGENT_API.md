@@ -66,3 +66,7 @@ spk = audio_out(gain=0.4)
 osc -> lp.in
 lp.out -> spk.left, spk.right
 ```
+
+## 한 출력의 요약 (probe)
+
+`GET /api/probe?node=vca[&port=out][&segs=8][&format=json]` → 한 줄: 수준·최고값·음높이·밝기(영교차) 전체와 `segs` 구간별, 대략의 시작점(onset). 그 출력이 의존하는 노드만 렌더하고 나머지는 노드별 캐시를 쓴다. 바뀌는 것 없음. 예: `vca.out audio 48000/s 1s | rms -16dB peak 0.73 pitch 221Hz zc 132Hz | rms/4: -16 -16 -16 -16 | pitch/4: 220 220 220 220 | onsets 4 (0 0.25 0.5 0.75)`.

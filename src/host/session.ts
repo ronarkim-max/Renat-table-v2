@@ -567,6 +567,45 @@ export class Session extends EventEmitter {
     } catch (x) { return { ok: false, error: (x as Error).message } }
   }
 
+  /**
+   * A short digest of one output (Cochlea-style probe): level, peak, pitch, brightness overall and in `segs`
+   * equal stretches of the piece, and rough onsets (10 ms energy frames rising 6 dB above the quiet before,
+   * at least 50 ms apart). Renders only what the output depends on (the engine's per-node cache keeps the rest).
+   * One line of text for a model, the numbers for a program. Nothing changes.
+   */
+  async probe(node: string, port: string | undefined, segs = 8): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
+    const c = this.store.current.content
+    const n = c.nodes[node]
+    if (!n) return { ok: false, code: 'unknown-node', message: `no node ${node}` }
+    const e = this.store.registry.get(n.module)
+    const man = e ? effectiveManifest(e.manifest, n) : null
+    const outs = man?.ports.filter(p => p.direction === 'out' && p.type === 'signal') ?? []
+    const op = port ? outs.find(p => p.id === port) : outs.length === 1 ? outs[0] : undefined
+    if (!op) return { ok: false, code: 'unknown-port', message: port ? `${node} has no signal output ${port}` : `${node}: which output? ${outs.map(p => p.id).join(', ')}` }
+    this.sweepEngine ??= this.makeEngine()
+    let r: RenderResult
+    try { r = await this.sweepEngine.render(c, { only: upstreamOf(c, node) }) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
+    const v = r.nodes[node]?.outputs[op.id]
+    if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: r.nodes[node]?.error ?? `${node}.${op.id} gives no signal` }
+    const d = c.clock.duration_s, rate = v.length / d, audio = op.time_domain === 'audio'
+    const f = signalFeatures(v, rate, 0, v.length, audio)
+    const k = Math.max(1, Math.min(64, Math.round(segs))), len = Math.floor(v.length / k)
+    const seg = Array.from({ length: k }, (_, i) => signalFeatures(v, rate, i * len, len, audio))
+    const fr = Math.max(1, Math.round(rate * 0.01)), onsets: number[] = []
+    let quiet = -120, last = -1 // silence before the piece: a sound at 0 s is an onset
+    for (let i = 0; i + fr <= v.length; i += fr) {
+      let s2 = 0; for (let j = i; j < i + fr; j++) s2 += v[j]! * v[j]!
+      const db = 10 * Math.log10(s2 / fr + 1e-20)
+      if (db > -40 && db > quiet + 6 && (last < 0 || (i - last) / rate >= 0.05)) { onsets.push(+(i / rate).toFixed(3)); last = i; quiet = db }
+      quiet = Math.min(quiet, db)
+      if (db < quiet + 3) quiet = db
+    }
+    const r1 = (x: number | null) => (x === null || !Number.isFinite(x) ? '-' : String(Math.round(x)))
+    const line = `${node}.${op.id} ${op.time_domain} ${Math.round(rate)}/s ${d}s | rms ${r1(f.rms_db)}dB peak ${f.peak.toFixed(2)} pitch ${f.pitch_hz ? Math.round(f.pitch_hz) + 'Hz' : '-'} zc ${Math.round(f.crossings_hz)}Hz | rms/${k}: ${seg.map(x => r1(x.rms_db)).join(' ')}${audio ? ` | pitch/${k}: ${seg.map(x => (x.pitch_hz ? Math.round(x.pitch_hz) : '-')).join(' ')}` : ''} | onsets ${onsets.length}${onsets.length ? ` (${onsets.slice(0, 16).join(' ')}${onsets.length > 16 ? ' …' : ''})` : ''}`
+    const json = (x: typeof f) => ({ ...x, rms_db: Number.isFinite(x.rms_db) ? x.rms_db : null })
+    return { ok: true, line, data: { node, port: op.id, domain: op.time_domain, rate, duration_s: d, ...json(f), segments: seg.map(json), onsets } }
+  }
+
   /** The expression language as a typed GBNF grammar (renat-ir grammar.rs): kind shape (vec3), number, motion. */
   async grammar(kind: string): Promise<{ ok: true; kind: string; format: 'gbnf'; grammar: string; examples: string[] } | { ok: false; error: string }> {
     const rust = this.rustEngine()
