@@ -61,6 +61,10 @@ try:
         got = Path(dl2.value.path()).read_bytes()
         check("the capture's file name keeps its label and the captured revision", dl2.value.suggested_filename == f"drift moment-{c['hash'][:8]}.wav", dl2.value.suggested_filename)
         check("the capture's WAV from the list = the export of that range before the change (byte-identical)", got == before, {"bytes": len(got)})
+        # how loud: the button measures on the host and says it (nothing changes)
+        pg.click("#loudness"); pg.wait_for_selector("#toast:has-text('LUFS')", timeout=60000)
+        t = pg.locator("#toast").text_content() or ""
+        check("the loudness button says the LUFS, the true peak and a gain toward -16 LUFS", "LUFS" in t and "dBTP" in t and "출력 이득" in t, t)
         if shot: pg.screenshot(path=shot)
         b.close()
 finally:
