@@ -5,7 +5,7 @@
 ## 상태
 
 - 브랜치 `claude/v2-p0-03`는 `main`(2b54b8e)보다 332커밋 앞서 있고 `main`에 새 커밋이 없어 빨리 감기로 합칠 수 있다(충돌 없음).
-- 전체 검사 `npm run check`(타입, UI 빌드, Rust 빌드, 시험 227개, 계약 적합성, 버전, TS = Rust 동등성) 통과.
+- 전체 검사 `npm run check`(타입, UI 빌드, Rust 빌드, 시험 227개, 계약 적합성, 버전, TS = Rust 동등성) 통과. 실제 Chrome 화면 검사 `npm run verify:ui` 30개 모두 통과(2026-12-11, 2dd0387).
 
 ## 조건별 근거
 
