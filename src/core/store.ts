@@ -44,7 +44,21 @@ export interface JournalEntry {
   adopts?: { pending: string; proposer: string; ops: number[] }
   /** set by a selective revert: the earlier steps it reverted */
   reverts?: number[]
+  /**
+   * A step in the middle of a continuous change (a drag: same coalesceKey and origin as the commit before it)
+   * whose snapshot was not written: `ops` rebuild it from `from` (applyOps, then its hash checked against `to`).
+   * Every CHECKPOINT_STEPS steps of a run a full snapshot is written (a recovery checkpoint: rebuilding any state
+   * takes at most that many steps), and the run's last state is written when anything else happens (the next
+   * commit, an undo, closing). By steps only, not time, so the same commands give the same files everywhere.
+   */
+  delta?: true
+  ops?: Op[]
 }
+
+/** A continuous change writes a full snapshot at least every this many steps (a recovery checkpoint). */
+export const CHECKPOINT_STEPS = 32
+/** Ops larger than this (canonical JSON bytes) are not kept as a step's delta: its snapshot is written. */
+const DELTA_MAX_BYTES = 16384
 
 /** Two change keys touch the same thing: equal, or one is a part of the other ("node:a" ⊃ "node:a#freq"). */
 export const keysOverlap = (a: string, b: string) => a === b || a === '*' || b === '*' || a.startsWith(b + '#') || b.startsWith(a + '#')
@@ -233,6 +247,12 @@ function fsyncDir(dir: string): void {
 
 export class WorkStore {
   readonly registry: Registry
+  /** delta steps by the hash they lead to (journal entries with `delta`) */
+  private deltaOf = new Map<string, JournalEntry>()
+  /** states of this session not yet written as snapshots (delta steps) */
+  private unwritten = new Set<string>()
+  private runSteps = 0
+  private inRun = false
   private journal: JournalEntry[] = []
   /** set by open() when part of the work could not be read and was set aside (see moveTail) */
   recovered: { file: string; from_revision: number; entries: number; versions: string[]; versions_file?: string } | null = null
@@ -287,7 +307,7 @@ export class WorkStore {
       // is missing or corrupt (disk damage), open at the last revision before it: the unreadable tail of the
       // journal is moved, not deleted, to journal.recovered-<time>.jsonl, and the person is told.
       let k = 0
-      for (; k < all.length; k++) { try { s.load(all[k]!.to) } catch { break } }
+      for (; k < all.length; k++) { const e = all[k]!; if (e.delta && e.ops) s.deltaOf.set(e.to, e); try { s.load(e.to) } catch { break } }
       if (k === 0) throw new Error(`snapshot of the first revision is corrupt or missing: no revision of this work can be read`)
       if (k < all.length) {
         if (!opts.recover) throw new Error(`snapshot ${all[k]!.to.slice(0, 12)}… of revision ${all[k]!.seq} is corrupt or missing; the work was not opened. Opening with recovery (host --recover) continues from revision ${all[k - 1]!.seq}: the ${all.length - k} unreadable journal record(s) are moved to a side file, not deleted.`)
@@ -317,6 +337,8 @@ export class WorkStore {
       if (!last) throw new Error('empty journal')
       const c = s.load(last.to)
       s.head = { workId: c.workId, branch: 'main', revision: last.seq, hash: last.to }
+      // stopped in the middle of a continuous change: its last state is written at the next step or close
+      if (s.deltaOf.has(last.to) && !existsSync(join(dir, 'snapshots', `${last.to}.json`))) s.unwritten.add(last.to)
       s.writeHead()
       return s
     } catch (e) {
@@ -341,6 +363,7 @@ export class WorkStore {
   }
 
   close(): void {
+    try { this.settleHead() } catch { /* a close never fails on this: the journal can rebuild it */ }
     OPEN.delete(resolve(this.dir))
     rmSync(this.lockPath, { force: true })
   }
@@ -349,8 +372,21 @@ export class WorkStore {
     const h = contentHash(c)
     const p = join(this.dir, 'snapshots', `${h}.json`)
     if (!existsSync(p)) atomicWrite(p, JSON.stringify(c))
+    this.unwritten.delete(h)
+    this.runSteps = 0
     this.remember(h, c)
     return h
+  }
+  /** The head's snapshot written if it is a delta step's (the end of a continuous change). */
+  private settleHead(): void {
+    if (this.head && this.unwritten.has(this.head.hash)) this.writeSnapshot(this.load(this.head.hash))
+  }
+  /** Rebuild a delta step's state from the state before it (cached; nothing written). */
+  private rebuild(e: JournalEntry): WorkContent {
+    const base = this.load(e.from!)
+    const { next } = applyOps(base, e.ops!, this.registry, e.origin)
+    if (contentHash(next) !== e.to) throw new Error(`revision ${e.seq} does not rebuild to its hash (delta step)`)
+    return next
   }
 
   /** Snapshots kept in memory: the most recently used ones (a miss re-reads and re-verifies the file). */
@@ -363,7 +399,9 @@ export class WorkStore {
   load(hash: string): WorkContent {
     const hit = this.cache.get(hash)
     if (hit) { this.remember(hash, hit); return hit }
-    const c: WorkContent = JSON.parse(readFileSync(join(this.dir, 'snapshots', `${hash}.json`), 'utf8'))
+    const file = join(this.dir, 'snapshots', `${hash}.json`), d = this.deltaOf.get(hash)
+    if (d && !existsSync(file)) { const c = this.rebuild(d); this.remember(hash, c); return c }
+    const c: WorkContent = JSON.parse(readFileSync(file, 'utf8'))
     if (contentHash(c) !== hash) throw new Error(`snapshot ${hash} is corrupt`)
     this.remember(hash, c)
     return c
@@ -373,6 +411,10 @@ export class WorkStore {
   get cachedSnapshots(): number { return this.cache.size }
 
   private append(e: JournalEntry): void {
+    // anything but the next step of a continuous change ends it: its last state is written
+    if (!e.delta && !this.inRun) this.settleHead()
+    this.inRun = false
+    if (e.delta) { this.deltaOf.set(e.to, e); this.unwritten.add(e.to); this.runSteps++ }
     appendLine(join(this.dir, 'journal.jsonl'), e)
     this.replay(e)
   }
@@ -479,12 +521,20 @@ export class WorkStore {
     }
     const p = this.preview(cmd)
     if (!p.ok) return { ok: false, code: p.code, message: p.message, head: this.current.head }
-    const to = this.writeSnapshot(p.next)
+    // the middle of a continuous change (it joins the undo step before it): keep its ops, not a whole snapshot,
+    // until the next recovery checkpoint; anything else first writes the change's last state
+    const prev = this.journal.at(-1)
+    const continues = !adopts && !!cmd.coalesceKey && prev?.kind === 'commit' && prev.coalesceKey === cmd.coalesceKey && prev.origin === cmd.origin && prev.to === this.head.hash
+    const delta = continues && this.runSteps < CHECKPOINT_STEPS - 1 && Buffer.byteLength(canonical(cmd.ops)) <= DELTA_MAX_BYTES
+    // a checkpoint inside the change needs no write of the state before it (the journal rebuilds that)
+    this.inRun = continues
+    let to: string
+    if (delta) { to = contentHash(p.next); this.remember(to, p.next) } else to = this.writeSnapshot(p.next)
     const seq = this.head.revision + 1
     this.append({
       seq, kind: 'commit', from: this.head.hash, to, at: new Date().toISOString(), origin: cmd.origin, label: cmd.label,
       commandId: cmd.commandId, commandHash, ...(cmd.coalesceKey ? { coalesceKey: cmd.coalesceKey } : {}), changed: p.changed,
-      ...(adopts ? { adopts } : {}),
+      ...(adopts ? { adopts } : {}), ...(delta ? { delta: true as const, ops: cmd.ops } : {}),
     })
     this.head = { ...this.head, revision: seq, hash: to }
     this.writeHead()
@@ -661,6 +711,7 @@ export class WorkStore {
    * later the version can be compared (re-rendered) or brought back in whole or in part.
    */
   saveVersion(label: string, origin: Origin): SavedVersion {
+    this.settleHead() // a saved version stands on its own snapshot, not on the journal
     const { head } = this.current
     const v: SavedVersion = { id: `v${this.versionList.length + 1}-${head.hash.slice(0, 8)}`, label: String(label).slice(0, 120) || `r${head.revision}`, hash: head.hash, revision: head.revision, at: new Date().toISOString(), origin }
     appendLine(join(this.dir, 'versions.jsonl'), v)

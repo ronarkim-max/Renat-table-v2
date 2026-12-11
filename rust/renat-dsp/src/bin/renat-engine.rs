@@ -119,7 +119,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             let h = req["handle"].as_u64().unwrap_or(0);
             STORES.with(|m| {
                 let mut m = m.borrow_mut();
-                if req["call"] == "close" { if let Some(st) = m.remove(&h) { st.close() } return Ok(json!({})) }
+                if req["call"] == "close" { if let Some(mut st) = m.remove(&h) { st.close() } return Ok(json!({})) }
                 let st = m.get_mut(&h).ok_or("no such store handle")?;
                 let a = &req["args"];
                 let s = |k: &str| a[k].as_str().unwrap_or("").to_string();

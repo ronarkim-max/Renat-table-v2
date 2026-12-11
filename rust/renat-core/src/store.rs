@@ -41,7 +41,17 @@ pub struct Store {
     cache: HashMap<String, std::rc::Rc<Value>>,
     head: Value,
     pub recovered: Value,
+    /// delta steps by the hash they lead to (store.ts JournalEntry.delta: the middle of a continuous change)
+    delta_of: HashMap<String, Value>,
+    /// states of this session not yet written as snapshots
+    unwritten: std::collections::HashSet<String>,
+    run_steps: usize,
+    in_run: bool,
 }
+
+/// A continuous change writes a full snapshot at least every this many steps (store.ts CHECKPOINT_STEPS).
+pub const CHECKPOINT_STEPS: usize = 32;
+const DELTA_MAX_BYTES: usize = 16384;
 
 const CONFLICT_CODES: &[&str] = &["stale", "protected", "forbidden", "pinned", "constraint"];
 
@@ -116,7 +126,8 @@ fn ops_targets(op: &Value) -> (Vec<String>, Vec<String>) {
 impl Store {
     fn new(dir: &Path, registry: Registry) -> Store {
         Store { dir: dir.to_path_buf(), registry, journal: vec![], undo: vec![], redo: vec![], by_command: HashMap::new(), pending: vec![], pending_by_command: HashMap::new(),
-            pending_by_payload: HashMap::new(), versions: vec![], cache: HashMap::new(), head: Value::Null, recovered: Value::Null }
+            pending_by_payload: HashMap::new(), versions: vec![], cache: HashMap::new(), head: Value::Null, recovered: Value::Null,
+            delta_of: HashMap::new(), unwritten: Default::default(), run_steps: 0, in_run: false }
     }
 
     fn lock(&self) -> Result<(), String> {
@@ -131,7 +142,10 @@ impl Store {
             }
         }
     }
-    pub fn close(&self) { let _ = fs::remove_file(self.dir.join("work.lock")); }
+    pub fn close(&mut self) {
+        let _ = self.settle_head(); // (the journal can rebuild it if this fails)
+        let _ = fs::remove_file(self.dir.join("work.lock"));
+    }
 
     pub fn create(dir: &Path, work_id: &str, title: &str, registry: Registry) -> Result<Store, String> {
         if dir.join("journal.jsonl").exists() { return Err(format!("a work already exists in {}", dir.display())) }
@@ -154,7 +168,12 @@ impl Store {
             let jp = dir.join("journal.jsonl");
             let all = read_jsonl(&jp)?;
             let mut k = 0;
-            while k < all.len() { if s.load(all[k]["to"].as_str().unwrap_or("")).is_err() { break } k += 1 }
+            while k < all.len() {
+                let e = &all[k];
+                if e.get("delta").is_some_and(truthy) && e.get("ops").is_some() { s.delta_of.insert(e["to"].as_str().unwrap_or("").to_string(), e.clone()); }
+                if s.load(e["to"].as_str().unwrap_or("")).is_err() { break }
+                k += 1
+            }
             if k == 0 { return Err("snapshot of the first revision is corrupt or missing: no revision of this work can be read".into()) }
             if k < all.len() {
                 let short: String = all[k]["to"].as_str().unwrap_or("").chars().take(12).collect();
@@ -191,6 +210,9 @@ impl Store {
             let last = s.journal.last().cloned().ok_or("empty journal")?;
             let c = s.load(last["to"].as_str().unwrap())?;
             s.head = json!({ "workId": c["workId"], "branch": "main", "revision": last["seq"], "hash": last["to"] });
+            // stopped in the middle of a continuous change: its last state is written at the next step or close
+            let lt = last["to"].as_str().unwrap_or("").to_string();
+            if s.delta_of.contains_key(&lt) && !dir.join("snapshots").join(format!("{lt}.json")).exists() { s.unwritten.insert(lt); }
             s.write_head()?;
             Ok(())
         })();
@@ -202,13 +224,39 @@ impl Store {
         let h = content_hash(&c);
         let p = self.dir.join("snapshots").join(format!("{h}.json"));
         if !p.exists() { atomic_write(&p, &serde_json::to_string(&c).unwrap()).map_err(|e| e.to_string())? }
+        self.unwritten.remove(&h);
+        self.run_steps = 0;
         self.cache.insert(h.clone(), std::rc::Rc::new(c));
         Ok(h)
+    }
+    /// The head's snapshot written if it is a delta step's (the end of a continuous change).
+    fn settle_head(&mut self) -> Result<(), String> {
+        let Some(h) = self.head.get("hash").and_then(|x| x.as_str()).map(String::from) else { return Ok(()) };
+        if !self.unwritten.contains(&h) { return Ok(()) }
+        let c = self.load(&h)?;
+        self.write_snapshot((*c).clone()).map(|_| ())
+    }
+    /// Rebuild a delta step's state from the state before it (nothing written).
+    fn rebuild(&mut self, e: &Value) -> Result<Value, String> {
+        let base = self.load(e["from"].as_str().unwrap_or(""))?;
+        let ops = e["ops"].as_array().cloned().unwrap_or_default();
+        let (next, _) = apply_ops(&base, &ops, &self.registry, &crate::document::js_str(e.get("origin"))).map_err(|x| x.message)?;
+        if content_hash(&next) != e["to"].as_str().unwrap_or("") { return Err(format!("revision {} does not rebuild to its hash (delta step)", e["seq"])) }
+        Ok(next)
     }
     /// A snapshot (shared: the store never changes one).
     pub fn load(&mut self, hash: &str) -> Result<std::rc::Rc<Value>, String> {
         if let Some(c) = self.cache.get(hash) { return Ok(c.clone()) }
-        let txt = fs::read_to_string(self.dir.join("snapshots").join(format!("{hash}.json"))).map_err(|e| e.to_string())?;
+        let file = self.dir.join("snapshots").join(format!("{hash}.json"));
+        if !file.exists() {
+            if let Some(e) = self.delta_of.get(hash).cloned() {
+                let c = std::rc::Rc::new(self.rebuild(&e)?);
+                if self.cache.len() > 256 { self.cache.clear() }
+                self.cache.insert(hash.to_string(), c.clone());
+                return Ok(c)
+            }
+        }
+        let txt = fs::read_to_string(&file).map_err(|e| e.to_string())?;
         let c: Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
         if content_hash(&c) != hash { return Err(format!("snapshot {hash} is corrupt")) }
         if self.cache.len() > 256 { self.cache.clear() }
@@ -223,6 +271,11 @@ impl Store {
         atomic_write(&self.dir.join("work.json"), &txt).map_err(|e| e.to_string())
     }
     fn append(&mut self, e: Value) -> Result<(), String> {
+        let delta = e.get("delta").is_some_and(truthy);
+        // anything but the next step of a continuous change ends it: its last state is written
+        if !delta && !self.in_run { self.settle_head()?; }
+        self.in_run = false;
+        if delta { let t = e["to"].as_str().unwrap_or("").to_string(); self.delta_of.insert(t.clone(), e.clone()); self.unwritten.insert(t); self.run_steps += 1; }
         append_line(&self.dir.join("journal.jsonl"), &e).map_err(|x| x.to_string())?;
         self.replay(e)
     }
@@ -339,7 +392,19 @@ impl Store {
             // (commit's answer carries no `at`, as in store.ts)
             Err((code, message, _at)) => return fail(&code, message, &head),
         };
-        let to = match self.write_snapshot(next) { Ok(h) => h, Err(e) => return fail("io", e, &head) };
+        // the middle of a continuous change (it joins the undo step before it): keep its ops, not a whole snapshot,
+        // until the next recovery checkpoint (store.ts commitWith)
+        let ck = cmd.get("coalesceKey").filter(|k| truthy(k));
+        let continues = adopts.is_none() && ck.is_some() && self.journal.last().is_some_and(|p| p["kind"] == "commit" && p.get("coalesceKey") == ck && p.get("origin") == cmd.get("origin") && p.get("to") == head.get("hash"));
+        let ops = cmd.get("ops").cloned().unwrap_or(Value::Null);
+        let delta = continues && self.run_steps < CHECKPOINT_STEPS - 1 && canon(&ops).len() <= DELTA_MAX_BYTES;
+        self.in_run = continues;
+        let to = if delta {
+            let h = content_hash(&next);
+            if self.cache.len() > 256 { self.cache.clear() }
+            self.cache.insert(h.clone(), std::rc::Rc::new(next));
+            h
+        } else { match self.write_snapshot(next) { Ok(h) => h, Err(e) => { self.in_run = false; return fail("io", e, &head) } } };
         let seq = head["revision"].as_i64().unwrap_or(0) + 1;
         let mut e = Map::new();
         e.insert("seq".into(), json!(seq)); e.insert("kind".into(), json!("commit")); e.insert("from".into(), head["hash"].clone()); e.insert("to".into(), json!(to));
@@ -348,6 +413,7 @@ impl Store {
         if let Some(k) = cmd.get("coalesceKey").filter(|k| truthy(k)) { e.insert("coalesceKey".into(), k.clone()); }
         e.insert("changed".into(), json!(changed));
         if let Some(a) = adopts { e.insert("adopts".into(), a); }
+        if delta { e.insert("delta".into(), json!(true)); e.insert("ops".into(), ops); }
         if let Err(x) = self.append(Value::Object(e)) { return fail("io", x, &head) }
         self.head["revision"] = json!(seq); self.head["hash"] = json!(to);
         if let Err(x) = self.write_head() { return fail("io", x, &self.head.clone()) }
@@ -449,6 +515,7 @@ impl Store {
     }
 
     pub fn save_version(&mut self, label: &str, origin: &str) -> Result<Value, String> {
+        self.settle_head()?; // a saved version stands on its own snapshot, not on the journal
         let h = self.head.clone();
         let hash = h["hash"].as_str().unwrap_or("").to_string();
         let lab: String = label.encode_utf16().take(120).collect::<Vec<_>>().pipe(|u| String::from_utf16_lossy(&u));
