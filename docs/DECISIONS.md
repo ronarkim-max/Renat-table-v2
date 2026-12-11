@@ -278,5 +278,5 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 사용자 지시(2026-12-11 23:58 KST): RENAT AI의 전략 개편(RENAT-AI main `f59fd04`, 외부 성과·기술 결합 우선, 독립 커뮤니티 발굴, 불필요한 자체 재구현 최소화, 극한 효율·경량화)을 Table에도 반영. Table은 외부 전문 프로그램에 필수 의존하지 않는 독립 환경이고, RENAT AI와 API 연결을 넘어 실질적으로 융합.
 - 결정: [TECHNOLOGY_PORTFOLIO](TECHNOLOGY_PORTFOLIO.md)의 선택 원칙을 '독자 설계 우선'에서 '재사용 → 개조 → 검증된 결합 → 필요한 부분만 직접 구현'으로 바꾸고 AGENTS.md에 한 줄로 둔다. 설계·공통 계약·편집 권한·기존 작품 호환·실시간/결정성 규칙은 바꾸지 않는다. 기존 구현을 초기화하지 않는다.
 - 비공개 저장소의 문장·자료는 옮기지 않고 방향만 Table 용어로 적었다.
-- 첫 적용: (1) V2-IMPL-20은 알려진 기법(고정소수점 누적) 사용. (2) RENAT AI 쪽 우선 조사 후보인 '타입/문법 제약 생성'에 맞춰, Table의 식 언어를 제약 디코딩 문법으로 내보내 AI가 Table 언어로 직접 유효한 식을 생성하게 한다(다음 커밋).
+- 첫 적용: (1) V2-IMPL-20은 알려진 기법(고정소수점 누적) 사용. (2) RENAT AI 쪽 우선 조사 후보인 '타입/문법 제약 생성'(계획 유효성 병목)에 맞춰, Table의 식 언어를 llama.cpp의 GBNF로 내보낸다(`renat-ir` `grammar.rs`, 엔진 `grammar` 명령, `GET /api/grammar?kind=shape|number|motion`). 타입이 문법에 들어 있어(수 `f`, vec3 `v`) 이 문법으로 디코딩한 식은 Table이 그 자리의 타입으로 컴파일한다: 시드 표본 3종 × 3000개에서 크기 한도 외 실패 0(`cargo test -p renat-ir grammar`), 호스트 예시도 컴파일(`test/grammar.test.ts`). 새 디코더를 만들지 않고 RENAT AI가 이미 쓰는 llama.cpp의 문법 제약을 그대로 쓰는 경계다. 미확인: 실제 llama.cpp 문법 파서로 읽어 본 것(이 환경에 llama.cpp 없음), 모델이 이 문법으로 만든 식의 예술적 품질.
 

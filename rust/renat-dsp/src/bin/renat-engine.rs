@@ -155,6 +155,13 @@ fn handle(req: &Value) -> Result<Value, String> {
         }
         // the GPU kernels' exactly rounded division and square root (the bench checks them on the hardware)
         "exact_wgsl" => Ok(json!({ "wgsl": renat_ir::motion::EXACT_WGSL })),
+        // the expression language as a typed GBNF grammar for constrained decoding (renat-ir grammar.rs):
+        // kind "shape" (vec3 of p, n, …), "number" (f32), "motion" (vec3 of p, v, r, l, …)
+        "grammar" => {
+            let kind = req["kind"].as_str().unwrap_or("shape");
+            let (ty, motion) = match kind { "number" => (renat_ir::Ty::F, false), "motion" => (renat_ir::Ty::V3, true), "shape" => (renat_ir::Ty::V3, false), k => return Err(format!("unknown grammar kind {k} (shape, number, motion)")) };
+            Ok(json!({ "kind": kind, "format": "gbnf", "grammar": renat_ir::grammar::gbnf(ty, motion), "examples": (1..4u64).map(|k| renat_ir::grammar::sample(ty, motion, k * 7, 5)).collect::<Vec<_>>() }))
+        }
         "jcs" => {
             // RFC 8785 canonical form and SHA-256 of each text (renat-core): the store's and the contract's hash encoding
             let texts = req["texts"].as_array().ok_or("texts: a list of JSON texts")?;

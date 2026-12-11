@@ -338,6 +338,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!c) return json(404, { error: 'unknown capture' })
         return wavOut(await session.exportWav({ hash: c.hash, from_s: c.from_s, to_s: c.to_s, bits: url.searchParams.get('bits') === '16' ? 16 : 32 }), c.label || c.id)
       }
+      // the expression language as a typed grammar (GBNF) for constrained decoding: an AI writes only expressions
+      // Table compiles (?kind=shape|number|motion). Read-only; agents may.
+      if (req.method === 'GET' && p === '/api/grammar') { const r = await session.grammar(url.searchParams.get('kind') ?? 'shape'); return json(r.ok ? 200 : 422, r) }
       if (req.method === 'GET' && p === '/api/library/tools') return json(200, session.library.tools())
       const fg = req.method === 'GET' ? p.match(/^\/api\/fragments\/([0-9a-f]{16})$/) : null
       if (fg) { const f = session.library.get(fg[1]!); return json(f ? 200 : 404, f ?? { error: 'unknown fragment' }) }

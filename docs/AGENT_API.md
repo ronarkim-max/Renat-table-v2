@@ -47,3 +47,7 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 ## 바뀌면 함께 고칠 것
 
 이 표면이 바뀌면 이 문서와 `src/core/versions.ts`의 버전을 함께 바꾼다. 계약 파일이 바뀌면 `contracts/lce-01/SHA256SUMS`(`npm run versions`)가 바뀌고, RENAT AI의 `UPSTREAM.json`과 비교해 어긋남을 찾는다(LCE-01 변경은 RENAT AI와 함께 정한다).
+
+## 식 언어 문법 (제약 디코딩)
+
+`GET /api/grammar?kind=shape|number|motion` → `{ format: "gbnf", grammar, examples }`. 형상(`mesh_view` `shape`, vec3: `p`, `n`, `t`, `s1..s4`, `pi`), 수(f32), 움직임(`motion`, vec3: `p`, `v`, `r`, `l`, …)의 문법이다. llama.cpp 등에서 이 문법으로 디코딩하면 Table이 그 자리에서 컴파일하는 식만 나온다(타입 포함). 크기 한도(4000자, 1024부분, 깊이 64)는 디코더의 토큰 한도로 두고, Table은 그래도 컴파일 때 확인한다. 읽기 전용이며 에이전트도 쓸 수 있다.

@@ -567,6 +567,13 @@ export class Session extends EventEmitter {
     } catch (x) { return { ok: false, error: (x as Error).message } }
   }
 
+  /** The expression language as a typed GBNF grammar (renat-ir grammar.rs): kind shape (vec3), number, motion. */
+  async grammar(kind: string): Promise<{ ok: true; kind: string; format: 'gbnf'; grammar: string; examples: string[] } | { ok: false; error: string }> {
+    const rust = this.rustEngine()
+    if (!rust) return { ok: false, error: `the grammar needs the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
+    try { const r = await rust.request({ cmd: 'grammar', kind }); return { ok: true, kind: r.kind, format: 'gbnf', grammar: r.grammar, examples: r.examples } }
+    catch (e) { return { ok: false, error: (e as Error).message.replace(/^rust engine: /, '') } }
+  }
   /** A motion (mesh_view `motion`, a force field of p, v, t, s1..s4) compiled by the Rust engine to its compute kernel. */
   async compileMotion(src: string, solid?: { src: string; bounce: number; moving?: boolean; friction?: number; spacing?: number; rev?: number }): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number; in?: 'solid' }> {
     const rust = this.rustEngine()
