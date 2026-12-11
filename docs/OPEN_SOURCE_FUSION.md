@@ -1,5 +1,8 @@
 # Open-source-first native fusion — 2026-11-26
 
+## 2026-12-12 — 기존 외부 통합 기술까지 우선 활용
+[Sculta 및 다매체 경량화 조사](TECHNOLOGY_PORTFOLIO.md#2026-12-12--ai-native-표현실행-초경량화-sculta-및-다매체-기술-흡수). 외부 원리의 일률적인 재구현보다 라이선스·독립 실행·보안/성능·공통 계약을 만족하는 공개 코드/데이터/실험/결합 레시피 재사용과 개조를 우선한다. Sculta Goal Planner, Faust→Cmajor, code-mode 연구는 이미 결합한 사례. 본 문서는 설치/배포/공통 계약 변경 승인이 아니다. 작품 요구·기존 구현과 비교해 가장 작은 필요 능력만 흡수.
+
 [AI-native 독자 실행 설계](UNIVERSAL_CREATIVE_ENVIRONMENT.md)의 연산 계층과 독자 실행 기준을 적용한다. Lenia/NCA 등 분야별 항목은 수요가 있는 작품의 후보로 유지한다.
 
 ## 확정 방향
