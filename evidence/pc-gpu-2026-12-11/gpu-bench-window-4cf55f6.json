@@ -1,0 +1,1442 @@
+{
+ "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+ "started": 1796996498292,
+ "adapter": {
+  "vendor": "nvidia",
+  "architecture": "turing",
+  "device": "",
+  "description": ""
+ },
+ "compute": {
+  "items": 1048576,
+  "gpu_ms_median_incl_transfer": 29.34,
+  "cpu_js_ms_median": 73.11,
+  "max_abs_diff": 0.00019094347953796387
+ },
+ "render": {
+  "triangles": 1023488,
+  "vertices": 512000,
+  "upload_ms": 564.9,
+  "frame_ms_median": 3.53,
+  "frame_ms_p95": 5.5
+ },
+ "crowd_timing": [
+  {
+   "what": "falling onto a floor",
+   "points": 4096,
+   "steps": 60,
+   "ms_per_step": 4.765,
+   "steps_per_60hz_frame": 3
+  },
+  {
+   "what": "falling onto a floor",
+   "points": 16384,
+   "steps": 60,
+   "ms_per_step": 12.721,
+   "steps_per_60hz_frame": 1
+  },
+  {
+   "what": "falling onto a floor",
+   "points": 32768,
+   "steps": 60,
+   "ms_per_step": 32.854,
+   "steps_per_60hz_frame": 0
+  },
+  {
+   "what": "still",
+   "points": 4096,
+   "steps": 60,
+   "ms_per_step": 2.837,
+   "steps_per_60hz_frame": 5
+  },
+  {
+   "what": "still",
+   "points": 16384,
+   "steps": 60,
+   "ms_per_step": 6.75,
+   "steps_per_60hz_frame": 2
+  },
+  {
+   "what": "still",
+   "points": 32768,
+   "steps": 60,
+   "ms_per_step": 17.616,
+   "steps_per_60hz_frame": 0
+  }
+ ],
+ "crowd_profile": [
+  {
+   "points": 4096,
+   "full_ms": 3.722,
+   "without_clear_ms": 5.947,
+   "without_count_ms": 0.17,
+   "without_scan_ms": 0.125,
+   "without_fill_ms": 3.2,
+   "without_sort_ms": 4.165,
+   "without_step_ms": 2.079
+  },
+  {
+   "points": 16384,
+   "full_ms": 12.39,
+   "without_clear_ms": 27.274,
+   "without_count_ms": 0.508,
+   "without_scan_ms": 0.166,
+   "without_fill_ms": 18.671,
+   "without_sort_ms": 13.222,
+   "without_step_ms": 5.905
+  },
+  {
+   "points": 32768,
+   "full_ms": 32.226,
+   "without_clear_ms": 86.404,
+   "without_count_ms": 0.801,
+   "without_scan_ms": 0.282,
+   "without_fill_ms": 58.502,
+   "without_sort_ms": 36.856,
+   "without_step_ms": 7.876
+  }
+ ],
+ "exact_arith": {
+  "n": 262144,
+  "div_raw_wrong": 75557,
+  "div_raw_worst_ulp": 2,
+  "div_exact_wrong": 0,
+  "div_exact_worst_ulp": 0,
+  "sqrt_raw_wrong": 44142,
+  "sqrt_raw_worst_ulp": 1,
+  "sqrt_exact_wrong": 0,
+  "sqrt_exact_worst_ulp": 0,
+  "from_4_ulp_off_div_wrong": 0,
+  "from_4_ulp_off_sqrt_wrong": 0
+ },
+ "render_pixels": {
+  "size": "320x200",
+  "reference": "CPU (src/core/meshref.ts), pixel centres",
+  "cases": [
+   {
+    "mesh": "cube",
+    "triangles": 12,
+    "yaw": 0,
+    "pitch": 0,
+    "scale": 1,
+    "swell": 0,
+    "pixels": 64000,
+    "covered_a": 13456,
+    "covered_b": 13456,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.087,
+    "colour_over_2": 0
+   },
+   {
+    "mesh": "cube",
+    "triangles": 12,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "scale": 1,
+    "swell": 0,
+    "pixels": 64000,
+    "covered_a": 14918,
+    "covered_b": 14917,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.095,
+    "colour_over_2": 0
+   },
+   {
+    "mesh": "cube",
+    "triangles": 12,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "scale": 0.8,
+    "swell": 0.05,
+    "pixels": 64000,
+    "covered_a": 8121,
+    "covered_b": 8121,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.087,
+    "colour_over_2": 0
+   },
+   {
+    "mesh": "tube",
+    "triangles": 5712,
+    "yaw": 0,
+    "pitch": 0,
+    "scale": 1,
+    "swell": 0,
+    "pixels": 64000,
+    "covered_a": 6085,
+    "covered_b": 6085,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.094,
+    "colour_over_2": 0
+   },
+   {
+    "mesh": "tube",
+    "triangles": 5712,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "scale": 1,
+    "swell": 0,
+    "pixels": 64000,
+    "covered_a": 6081,
+    "covered_b": 6080,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.092,
+    "colour_over_2": 0
+   },
+   {
+    "mesh": "tube",
+    "triangles": 5712,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "scale": 0.8,
+    "swell": 0.05,
+    "pixels": 64000,
+    "covered_a": 6323,
+    "covered_b": 6323,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.097,
+    "colour_over_2": 0
+   }
+  ],
+  "shaped": [
+   {
+    "shape": "p + n * 0.15 * (1 + s1)",
+    "t": 0,
+    "s": [
+     0.5,
+     0,
+     0,
+     0
+    ],
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 9368,
+    "covered_b": 9368,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.093,
+    "colour_over_2": 0,
+    "moved_vs_plain_coverage_diff": 3288
+   },
+   {
+    "shape": "p + n * 0.15 * (1 + s1)",
+    "t": 0,
+    "s": [
+     0.5,
+     0,
+     0,
+     0
+    ],
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 11739,
+    "covered_b": 11739,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.092,
+    "colour_over_2": 0,
+    "moved_vs_plain_coverage_diff": 4357
+   },
+   {
+    "shape": "p + n * 0.1 * sin(p.z * 8.0 + t * 3.0)",
+    "t": 0.7,
+    "s": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6047,
+    "covered_b": 6049,
+    "coverage_diff": 2,
+    "colour_max": 1,
+    "colour_mean": 0.091,
+    "colour_over_2": 0,
+    "moved_vs_plain_coverage_diff": 767
+   },
+   {
+    "shape": "p + n * 0.1 * sin(p.z * 8.0 + t * 3.0)",
+    "t": 0.7,
+    "s": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 8091,
+    "covered_b": 8091,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.095,
+    "colour_over_2": 0,
+    "moved_vs_plain_coverage_diff": 1031
+   },
+   {
+    "shape": "p + n * 0.12 * noise(p * 3.0 + vec3(t, t, t))",
+    "t": 1.3,
+    "s": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6199,
+    "covered_b": 6199,
+    "coverage_diff": 0,
+    "colour_max": 4,
+    "colour_mean": 0.091,
+    "colour_over_2": 1,
+    "moved_vs_plain_coverage_diff": 503
+   },
+   {
+    "shape": "p + n * 0.12 * noise(p * 3.0 + vec3(t, t, t))",
+    "t": 1.3,
+    "s": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7642,
+    "covered_b": 7643,
+    "coverage_diff": 1,
+    "colour_max": 30,
+    "colour_mean": 0.104,
+    "colour_over_2": 1,
+    "moved_vs_plain_coverage_diff": 749
+   },
+   {
+    "shape": "mix(p, normalize(p) * 1.2, s2)",
+    "t": 0,
+    "s": [
+     0,
+     0.6,
+     0,
+     0
+    ],
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 4460,
+    "covered_b": 4461,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.092,
+    "colour_over_2": 0,
+    "moved_vs_plain_coverage_diff": 1799
+   },
+   {
+    "shape": "mix(p, normalize(p) * 1.2, s2)",
+    "t": 0,
+    "s": [
+     0,
+     0.6,
+     0,
+     0
+    ],
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 4869,
+    "covered_b": 4869,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.093,
+    "colour_over_2": 0,
+    "moved_vs_plain_coverage_diff": 2895
+   },
+   {
+    "shape": "",
+    "colour": "vec3(0.5 + 0.5 * sin(p.z * 6.0 + t), 0.4, 0.5 + 0.5 * cos(p.x * 4.0))",
+    "t": 0.9,
+    "s": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6081,
+    "covered_b": 6080,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.094,
+    "colour_over_2": 0,
+    "colour_vs_tint_mean": 84.154
+   },
+   {
+    "shape": "",
+    "colour": "vec3(0.5 + 0.5 * sin(p.z * 6.0 + t), 0.4, 0.5 + 0.5 * cos(p.x * 4.0))",
+    "t": 0.9,
+    "s": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7383,
+    "covered_b": 7382,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.1,
+    "colour_over_2": 0,
+    "colour_vs_tint_mean": 100.47
+   },
+   {
+    "shape": "p + n * 0.1 * noise(p * 3.0)",
+    "colour": "mix(vec3(1.0, 0.3, 0.1), vec3(0.1, 0.5, 1.0), noise(p * 5.0 + vec3(t, 0.0, 0.0)) * s3)",
+    "t": 0.4,
+    "s": [
+     0,
+     0,
+     0.8,
+     0
+    ],
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6207,
+    "covered_b": 6207,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.094,
+    "colour_over_2": 0,
+    "colour_vs_tint_mean": 98.367
+   },
+   {
+    "shape": "p + n * 0.1 * noise(p * 3.0)",
+    "colour": "mix(vec3(1.0, 0.3, 0.1), vec3(0.1, 0.5, 1.0), noise(p * 5.0 + vec3(t, 0.0, 0.0)) * s3)",
+    "t": 0.4,
+    "s": [
+     0,
+     0,
+     0.8,
+     0
+    ],
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7636,
+    "covered_b": 7636,
+    "coverage_diff": 0,
+    "colour_max": 1,
+    "colour_mean": 0.094,
+    "colour_over_2": 0,
+    "colour_vs_tint_mean": 116.596
+   },
+   {
+    "shape": "",
+    "light": "normalize(vec3(2.0, 0.0, 1.0) - p) * 1.2",
+    "t": 0,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6081,
+    "covered_b": 6080,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.089,
+    "colour_over_2": 0,
+    "light_vs_fixed_mean": 69.816
+   },
+   {
+    "shape": "",
+    "light": "normalize(vec3(2.0, 0.0, 1.0) - p) * 1.2",
+    "t": 0,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7383,
+    "covered_b": 7382,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.094,
+    "colour_over_2": 0,
+    "light_vs_fixed_mean": 78.268
+   },
+   {
+    "shape": "",
+    "light": "vec3(sin(t * 2.0), cos(t * 2.0), 0.5)",
+    "t": 0.8,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6081,
+    "covered_b": 6080,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.092,
+    "colour_over_2": 0,
+    "light_vs_fixed_mean": 44.414
+   },
+   {
+    "shape": "",
+    "light": "vec3(sin(t * 2.0), cos(t * 2.0), 0.5)",
+    "t": 0.8,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 7383,
+    "covered_b": 7382,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.087,
+    "colour_over_2": 0,
+    "light_vs_fixed_mean": 61.572
+   },
+   {
+    "shape": "p + n * 0.1 * sin(p.z * 8.0)",
+    "light": "(vec3(0.0, 0.0, 3.0) - p) * 0.4",
+    "t": 0,
+    "yaw": 0.6,
+    "pitch": 0.5,
+    "pixels": 64000,
+    "covered_a": 6529,
+    "covered_b": 6530,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.098,
+    "colour_over_2": 0,
+    "light_vs_fixed_mean": 20.97
+   },
+   {
+    "shape": "p + n * 0.1 * sin(p.z * 8.0)",
+    "light": "(vec3(0.0, 0.0, 3.0) - p) * 0.4",
+    "t": 0,
+    "yaw": 2.1,
+    "pitch": 0.9,
+    "pixels": 64000,
+    "covered_a": 8033,
+    "covered_b": 8032,
+    "coverage_diff": 1,
+    "colour_max": 1,
+    "colour_mean": 0.102,
+    "colour_over_2": 0,
+    "light_vs_fixed_mean": 39.473
+   }
+  ],
+  "motions": [
+   {
+    "motion": "l * 60.0 + (r - p) * 4.0 + normalize(r) * s1 * 20.0 * step(0.0, r.x)",
+    "damping": 3,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0.0000011511147022247314,
+     "moved_max": 1.6123175919055939
+    },
+    "after_4s": {
+     "max_abs": 0.0000010728836059570312,
+     "moved_max": 1.232600450515747
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 5141,
+     "covered_b": 5141,
+     "coverage_diff": 0,
+     "colour_max": 1,
+     "colour_mean": 0.09,
+     "colour_over_2": 0
+    }
+   },
+   {
+    "motion": "(r - p) * 30.0 + normalize(r) * s1 * 20.0",
+    "damping": 3,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 3.5762786865234375e-7,
+     "moved_max": 0.5628115236759186
+    },
+    "after_4s": {
+     "max_abs": 3.5762786865234375e-7,
+     "moved_max": 0.7340993881225586
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 1644,
+     "covered_b": 1644,
+     "coverage_diff": 0,
+     "colour_max": 1,
+     "colour_mean": 0.094,
+     "colour_over_2": 0
+    }
+   },
+   {
+    "motion": "-p * 2.0 - v * 0.3 + vec3(0.0, 0.0, s1)",
+    "damping": 0.5,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 2.265865206718445
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 1.5546973496675491
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 42,
+     "covered_b": 42,
+     "coverage_diff": 0,
+     "colour_max": 1,
+     "colour_mean": 0.19,
+     "colour_over_2": 0
+    }
+   },
+   {
+    "motion": "cross(v, vec3(0.0, 0.0, 1.0)) * 2.0 - p * 0.5 + vec3(0.0, 0.0, 0.0)",
+    "damping": 0.2,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 1.2705973088741302
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 2.7130966186523438
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 3413,
+     "covered_b": 3413,
+     "coverage_diff": 0,
+     "colour_max": 1,
+     "colour_mean": 0.106,
+     "colour_over_2": 0
+    }
+   },
+   {
+    "motion": "vec3(noise(p * 2.0 + vec3(t, 0.0, 0.0)), noise(p * 2.0 + vec3(0.0, t, 0.0)), -0.5) * (1.0 + s2)",
+    "damping": 1,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0.0000011622905731201172,
+     "moved_max": 1.2685228288173676
+    },
+    "after_4s": {
+     "max_abs": 0.000007539987564086914,
+     "moved_max": 2.2616879791021347
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 10839,
+     "covered_b": 10839,
+     "coverage_diff": 0,
+     "colour_max": 50,
+     "colour_mean": 0.103,
+     "colour_over_2": 6
+    }
+   },
+   {
+    "motion": "vec3(0.0, 0.0, -9.8) + vec3(s1, 0.0, 0.0) * 3.0",
+    "solid": "p.z + 0.6 - s2 * 0.3",
+    "bounce": 0.4,
+    "moving": true,
+    "friction": 0.08,
+    "damping": 0.2,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 2.27970689535141
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 2.059476375579834
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 3980,
+     "covered_b": 3980,
+     "coverage_diff": 0,
+     "colour_max": 0,
+     "colour_mean": 0,
+     "colour_over_2": 0
+    }
+   },
+   {
+    "motion": "(r - p) * 6.0 - normalize(r) * s1 * 30.0 + l * 40.0",
+    "solid": "0.35 - length(p)",
+    "bounce": 0,
+    "moving": true,
+    "friction": 0.08,
+    "damping": 1,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0.000004395842552185059,
+     "moved_max": 1.3955499529838562
+    },
+    "after_4s": {
+     "max_abs": 0.000003956258296966553,
+     "moved_max": 1.3963190615177155
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 332,
+     "covered_b": 331,
+     "coverage_diff": 1,
+     "colour_max": 12,
+     "colour_mean": 0.187,
+     "colour_over_2": 4
+    }
+   },
+   {
+    "motion": "vec3(0.0, 0.0, -9.8)",
+    "solid": "p.z + 0.4",
+    "bounce": 0,
+    "moving": true,
+    "friction": 0.08,
+    "spacing": 0.06,
+    "damping": 0.5,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 2.0957769453525543
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 2.095560908317566
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 5782,
+     "covered_b": 5781,
+     "coverage_diff": 1,
+     "colour_max": 112,
+     "colour_mean": 0.363,
+     "colour_over_2": 178
+    },
+    "grid_vs_all_pairs": {
+     "after_2s": {
+      "max_abs": 0,
+      "moved_max": 2.0957769453525543
+     },
+     "after_4s": {
+      "max_abs": 0,
+      "moved_max": 2.095560908317566
+     },
+     "grid_again_4s": {
+      "max_abs": 0,
+      "moved_max": 2.095560908317566
+     }
+    }
+   },
+   {
+    "motion": "vec3(s1, 0.0, -9.8)",
+    "solid": "p.z + 0.4",
+    "bounce": 0,
+    "moving": true,
+    "friction": 0.08,
+    "spacing": 0.25,
+    "rev": 1,
+    "damping": 0.5,
+    "steps": "120 + 120",
+    "after_2s": {
+     "max_abs": 0,
+     "moved_max": 2.0889332592487335
+    },
+    "after_4s": {
+     "max_abs": 0,
+     "moved_max": 2.088932991027832
+    },
+    "pixels": {
+     "pixels": 64000,
+     "covered_a": 21249,
+     "covered_b": 21248,
+     "coverage_diff": 1,
+     "colour_max": 82,
+     "colour_mean": 0.199,
+     "colour_over_2": 115
+    },
+    "grid_vs_all_pairs": {
+     "after_2s": {
+      "max_abs": 0,
+      "moved_max": 2.0889332592487335
+     },
+     "after_4s": {
+      "max_abs": 0,
+      "moved_max": 2.088932991027832
+     },
+     "grid_again_4s": {
+      "max_abs": 0,
+      "moved_max": 2.088932991027832
+     }
+    }
+   }
+  ]
+ },
+ "audio_offline": [
+  {
+   "voices": 16,
+   "nodes": 96,
+   "audio_s": 4,
+   "render_ms": 330.2,
+   "load_pct_of_realtime": 8.26,
+   "peak": 1
+  },
+  {
+   "voices": 64,
+   "nodes": 384,
+   "audio_s": 4,
+   "render_ms": 1249.5,
+   "load_pct_of_realtime": 31.24,
+   "peak": 0.902
+  },
+  {
+   "voices": 256,
+   "nodes": 1536,
+   "audio_s": 4,
+   "render_ms": 4735.5,
+   "load_pct_of_realtime": 118.39,
+   "peak": 0.4989
+  }
+ ],
+ "audio_device": {
+  "state_at_create": "running",
+  "sink": ""
+ },
+ "audio_realtime": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10,
+  "audio_clock_s": 10,
+  "clock_ratio": 0.99997,
+  "worklet_reports": 101,
+  "expected_reports": 101,
+  "report_gap_ms_median": 99.4,
+  "report_gap_ms_max": 101.1,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 10.021495000000002,
+   "averageLatency": 0.046564999999999995,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null
+ },
+ "audio_with_gpu": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10.004,
+  "audio_clock_s": 10,
+  "clock_ratio": 0.99963,
+  "worklet_reports": 102,
+  "expected_reports": 101,
+  "report_gap_ms_median": 99.5,
+  "report_gap_ms_max": 100.7,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 10.01883,
+   "averageLatency": 0.046564999999999995,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "pacing": "queue-done (saturating)",
+   "draws": 2978,
+   "draw_ms_median": 3.06,
+   "draw_ms_p95": 4.6,
+   "draw_ms_max": 8.84,
+   "triangles": 1023488
+  }
+ },
+ "audio_seek": {
+  "voices": 16,
+  "nodes": 96,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10.107,
+  "audio_clock_s": 10.109,
+  "clock_ratio": 1.00019,
+  "worklet_reports": 103,
+  "expected_reports": 102,
+  "report_gap_ms_median": 99.9,
+  "report_gap_ms_max": 100.2,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 10.02416,
+   "averageLatency": 0.046564999999999995,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "path": "seek worker",
+   "seeks_sent": 21,
+   "seeks_arrived": 21,
+   "arrival_ms_median": 160,
+   "arrival_ms_max": 379,
+   "worker_ms_median": 152.9,
+   "ff_callbacks_median": 1,
+   "ff_callbacks_max": 1,
+   "slowest_ff_callback_ms_median": 0,
+   "slowest_ff_callback_ms_max": 1,
+   "callback_budget_ms": 2.667,
+   "ff_rate_last": 0.5,
+   "clock": "Date.now (1 ms steps)"
+  }
+ },
+ "audio_seek_heavy": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 11.469,
+  "audio_clock_s": 11.469,
+  "clock_ratio": 1.00002,
+  "worklet_reports": 117,
+  "expected_reports": 116,
+  "report_gap_ms_median": 99.5,
+  "report_gap_ms_max": 103.8,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 11.023909999999999,
+   "averageLatency": 0.04657,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "path": "seek worker",
+   "seeks_sent": 13,
+   "seeks_arrived": 13,
+   "arrival_ms_median": 475.5,
+   "arrival_ms_max": 1441.2,
+   "worker_ms_median": 466.7,
+   "ff_callbacks_median": 1,
+   "ff_callbacks_max": 1,
+   "slowest_ff_callback_ms_median": 1,
+   "slowest_ff_callback_ms_max": 1,
+   "callback_budget_ms": 2.667,
+   "ff_rate_last": 0.5,
+   "clock": "Date.now (1 ms steps)"
+  }
+ },
+ "audio_seek_inworklet": {
+  "voices": 16,
+  "nodes": 96,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10.553,
+  "audio_clock_s": 10.56,
+  "clock_ratio": 1.00068,
+  "worklet_reports": 107,
+  "expected_reports": 107,
+  "report_gap_ms_median": 99.7,
+  "report_gap_ms_max": 101.7,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 11.031905,
+   "averageLatency": 0.04657,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "path": "in the worklet",
+   "seeks_sent": 7,
+   "seeks_arrived": 7,
+   "arrival_ms_median": 1178.7,
+   "arrival_ms_max": 2389,
+   "worker_ms_median": null,
+   "ff_callbacks_median": 440,
+   "ff_callbacks_max": 895,
+   "slowest_ff_callback_ms_median": 2,
+   "slowest_ff_callback_ms_max": 2,
+   "callback_budget_ms": 2.667,
+   "ff_rate_last": 2.02,
+   "clock": "Date.now (1 ms steps)"
+  }
+ },
+ "audio_loop": {
+  "voices": 16,
+  "nodes": 96,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10.042,
+  "audio_clock_s": 10.04,
+  "clock_ratio": 0.99975,
+  "worklet_reports": 102,
+  "expected_reports": 101,
+  "report_gap_ms_median": 99.9,
+  "report_gap_ms_max": 100.8,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 10.021495000000002,
+   "averageLatency": 0.04657,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "a_s": 2,
+   "b_s": 3,
+   "loop_answers": [
+    {
+     "type": "loop",
+     "ok": true,
+     "a_s": 2,
+     "b_s": 3,
+     "waiting": false
+    },
+    {
+     "type": "loop-ready",
+     "ff_calls": 352,
+     "ff_ms_max": 2,
+     "ff_rate": 2.531,
+     "clock": "Date.now (1 ms steps)"
+    }
+   ]
+  }
+ },
+ "audio_swap": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 10.326,
+  "audio_clock_s": 10.323,
+  "clock_ratio": 0.99966,
+  "worklet_reports": 105,
+  "expected_reports": 104,
+  "report_gap_ms_median": 99.5,
+  "report_gap_ms_max": 102.6,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 10.01883,
+   "averageLatency": 0.046564999999999995,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "plans_sent": 20,
+   "answers": {
+    "adopted": 20,
+    "scheduled": 13,
+    "held": 6
+   }
+  }
+ },
+ "audio_warm": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 12.047,
+  "audio_clock_s": 12.051,
+  "clock_ratio": 1.00031,
+  "worklet_reports": 123,
+  "expected_reports": 122,
+  "report_gap_ms_median": 99.5,
+  "report_gap_ms_max": 103.1,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 11.99967,
+   "averageLatency": 0.046535,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "piece_s": 120,
+   "warm_s": 12,
+   "what": "background run-through only (10 ms work, 10 ms rest)"
+  }
+ },
+ "audio_farjump": {
+  "voices": 64,
+  "nodes": 384,
+  "state": "running",
+  "sample_rate": 48000,
+  "base_latency_ms": 10,
+  "output_latency_ms": 40,
+  "wall_s": 28.631,
+  "audio_clock_s": 28.632,
+  "clock_ratio": 1.00002,
+  "worklet_reports": 291,
+  "expected_reports": 290,
+  "report_gap_ms_median": 99.5,
+  "report_gap_ms_max": 101.2,
+  "playback_stats_before": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 0.002665,
+   "averageLatency": 0,
+   "minimumLatency": 0,
+   "maximumLatency": 0
+  },
+  "playback_stats_after": {
+   "underrunDuration": 0,
+   "underrunEvents": 0,
+   "totalDuration": 29.02741,
+   "averageLatency": 0.046585,
+   "minimumLatency": 0,
+   "maximumLatency": 0.05131
+  },
+  "worklet_error": null,
+  "during": {
+   "piece_s": 120,
+   "jump_to_s": 100,
+   "jump_ms": 28631.3,
+   "worker_ms": 28620.44500002265,
+   "from_s": 0,
+   "error": null
+  }
+ },
+ "marks": [
+  {
+   "t": 1796996498981,
+   "phase": "gpu-compute"
+  },
+  {
+   "t": 1796996499857,
+   "phase": "gpu-render"
+  },
+  {
+   "t": 1796996501144,
+   "phase": "render-pixels"
+  },
+  {
+   "t": 1796996538021,
+   "phase": "audio-offline"
+  },
+  {
+   "t": 1796996545842,
+   "phase": "audio-realtime"
+  },
+  {
+   "t": 1796996545925,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796996545989,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796996546005,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796996546007,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796996556519,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796996556524,
+   "phase": "audio+gpu"
+  },
+  {
+   "t": 1796996556628,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796996556645,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796996556661,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796996556663,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796996567178,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796996567180,
+   "phase": "audio-seek"
+  },
+  {
+   "t": 1796996567218,
+   "phase": "realtime:16:context"
+  },
+  {
+   "t": 1796996567234,
+   "phase": "realtime:16:addModule state=running"
+  },
+  {
+   "t": 1796996567249,
+   "phase": "realtime:16:resume"
+  },
+  {
+   "t": 1796996567251,
+   "phase": "realtime:16:running state=running"
+  },
+  {
+   "t": 1796996577869,
+   "phase": "realtime:16:close"
+  },
+  {
+   "t": 1796996577873,
+   "phase": "audio-seek-heavy"
+  },
+  {
+   "t": 1796996577966,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796996577979,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796996577996,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796996577998,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796996589976,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796996589981,
+   "phase": "audio-seek-inworklet"
+  },
+  {
+   "t": 1796996590019,
+   "phase": "realtime:16:context"
+  },
+  {
+   "t": 1796996590037,
+   "phase": "realtime:16:addModule state=running"
+  },
+  {
+   "t": 1796996590052,
+   "phase": "realtime:16:resume"
+  },
+  {
+   "t": 1796996590055,
+   "phase": "realtime:16:running state=running"
+  },
+  {
+   "t": 1796996601120,
+   "phase": "realtime:16:close"
+  },
+  {
+   "t": 1796996601123,
+   "phase": "audio-loop"
+  },
+  {
+   "t": 1796996601159,
+   "phase": "realtime:16:context"
+  },
+  {
+   "t": 1796996601175,
+   "phase": "realtime:16:addModule state=running"
+  },
+  {
+   "t": 1796996601191,
+   "phase": "realtime:16:resume"
+  },
+  {
+   "t": 1796996601193,
+   "phase": "realtime:16:running state=running"
+  },
+  {
+   "t": 1796996611744,
+   "phase": "realtime:16:close"
+  },
+  {
+   "t": 1796996611747,
+   "phase": "audio-swap"
+  },
+  {
+   "t": 1796996611910,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796996611926,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796996611940,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796996611942,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796996622777,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796996622781,
+   "phase": "audio-warm"
+  },
+  {
+   "t": 1796996622887,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796996622901,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796996622925,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796996622928,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796996635485,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796996635489,
+   "phase": "audio-farjump"
+  },
+  {
+   "t": 1796996635579,
+   "phase": "realtime:64:context"
+  },
+  {
+   "t": 1796996635595,
+   "phase": "realtime:64:addModule state=running"
+  },
+  {
+   "t": 1796996635618,
+   "phase": "realtime:64:resume"
+  },
+  {
+   "t": 1796996635621,
+   "phase": "realtime:64:running state=running"
+  },
+  {
+   "t": 1796996664762,
+   "phase": "realtime:64:close"
+  },
+  {
+   "t": 1796996664766,
+   "phase": "live-view"
+  }
+ ],
+ "partial": true
+}

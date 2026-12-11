@@ -378,6 +378,22 @@ async function run() {
           }
           const full = await time([]), row: Record<string, number> = { points: n, full_ms: Math.round(full * 1000) / 1000 }
           for (const p of ['clear', 'count', 'scan', 'fill', 'sort', 'step']) row[`without_${p}_ms`] = Math.round((await time([p])) * 1000) / 1000
+          // the step pass itself: the 27-cell merge (kept for the all-pairs sum order) against walking the cells one
+          // after another (same pairs, other order: bit-identity lost, a measurement only), and the pair loop with
+          // the pair arithmetic taken out
+          const seq = falling.wgsl.replace('    var jall = 0u;', '    var jall = 0u; var seqr = 0u;').replace(
+            /for \(var r = 0u; r < nr; r\+\+\) \{ j = min\(j, head\[r\]\); \}[\s\S]*?cur\[r\] < end\[r\]\); \}\n\s*\}/,
+            'if (seqr >= nr) { break; } jx = cur[seqr]; j = citem(jx); cur[seqr]++; if (cur[seqr] >= end[seqr]) { seqr++; }')
+          const nomath = falling.wgsl.replace('      let dvec = q - pj;', '      cnt += u32(pj.x > 1e30); continue;\n      let dvec = q - pj;')
+          const timeK = async (code: string) => {
+            pr.setMesh(pts, new Uint32Array([0, 0, 0])); pr.resetMotion()
+            const sig = new Float32Array(steps * 4)
+            await pr.stepMotion(code, 0, sig.subarray(0, 4), dt, damp)
+            const t0 = performance.now(); await pr.stepMotion(code, 1, sig, dt, damp)
+            return Math.round(((performance.now() - t0) / steps) * 1000) / 1000
+          }
+          row.seq_cells_ms = seq !== falling.wgsl ? await timeK(seq) : -1
+          row.no_pair_math_ms = nomath !== falling.wgsl ? await timeK(nomath) : -1
           crowd_profile.push(row)
         }
         r.crowd_profile = crowd_profile
