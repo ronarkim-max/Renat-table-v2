@@ -20,15 +20,21 @@ export function pitchAt(v: Float64Array, rate: number, a: number, n: number): { 
   if (Number.isInteger(n) && Number.isInteger(a) && n * (maxLag - minLag) >= 250_000 &&
       n + maxLag <= 262144 && Number.isFinite(e0)) {
     const vals = pitchCorrelations(v, a, n, mean, maxLag)
-    let best = -Infinity
-    for (let i = minLag; i <= maxLag; i++) best = Math.max(best, vals[i]!)
+    let bestInterior = -Infinity
+    for (let i = minLag + 1; i <= maxLag; i++) bestInterior = Math.max(bestInterior, vals[i]!)
+    const best = Math.max(vals[minLag]!, bestInterior)
     const tol = 1e-8 * e0
+    // A unique maximum at the excluded first lag and no possible later peak
+    // yields null in the direct search (e.g. a ramp). Fall back on any tie.
+    let firstOnly = Number.isFinite(best) && vals[minLag]! > bestInterior + tol
     for (let i = minLag + 1; i <= maxLag; i++) {
       const x = vals[i]!, left = vals[i - 1]!, right = vals[i + 1] ?? -Infinity
       if (x < .8 * best - tol || x < left - tol || x < right - tol) continue
+      firstOnly = false
       if (x > .8 * best + tol && x > left + tol && x > right + tol) L = i
       break
     }
+    if (firstOnly) return null
   }
   if (L < 0) {
     const vals: number[] = []; for (let i = minLag; i <= maxLag; i++) vals.push(ac(i))

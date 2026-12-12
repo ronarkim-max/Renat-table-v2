@@ -40,3 +40,22 @@ test('pitch retains direct interpolation and does not mutate the measured signal
   assert.equal(pitchAt(v.fill(.2), rate, 0, n), null)
   assert.equal(pitchAt(v, rate, 0, 4), null)
 })
+
+test('odd and even interleaving, Nyquist, tiny windows and independent channel signs', () => {
+  for (const n of [4, 5, 7, 13, 42, 43, 341, 342, 4095, 4096]) {
+    const last = n >> 1
+    const v = Float64Array.from({ length: n + 1 }, (_, i) => (i % 2 ? 2 : -1) + Math.sin(i * .3))
+    v[n] = 1e12
+    const got = pitchCorrelations(v, 0, n, .25, last)
+    for (let lag = 0; lag <= last; lag++) {
+      let s = 0
+      for (let j = lag; j < n; j++) s += (v[j]! - .25) * (v[j-lag]! - .25)
+      assert.ok(Math.abs(got[lag]! - s / (n - lag)) < 1e-11)
+    }
+  }
+})
+
+test('a monotone ramp has no qualifying peak after the excluded first lag', () => {
+  const v = Float64Array.from({ length: 7201 }, (_, i) => i / 7200)
+  assert.equal(pitchAt(v, 48000, 0, 7200), null)
+})
