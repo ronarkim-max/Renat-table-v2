@@ -186,7 +186,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       // Tie compact observations to the revision actually rendered. Snapshot
       // before any await. Headers preserve the existing text/JSON bodies.
-      if (req.method === 'GET' && (p === '/api/act' || p === '/api/probe' || p === '/api/render')) {
+      if (req.method === 'GET' && (p === '/api/act' || p === '/api/probe' || p === '/api/render' || p === '/api/look' || p === '/api/listen' || p === '/api/loudness')) {
         const { head } = session.store.current
         res.setHeader('X-Renat-Revision', String(head.revision))
         res.setHeader('X-Renat-Hash', head.hash)
@@ -365,10 +365,15 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && (p === '/api/look' || p === '/api/listen')) {
         // the sense itself (Session.sense): a picture of one output's waveform and spectrogram, or its samples as WAV
-        const q = url.searchParams, num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined)
-        const r = await session.sense(q.get('node') ?? '', q.get('port') ?? undefined, num('from') ?? 0, num('to'))
+        const q = url.searchParams, num = (k: string) => {
+          const a = q.getAll(k)
+          if (!a.length) return undefined
+          return a.length === 1 && a[0]!.trim() ? Number(a[0]) : NaN
+        }
+        const gain = num('gain_db') ?? 0
+        const r = await session.sense(q.get('node') ?? '', q.get('port') ?? undefined, num('from') ?? 0, num('to'), undefined, gain)
         if (!r.ok) return json(409, r)
-        const axes = JSON.stringify({ node: q.get('node'), port: r.port, from_s: r.from_s, to_s: r.to_s, rate: r.rate, peak: r.peak, spectrogram_hz: r.hi_hz ? [r.lo_hz, r.hi_hz] : null, frequency_axis: 'log', db_range: 80 })
+        const axes = JSON.stringify({ node: q.get('node'), port: r.port, from_s: r.from_s, to_s: r.to_s, rate: r.rate, peak: r.peak, spectrogram_hz: r.hi_hz ? [r.lo_hz, r.hi_hz] : null, frequency_axis: r.hi_hz ? 'log' : null, db_range: r.hi_hz ? 80 : null, top_dbfs: r.hi_hz ? -gain : null })
         const body = p === '/api/look' ? r.png : r.wav
         res.writeHead(200, { 'content-type': p === '/api/look' ? 'image/png' : 'audio/wav', 'cache-control': 'no-store', 'x-renat-axes': encodeURIComponent(axes) })
         return res.end(Buffer.from(body))

@@ -622,7 +622,7 @@ export class Session extends EventEmitter {
     try { r = await this.measuredRender(c, node) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
     const v = r.nodes[node]?.outputs[op.id]
     if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: r.nodes[node]?.error ?? `${node}.${op.id} gives no signal` }
-    return { ok: true, v, port: op.id, domain: String(op.time_domain), rate: v.length / c.clock.duration_s, duration_s: c.clock.duration_s }
+    return { ok: true, v, port: op.id, domain: String(op.time_domain), rate: domainRate(c.clock, String(op.time_domain)), duration_s: c.clock.duration_s }
   }
 
   /**
@@ -630,14 +630,33 @@ export class Session extends EventEmitter {
    * seconds and Hz marked) and the samples as a WAV — the sense itself, for a person or a multimodal critic, where
    * the probe line is only a summary. Nothing changes.
    */
-  async sense(node: string, port: string | undefined, from_s = 0, to_s?: number, content?: WorkContent): Promise<{ ok: true; png: Uint8Array; wav: Uint8Array; port: string; from_s: number; to_s: number; rate: number; lo_hz: number; hi_hz: number; peak: number } | { ok: false; code: string; message: string }> {
-    const o = await this.outputOf(node, port, content)
+  async sense(node: string, port: string | undefined, from_s = 0, to_s?: number, content?: WorkContent, gainDb = 0): Promise<{ ok: true; png: Uint8Array; wav: Uint8Array; port: string; from_s: number; to_s: number; rate: number; lo_hz: number; hi_hz: number; peak: number } | { ok: false; code: string; message: string }> {
+    const c = content ?? this.store.current.content
+    const end = to_s ?? c.clock.duration_s
+    const bad = { ok: false as const, code: 'invalid-range', message: 'select a nonempty interval inside the work' }
+    if (!Number.isFinite(from_s) || !Number.isFinite(end) || from_s < 0 || end > c.clock.duration_s || from_s >= end) return bad
+    if (!Number.isFinite(gainDb) || gainDb < -60 || gainDb > 120)
+      return { ok: false, code: 'invalid-gain', message: 'display gain must be in [-60,120] dB' }
+    const o = await this.outputOf(node, port, c)
     if (!o.ok) return o
-    const a = Math.max(0, Math.min(o.v.length - 1, Math.round(from_s * o.rate))), b = Math.max(a + 1, Math.min(o.v.length, Math.round((to_s ?? o.duration_s) * o.rate)))
-    const pic = sensePicture(o.v, o.rate, a, b - a, o.domain === 'audio')
-    const wav = encodeWav([o.v.subarray(a, b)], Math.round(o.rate), 32).bytes
-    let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(o.v[i]!))
-    return { ok: true, png: pic.png, wav, port: o.port, from_s: a / o.rate, to_s: b / o.rate, rate: o.rate, lo_hz: pic.lo_hz, hi_hz: pic.hi_hz, peak }
+    if (!Number.isSafeInteger(o.rate) || o.rate <= 0)
+      return { ok: false, code: 'noninteger-rate', message: 'WAV requires an integer sample rate' }
+    // Half-open, using sample instants. Avoid skipping a boundary due to an ulp.
+    const at = (t: number) => Math.min(o.v.length, Math.ceil(t * o.rate * (1 - Number.EPSILON)))
+    const a = at(from_s), b = at(end)
+    if (a >= b) return bad
+    const audio = o.domain === 'audio'
+    let peak = 0
+    for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(o.v[i]!))
+    if (!Number.isFinite(Math.fround(peak))) return { ok: false, code: 'invalid-signal', message: 'non-finite float samples' }
+    // A listen request need not render an 800-column spectrogram. A look
+    // request need not allocate a second copy of a potentially long recording.
+    let png: Uint8Array | undefined, wav: Uint8Array | undefined
+    return { ok: true, port: o.port, from_s: a / o.rate, to_s: b / o.rate, rate: o.rate,
+      lo_hz: audio ? 30 : 0, hi_hz: audio ? o.rate / 2 : 0, peak,
+      get png() { return png ??= sensePicture(o.v, o.rate, a, b - a, audio, gainDb).png },
+      get wav() { return wav ??= encodeWav([o.v.subarray(a, b)], o.rate, 32).bytes },
+    }
   }
 
   async probe(node: string, port: string | undefined, segs = 8, content?: WorkContent): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
