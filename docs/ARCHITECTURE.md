@@ -1,5 +1,8 @@
 # 통합 아키텍처 — 초기 가설
 
+## 2026-12-12 — 독립 시청각 관측과 창작 피드백 (아키텍처)
+[상세 조사·공통 관측 계약](PERCEPTUAL_OBSERVATION.md). Astra는 목표 능력의 공개 사례일 뿐 제품·런타임 의존성이 아니다. 능동적 관측/재관측, 시청각 시간 정렬, raw/typed compact return, 증거 캐시 및 장시간 실험·복구를 기존 World Graph & Revision / Typed Capability ABI / Execution Islands와 Sculta 계열 최적화에 흡수한다. AI는 관측 선택/지각 추론/학습, Table은 정확한 실제 관측·실행·인과 개입·편집·재현. revision/asset/timebase/range/fps/ROI/audio sample/feature/budget 및 실제 timestamp/해시/누락/비용을 기존 ABI로 연결. 모델 호출·I/O 실시간 콜백 금지. AI 단절·오프라인 실행·pin/override/Undo·원본 보존 및 안전 유지. 새 실행기/버스/에이전트 조직 금지. 명세 변경이며 구현·실측 완료 아님.
+
 ## 2026-12-12 — 표현·컨텍스트·실행 초경량화
 [Sculta 및 다매체 공개 연구 조사](TECHNOLOGY_PORTFOLIO.md#2026-12-12--ai-native-표현실행-초경량화-sculta-및-다매체-기술-흡수). 기존 3-Primitive Core 위의 간결한 typed action/DSL/semantic selector 후보는 현재 Op/graph로 lowering하고 별도 정본/스케줄러/런타임을 만들지 않는다. 부분 그래프·반환 타입·검증된 delta/digest·상세 핸들로 AI의 정보 처리 비용 절감, 인간 raw/UI와 round trip·pin/Override/undo·불확실 참조의 pending 보존. 목표 기반 실행/cache 및 작은 전문 커널은 실제 병목과 시간/상태/품질 보존 조건에 따라 흡수. 실시간 callback과 AI/컴파일/외부 I/O 분리 유지. 문서 설계, 구현/효과 미검증.
 
