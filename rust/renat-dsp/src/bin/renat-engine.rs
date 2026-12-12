@@ -239,7 +239,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let (hits, impact, centre, struck) = rg.step_struck(&e, &sig, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Ok(json!({ "state": rg.state() })) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck });
-                if want { out["poses"] = json!(poses); out["owner"] = json!(rg.owner); out["origin"] = json!(rg.origin.iter().flatten().collect::<Vec<_>>()) }
+                if want { out["poses"] = json!(poses); out["owner"] = json!(rg.owner); out["origin"] = json!(rg.origin.iter().flatten().collect::<Vec<_>>()); if !rg.planes.is_empty() { out["planes"] = json!(rg.planes) } if !rg.solid_poses.is_empty() { out["solid_poses"] = json!(rg.solid_poses) } if let Some((v, f)) = &rg.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } }
                 return Ok(out)
             }
             if cmd == "motion_probe" {

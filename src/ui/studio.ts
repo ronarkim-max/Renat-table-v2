@@ -351,6 +351,43 @@ export class StudioRenderer {
     this.frameShot()
   }
   /**
+   * A moving floor (a moving plane solid under rigid pieces): its plane now (outward normal nx, ny, nz and offset d,
+   * the plane n·p + d = 0), so the shadows fall on it where it is; null = the still floor. The framing stays.
+   */
+  setGroundPlane(pl: number[] | null): void {
+    if (!pl || pl.length < 4) { if (this.planeSet) { this.floor.quaternion.identity(); this.planeSet = false; this.frameLights() } return }
+    const n = new THREE.Vector3(pl[0], pl[1], pl[2]).normalize()
+    this.floor.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n)
+    // the plane's point nearest the form's centre (so the floor's square stays under it)
+    const c = this.restCenter, d = n.dot(c) + pl[3]!
+    this.floor.position.set(c.x - n.x * d, c.y - n.y * d, c.z - n.z * d)
+    this.planeSet = true
+  }
+  private planeSet = false
+  /**
+   * The motion's solid when it is a surface (a bowl, a paddle; rigid pieces): drawn as matte stone, at its pose when
+   * it moves (x, y, z, qx, qy, qz, qw), so what the pieces meet is seen. null = none drawn.
+   */
+  setSolid(sol: { mesh: { vertices: Float32Array; faces: Uint32Array }; pose: number[] | null } | null): void {
+    if (!sol) { if (this.solid) { this.scene.remove(this.solid); this.solid.geometry.dispose(); this.solid = null; this.solidOf = null } return }
+    if (this.solidOf !== sol.mesh) {
+      if (this.solid) { this.scene.remove(this.solid); this.solid.geometry.dispose() }
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(sol.mesh.vertices, 3))
+      g.setIndex(new THREE.BufferAttribute(sol.mesh.faces, 1))
+      g.computeVertexNormals()
+      this.solid = new THREE.Mesh(g, this.solidMat ??= new THREE.MeshPhysicalMaterial({ color: 0x8c8780, roughness: 0.78, metalness: 0 }))
+      this.solid.castShadow = true; this.solid.receiveShadow = true
+      this.scene.add(this.solid); this.solidOf = sol.mesh
+    }
+    const p = sol.pose
+    if (p) { this.solid.position.set(p[0]!, p[1]!, p[2]!); this.solid.quaternion.set(p[3]!, p[4]!, p[5]!, p[6]!) }
+    else { this.solid.position.set(0, 0, 0); this.solid.quaternion.identity() }
+  }
+  private solid: any = null
+  private solidOf: unknown = null
+  private solidMat: any = null
+  /**
    * What the camera and the light take in. The form at rest; with a floor of the work's own, the whole fall as well:
    * from the form's top down to the floor and the spread across it (PC film of trial 22, 2026-12-12: framed on
    * the rest form, the settled pile sat half below the picture).
@@ -377,7 +414,7 @@ export class StudioRenderer {
     // far past the view: the floor writes depth, and its edge against the background made ambient occlusion draw a line
     this.floor.scale.set(r * 200, r * 200, 1)
     // the work is z-up (right-handed): the floor lies in x–y just below the form
-    this.floor.position.set(c.x, c.y, this.ground ?? this.restCenter.z - this.restRadius * 1.02)
+    if (!this.planeSet) this.floor.position.set(c.x, c.y, this.ground ?? this.restCenter.z - this.restRadius * 1.02)
     // the key light: the work's sun when it has a sky, else above and to the side
     if (this.sunDir) this.key.position.set(c.x + this.sunDir.x * r * 4.2, c.y + this.sunDir.y * r * 4.2, c.z + this.sunDir.z * r * 4.2)
     else this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
@@ -460,6 +497,7 @@ export class StudioRenderer {
   dispose(): void {
     ;(this.pipeline as { dispose?: () => void } | null)?.dispose?.()
     if (this.grains) { this.grains.geometry.dispose(); (this.grains.material as THREE.Material).dispose() }
+    if (this.solid) { this.solid.geometry.dispose(); this.solidMat?.dispose() }
     this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() // a device given to it is not destroyed (Three.js)
   }
 }

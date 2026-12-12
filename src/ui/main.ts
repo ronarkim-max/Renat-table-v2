@@ -894,7 +894,7 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
     .finally(() => { ms.busy = false; paintLane(el) })
 }
 /** a view's rigid pieces per step (/api/motion-poses), per render */
-interface RigidPoses { hz: number; bodies: number; steps: number; owner: Uint32Array; origin: Float32Array; poses: Float32Array; still: Float32Array }
+interface RigidPoses { hz: number; bodies: number; steps: number; owner: Uint32Array; origin: Float32Array; poses: Float32Array; still: Float32Array; planes: Float32Array | null; solidPoses: Float32Array | null; solidMesh: { vertices: Float32Array; faces: Uint32Array } | null }
 const rigidPosesBy = new Map<string, RigidPoses | 'pending' | 'none'>()
 function rigidPoses(node: string): RigidPoses | null {
   if (!render) return null
@@ -906,11 +906,11 @@ function rigidPoses(node: string): RigidPoses | null {
   fetch(`/api/motion-poses?node=${encodeURIComponent(node)}`).then(async r => {
     if (!r.ok) { rigidPosesBy.set(key, 'none'); return }
     const hb = Number(r.headers.get('x-head-bytes')), buf = await r.arrayBuffer()
-    const h = JSON.parse(new TextDecoder().decode(buf.slice(0, hb))) as { hz: number; bodies: number; steps: number; owner: number[]; origin: number[] }
+    const h = JSON.parse(new TextDecoder().decode(buf.slice(0, hb))) as { hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] } }
     // the pose at rest (step 0): each piece at its origin, not turned
     const still = new Float32Array(h.bodies * 7)
     for (let b = 0; b < h.bodies; b++) { still.set(h.origin.slice(b * 3, b * 3 + 3), b * 7); still[b * 7 + 6] = 1 }
-    rigidPosesBy.set(key, { hz: h.hz, bodies: h.bodies, steps: h.steps, owner: Uint32Array.from(h.owner), origin: Float32Array.from(h.origin), poses: new Float32Array(buf.slice(hb)), still })
+    rigidPosesBy.set(key, { hz: h.hz, bodies: h.bodies, steps: h.steps, owner: Uint32Array.from(h.owner), origin: Float32Array.from(h.origin), poses: new Float32Array(buf.slice(hb)), still, planes: h.planes ? Float32Array.from(h.planes) : null, solidPoses: h.solid_poses ? Float32Array.from(h.solid_poses) : null, solidMesh: h.solid_mesh ? { vertices: Float32Array.from(h.solid_mesh.vertices), faces: Uint32Array.from(h.solid_mesh.faces) } : null })
     paintMeshViews()
   }, () => rigidPosesBy.delete(key))
   return null
@@ -929,6 +929,10 @@ function poseLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, hz: num
   const k = Math.min(P.steps, want), B = P.bodies * 7
   if (k === 0) st.resetMotion()
   else st.poseMotion(P.owner, P.origin, P.poses.subarray((k - 1) * B, k * B), k >= 2 ? P.poses.subarray((k - 2) * B, (k - 1) * B) : P.still, P.hz)
+  // a moving solid: its plane at this step, for the studio's floor (it tips and rises with what it carries)
+  ;(el as any).__plane = P.planes && k > 0 ? Array.from(P.planes.subarray((k - 1) * 4, k * 4)) : null
+  // a solid that is a surface: drawn, where it is at this step if it moves
+  ;(el as any).__solid = P.solidMesh ? { mesh: P.solidMesh, pose: P.solidPoses && k > 0 ? Array.from(P.solidPoses.subarray((k - 1) * 7, k * 7)) : null } : null
   ms.key = 'pieces'; ms.poses = P; ms.mesh = meshRef; ms.step = want
 }
 /** field_mesh forms by time (/api/field-mesh), per render; fields that do not read t are remembered as still */
@@ -1115,6 +1119,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     // (grains are centred on their points: the floor drawn one grain lower, so they rest on it instead of sinking in)
     const gr = studioLookOf(wd.node).grain
     sr.setGround(pl ? (pl[1] === '+' ? -1 : 1) * Number(pl[2]) - gr : null)
+    // a moving solid under rigid pieces: the floor where it is at this step (from the same run)
+    sr.setGroundPlane((el as any).__plane ?? null)
+    sr.setSolid((el as any).__solid ?? null)
   }
   // over the plain canvas, at its size (the plain one keeps taking the drags)
   const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement

@@ -536,9 +536,11 @@ export class Session extends EventEmitter {
    * A view's rigid pieces (mesh_view ≥ 0.1.20, bodies: pieces) over the whole piece, as the engine's collisions
    * stepped them (the same signals per step): each step's pose of every piece (x, y, z, qx, qy, qz, qw), the
    * piece of each vertex and each piece's origin at rest. The workspace draws the form from these (one small
-   * upload per frame); a film's frames are these poses. Per render; null when the view has no pieces.
+   * upload per frame); a film's frames are these poses. A moving solid's plane per step too (`planes`: nx, ny, nz,
+   * offset), so the floor drawn tips with it; a solid that is a surface (`solid_mesh`, its start triangles) and, if it
+   * moves, its pose per step (`solid_poses`), so it is drawn where the pieces meet it. Per render; null without pieces.
    */
-  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array } | null> {
+  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] } } | null> {
     const rust = this.rustEngine()
     if (!rust) return null
     const r = await this.render(), { content } = this.store.current
@@ -554,12 +556,12 @@ export class Session extends EventEmitter {
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
     const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
     const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
-    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]) }
+    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}) }
     this.posesMemo.set(key, out)
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
     return out
   }
-  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array }>()
+  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] } }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
   /**

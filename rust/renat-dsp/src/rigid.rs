@@ -49,10 +49,74 @@ pub struct Rigid {
     rest: Vec<f32>,
     touching: BTreeSet<(u32, u32)>,
     /// a moving solid: its kinematic body, its normal at the start, its expression
-    mover: Option<(RigidBodyHandle, Vector, Expr)>,
+    mover: Option<Mover>,
+    /// with poses asked for and a moving solid: its plane after each step (nx, ny, nz, offset), for drawing it
+    pub planes: Vec<f32>,
+    /// with poses asked for and a moving shape: its pose after each step (x, y, z, qx, qy, qz, qw)
+    pub solid_poses: Vec<f32>,
+    /// a solid that is a surface (curved, still or moving): its triangles at the start (x, y, z; 3 indices), for drawing
+    pub solid_mesh: Option<(Vec<f32>, Vec<u32>)>,
     /// the next step
     pub at: u32,
     dt: f32,
+}
+
+/// A solid that moves: a plane (its normal at the start), or a shape carried by a pose fitted each step.
+enum Mover {
+    Plane { kb: RigidBodyHandle, n0: Vector, se: Expr },
+    Shape { kb: RigidBodyHandle, se: Expr, pts: Vec<Vector>, pose: Pose },
+}
+/// points of a moving shape's surface its pose is fitted on
+const FIT_POINTS: usize = 48;
+/// how far (m, root mean square) a moving shape may be from its start shape and still be followed
+const FIT_TOLERANCE: f32 = 0.01;
+
+/// The pose that carries the start surface (`pts`) onto the solid's surface at time t with signals s: Gauss–Newton
+/// from `from` (each point's distance to zero; its change by moving and turning about the pose's origin), `iters`
+/// steps, damped (a motion the shape does not show — a ball turning on itself — is left as it was). Deterministic:
+/// f64 sums in a fixed order, turns built with libm. Returns the pose and the points' remaining distance (rms).
+fn fit_pose(se: &Expr, t: f32, s: [f32; 4], pts: &[Vector], from: Pose, iters: usize) -> (Pose, f32) {
+    let sd = |p: Vector| se.eval(&Inputs { p: [p.x, p.y, p.z], n: [0.0; 3], t, s, r: [p.x, p.y, p.z], l: [0.0; 3] }).as_f();
+    let mut pose = from;
+    let mut rms = 0f32;
+    for it in 0..=iters {
+        let (mut a, mut b, mut ss) = ([[0f64; 6]; 6], [0f64; 6], 0f64);
+        for p in pts {
+            let q = pose.transform_point(*p);
+            let r = sd(q);
+            ss += (r as f64) * (r as f64);
+            if it == iters { continue }
+            const H: f32 = 1e-3;
+            let g = Vector::new(sd(q + Vector::X * H) - sd(q - Vector::X * H), sd(q + Vector::Y * H) - sd(q - Vector::Y * H), sd(q + Vector::Z * H) - sd(q - Vector::Z * H)) / (2.0 * H);
+            let m = (q - pose.translation).cross(g);
+            let j = [g.x, g.y, g.z, m.x, m.y, m.z].map(|x| x as f64);
+            for u in 0..6 { b[u] += j[u] * r as f64; for v in 0..6 { a[u][v] += j[u] * j[v] } }
+        }
+        rms = ((ss / pts.len().max(1) as f64).sqrt()) as f32;
+        if it == iters || rms < 1e-6 { break }
+        // damped: (A + λ·(diag A + ε)) δ = −b
+        let scale = (0..6).map(|u| a[u][u]).fold(0f64, f64::max).max(1e-12);
+        for u in 0..6 { a[u][u] += 1e-3 * a[u][u] + 1e-2 * scale; b[u] = -b[u] }
+        let Some(d) = solve6(a, b) else { break };
+        let dx = Vector::new(d[0] as f32, d[1] as f32, d[2] as f32);
+        let dt = Vector::new(d[3] as f32, d[4] as f32, d[5] as f32);
+        let ang = dt.length();
+        let turn = if ang > 1e-12 { let (sn, cs) = (libm::sinf(ang * 0.5), libm::cosf(ang * 0.5)); let ax = dt / ang * sn; Rotation::from_xyzw(ax.x, ax.y, ax.z, cs) } else { Rotation::IDENTITY };
+        pose = Pose::from_parts(pose.translation + dx, (turn * pose.rotation).normalize());
+    }
+    (pose, rms)
+}
+/// Gaussian elimination with partial pivoting (6×6).
+fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
+    for c in 0..6 {
+        let p = (c..6).max_by(|&i, &j| a[i][c].abs().partial_cmp(&a[j][c].abs()).unwrap_or(std::cmp::Ordering::Equal))?;
+        if a[p][c].abs() < 1e-18 { return None }
+        a.swap(c, p); b.swap(c, p);
+        for r in c + 1..6 { let f = a[r][c] / a[c][c]; for k in c..6 { a[r][k] -= f * a[c][k] } b[r] -= f * b[c] }
+    }
+    let mut x = [0f64; 6];
+    for c in (0..6).rev() { let mut v = b[c]; for k in c + 1..6 { v -= a[c][k] * x[k] } x[c] = v / a[c][c] }
+    Some(x)
 }
 
 /// The plane a distance describes at time t with signals s, if it is one: (outward unit normal, offset), the plane
@@ -143,20 +207,41 @@ impl Rigid {
         // at every moment and is a half-space carried by a kinematic body (it pushes, lifts and tips what rests on it,
         // with its own speed); any other still solid is its surface inside a cube around the form (2.5 times its
         // reach, 2..20 m half), 48 cells a side
-        let mut mover: Option<(RigidBodyHandle, Vector, Expr)> = None;
+        let mut mover: Option<Mover> = None;
+        let mut solid_mesh: Option<(Vec<f32>, Vec<u32>)> = None;
         let mut ground_body: Option<RigidBodyHandle> = None;
         let groups = InteractionGroups::new(Group::GROUP_1, Group::ALL, InteractionTestMode::And);
         if let Some(se) = solid {
             let moving = se.uses_time || !se.signals.is_empty();
             let here = plane_of(se, 0.0, prev);
-            if moving {
-                let checks = [(1.7, [0.3, -0.8, 1.1, 0.5]), (4.2, [1.0; 4]), (9.1, [-1.0, 0.5, 0.0, 2.0])];
-                let Some((n0, d0)) = here.filter(|_| checks.iter().all(|(t, s)| plane_of(se, *t, *s).is_some())) else {
-                    return Err("a moving solid that pieces land on must be a plane (its distance must change evenly in p)".into())
-                };
+            if moving && here.is_some() && [(1.7, [0.3, -0.8, 1.1, 0.5]), (4.2, [1.0; 4]), (9.1, [-1.0, 0.5, 0.0, 2.0])].iter().all(|(t, s)| plane_of(se, *t, *s).is_some()) {
+                let (n0, d0) = here.unwrap();
                 let kb = bodies.insert(RigidBodyBuilder::kinematic_position_based().translation(-n0 * d0).build());
                 colliders.insert_with_parent(ColliderBuilder::new(SharedShape::halfspace(n0)).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build(), kb, &mut bodies);
-                mover = Some((kb, n0, se.clone()));
+                mover = Some(Mover::Plane { kb, n0, se: se.clone() });
+                ground_body = Some(kb);
+            } else if moving {
+                // a shape that moves as one (a bowl that tips, a paddle that turns): its surface at the start, carried by
+                // a kinematic body whose pose is found each step by fitting that surface to the solid's distance then
+                // (Gauss–Newton over its sample points); a solid that changes shape is refused with the reason
+                let half = (extent * 2.5).clamp(2.0, 20.0);
+                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 48, prev);
+                if f.is_empty() { return Err("the moving solid has no surface near the form".into()) }
+                let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
+                let step = verts.len().div_ceil(FIT_POINTS).max(1);
+                let pts: Vec<Vector> = verts.iter().step_by(step).copied().collect();
+                // can it be followed? from the start over five seconds (signals as at the start)
+                let mut pose = Pose::IDENTITY;
+                for k in 1..=50 {
+                    let (next, rms) = fit_pose(se, k as f32 * 0.1, prev, &pts, pose, 8);
+                    if rms > FIT_TOLERANCE { return Err(format!("a moving solid that pieces land on must keep its shape as it moves (a plane, or a shape that turns and travels): at {:.1} s it is {:.3} m off", k as f32 * 0.1, rms)) }
+                    pose = next;
+                }
+                let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+                solid_mesh = Some((v.clone(), f.clone()));
+                let kb = bodies.insert(RigidBodyBuilder::kinematic_position_based().build());
+                colliders.insert_with_parent(ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build(), kb, &mut bodies);
+                mover = Some(Mover::Shape { kb, se: se.clone(), pts, pose: Pose::IDENTITY });
                 ground_body = Some(kb);
             } else if let Some((n, d)) = here {
                 colliders.insert(ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * d).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
@@ -166,6 +251,7 @@ impl Rigid {
                 if !f.is_empty() {
                     let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                     let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+                    solid_mesh = Some((v.clone(), f.clone()));
                     let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
                     colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
                 }
@@ -227,7 +313,7 @@ impl Rigid {
         let params = IntegrationParameters { dt, ..Default::default() };
         Ok(Rigid { bodies, colliders, pipeline: PhysicsPipeline::new(), islands: IslandManager::new(), broad: DefaultBroadPhase::new(), narrow: NarrowPhase::new(),
             ij, mj: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), params, handles, owner, origin,
-            rest: rest.to_vec(), touching: BTreeSet::new(), mover, at: 0, dt })
+            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, at: 0, dt })
     }
 
     /// The number of pieces.
@@ -280,10 +366,21 @@ impl Rigid {
                 }
             }
             // a moving solid where it is at the end of this step (its speed is the change)
-            if let Some((kb, n0, se)) = &self.mover {
-                if let Some((n, d)) = plane_of(se, (self.at + 1) as f32 * self.dt, *s) {
-                    self.bodies[*kb].set_next_kinematic_position(Pose::from_parts(-n * d, Rotation::from_rotation_arc(*n0, n)));
+            match &mut self.mover {
+                Some(Mover::Plane { kb, n0, se }) => {
+                    if let Some((n, d)) = plane_of(se, (self.at + 1) as f32 * self.dt, *s) {
+                        self.bodies[*kb].set_next_kinematic_position(Pose::from_parts(-n * d, Rotation::from_rotation_arc(*n0, n)));
+                        if poses.is_some() { self.planes.extend_from_slice(&[n.x, n.y, n.z, d]) }
+                    }
                 }
+                Some(Mover::Shape { kb, se, pts, pose }) => {
+                    // from where it was: a few steps of the fit (a shape that stops being followed stays where it was)
+                    let (next, rms) = fit_pose(se, (self.at + 1) as f32 * self.dt, *s, pts, *pose, 2);
+                    if rms <= FIT_TOLERANCE * 4.0 { *pose = next }
+                    self.bodies[*kb].set_next_kinematic_position(*pose);
+                    if poses.is_some() { let (t, q) = (pose.translation, pose.rotation); self.solid_poses.extend_from_slice(&[t.x, t.y, t.z, q.x, q.y, q.z, q.w]) }
+                }
+                None => {}
             }
             // each piece's motion before the step: the speed of a new contact is the one it came in with
             let before: Vec<(Vector, Vector, Vector)> = self.handles.iter().map(|h| { let b = &self.bodies[*h]; (b.linvel(), b.angvel(), b.center_of_mass()) }).collect();
@@ -477,9 +574,20 @@ mod tests {
         let mut p = Vec::new();
         r.step(&g, &sig, Some(&mut p));
         assert!(p[p.len() - 7] < -0.3, "slid down the tipped tray: x {}", p[p.len() - 7]);
-        // a moving solid that is not a plane is refused with a reason
-        let wave = renat_ir::compile("p.z + 0.5 - 0.2 * sin(p.x * 3 + t)", renat_ir::Ty::F).unwrap();
-        assert!(Rigid::new(&v, &f, Some(&wave), [0.0; 4], 0.0, 0.1, 0.0, 1.0 / 120.0).err().unwrap().contains("plane"));
+        // a moving solid that changes its shape (a standing wave; a travelling one is a shape that moves) is refused
+        let wave = renat_ir::compile("p.z + 0.5 - 0.2 * sin(p.x * 3) * sin(t * 2)", renat_ir::Ty::F).unwrap();
+        assert!(Rigid::new(&v, &f, Some(&wave), [0.0; 4], 0.0, 0.1, 0.0, 1.0 / 120.0).err().unwrap().contains("keep its shape"));
+        // a bowl that slides along x as one shape (it keeps its shape): followed, and the cube in it goes along
+        let (mut v2, mut f2) = (Vec::new(), Vec::new());
+        cube([0.0, 0.0, -0.85], 0.08, &mut v2, &mut f2);
+        let bowl = renat_ir::compile("p.z + 1 - 0.8 * ((p.x - 0.4 * t) * (p.x - 0.4 * t) + p.y * p.y)", renat_ir::Ty::F).unwrap();
+        let mut r = Rigid::new(&v2, &f2, Some(&bowl), [0.0; 4], 0.0, 0.6, 0.5, 1.0 / 120.0).unwrap();
+        let mut p = Vec::new();
+        r.step(&g, &vec![[0.0; 4]; 360], Some(&mut p));
+        let e = &p[p.len() - 7..];
+        assert!((e[0] - 1.2).abs() < 0.15, "carried with the bowl to x ≈ 1.2: {e:?}");
+        assert_eq!(r.solid_poses.len(), 360 * 7, "the bowl's pose per step");
+        assert!((r.solid_poses[r.solid_poses.len() - 7] - 1.2).abs() < 0.02, "the bowl followed: {}", r.solid_poses[r.solid_poses.len() - 7]);
     }
     #[test]
     fn pieces_are_the_connected_parts() {
