@@ -15,6 +15,8 @@
  *   osc.out -> spk.left, spk.right           connect (ports may be left out when only one fits)
  *   osc.out -> fold.in delay=1               a delayed (feedback) connection
  *   del osc.out -> spk.left   del osc        remove a connection, a node (with its connections)
+ *   lp.freq @ 4..8 = 900   lp.freq @ 8..12 ramp 900..200 exp   lp.gain @ 0..2 *= 0.5   lp.freq @ none
+ *                                            time ranges (a person's: an agent's line waits as a candidate)
  *   protect osc.freq osc.amp   unprotect osc.freq
  *   title "Night tide"   clock rate=200 duration=8 audio=48000
  *
@@ -27,7 +29,7 @@ import { applyOps } from './document.ts'
 import { diffOps } from './diff.ts'
 import { effectiveManifest, paramSpec, portCompatibility, POLYMORPHIC, resolveParams } from './contract.ts'
 import type { Registry, ModuleEntry } from './registry.ts'
-import type { EdgeDoc, Manifest, NodeDoc, Op, ParamValue, WorkContent } from './types.ts'
+import type { EdgeDoc, Manifest, NodeDoc, Op, ParamValue, RegionOverride, WorkContent } from './types.ts'
 
 export interface ActError { line: number; message: string }
 export type ActResult = { ok: true; ops: Op[]; names: Record<string, string> } | { ok: false; errors: ActError[] }
@@ -49,11 +51,14 @@ function lex(s: string): Tok[] | string {
       if (j >= s.length) return 'a text in quotes is not closed'
       out.push({ k: 'str', v }); i = j + 1; continue
     }
-    const num = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?/.exec(s.slice(i))
+    if (s.startsWith('..', i)) { out.push({ k: 'sym', v: '..' }); i += 2; continue }
+    // a number; "4..8" is 4, .., 8 (a point followed by a point is not a decimal point)
+    const num = /^-?(\d+(?:\.(?!\.)\d*)?|\.\d+)([eE][-+]?\d+)?/.exec(s.slice(i))
     if (num && (c !== '-' || !out.length || out[out.length - 1]!.k === 'sym' && out[out.length - 1]!.v !== ']' && out[out.length - 1]!.v !== ')')) { out.push({ k: 'num', v: num[0] }); i += num[0].length; continue }
     const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(i))
     if (id) { out.push({ k: 'id', v: id[0] }); i += id[0].length; continue }
     if (s.startsWith('->', i)) { out.push({ k: 'sym', v: '->' }); i += 2; continue }
+    if (s.startsWith('+=', i) || s.startsWith('*=', i)) { out.push({ k: 'sym', v: s.slice(i, i + 2) }); i += 2; continue }
     if ('=(),.[]@'.includes(c)) { out.push({ k: 'sym', v: c }); i++; continue }
     return `unexpected '${c}'`
   }
@@ -249,6 +254,8 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
   let c: WorkContent = { ...content, nodes: Object.fromEntries(Object.entries(content.nodes).map(([k, n]) => [k, { ...n, protected: [], pinned: false }])) }
   const names: Record<string, string> = {}
   const added = new Set<string>()
+  // time ranges by node and value: all the lines for one value make its whole list (one command)
+  const regionSets = new Map<string, { line: number; node: string; param: string; list: RegionOverride[] }>()
   const man = (nodeId: string): Manifest | null => { const n = c.nodes[nodeId]; const e = n && reg.get(n.module); return e && n ? effectiveManifest(e.manifest, n) : null }
   const step = (line: number, op: Op): boolean => {
     try { c = applyOps(c, [op], reg, 'human').next; ops.push(op); return true } catch (e) { errors.push({ line, message: (e as Error).message }); return false }
@@ -405,6 +412,33 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
         if (step(st.line, { op: 'addNode', node })) added.add(id)
         continue
       }
+      // a.p @ 4..8 = v | += v | *= v | ramp v1..v2 [exp|smooth]   |   a.p @ none   (time ranges; a person's)
+      {
+        const a = endpoint(t, 0)
+        if (typeof a !== 'string' && a.port && t[a.next]?.v === '@') {
+          const spec = paramSpec(man(a.id)!, a.port)
+          if (!spec || spec.type !== 'number') { err(`${a.id}.${a.port}: time ranges are for number values`); continue }
+          const key = `${a.id}\u0000${a.port}`
+          if (!regionSets.has(key)) regionSets.set(key, { line: st.line, node: a.id, param: a.port, list: [] })
+          const r = regionSets.get(key)!
+          let i = a.next + 1
+          if (t[i]?.v === 'none' && i + 1 === t.length) { r.list = []; continue }
+          const f = t[i], dd = t[i + 1], to = t[i + 2]
+          if (f?.k !== 'num' || dd?.v !== '..' || to?.k !== 'num') { err(`write ${a.id}.${a.port} @ from..to = value`); continue }
+          const from_s = Number(f.v), to_s = Number(to.v)
+          i += 3
+          const op = t[i]?.v
+          if ((op === '=' || op === '+=' || op === '*=') && t[i + 1]?.k === 'num' && i + 2 === t.length) {
+            r.list.push({ from_s, to_s, mode: op === '=' ? 'set' : op === '+=' ? 'add' : 'mul', amount: Number(t[i + 1]!.v) }); continue
+          }
+          if (op === 'ramp' && t[i + 1]?.k === 'num' && t[i + 2]?.v === '..' && t[i + 3]?.k === 'num') {
+            const curve = t[i + 4]?.v
+            if (t.length > i + 5 || (curve !== undefined && curve !== 'exp' && curve !== 'smooth' && curve !== 'linear')) { err('a ramp ends with exp, smooth or nothing'); continue }
+            r.list.push({ from_s, to_s, mode: 'ramp', amount: Number(t[i + 1]!.v), to: Number(t[i + 3]!.v), ...(curve && curve !== 'linear' ? { curve: curve as 'exp' | 'smooth' } : {}) }); continue
+          }
+          err(`write = v, += v, *= v or ramp a..b after the time range`); continue
+        }
+      }
       // a.p = v
       {
         const a = endpoint(t, 0)
@@ -459,6 +493,7 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
       err(`not an Act statement: ${t.map(x => (x.k === 'str' ? JSON.stringify(x.v) : x.v)).join(' ')}`)
     } catch (e) { errors.push({ line: st.line, message: (e as Error).message }) }
   }
+  for (const r of regionSets.values()) step(r.line, { op: 'setRegions', node: r.node, param: r.param, regions: r.list })
   if (errors.length) return { ok: false, errors }
   // place the new nodes (the same layout as the workspace's tidy)
   if (added.size) {
@@ -502,7 +537,7 @@ export function actScope(c: WorkContent, around: string[], depth = 1): Set<strin
  * Make the work (or the nodes in `scope`, as a view showed them) what the Act text says: the text is the
  * whole of that part — nodes it leaves out go, new ones come, values and connections change to match. The
  * result is the ordinary minimal commands (diffOps), so nodes that stay keep everything Act does not show
- * (protection, pins, overrides, time ranges, captured state, place), connections to nodes outside the part
+ * (protection, pins, overrides, captured state, place; time ranges are in the text), connections to nodes outside the part
  * stay, and unchanged connections keep their ids. This is how a person edits the text of a view and applies it.
  */
 export function reconcileAct(content: WorkContent, reg: Registry, text: string, scope?: Set<string>): ActResult {
@@ -520,7 +555,6 @@ export function reconcileAct(content: WorkContent, reg: Registry, text: string, 
     n.protected = [...was.protected]; n.at = { ...was.at }; n.state = was.state ? structuredClone(was.state) : null
     if (was.pinned) n.pinned = true; else delete n.pinned
     if (was.overrides) n.overrides = structuredClone(was.overrides); else delete n.overrides
-    if (was.regions) n.regions = structuredClone(was.regions); else delete n.regions
   }
   // connections the text did not show (to nodes outside the part) come back; a same connection keeps its id
   const key = (e: EdgeDoc) => `${e.from.node}.${e.from.port}>${e.to.node}.${e.to.port}:${e.delay ?? 0}`
@@ -541,8 +575,8 @@ const isWord = (s: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)
 /**
  * The work (or the part within `depth` connections of `around`) as Act text: nodes with the values that differ
  * from their module's defaults, then connections. Applying it to a work without those nodes rebuilds the same
- * graph (`test/act.test.ts`). Protections and the things only a person may set
- * (overrides, time ranges, constraints, surfaces) are listed as comments, not commands.
+ * graph (`test/act.test.ts`). Time ranges are lines (`lp.freq @ 4..8 = 900`); protections and the other
+ * things only a person sets (overrides, constraints, surfaces) are listed as comments, not commands.
  */
 export function renderAct(c: WorkContent, reg: Registry, opts: { around?: string[]; depth?: number } = {}): string {
   const keep = opts.around?.length ? actScope(c, opts.around, opts.depth ?? 1) : null
@@ -562,8 +596,11 @@ export function renderAct(c: WorkContent, reg: Registry, opts: { around?: string
     if (n.protected.length) notes.push(`protected ${n.protected.join(' ')}`)
     if (n.pinned) notes.push('pinned')
     if (Object.keys(n.overrides ?? {}).length) notes.push(`overrides ${Object.keys(n.overrides!).join(' ')}`)
-    if (Object.keys(n.regions ?? {}).length) notes.push(`time ranges ${Object.keys(n.regions!).join(' ')}`)
     lines.push(`${ref} = ${name}(${args.join(', ')})${n.domain ? ` @${n.domain}` : ''}${notes.length ? `  # ${notes.join('; ')}` : ''}`)
+    for (const [p, list] of Object.entries(n.regions ?? {}).sort(([a], [b]) => a.localeCompare(b))) for (const r of list) {
+      const what = r.mode === 'set' ? `= ${r.amount}` : r.mode === 'add' ? `+= ${r.amount}` : r.mode === 'mul' ? `*= ${r.amount}` : `ramp ${r.amount}..${r.to ?? r.amount}${r.curve && r.curve !== 'linear' ? ` ${r.curve}` : ''}`
+      lines.push(`${ref}.${p} @ ${r.from_s}..${r.to_s} ${what}`)
+    }
   }
   const ref = (id: string) => (isWord(id) ? id : JSON.stringify(c.nodes[id]?.label ?? id))
   for (const e of Object.values(c.edges).filter(e => !keep || (keep.has(e.from.node) && keep.has(e.to.node))).sort((a, b) => a.id.localeCompare(b.id))) {
@@ -642,7 +679,8 @@ export function actGbnf(reg: Registry): string {
   for (const e of reg.list()) if (!e.archived) { const n = shortName(e.manifest.module.id); if (!mods.has(n)) mods.set(n, e.manifest) }
   const lines: string[] = [
     'root ::= (stmt "\\n")+',
-    'stmt ::= add | set | link | del | prot | title | clock | loop',
+    'stmt ::= add | set | link | del | prot | title | clock | loop | range',
+    'range ::= node "." name " @ " ("none" | num ".." num " " (("=" | "+=" | "*=") " " num | "ramp " num ".." num (" exp" | " smooth")?))',
     // a loop line repeats one statement whose names and numbers may hold {arithmetic} over the loop names
     'loop ::= "for " (name " in " int ".." int | name (", " name)? " in " "[" num ("," ws num){0,63} "]") ":" ws (ladd | lset | llink)',
     'brace ::= "{" bexpr "}"',

@@ -289,3 +289,26 @@ test('the Act grammar has one-line loops; a loop over a module the grammar names
   }
   void ok // random loop lines mostly name nodes that do not exist or repeat a name; what matters is the kind of error
 })
+
+test('time ranges in Act: written, read back as lines, the round trip keeps them, a person edits them in the text', async t => {
+  const { reconcileAct } = await import('../src/core/act.ts')
+  const s = Session.create(tmp(t), 'act11'); t.after(() => s.close())
+  const h = s.store.current.head
+  const r = lowerAct(s.store.current.content, s.store.registry, PIECE + 'lp.freq @ 0.25..0.5 = 2000\nlp.freq @ 0.5..1 ramp 2000..300 exp\nosc.amp @ 0..0.25 *= 0.5\n')
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.match(actGbnf(s.store.registry), /^range ::= node "\." name " @ "/m)
+  assert.ok(s.commit({ commandId: 'a', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'p', ops: r.ops }).ok)
+  const c = s.store.current.content, reg = s.store.registry
+  assert.deepEqual(c.nodes.lp!.regions!.freq, [{ from_s: 0.25, to_s: 0.5, mode: 'set', amount: 2000 }, { from_s: 0.5, to_s: 1, mode: 'ramp', amount: 2000, to: 300, curve: 'exp' }])
+  const text = renderAct(c, reg)
+  assert.match(text, /^lp\.freq @ 0\.5\.\.1 ramp 2000\.\.300 exp$/m)
+  assert.ok((reconcileAct(c, reg, text) as any).ops.length === 0, 'unchanged text, nothing to do')
+  const edited = text.replace('lp.freq @ 0.25..0.5 = 2000\n', '').replace('ramp 2000..300 exp', 'ramp 1500..300')
+  const rr = reconcileAct(c, reg, edited)
+  assert.ok(rr.ok)
+  const after = applyOps(c, rr.ok ? rr.ops : [], reg, 'human').next
+  assert.deepEqual(after.nodes.lp!.regions!.freq, [{ from_s: 0.5, to_s: 1, mode: 'ramp', amount: 1500, to: 300 }])
+  assert.deepEqual(after.nodes.osc!.regions!.amp, c.nodes.osc!.regions!.amp)
+  const out = await s.render()
+  assert.equal(out.nodes.lp!.status, 'ok')
+})
