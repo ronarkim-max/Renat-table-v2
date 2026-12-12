@@ -420,7 +420,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -487,7 +487,12 @@ const DEFS: Def[] = [
       { id: 'sun_azimuth', type: 'number', default: -40, range: [-180, 180], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.17: the sky's air: clouds (coverage, held still: the same picture every time) and haze (turbidity)
       { id: 'clouds', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
-      { id: 'haze', type: 'number', default: 4, range: [1, 20], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'haze', type: 'number', default: 4, range: [1, 20], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.19: the lens and the look: depth of field (aperture 0 = all sharp; focus = metres from the form's centre
+      // toward or away from the camera, so a time range racks focus) and the tone mapping
+      { id: 'aperture', type: 'number', default: 0, range: [0, 10], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'focus', type: 'number', default: 0, range: [-100, 100], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
+      ENUM('tone', 'agx', ['agx', 'neutral', 'aces'])],
   },
 ]
 

@@ -1047,6 +1047,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     const pv = (el as any).__sunPreview as { el: number; az: number } | null
     if (pv) { look.sun_elevation = pv.el; look.sun_azimuth = pv.az }
     sr.setLook(look)
+    void sr.whenReady().then(() => sr.setLens(look.aperture, look.focus, look.tone))
     // the work's light: the room, or a sky whose one sun lights, reflects and stands behind the form (0.1.16)
     // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)
     void sr.whenReady().then(() => sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1, look.clouds, look.haze))
@@ -1186,7 +1187,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
-function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number } {
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces' } {
   const n = view?.content.nodes[node], surf = view?.surfaces[node]
   const val = (k: string, d: number) => {
     const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
@@ -1196,7 +1197,8 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
   const r = surf?.controls.find(x => x.id === 'render')?.value
   const env = surf?.controls.find(x => x.id === 'environment')?.value
   return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1), grain: val('grain', 0),
-    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4) }
+    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0),
+    tone: ((t => (t === 'neutral' || t === 'aces' ? t : 'agx'))(surf?.controls.find(x => x.id === 'tone')?.value)) as 'agx' | 'neutral' | 'aces' }
 }
 
 function paintLane(el: HTMLElement) {

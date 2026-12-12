@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
@@ -82,18 +83,45 @@ export class StudioRenderer {
   }
 
   /** scene pass → GTAO on its depth and normals → SMAA (the Three.js examples' chain) */
-  private post(withAo: boolean): THREE.RenderPipeline {
+  private post(withAo: boolean, withDof = this.dofOn): THREE.RenderPipeline {
+    this.aoOn = withAo; this.dofOn = withDof
     const p = new THREE.RenderPipeline(this.renderer)
     const scenePass = pass(this.scene, this.camera)
-    if (!withAo) { p.outputNode = this.smaaNode = smaa(scenePass); return p }
-    scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
-    const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
-    const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
-    const aoPass = ao(depth, nrm, this.camera)
-    aoPass.resolutionScale = 1 // at half resolution its noise drew dotted lines in narrow gaps (between a coil's turns)
-    const lit = vec4(colour.rgb.mul(aoPass.getTextureNode().x), colour.a)
-    p.outputNode = this.smaaNode = smaa(lit)
+    let image: any = scenePass
+    if (withAo) {
+      scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
+      const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
+      const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
+      const aoPass = ao(depth, nrm, this.camera)
+      aoPass.resolutionScale = 1 // at half resolution its noise drew dotted lines in narrow gaps (between a coil's turns)
+      image = vec4(colour.rgb.mul(aoPass.getTextureNode().x), colour.a)
+    }
+    // the lens (mesh_view 0.1.19): depth of field from the scene's own depth, before antialiasing
+    if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
+    p.outputNode = this.smaaNode = smaa(image)
     return p
+  }
+  private aoOn = true
+  private dofOn = false
+  private focusU = uniform(5)
+  private focalU = uniform(1)
+  private bokehU = uniform(0)
+  private focusOffset = 0
+  private tone: 'agx' | 'neutral' | 'aces' = 'agx'
+  /**
+   * The work's lens and look (mesh_view 0.1.19): aperture 0 = all in focus (no depth-of-field pass at all); focus is
+   * metres from the form's centre along the view (positive = farther), so time ranges rack focus; tone mapping
+   * AgX (default), Neutral or ACES. The chain is rebuilt only when depth of field turns on or off.
+   */
+  setLens(aperture: number, focus: number, tone: 'agx' | 'neutral' | 'aces'): void {
+    this.bokehU.value = Math.max(0, aperture); this.focusOffset = focus
+    const want = aperture > 0
+    if (this.pipeline && want !== this.dofOn) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, want); old.dispose?.() }
+    if (tone !== this.tone) {
+      this.tone = tone
+      this.renderer.toneMapping = tone === 'aces' ? THREE.ACESFilmicToneMapping : tone === 'neutral' ? THREE.NeutralToneMapping : THREE.AgXToneMapping
+      if (this.pipeline) (this.pipeline as { needsUpdate?: boolean }).needsUpdate = true
+    }
   }
   private smaaNode: unknown = null
   /** resolves when the current SMAA node's lookup images have loaded */
@@ -392,6 +420,8 @@ export class StudioRenderer {
     this.camera.position.set(this.center.x + d * Math.cos(pitch) * Math.cos(yaw), this.center.y + d * Math.cos(pitch) * Math.sin(yaw), this.center.z + d * Math.sin(pitch))
     this.camera.lookAt(this.center)
     this.camera.updateProjectionMatrix()
+    // the focal plane: the form's centre, moved by the work's focus; the depth in focus scales with the form
+    this.focusU.value = Math.max(0.01, d + this.focusOffset); this.focalU.value = Math.max(1e-3, this.radius * scale * 0.35)
     this.mesh.scale.setScalar(scale)
     this.grains?.scale.setScalar(scale)
     ;(this.grainTint.value as THREE.Color).setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)

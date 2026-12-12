@@ -399,7 +399,7 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
                 let ver: Vec<f64> = m["module"]["version"].as_str().unwrap_or("").split('.').map(|x| x.parse::<f64>().unwrap_or(f64::NAN)).collect();
                 let v = |i: usize| ver.get(i).copied().unwrap_or(f64::NAN);
                 let at_least_014 = v(0) > 0.0 || v(1) > 1.0 || (v(1) == 1.0 && v(2) >= 4.0);
-                let view_control = m["module"]["id"] == "renat.prim.mesh_view" && at_least_014 && ["turn", "scale", "swell", "hue", "s1", "s2", "s3", "s4", "roughness", "metalness", "clearcoat", "exposure", "grain", "sun_elevation", "sun_azimuth", "clouds", "haze"].contains(&pid.as_str());
+                let view_control = m["module"]["id"] == "renat.prim.mesh_view" && at_least_014 && ["turn", "scale", "swell", "hue", "s1", "s2", "s3", "s4", "roughness", "metalness", "clearcoat", "exposure", "grain", "sun_elevation", "sun_azimuth", "clouds", "haze", "aperture", "focus"].contains(&pid.as_str());
                 if !view_control && (kernel.is_empty() || !ports_of(&m).iter().all(|x| x["type"] == "signal" && x["time_domain"] != "static") || kernel == "ToAudio" || kernel == "ToControl") {
                     return err("invalid-op", "time-range overrides run on native signal kernels and mesh view controls (not converters or worker modules) for now", at);
                 }

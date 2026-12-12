@@ -81,3 +81,17 @@
 - 작품 `sunset`을 바꿨다. 음의 크기 램프를 지우고 `show.daylight_now`로 곱한다.
   - 초당 레벨: −23 −23 −23 −23 −26 −33 dB. 해가 높을 때는 그대로고, 질 때만 잦아든다.
   - PC 영상(9087478, 30.1초)의 소리도 같은 값이다(ffmpeg volumedetect).
+
+## 렌즈와 톤: 피사계 심도와 톤 매핑 (mesh_view 0.1.19)
+
+- 영상 언어의 기본 두 가지가 없었다. 새 설치 없이 Three.js의 `DepthOfFieldNode`와 톤 매핑을 흡수했다.
+- 작품 값:
+  - `aperture`(0이면 모두 선명, DOF 패스 자체를 쓰지 않음)
+  - `focus`(형상 중심에서 시선 방향으로 미터. 시간 구간으로 초점 이동(rack focus)을 쓴다)
+  - `tone = agx | neutral | aces`(기본 agx: 옛 작품 그대로)
+- 체인: 장면 → 차폐 → **피사계 심도**(장면 자체 깊이) → SMAA. DOF는 켜고 끌 때만 체인을 다시 만든다.
+- 초점면 = 카메라에서 형상 중심까지의 거리 + `focus`. 초점이 맞는 깊이는 형상 크기에 비례한다(반지름의 0.35).
+- 컨테이너 Chrome 영상 확인 통과. `show.aperture = 4`, `show.focus @ 0..2 ramp -1.5..1.5`.
+  - `rack-focus-container.png`: 양 끝 프레임은 초점이 앞뒤로 벗어나 흐리다.
+  - `rack-focus-mid-container.png`: 가운데 프레임은 코일 중심부가 선명해진다.
+- 남은 것: PC GPU 영상, 사람의 미감 판단.
