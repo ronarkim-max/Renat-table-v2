@@ -160,8 +160,9 @@ The fix, 2aac247: `hull_mass` computes the mass, centre and principal axes here.
 rotations in f64 with square roots only, and Shepperd's quaternion. It agrees with parry to 1e-5 (tested). On
 Windows, all five pinned rigid digests now pass, the Mobile trial's included.
 
-Still a risk: parry's triangle-mesh pseudo-normals use the platform's `acos`. These affect curved still solids.
-The turning-dish digest passes on Windows, but no test covers it in general.
+Checked afterwards: parry's triangle-mesh pseudo-normals, which use the platform's `acos`, are only computed
+with the ORIENTED or FIX_INTERNAL_EDGES flags. The curved solids here are built without flags, so that path is
+never taken.
 
 ## Mobile with the work's camera (0.1.23 `orbit` and `tilt`)
 
