@@ -78,7 +78,7 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
  * Measures frame pacing, how many frames saw new audio data, and how far the drawn audio time is ahead
  * of what the speaker is playing (tap time − getOutputTimestamp().contextTime).
  */
-async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number) {
+async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio = false) {
   const p = await (await fetch(`/plan?voices=${voices}&view=1`)).json()
   if (!p.mesh) return { error: 'no mesh in plan' }
   const isolated = (globalThis as any).crossOriginIsolated === true
@@ -88,6 +88,15 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number)
   const t0 = performance.now()
   mr.setMesh(new Float32Array(p.mesh.vertices), new Uint32Array(p.mesh.faces))
   await mr.done()
+  // studio: the same form drawn by the studio renderer (Three.js on this device) every frame while the audio plays
+  let sr: any = null
+  if (studio) {
+    const { StudioRenderer } = await import('./studio.ts')
+    const c2 = document.createElement('canvas'); c2.style.width = `${canvas.clientWidth || 640}px`; c2.style.height = `${canvas.clientHeight || 400}px`; document.body.append(c2)
+    sr = new StudioRenderer(c2, undefined, mr.gpuDevice)
+    sr.setMesh(new Float32Array(p.mesh.vertices), new Uint32Array(p.mesh.faces))
+    await sr.whenReady()
+  }
   const upload_ms = performance.now() - t0
   const triangles = p.mesh.faces.length / 3
   const taps: { view: string; input: string }[] = p.taps ?? []
@@ -125,14 +134,15 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number)
     const turn = cur[iTurn]!, swell = cur[iSwell]!
     swellMax = Math.max(swellMax, swell)
     const d0 = performance.now()
-    mr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1, swell)
+    if (sr) await sr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1)
+    else mr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1, swell)
     await mr.done()
     draw.push(performance.now() - d0)
   }
   await timed(ctx.close(), 5000, 'close').catch(() => undefined)
   const f = frames.slice(1)
   return {
-    voices, triangles, upload_ms: +upload_ms.toFixed(1), taps: taps.length, frames: f.length, frames_withheld: withheld,
+    renderer: studio ? 'studio (Three.js, shared device)' : 'plain', voices, triangles, upload_ms: +upload_ms.toFixed(1), taps: taps.length, frames: f.length, frames_withheld: withheld,
     frame_interval_ms_median: +med(f).toFixed(2), frame_interval_ms_p95: +pct(f, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...f).toFixed(2),
     frames_with_new_audio_data_pct: +((fresh / f.length) * 100).toFixed(1), draw_ms_median: +med(draw).toFixed(2), draw_ms_p95: +pct(draw, 0.95).toFixed(2),
     newest_block_lead_over_output_ms_median: lead.length ? +med(lead).toFixed(1) : null, newest_block_lead_over_output_ms_p95: lead.length ? +pct(lead, 0.95).toFixed(1) : null,
@@ -156,6 +166,9 @@ async function run() {
   // same device, against the read-back path: the same picture? how long a frame takes each way?
   if (dev && qs.has('studio')) {
     try { r.studio = await studioCheck(dev) } catch (e) { r.studio = { error: String((e as Error)?.stack ?? e) } }
+    // and the studio while 64 voices play (frames, draw time, A/V sync), beside the plain view's same measurement
+    try { r.live_view_studio = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10, true) } catch (e) { r.live_view_studio = { error: String(e) } }
+    try { r.live_view_plain = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10) } catch (e) { r.live_view_plain = { error: String(e) } }
     await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return
   }
   if (dev && !only) {
