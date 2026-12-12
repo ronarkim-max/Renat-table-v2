@@ -303,7 +303,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // the file name says which revision it is (a saved file has no headers); any language's letters are kept
         const base = `${(name.normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').trim() || 'work')}-${r.revisionHash.slice(0, 8)}`
         const ascii = base.replace(/[^A-Za-z0-9 _.-]/g, '_')
-        res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${ascii}.wav"; filename*=UTF-8''${encodeURIComponent(base)}.wav`, 'x-renat-clipped-samples': String(r.clipped), 'x-renat-revision': r.revisionHash })
+        res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${ascii}.wav"; filename*=UTF-8''${encodeURIComponent(base)}.wav`, 'x-renat-clipped-samples': String(r.clipped), 'x-renat-revision': r.revisionHash, ...(r.problems.length ? { 'x-renat-problems': encodeURIComponent(JSON.stringify(r.problems)) } : {}) })
         res.end(r.bytes)
       }
       if (req.method === 'GET' && p === '/api/export.wav') {

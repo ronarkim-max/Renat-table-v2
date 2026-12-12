@@ -319,7 +319,7 @@ export class Engine {
       return { domain: d, rate, n: Math.round(rate * c.clock.duration_s) }
     }
     // Faust programs are compiled (by the host's compiler, once per program text) before anything runs
-    for (const [id, n] of Object.entries(c.nodes)) if (this.registry.get(n.module)?.manifest.module.id === 'renat.prim.faust' && (!opts.only || opts.only.has(id))) await ensureFaust(String(n.params.code ?? ''))
+    for (const n of Object.values(c.nodes)) { const m = this.registry.get(n.module)?.manifest; if (m?.module.id === 'renat.prim.faust') await ensureFaust(String(nodeParams(m, n)['code'] ?? '')) } // every program, rendered here or not: the realtime plan carries their bytes (a partial render for the plan skips the realtime nodes)
     for (const unit of units) {
       if (opts.only && !unit.some(id => opts.only!.has(id))) continue
       await this.yieldPoint(c, urgent)

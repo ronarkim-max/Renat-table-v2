@@ -3,7 +3,7 @@
  * every other node (python worker, geometry) contributes its last rendered outputs as pre-rendered
  * buffers. Audio reaches the device only through `audio_out` nodes.
  */
-import { FAUST, faustKey } from './kernels.ts'
+import { FAUST, FAUST_ERRORS, faustKey } from './kernels.ts'
 import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { topoOrder, type RenderResult } from './engine.ts'
 import type { Registry } from './registry.ts'
@@ -41,10 +41,11 @@ export function realtimeBatchNodes(c: WorkContent, reg: Registry): Set<string> {
 export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResult | null, loop = true): RtPlan {
   const plan: RtPlan = { audio_hz: domainRate(c.clock, 'audio'), control_hz: c.clock.rate_hz, duration_s: c.clock.duration_s, loop, nodes: [], edges: [], externals: [], outputs: [] }
   const native = new Set<string>()
+  const problems: { node: string; message: string }[] = []
   for (const id of topoOrder(c)) {
     const n = c.nodes[id]!
     const e = reg.get(n.module)
-    if (!e) continue
+    if (!e) { problems.push({ node: id, message: 'its module is missing from this Table' }); continue }
     const man = effectiveManifest(e.manifest, n)
     const d = nodeDomain(man)
     const kernel = e.kind === 'native' ? (e.kernelKey ?? e.manifest.source.entrypoint.replace(/^native:/, '')) : ''
@@ -56,8 +57,13 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
         ...(n.regions ? { breaks: paramBreaks(man, n, domainRate(c.clock, d), Math.round(c.clock.duration_s * domainRate(c.clock, d)), c.clock.rate_hz) } : {}),
         live: man.parameters.filter(p => p.update === 'live' && !n.regions?.[p.id]).map(p => p.id) })
       if (e.manifest.module.id === 'renat.prim.faust') {
-        const key = faustKey(String(n.params.code ?? '')), f = FAUST.get(key)
-        if (f) (plan.faust ??= {})[key] = { bytes: Array.from(f.bytes), meta: f.meta }
+        const key = faustKey(String(nodeParams(man, n)['code'] ?? '')), f = FAUST.get(key)
+        if (f) {
+          (plan.faust ??= {})[key] = { bytes: Array.from(f.bytes), meta: f.meta }
+          // a node has two inputs and two outputs: more in the program would be dropped without a word
+          if (f.meta.outputs > 2 || f.meta.inputs > 2) problems.push({ node: id, message: `its Faust program has ${f.meta.inputs} inputs and ${f.meta.outputs} outputs; a faust node takes two of each (the rest are not heard)` })
+        }
+        if (!f) problems.push({ node: id, message: FAUST_ERRORS.get(key) ? `its Faust program does not compile: ${FAUST_ERRORS.get(key)!.split('\n')[0]}` : 'its Faust program is not compiled' })
       }
       if (e.manifest.module.id === 'renat.prim.audio_out') {
         plan.outputs.push({ node: id, port: 'out_left', channel: 0, gain: 1 }, { node: id, port: 'out_right', channel: 1, gain: 1 })
@@ -72,6 +78,12 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       const src = c.nodes[e.from.node]!, m = reg.get(src.module)
       const dom = m ? nodeDomain(effectiveManifest(m.manifest, src)) : 'control'
       if (out instanceof Float64Array && (dom === 'audio' || dom === 'control')) plan.externals.push({ node: e.from.node, port: e.from.port, domain: dom, data: out })
+      else if (rendered && m) {
+        // the part feeding this input did not give its signal: the input would be silent without a word
+        const r = rendered.nodes[e.from.node]
+        const why = !r ? 'was not rendered' : r.status === 'failed' ? `failed: ${String(r.error ?? '').split('\n')[0]}` : r.status === 'blocked' ? String(r.error ?? 'is blocked') : `gives no signal on ${e.from.port}`
+        if (!problems.some(x => x.node === e.from.node)) problems.push({ node: e.from.node, message: `${e.from.node} ${why} (so ${e.to.node}.${e.to.port} hears nothing)` })
+      }
     }
   }
   // a recorded take is always audible on its own (listen), even before it is wired to anything
@@ -138,5 +150,6 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       ;(plan.live_motion ??= []).push({ node: n.id, hz, outs })
     }
   }
+  if (problems.length) plan.problems = problems
   return plan
 }

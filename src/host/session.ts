@@ -657,7 +657,11 @@ export class Session extends EventEmitter {
     return Float32Array.from(r.vertices)
   }
 
-  async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
+  /**
+   * The speaker output, with `problems`: what is silent in it and why (a part that failed, a Faust program that
+   * does not start). A failure is reported, never passed off as quiet (2026-12-12 audit).
+   */
+  async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string; problems: { node: string; message: string }[] }> {
     const head = this.store.current.head
     const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content
     // Rust first: the realtime plan (batch only for what the audio thread cannot run) rendered natively.
@@ -670,7 +674,7 @@ export class Session extends EventEmitter {
         const n = Math.round(plan.audio_hz * content.clock.duration_s)
         const r = await rust.render(plan, n, 128)
         this.lastAudioEngine = { engine: 'rust' }
-        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash }
+        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash, problems: r.problems }
       } catch (e) { this.lastAudioEngine = { engine: 'ts', reason: (e as Error).message } }
     } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : RustEngine.whyNot ?? 'no Rust engine') }
     const r = hash && hash !== head.hash ? await this.engine.render(content) : await this.render()
@@ -682,7 +686,12 @@ export class Session extends EventEmitter {
       if (L instanceof Float64Array) for (let i = 0; i < Math.min(n, L.length); i++) left[i]! += L[i]!
       if (R instanceof Float64Array) for (let i = 0; i < Math.min(n, R.length); i++) right[i]! += R[i]!
     }
-    return { left, right, rate, revisionHash: hash ?? head.hash }
+    // what the mix is missing: every failed or blocked part upstream of a speaker
+    const problems: { node: string; message: string }[] = []
+    const up = new Set<string>()
+    for (const [id, node] of Object.entries(content.nodes)) if (this.store.registry.get(node.module)?.manifest.module.id === 'renat.prim.audio_out') for (const u of upstreamOf(content, id)) up.add(u)
+    for (const id of up) { const x = r.nodes[id]; if (x && (x.status === 'failed' || x.status === 'blocked')) problems.push({ node: id, message: x.status === 'failed' ? `failed: ${String(x.error ?? '').split('\n')[0]}` : String(x.error ?? 'blocked') }) }
+    return { left, right, rate, revisionHash: hash ?? head.hash, problems }
   }
 
   /**
@@ -690,23 +699,23 @@ export class Session extends EventEmitter {
    * would bring it to `target` LUFS without its true peak going over -1 dBTP: a measure and a suggestion, nothing
    * is changed. Kept per revision.
    */
-  async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null }> {
+  async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null; problems: { node: string; message: string }[] }> {
     const head = this.store.current.head
-    if (this.lastLoudness?.hash !== head.hash) { const a = await this.audio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate) } }
+    if (this.lastLoudness?.hash !== head.hash) { const a = await this.audio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate), problems: a.problems } }
     const m = this.lastLoudness.m
     const g = m.integrated_lufs === null ? null : Math.min(target - m.integrated_lufs, m.true_peak_dbtp === null ? Infinity : -1 - m.true_peak_dbtp)
-    return { ...m, revisionHash: head.hash, target_lufs: target, suggested_gain_db: g === null ? null : +g.toFixed(2) }
+    return { ...m, revisionHash: head.hash, target_lufs: target, suggested_gain_db: g === null ? null : +g.toFixed(2), problems: this.lastLoudness.problems }
   }
-  private lastLoudness: { hash: string; m: ReturnType<typeof measure> } | null = null
+  private lastLoudness: { hash: string; m: ReturnType<typeof measure>; problems: { node: string; message: string }[] } | null = null
 
   /** A WAV of the speaker output, whole or [from_s, to_s), of the current or a given revision. */
-  async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string } | { ok: false; message: string }> {
+  async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string; problems: { node: string; message: string }[] } | { ok: false; message: string }> {
     try {
       const a = await this.audio(o.hash)
       const from = Math.max(0, Math.round((o.from_s ?? 0) * a.rate)), to = Math.min(a.left.length, Math.round((o.to_s ?? Infinity) * a.rate))
       if (!(to > from)) return { ok: false, message: 'empty interval' }
       const w = encodeWav([a.left.subarray(from, to), a.right.subarray(from, to)], a.rate, o.bits ?? 32)
-      return { ok: true, bytes: w.bytes, clipped: w.clipped, seconds: (to - from) / a.rate, revisionHash: a.revisionHash }
+      return { ok: true, bytes: w.bytes, clipped: w.clipped, seconds: (to - from) / a.rate, revisionHash: a.revisionHash, problems: a.problems }
     } catch (e) { return { ok: false, message: (e as Error).message } }
   }
 

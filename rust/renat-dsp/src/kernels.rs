@@ -27,6 +27,8 @@ pub trait Kernel: Send {
     fn as_any(&self) -> &dyn Any;
     /// copy the running state from a kernel of the same type (graph adopt; allocation-free)
     fn copy_state(&mut self, _from: &dyn Kernel) {}
+    /// why the kernel could not start (it is then silent): a Faust program that does not instantiate
+    fn error(&self) -> Option<String> { None }
 }
 
 // ---------------------------------------------------------------- parameter helpers (JS semantics)
@@ -805,39 +807,41 @@ pub struct Faust {
     store: Option<wasmi::Store<()>>, mem: Option<wasmi::Memory>,
     compute: Option<wasmi::TypedFunc<(i32, i32, i32, i32), ()>>, set_param: Option<wasmi::TypedFunc<(i32, i32, f32), ()>>,
     c: Option<std::sync::Arc<FaustCompiled>>, ptrs: usize, bufs: Vec<usize>, t: u64, ar: f64, cr: f64, c_base: [f64; 4], c_last: [f64; 4],
+    err: Option<String>,
 }
 impl Faust {
     pub fn new(p: &Map<String, Value>, rate: f64, in_rate: Option<f64>) -> Faust {
-        let mut k = Faust { store: None, mem: None, compute: None, set_param: None, c: None, ptrs: 0, bufs: vec![], t: 0, ar: rate, cr: in_rate.unwrap_or(100.0), c_base: [0.0; 4], c_last: [0.0; 4] };
+        let mut k = Faust { store: None, mem: None, compute: None, set_param: None, c: None, ptrs: 0, bufs: vec![], t: 0, ar: rate, cr: in_rate.unwrap_or(100.0), c_base: [0.0; 4], c_last: [0.0; 4], err: None };
         let code = p.get("code").and_then(|v| v.as_str()).unwrap_or("");
-        let Some(c) = faust_map().lock().unwrap().get(&faust_key(code)).cloned() else { return k };
+        let Some(c) = faust_map().lock().unwrap().get(&faust_key(code)).cloned() else { k.err = Some("its Faust program is not compiled".into()); return k };
         let engine = wasmi::Engine::default();
-        let Ok(module) = wasmi::Module::new(&engine, &c.bytes[..]) else { return k };
+        let module = match wasmi::Module::new(&engine, &c.bytes[..]) { Ok(m) => m, Err(e) => { k.err = Some(format!("its Faust program is not valid WebAssembly: {e}")); return k } };
         let mut store = wasmi::Store::new(&engine, ());
         // the math the program imports (sinf, powf, …): the same wasm module the TS host links (rust/renat-fmath)
-        let Ok(fm) = wasmi::Module::new(&engine, FMATH) else { return k };
-        let Ok(fi) = wasmi::Linker::<()>::new(&engine).instantiate_and_start(&mut store, &fm) else { return k };
+        let Ok(fm) = wasmi::Module::new(&engine, FMATH) else { k.err = Some("the math module does not load".into()); return k };
+        let Ok(fi) = wasmi::Linker::<()>::new(&engine).instantiate_and_start(&mut store, &fm) else { k.err = Some("the math module does not start".into()); return k };
         let mut linker = wasmi::Linker::<()>::new(&engine);
         for name in FMATH_NAMES { if let Some(f) = fi.get_func(&store, name) { let _ = linker.define("env", name, f); } }
-        let Ok(inst) = linker.instantiate_and_start(&mut store, &module) else { return k };
-        let (Some(mem), Ok(init), Ok(compute), Ok(set_param)) = (inst.get_memory(&store, "memory"), inst.get_typed_func::<(i32, i32), ()>(&store, "init"), inst.get_typed_func::<(i32, i32, i32, i32), ()>(&store, "compute"), inst.get_typed_func::<(i32, i32, f32), ()>(&store, "setParamValue")) else { return k };
+        let inst = match linker.instantiate_and_start(&mut store, &module) { Ok(i) => i, Err(e) => { k.err = Some(format!("its Faust program does not start: {e}")); return k } };
+        let (Some(mem), Ok(init), Ok(compute), Ok(set_param)) = (inst.get_memory(&store, "memory"), inst.get_typed_func::<(i32, i32), ()>(&store, "init"), inst.get_typed_func::<(i32, i32, i32, i32), ()>(&store, "compute"), inst.get_typed_func::<(i32, i32, f32), ()>(&store, "setParamValue")) else { k.err = Some("its Faust program lacks memory/init/compute/setParamValue".into()); return k };
         let chans = c.inputs + c.outputs;
         let base = (c.size + 15) & !15;
         let need = base + 8 * chans + 4 * FAUST_SUB as usize * chans + 16;
         let have = mem.data(&store).len();
-        if have < need && mem.grow(&mut store, ((need - have + 65535) / 65536) as u64).is_err() { return k }
+        if have < need && mem.grow(&mut store, ((need - have + 65535) / 65536) as u64).is_err() { k.err = Some("its Faust program's memory cannot grow".into()); return k }
         let mut bufs = vec![];
         for ch in 0..chans {
             let b = base + 8 * chans + 4 * FAUST_SUB as usize * ch;
             bufs.push(b);
             mem.data_mut(&mut store)[base + 4 * ch..base + 4 * ch + 4].copy_from_slice(&(b as i32).to_le_bytes());
         }
-        if init.call(&mut store, (0, js_round(rate) as i32)).is_err() { return k }
+        if init.call(&mut store, (0, js_round(rate) as i32)).is_err() { k.err = Some("its Faust program's init failed".into()); return k }
         k.ptrs = base; k.bufs = bufs; k.mem = Some(mem); k.compute = Some(compute); k.set_param = Some(set_param); k.c = Some(c); k.store = Some(store);
         k
     }
 }
 impl Kernel for Faust {
+    fn error(&self) -> Option<String> { self.err.clone() }
     fn set(&mut self, _id: &str, _v: &Value) {}
     fn process(&mut self, ins: &Ins, in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
         let (Some(store), Some(mem), Some(compute), Some(set_param), Some(c)) = (self.store.as_mut(), self.mem, self.compute, self.set_param, self.c.clone()) else { for o in outs.iter_mut() { o[..n].fill(0.0) } return };

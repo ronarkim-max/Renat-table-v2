@@ -81,7 +81,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             while i < frames { let m = usize::min(block, frames - i); g.process(&mut [&mut left[i..i + m], &mut right[i..i + m]], m, None, 0); i += m }
             let ms = t0.elapsed().as_secs_f64() * 1e3;
             let peak = left.iter().chain(right.iter()).fold(0f32, |a, x| a.max(x.abs()));
-            Ok(json!({ "frames": frames, "ms": ms, "peak": peak, "left": b64(&f32s(&left)), "right": b64(&f32s(&right)) }))
+            Ok(json!({ "frames": frames, "ms": ms, "peak": peak, "left": b64(&f32s(&left)), "right": b64(&f32s(&right)), "problems": g.problems }))
         }
         "apply" | "apply_many" => {
             // the work core's applyOps (renat-core document.rs): {content, ops, origin, registry: {hash: {manifest, native}}};

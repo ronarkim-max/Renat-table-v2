@@ -62,6 +62,8 @@ const EXT: usize = usize::MAX;
 
 pub struct Graph {
     pub plan: RtPlan,
+    /// what will not sound and why: the plan's problems and the kernels that could not start (rtgraph.ts problems)
+    pub problems: Vec<crate::plan::Problem>,
     n: Vec<NodeRt>,
     sub: usize,
     order: Vec<isize>,
@@ -152,6 +154,7 @@ impl Graph {
         let ratio = plan.control_hz / plan.audio_hz;
         let ctl_max = (max_block as f64 * ratio).ceil() as usize + 2;
         let mut n: Vec<NodeRt> = Vec::with_capacity(plan.nodes.len());
+        let mut problems = plan.problems.clone();
         if let Some(f) = plan.faust.as_ref().and_then(|v| v.as_object()) { for (key, v) in f { kernels::faust_register(key, v) } }
         for p in &plan.nodes {
             let audio = p.domain == "audio";
@@ -161,6 +164,7 @@ impl Graph {
             let in_rate = match base { "ToControl" => Some(plan.audio_hz), "ToAudio" | "Faust" => Some(plan.control_hz), _ => None };
             let mut k = kernels::make(&p.kernel, &p.params, p.seed, rate, in_rate).ok_or_else(|| PlanError(format!("no realtime kernel {}", p.kernel)))?;
             if !p.state.is_null() { k.restore(&p.state) }
+            if let Some(err) = k.error() { if !problems.iter().any(|x| x.node == p.id) { problems.push(crate::plan::Problem { node: p.id.clone(), message: err }) } }
             n.push(NodeRt {
                 id: p.id.clone(), key: p.kernel.clone(), audio, k, outs: p.outs.iter().map(|_| vec![0.0; mb]).collect(), out_names: p.outs.clone(), in_names: p.ins.clone(),
                 feeds: vec![], ins: vec![(std::ptr::null(), 0); p.ins.len()], in_n: vec![0; p.ins.len()], consumes_other: base == "ToControl", breaks: p.breaks.clone().unwrap_or_default(),
@@ -196,8 +200,12 @@ impl Graph {
                     feeds.push(Feed { src: -1, src_port: 0, delay: e.delay as usize, ring: None, scratch, ext: Some(x.data.clone()), ext_audio: x.domain == "audio", live, hist_of: hist.as_ref().map(|_| (x.node.clone(), x.port.clone())), hist, lx, internal: false, ahead: false });
                     continue;
                 }
-                let Some(si) = plan.nodes.iter().position(|x| x.id == e.from) else { feeds.push(none(scratch)); continue };
-                let sp = plan.nodes[si].outs.iter().position(|x| *x == e.from_port).unwrap_or(0);
+                let Some(si) = plan.nodes.iter().position(|x| x.id == e.from) else {
+                    // a source neither running here nor rendered: this input is silent; say so (once per source)
+                    if !problems.iter().any(|x| x.node == e.from) { problems.push(crate::plan::Problem { node: e.from.clone(), message: format!("{} gives nothing here (so {}.{} hears nothing)", e.from, e.to, e.to_port) }) }
+                    feeds.push(none(scratch)); continue
+                };
+                let Some(sp) = plan.nodes[si].outs.iter().position(|x| *x == e.from_port) else { return Err(PlanError(format!("{} has no output {} (edge to {}.{})", e.from, e.from_port, e.to, e.to_port))) };
                 let d = e.delay as usize;
                 let ring = if d > 0 { Some(Ring { buf: vec![0.0; d + scratch_len + 1], w: 0 }) } else { None };
                 feeds.push(Feed { src: si as isize, src_port: sp, delay: d, ring, scratch, ext: None, ext_audio: false, live: None, hist: None, hist_of: None, lx: None, internal: false, ahead: false });
@@ -207,7 +215,7 @@ impl Graph {
         let ext_audio: Vec<(String, String, Vec<f64>)> = plan.externals.iter().filter(|x| x.domain == "audio").map(|x| (x.node.clone(), x.port.clone(), x.data.clone())).collect();
         let ext_live: Vec<Option<crate::plan::LiveInput>> = ext_audio.iter().map(|(n, p, _)| plan.live_inputs.iter().find(|l| &l.node == n && &l.port == p).cloned()).collect();
         let mut g = Graph {
-            plan, n, sub: max_block, order: vec![], clusters: vec![], cluster_of: vec![], outputs: vec![], t: 0.0, max_block, splits, split_at: 0, c_start: 0.0,
+            plan, problems, n, sub: max_block, order: vec![], clusters: vec![], cluster_of: vec![], outputs: vec![], t: 0.0, max_block, splits, split_at: 0, c_start: 0.0,
             ext_audio, ext_live, live_exts,
             monitor_fade: 0, mon: None, mon_from: None, mon_left: 0, mon_total: 1, watch_node: -1, watch_out: 0, watch_prev: f64::NAN, edge_seen: false,
             taps_paused: false, tap_buf: None, tap_src: vec![], record: None,

@@ -48,6 +48,12 @@ export interface RtPlan {
   /** compiled Faust programs the plan's `faust` nodes run (by faustKey of their code): the AudioWorklet has no compiler */
   faust?: Record<string, { bytes: number[]; meta: FaustCompiled['meta'] }>
   /**
+   * What will not sound and why (2026-12-12 audit: a failure must not pass as silence): a node whose module is
+   * missing, a Faust program that does not compile, an input fed by a part whose batch render failed or gave
+   * nothing. The graph still plays the rest; the host and the workspace show these.
+   */
+  problems?: { node: string; message: string }[]
+  /**
    * Signals the workspace reads live (e.g. the inputs of a mesh_view): the source is a realtime node's
    * output, or a pre-rendered external. Published after every block into the tap buffer.
    */
@@ -177,6 +183,8 @@ interface NodeRt {
 
 export class RtGraph {
   readonly plan: RtPlan
+  /** the plan's problems and the kernels that could not start (what will be silent, and why) */
+  readonly problems: { node: string; message: string }[] = []
   private n: NodeRt[] = []
   private index = new Map<string, number>()
   private sub: number
@@ -216,6 +224,7 @@ export class RtGraph {
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
     this.ctlTmp = new Float64Array(ctlMax)
     plan.nodes.forEach((p, i) => this.index.set(p.id, i))
+    this.problems.push(...(plan.problems ?? []))
     for (const [key, f] of Object.entries(plan.faust ?? {})) if (!FAUST.has(key)) FAUST.set(key, { bytes: Uint8Array.from(f.bytes), meta: f.meta })
     for (const p of plan.nodes) {
       const Ctor = KERNELS[p.kernel] ?? ARCHIVED_KERNELS[p.kernel]
@@ -226,6 +235,9 @@ export class RtGraph {
       // converters need the rate of the other side: ToControl reads audio, ToAudio reads control
       const base = p.kernel.split('@')[0]
       k.init({ ...p.params }, p.seed, rate, mb, base === 'ToControl' ? plan.audio_hz : base === 'ToAudio' || base === 'Faust' ? plan.control_hz : undefined)
+      // a kernel that could not start (a Faust program that does not instantiate) is silent: say so
+      const ke = (k as { error?: () => string }).error?.()
+      if (ke && !this.problems.some(x => x.node === p.id)) this.problems.push({ node: p.id, message: ke })
       // a captured state whose positions are outside its buffers is not taken (as the batch engine and Rust)
       if (p.state && restorable(p.state)) k.restore?.(p.state)
       this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel.split('@')[0] === 'ToControl' })
@@ -257,9 +269,14 @@ export class RtGraph {
           return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: { gain: live.gain, ...(live.sched ? { sched: live.sched } : {}) } } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}), ...(lx ? { lx } : {}) }
         }
         const si = this.index.get(e.from)
-        if (si === undefined) return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
+        if (si === undefined) {
+          // a source neither running here nor rendered: this input is silent; say so (once per source), as Rust
+          if (!this.problems.some(x => x.node === e.from)) this.problems.push({ node: e.from, message: `${e.from} gives nothing here (so ${e.to}.${e.toPort} hears nothing)` })
+          return { src: -1, srcPort: -1, delay: 0, ring: null, scratch, ext: null, extDomain: '' }
+        }
         const src = this.n[si]!
         const sp = src.plan.outs.indexOf(e.fromPort)
+        if (sp < 0) throw new Error(`${e.from} has no output ${e.fromPort} (edge to ${e.to}.${e.toPort})`)
         const ring = e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : null
         return { src: si, srcPort: sp, delay: e.delay, ring, scratch, ext: null, extDomain: '' }
       })

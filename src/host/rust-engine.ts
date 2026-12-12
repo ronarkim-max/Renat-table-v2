@@ -81,10 +81,10 @@ export class RustEngine {
   }
 
   /** The speaker output of a realtime plan, `frames` samples in callbacks of `block`. */
-  async render(plan: RtPlan, frames: number, block = 128): Promise<{ left: Float32Array; right: Float32Array; ms: number; peak: number }> {
+  async render(plan: RtPlan, frames: number, block = 128): Promise<{ left: Float32Array; right: Float32Array; ms: number; peak: number; problems: { node: string; message: string }[] }> {
     const r = await this.request({ cmd: 'render', plan: wire(plan), frames, block })
     const f = (b64: string) => { const b = Buffer.from(b64, 'base64'); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) }
-    return { left: f(r.left), right: f(r.right), ms: r.ms, peak: r.peak }
+    return { left: f(r.left), right: f(r.right), ms: r.ms, peak: r.peak, problems: r.problems ?? [] }
   }
 
   /** The graph's whole state at `at_s` (the exportState layout; a worklet can import it). */
