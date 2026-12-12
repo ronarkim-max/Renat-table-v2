@@ -47,7 +47,7 @@ pub struct CompileError { pub at: usize, pub message: String }
 
 /// A checked expression.
 #[derive(Clone, Debug)]
-pub struct Expr { root: Node, pub ty: Ty, pub nodes: usize, pub uses_time: bool, pub signals: Vec<u8> }
+pub struct Expr { root: Node, tape: Vec<Op>, pub ty: Ty, pub nodes: usize, pub uses_time: bool, pub signals: Vec<u8> }
 
 // ---------------------------------------------------------------- parsing
 
@@ -159,7 +159,8 @@ fn compile_in(src: &str, want: Ty, motion: bool) -> Result<Expr, CompileError> {
     let mut signals = vec![]; let mut uses_time = false;
     walk(&root, &mut |n| { if let Node::Var(Var::S(k)) = n { if !signals.contains(k) { signals.push(*k) } } if let Node::Var(Var::T) = n { uses_time = true } });
     signals.sort();
-    Ok(Expr { root, ty, nodes: p.nodes, uses_time, signals })
+    let tape = tape_of(&root);
+    Ok(Expr { root, tape, ty, nodes: p.nodes, uses_time, signals })
 }
 fn tyname(t: Ty) -> &'static str { match t { Ty::F => "number", Ty::V3 => "vec3 (x, y, z)" } }
 fn walk(n: &Node, f: &mut impl FnMut(&Node)) {
@@ -208,35 +209,90 @@ pub fn noise3(p: [f32; 3]) -> f32 {
       l(l(h(x, y, z + 1), h(x + 1, y, z + 1), u[0]), l(h(x, y + 1, z + 1), h(x + 1, y + 1, z + 1), u[0]), u[1]), u[2])
 }
 
-impl Expr {
-    pub fn eval(&self, x: &Inputs) -> Val { ev(&self.root, x) }
+/// One step of an expression's tape: the expression as a list where each distinct part appears once, after the
+/// parts it reads (a part written several times — `cos(s1) * p.x - sin(s1) * p.z` used three times — is computed
+/// once per evaluation). The same operations in the same order per part as the tree: the same bits.
+#[derive(Clone, Debug)]
+enum Op { Num(f32), Var(Var), Neg(u32), Swz(u32, u8), Bin(char, u32, u32), Call(Func, [u32; 3], u8) }
+fn tape_of(root: &Node) -> Vec<Op> {
+    use std::collections::HashMap;
+    fn key(o: &Op) -> String { match o { Op::Num(v) => format!("n{}", v.to_bits()), _ => format!("{o:?}") } }
+    fn go(n: &Node, ops: &mut Vec<Op>, seen: &mut HashMap<String, u32>) -> u32 {
+        let op = match n {
+            Node::Num(v) => Op::Num(*v),
+            Node::Var(v) => Op::Var(*v),
+            Node::Neg(a) => Op::Neg(go(a, ops, seen)),
+            Node::Swz(a, k) => Op::Swz(go(a, ops, seen), *k),
+            Node::Bin(c, a, b) => { let (i, j) = (go(a, ops, seen), go(b, ops, seen)); Op::Bin(*c, i, j) }
+            Node::Call(f, args) => { let mut a = [0u32; 3]; for (k, y) in args.iter().enumerate().take(3) { a[k] = go(y, ops, seen) } Op::Call(*f, a, args.len().min(3) as u8) }
+        };
+        let k = key(&op);
+        if let Some(&i) = seen.get(&k) { return i }
+        ops.push(op);
+        let i = (ops.len() - 1) as u32;
+        seen.insert(k, i);
+        i
+    }
+    let (mut ops, mut seen) = (Vec::new(), HashMap::new());
+    go(root, &mut ops, &mut seen);
+    ops
 }
+thread_local! { static SCRATCH: std::cell::RefCell<Vec<Val>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+impl Expr {
+    pub fn eval(&self, x: &Inputs) -> Val {
+        SCRATCH.with(|c| {
+            // re-entrant use (an expression evaluated while another is) falls back to the tree
+            let Ok(mut v) = c.try_borrow_mut() else { return ev(&self.root, x) };
+            v.clear();
+            for op in &self.tape {
+                let r = match op {
+                    Op::Num(n) => Val::F(*n),
+                    Op::Var(w) => var(*w, x),
+                    Op::Neg(a) => map1(v[*a as usize], |q| -q),
+                    Op::Swz(a, k) => Val::F(v[*a as usize].lanes()[*k as usize]),
+                    Op::Bin(c, a, b) => bin(*c, v[*a as usize], v[*b as usize]),
+                    Op::Call(f, a, n) => { let mut g = [Val::F(0.0); 3]; for k in 0..*n as usize { g[k] = v[a[k] as usize] } call(*f, &g) }
+                };
+                v.push(r);
+            }
+            *v.last().unwrap_or(&Val::F(0.0))
+        })
+    }
+}
+fn var(v: Var, x: &Inputs) -> Val { match v { Var::P => Val::V(x.p), Var::N => Val::V(x.n), Var::T => Val::F(x.t), Var::S(k) => Val::F(x.s[k as usize]), Var::Pi => Val::F(std::f32::consts::PI), Var::R => Val::V(x.r), Var::L => Val::V(x.l) } }
+fn bin(op: char, a: Val, b: Val) -> Val { map2(a, b, |p, q| match op { '+' => p + q, '-' => p - q, '*' => p * q, _ => p / q }) }
 fn ev(n: &Node, x: &Inputs) -> Val {
     match n {
         Node::Num(v) => Val::F(*v),
-        Node::Var(v) => match v { Var::P => Val::V(x.p), Var::N => Val::V(x.n), Var::T => Val::F(x.t), Var::S(k) => Val::F(x.s[*k as usize]), Var::Pi => Val::F(std::f32::consts::PI), Var::R => Val::V(x.r), Var::L => Val::V(x.l) },
+        Node::Var(v) => var(*v, x),
         Node::Neg(a) => map1(ev(a, x), |v| -v),
         Node::Swz(a, k) => Val::F(ev(a, x).lanes()[*k as usize]),
-        Node::Bin(op, a, b) => { let (a, b) = (ev(a, x), ev(b, x)); map2(a, b, |p, q| match op { '+' => p + q, '-' => p - q, '*' => p * q, _ => p / q }) }
+        Node::Bin(op, a, b) => { let (a, b) = (ev(a, x), ev(b, x)); bin(*op, a, b) }
         Node::Call(f, args) => {
-            let a: Vec<Val> = args.iter().map(|y| ev(y, x)).collect();
-            match f {
-                Func::Sin => map1(a[0], libm::sinf), Func::Cos => map1(a[0], libm::cosf), Func::Tan => map1(a[0], libm::tanf),
-                Func::Exp => map1(a[0], libm::expf), Func::Log => map1(a[0], libm::logf), Func::Sqrt => map1(a[0], f32::sqrt),
-                Func::Abs => map1(a[0], f32::abs), Func::Floor => map1(a[0], f32::floor), Func::Fract => map1(a[0], wfract), Func::Sign => map1(a[0], wsign),
-                Func::Pow => map2(a[0], a[1], libm::powf), Func::Min => map2(a[0], a[1], f32::min), Func::Max => map2(a[0], a[1], f32::max),
-                Func::Clamp => map3(a[0], a[1], a[2], |v, lo, hi| v.max(lo).min(hi)),
-                Func::Mix => map3(a[0], a[1], a[2], |p, q, t| p + (q - p) * t),
-                Func::Step => map2(a[0], a[1], |e, v| if v < e { 0.0 } else { 1.0 }),
-                Func::Smooth => map3(a[0], a[1], a[2], smooth),
-                Func::Length => { let v = a[0].lanes(); Val::F((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()) }
-                Func::Dot => { let (p, q) = (a[0].lanes(), a[1].lanes()); Val::F(p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) }
-                Func::Cross => { let (p, q) = (a[0].lanes(), a[1].lanes()); Val::V([p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]) }
-                Func::Normalize => { let v = a[0].lanes(); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); Val::V([v[0] / l, v[1] / l, v[2] / l]) }
-                Func::Vec3 => Val::V([a[0].as_f(), a[1].as_f(), a[2].as_f()]),
-                Func::Noise => Val::F(noise3(a[0].lanes())),
-            }
+            // the arguments in place (at most three): no allocation per call, per point, per step
+            let mut a = [Val::F(0.0); 3];
+            for (i, y) in args.iter().enumerate().take(3) { a[i] = ev(y, x) }
+            call(*f, &a)
         }
+    }
+}
+fn call(f: Func, a: &[Val; 3]) -> Val {
+    match f {
+        Func::Sin => map1(a[0], libm::sinf), Func::Cos => map1(a[0], libm::cosf), Func::Tan => map1(a[0], libm::tanf),
+        Func::Exp => map1(a[0], libm::expf), Func::Log => map1(a[0], libm::logf), Func::Sqrt => map1(a[0], f32::sqrt),
+        Func::Abs => map1(a[0], f32::abs), Func::Floor => map1(a[0], f32::floor), Func::Fract => map1(a[0], wfract), Func::Sign => map1(a[0], wsign),
+        Func::Pow => map2(a[0], a[1], libm::powf), Func::Min => map2(a[0], a[1], f32::min), Func::Max => map2(a[0], a[1], f32::max),
+        Func::Clamp => map3(a[0], a[1], a[2], |v, lo, hi| v.max(lo).min(hi)),
+        Func::Mix => map3(a[0], a[1], a[2], |p, q, t| p + (q - p) * t),
+        Func::Step => map2(a[0], a[1], |e, v| if v < e { 0.0 } else { 1.0 }),
+        Func::Smooth => map3(a[0], a[1], a[2], smooth),
+        Func::Length => { let v = a[0].lanes(); Val::F((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()) }
+        Func::Dot => { let (p, q) = (a[0].lanes(), a[1].lanes()); Val::F(p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) }
+        Func::Cross => { let (p, q) = (a[0].lanes(), a[1].lanes()); Val::V([p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]) }
+        Func::Normalize => { let v = a[0].lanes(); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); Val::V([v[0] / l, v[1] / l, v[2] / l]) }
+        Func::Vec3 => Val::V([a[0].as_f(), a[1].as_f(), a[2].as_f()]),
+        Func::Noise => Val::F(noise3(a[0].lanes())),
     }
 }
 
@@ -352,5 +408,34 @@ mod tests {
         for i in 0..2000 { let q = [i as f32 * 0.037, i as f32 * 0.011, 0.3]; let v = noise3(q); lo = lo.min(v); hi = hi.max(v) }
         assert!(lo >= -1.0 && hi <= 1.0 && hi - lo > 0.5);
         assert!((noise3([1.0, 2.0, 3.0]) - noise3([1.0001, 2.0, 3.0])).abs() < 0.01, "continuous");
+    }
+}
+
+#[cfg(test)]
+mod tape_tests {
+    use super::*;
+    /// The tape (each part once) gives the same bits as the tree, shared parts or not.
+    #[test]
+    fn the_tape_gives_the_trees_bits() {
+        let srcs = [
+            ("(sin(s1) * p.x + cos(s1) * p.z) + 0.4 - 0.4 * ((cos(s1) * p.x - sin(s1) * p.z) * (cos(s1) * p.x - sin(s1) * p.z) + p.y * p.y)", Ty::F),
+            ("min(max(abs(p.x) - 0.6, abs(p.y) - 0.17), max(abs(p.x - 0.4) - 0.17, abs(p.z) - 0.12))", Ty::F),
+            ("p + n * noise(p * 3 + vec3(0, 0, t)) * smoothstep(0, 1, length(p))", Ty::V3),
+            ("normalize(cross(p, n) + vec3(1e-3, 0, 0)) * pow(abs(s2) + 1, 1.5) - mix(p, n, fract(t))", Ty::V3),
+            ("exp(-length(p - vec3(0.3, 0, 0))) + log(abs(p.x) + 1) * tan(0.3 * p.y) + step(0.5, p.z) + clamp(p.x, -1, 1)", Ty::F),
+        ];
+        let mut seed: u32 = 12345;
+        let mut rnd = move || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / 16_777_216.0 * 4.0 - 2.0 };
+        for (src, ty) in srcs {
+            let e = compile(src, ty).unwrap();
+            assert!(e.tape.len() <= e.nodes, "{src}: the tape is no longer than the tree");
+            for _ in 0..500 {
+                let x = Inputs { p: [rnd(), rnd(), rnd()], n: [rnd(), rnd(), rnd()], t: rnd(), s: [rnd(), rnd(), rnd(), rnd()], r: [rnd(), rnd(), rnd()], l: [0.0; 3] };
+                let (a, b) = (e.eval(&x).lanes(), ev(&e.root, &x).lanes());
+                assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "{src}");
+            }
+        }
+        let dish = compile(srcs[0].0, Ty::F).unwrap();
+        assert!(dish.tape.len() * 2 < dish.nodes, "shared parts once: {} of {}", dish.tape.len(), dish.nodes);
     }
 }
