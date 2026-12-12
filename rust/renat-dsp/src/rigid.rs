@@ -470,6 +470,7 @@ mod tests {
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
     const MOBILE_DIGESTS: (u64, u64, u64) = (0x4875_8410_8d1d_c0d5, 0xb5be_034d_000f_0906, 0x3378_dad3_ea91_1d98);
+    const MOBILE_TRIAL_DIGESTS: (u64, u64) = (0x14e3_23e4_11ac_5fe6, 0x06fe_ca76_0c0a_2a2b);
     const CHAIN_DIGEST: u64 = 0x637d_a4a7_69e4_6543;
     const DISH_DIGEST: u64 = 0xa260_65fe_bdec_cd10;
     const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
@@ -650,6 +651,27 @@ mod tests {
         for x in &p { for b in x.to_bits().to_le_bytes() { dp = (dp ^ b as u64).wrapping_mul(0x100000001b3) } }
         eprintln!("mobile digests mesh {dm:016x} snapped {ds:016x} run {dp:016x}");
         assert_eq!((dm, ds, dp), MOBILE_DIGESTS, "mesh, snapped mesh, run");
+    }
+    /// The Mobile trial's own form (five pieces, plates with many hull corners): its hulls' corners and its run pinned
+    /// to the Linux digests
+    #[test]
+    fn the_mobile_trial_gives_the_same_bits_everywhere() {
+        let field = renat_ir::compile("min(min(min(max(length(vec3(0, p.y, p.z - (0.78))) - 0.016, abs(p.x - (0)) - 0.62), max(length(vec3(p.x - (0.08), p.y, 0)) - 0.016, abs(p.z - (0.8775)) - 0.09749999999999998)), min(max(length(vec3(p.x - (-0.62), 0, p.z - (0.5))) - 0.17, abs(p.y) - 0.01), max(length(vec3(p.x - (-0.62), p.y, 0)) - 0.016, abs(p.z - (0.6145)) - 0.11449999999999999))), min(min(max(length(vec3(0, p.y, p.z - (0.42))) - 0.016, abs(p.x - (0.625)) - 0.32499999999999996), max(length(vec3(p.x - (0.62), p.y, 0)) - 0.016, abs(p.z - (0.5745)) - 0.1545)), min(min(max(length(vec3(p.x - (0.3), 0, p.z - (0.2))) - 0.12, abs(p.y) - 0.01), max(length(vec3(p.x - (0.3), p.y, 0)) - 0.016, abs(p.z - (0.2845)) - 0.08449999999999999)), min(max(length(vec3(p.x - (0.95), 0, p.z - (0.16))) - 0.14, abs(p.y) - 0.01), max(length(vec3(p.x - (0.95), p.y, 0)) - 0.016, abs(p.z - (0.2645)) - 0.1045)))))", renat_ir::Ty::F).unwrap();
+        let (mut v, f) = renat_ir::polygon::polygonize_with(&field, 1.05, 128, [0.0; 4]);
+        renat_ir::polygon::refine(&field, &mut v, [0.0; 4], 0.0, 2.1 / 128.0);
+        let solid = renat_ir::compile("1.0 - p.z", renat_ir::Ty::F).unwrap();
+        let force = renat_ir::compile_motion("(0.6 + 5.0 * (1.0 - r.z)) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)").unwrap();
+        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
+        assert_eq!(r.count(), 5);
+        let mut dh: u64 = 0xcbf29ce484222325;
+        for h in &r.handles { for c in r.bodies[*h].colliders() { if let Some(cp) = r.colliders[*c].shape().as_convex_polyhedron() { for q in cp.points() { for x in [q.x, q.y, q.z] { for b in x.to_bits().to_le_bytes() { dh = (dh ^ b as u64).wrapping_mul(0x100000001b3) } } } } } }
+        let sig: Vec<[f32; 4]> = (0..2400).map(|k| { let t = k as f32 / 240.0; [libm::sinf(t * 0.9) * 1.2, libm::cosf(t * 0.6) * 0.9, 0.0, 0.0] }).collect();
+        let mut p = Vec::new();
+        r.step(&force, &sig, Some(&mut p));
+        let mut dp: u64 = 0xcbf29ce484222325;
+        for x in &p { for b in x.to_bits().to_le_bytes() { dp = (dp ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("mobile trial digests hulls {dh:016x} run {dp:016x}");
+        assert_eq!((dh, dp), MOBILE_TRIAL_DIGESTS, "hulls, run");
     }
     #[test]
     fn pieces_are_the_connected_parts() {
