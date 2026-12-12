@@ -44,3 +44,37 @@ fixed shader in `src/ui/gpu.ts` through naga.
 - The opening clatter as the 6 cm gaps close. The field needs a gap of at least two cells, so the blocks start apart.
 - Throws at the top are strong. Stone should feel heavier.
 - A person's judgement of the look and sound.
+
+## Wind chimes (0.1.21: joints and `struck`)
+
+`scripts/trials/wind-chimes.ts`: six brass tubes and a clapper (a rod and a disc as one piece). Each hangs from
+the ceiling (the solid `1 − p.z`) by a ball at the middle of its top. The wind is drag,
+`k · (wind − v)`, and the clapper's drag is larger (`k` depends on the rest position `r`). Each contact rings the
+struck tube at its own pitch: `struck` selects one of seven notes in Faust.
+
+The time structure is weather: silence, a breeze, gusts, then easing.
+
+| What | Result |
+|---|---|
+| Linux and Windows | The same work hash `01f02f21…`. Hits per second `0 0 3 8 10 14 19 21 15 16 8 13` on both. Pieces struck: 0, 2, 3, 4, 5 and 6. The sound probe line is the same |
+| PC film at a95343d (1280×720, 30 fps, 360 frames) | Two runs give a byte-identical MP4 (`686fedc2…`) and WAV (`0d66e9a0…`); about 48 s each |
+| Render | Under 1 s for the 12 s piece (7 pieces at 240 steps/s) |
+
+![chimes](wind-chimes-pc-a95343d-sheet.jpg)
+
+Frames at 1, 4, 6, 7.5, 9 and 11.5 s.
+
+Found while making it:
+
+- **Forces sampled at surface vertices spun thin tubes without end.** The force is now read at six points that
+  carry the piece's mass, centre and second moments. The smallest moment of inertia is kept at no less than a
+  tenth of the largest.
+- **A force field with strong spatial change pumps hung pieces (parametric).** This is a creative rule, not a
+  defect: wind as drag is stable.
+- **Pieces leaning on each other chattered.** A meeting slower than 5 cm/s is no longer counted as a strike.
+
+Still open:
+
+- The ceiling is not drawn, so the chimes hang from nothing visible.
+- The tubes can swing wide.
+- A person's judgement of the sound.
