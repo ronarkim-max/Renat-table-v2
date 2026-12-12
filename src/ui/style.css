@@ -221,6 +221,7 @@ a.button:hover { border-color: var(--dim); }
 .lane .film-form { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
 .lane .film-form[hidden] { display: none; }
 .lane .film-form select, .lane .film-form button { font-size: 11px; padding: 1px 4px; }
+.lane .film-form .film-keep { display: inline-flex; gap: 2px; align-items: center; }
 .lane .studio-toggle[aria-pressed="true"] { background: var(--accent, #8cc); color: #111; }
 
 /* Keep horizontal navigation local to the graph. The SVG's intrinsic size must

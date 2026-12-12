@@ -33,7 +33,7 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision - 1, hash: head.hash }).ok, false, 'an old revision is refused')
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 15, height: 16, revision: head.revision, hash: head.hash }).ok, false, 'odd sizes are refused (H.264)')
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash, blur: 0 }).ok, false, 'blur is 1..32 instants')
-    const f = startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash, camera: { yaw: 0.25, pitch: 0.4 } })
+    const f = startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash, camera: { yaw: 0.25, pitch: 0.4 }, keepFrames: true })
     assert.ok(f.ok); if (!f.ok) return
     assert.equal(f.frames, 5)
     assert.equal(filmFrame(f.id, 1, frame(10)).ok, false, 'a frame out of order is an error, not a gap')
@@ -73,6 +73,29 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
         assert.ok(st.some(x => x.codec_type === 'video' && Number(x.nb_frames) === 5), probe.stdout)
         assert.ok(st.some(x => x.codec_type === 'audio'), 'the sound is in the film')
       }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('film: without "keep frames" the frames go once the MP4 is checked to hold them all; with no MP4 they stay', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'film-'))
+  try {
+    const s = work(dir), head = s.store.current.head
+    const f = startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash })
+    assert.ok(f.ok); if (!f.ok) return
+    for (let i = 0; i < 5; i++) assert.ok(filmFrame(f.id, i, frame(i * 30)).ok)
+    const done = await finishFilm(s, f.id)
+    assert.ok(done.ok); if (!done.ok) return
+    const left = readdirSync(done.dir).filter(x => x.startsWith('frame-')).length
+    const meta = JSON.parse(readFileSync(join(done.dir, 'film.json'), 'utf8'))
+    if (done.mp4) {
+      assert.equal(left, 0, 'the MP4 holds every frame: the PNG frames are not kept')
+      assert.equal(done.framesKept, false); assert.equal(meta.frame_files, null)
+      assert.equal(filmFile(s, done.id, 'frame-00000.png'), null)
+      assert.ok(filmFile(s, done.id, 'film.mp4'))
+    } else {
+      assert.equal(left, 5, 'without an MP4 the frames are the film: kept')
+      assert.equal(done.framesKept, true)
     }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join } from 'node:path'
 import type { Session } from './session.ts'
 
-type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string; camera: { yaw: number; pitch: number } | null; blur: number }
+type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string; camera: { yaw: number; pitch: number } | null; blur: number; keepFrames: boolean }
 const films = new Map<string, Film>()
 const PNG = [0x89, 0x50, 0x4e, 0x47], JPEG = [0xff, 0xd8, 0xff]
 const MAX_FRAMES = 36000
@@ -21,7 +21,7 @@ function ffmpeg(): string | null {
   return r.status === 0 ? bin : null
 }
 
-export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; width?: unknown; height?: unknown; revision?: unknown; hash?: unknown; camera?: unknown; blur?: unknown }):
+export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; width?: unknown; height?: unknown; revision?: unknown; hash?: unknown; camera?: unknown; blur?: unknown; keepFrames?: unknown }):
   { ok: true; id: string; frames: number; dir: string } | { ok: false; message: string } {
   const head = session.store.current.head, content = session.store.current.content
   if (o.revision !== head.revision || o.hash !== head.hash) return { ok: false, message: 'stale: the work changed; open it again' }
@@ -41,7 +41,7 @@ export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; 
   const name = (content.title || 'work').normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').trim() || 'work'
   const dir = join(session.store.dir, 'films', `${name}-${head.hash.slice(0, 8)}-${node}-${id}`)
   mkdirSync(dir, { recursive: true })
-  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString(), camera, blur })
+  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString(), camera, blur, keepFrames: o.keepFrames === true })
   return { ok: true, id, frames, dir }
 }
 
@@ -61,7 +61,7 @@ export function filmFrame(id: string, index: number, bytes: Uint8Array): { ok: t
 }
 
 export async function finishFilm(session: Session, id: string):
-  Promise<{ ok: true; id: string; dir: string; frames: number; mp4: boolean; seconds: number; problems: { node: string; message: string }[]; encoder?: string } | { ok: false; message: string }> {
+  Promise<{ ok: true; id: string; dir: string; frames: number; mp4: boolean; seconds: number; framesKept: boolean; problems: { node: string; message: string }[]; encoder?: string } | { ok: false; message: string }> {
   const f = films.get(id)
   if (!f) return { ok: false, message: 'unknown film' }
   const head = session.store.current.head
@@ -84,12 +84,22 @@ export async function finishFilm(session: Session, id: string):
     encoder = mp4 ? 'ffmpeg libx264 crf 16 + aac 320k' : `ffmpeg failed: ${(r.stderr || '').slice(0, 400)}`
     if (!mp4) problems.push({ node: '-', message: encoder })
   }
+  // the frames: kept when asked (an image sequence for post-production) or when there is no MP4 to stand for them;
+  // otherwise removed once the MP4 has every frame (a minute of 1080p would leave gigabytes of PNG behind)
+  let framesKept = true
+  if (mp4 && !f.keepFrames && bin) {
+    const probe = spawnSync(bin.replace(/ffmpeg(\.exe)?$/i, m => m.replace('ffmpeg', 'ffprobe')), ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', join(f.dir, 'film.mp4')], { encoding: 'utf8' })
+    if (probe.status === 0 && Number(probe.stdout.trim()) === f.frames) {
+      for (let i = 0; i < f.frames; i++) rmSync(join(f.dir, `frame-${String(i).padStart(5, '0')}.${f.ext}`), { force: true })
+      framesKept = false
+    } else problems.push({ node: '-', message: `frames kept: the MP4 could not be checked to hold all ${f.frames} frames` })
+  }
   writeFileSync(join(f.dir, 'film.json'), JSON.stringify({
     work: session.store.current.content.title, revision: f.revision, hash: f.hash, node: f.node, fps: f.fps, width: f.width, height: f.height, camera: f.camera, blur: f.blur, shutter: f.blur > 1 ? '180 degrees' : null,
-    frames: f.frames, seconds, frame_files: `frame-%05d.${f.ext}`, sound: wav.ok ? 'sound.wav' : null, mp4: mp4 ? 'film.mp4' : null, encoder: encoder ?? null,
+    frames: f.frames, seconds, frame_files: framesKept ? `frame-%05d.${f.ext}` : null, sound: wav.ok ? 'sound.wav' : null, mp4: mp4 ? 'film.mp4' : null, encoder: encoder ?? null,
     started: f.at, finished: new Date().toISOString(), problems
   }, null, 1))
-  return { ok: true, id: basename(f.dir), dir: f.dir, frames: f.frames, mp4, seconds, problems, ...(encoder ? { encoder } : {}) }
+  return { ok: true, id: basename(f.dir), dir: f.dir, frames: f.frames, mp4, seconds, framesKept, problems, ...(encoder ? { encoder } : {}) }
 }
 
 export function cancelFilm(id: string): { ok: true } {

@@ -500,13 +500,16 @@ function drawStage() {
       const size = pick('크기', [['640x360', '360p 초안'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['3840x2160', '4K']], '1920x1080')
       const rate = pick('fps', [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], '30')
       const blur = pick('흐림', [['1', '흐림 없음'], ['8', '흐림 8'], ['16', '흐림 16']], '1')
+      const keepL = document.createElement('label'); keepL.className = 'film-keep'; keepL.title = 'MP4와 함께 PNG 프레임을 남깁니다(후반 작업용). 끄면 MP4가 모든 프레임을 담았는지 확인한 뒤 지웁니다'
+      const keep = document.createElement('input'); keep.type = 'checkbox'; keep.name = '프레임 보관'; keep.onclick = ev => ev.stopPropagation()
+      keepL.append(keep, '프레임 보관')
       const go = document.createElement('button'); go.className = 'film-go'; go.textContent = '찍기'
       go.onclick = ev => {
         ev.stopPropagation(); form.hidden = true
         const [fw, fh] = size.value.split('x').map(Number)
-        void filmLane(el, Number(rate.value), fw!, fh!, Number(blur.value))
+        void filmLane(el, Number(rate.value), fw!, fh!, Number(blur.value), keep.checked)
       }
-      form.append(size, rate, blur, go)
+      form.append(size, rate, blur, keepL, go)
       fb.onclick = ev => { ev.stopPropagation(); if ((el as any).__film) { void filmLane(el, 0, 0, 0) } else form.hidden = !form.hidden }
       el.querySelector('header')!.append(fb, form)
     }
@@ -1118,9 +1121,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
  * gives the same frames. A second press stops it.
  */
 // for browser checks: film the n-th mesh lane at another rate or size than the button's
-;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number, blur = 1) =>
-  filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height, blur)
-async function filmLane(el: HTMLElement, fps: number, width: number, height: number, blur = 1): Promise<void> {
+;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number, blur = 1, keepFrames = true) =>
+  filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height, blur, keepFrames)
+async function filmLane(el: HTMLElement, fps: number, width: number, height: number, blur = 1, keepFrames = false): Promise<void> {
   const x = el as any, w = x.__data
   if (!view || !w || w.out?.kind !== 'mesh') return
   if (x.__film) { x.__film.stop = true; return }
@@ -1132,7 +1135,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     ;(x.__studio as StudioRenderer | undefined)?.invalidateSky()
     // the camera this lane is seen from (dragged by hand, not part of the work): recorded with the film so it can be made again
     const cam = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
-    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash, camera: { yaw: cam.yaw, pitch: cam.pitch }, blur })
+    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash, camera: { yaw: cam.yaw, pitch: cam.pitch }, blur, keepFrames })
     if (!start.ok) throw new Error(start.message)
     const n = start.frames as number
     const frame = (resolve: () => void) => requestAnimationFrame(() => resolve())
@@ -1188,7 +1191,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     }
     const done = await api(`/api/film/${start.id}/finish`, {})
     if (!done.ok) throw new Error(done.message)
-    x.__filmMsg = `영상: ${done.frames} 프레임 · ${done.mp4 ? 'MP4' : '프레임과 소리(ffmpeg 없음)'} · ${done.dir}`; x.__filmId = done.id; x.__filmMp4 = done.mp4
+    x.__filmMsg = `영상: ${done.frames} 프레임 · ${done.mp4 ? 'MP4' : '프레임과 소리(ffmpeg 없음)'}${done.mp4 && done.framesKept ? ' + 프레임' : ''} · ${done.dir}`; x.__filmId = done.id; x.__filmMp4 = done.mp4
     if (done.problems?.length) showSilent(done.problems)
   } catch (e) { el.querySelector('.why')!.textContent = `영상 내보내기 실패: ${(e as Error).message}` }
   finally {

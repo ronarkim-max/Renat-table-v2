@@ -42,6 +42,7 @@ try:
             lane.locator(".film-form select[name='크기']").select_option(f"{w}x{h}")
             lane.locator(".film-form select[name='fps']").select_option(str(fps))
             lane.locator(".film-form select[name='흐림']").select_option(str(blur))
+            lane.locator(".film-form input[name='프레임 보관']").check()  # the frames are what this check looks at
             lane.locator(".film-go").click()
         else:
             pg.evaluate(f"window.__renatFilm({json.dumps(node)}, {fps}, {w}, {h}, {blur})")
