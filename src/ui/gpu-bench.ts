@@ -631,7 +631,8 @@ async function studioCheck(dev: any): Promise<unknown> {
       await sr.draw(0.6, 0.5)
       await dev.queue.onSubmittedWorkDone()
       times.push(performance.now() - t0)
-      if (k === 39) pic = (document.querySelectorAll('canvas')[document.querySelectorAll('canvas').length - 1] as HTMLCanvasElement).toDataURL('image/png')
+      // read in the same task as drawn (a shown WebGPU canvas can be empty)
+      if (k === 39) pic = await sr.capture(0.6, 0.5, undefined, 1, 640, 400)
     }
     times.sort((a, b) => a - b)
     return { shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic }
@@ -643,8 +644,20 @@ async function studioCheck(dev: any): Promise<unknown> {
   let worst = 0, differ = 0, lit = 0
   for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i]! - b[i]!), Math.abs(a[i + 1]! - b[i + 1]!), Math.abs(a[i + 2]! - b[i + 2]!)); worst = Math.max(worst, d); if (d > 2) differ++; if (a[i]! + a[i + 1]! + a[i + 2]! > 120) lit++ }
   out.zero_copy = { ...zc, picture: undefined }; out.readback = { ...rb, picture: undefined }
-  out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit }
+  // where they differ: a picture of |a − b| ×4 (for finding the cause, e.g. bounds, normals, colour)
+  const dc = document.createElement('canvas'); dc.width = 640; dc.height = 400
+  const dg = dc.getContext('2d')!, di = dg.createImageData(640, 400)
+  let sumDiffX = 0, sumDiffY = 0
+  for (let i = 0; i < a.length; i += 4) {
+    for (let c = 0; c < 3; c++) di.data[i + c] = Math.min(255, Math.abs(a[i + c]! - b[i + c]!) * 4)
+    di.data[i + 3] = 255
+    if (Math.max(Math.abs(a[i]! - b[i]!), Math.abs(a[i + 1]! - b[i + 1]!), Math.abs(a[i + 2]! - b[i + 2]!)) > 2) { sumDiffX += (i / 4) % 640; sumDiffY += Math.floor(i / 4 / 640) }
+  }
+  dg.putImageData(di, 0, 0)
+  out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit, differing_centre: differ ? [Math.round(sumDiffX / differ), Math.round(sumDiffY / differ)] : null }
   out.picture_zero_copy = zc.picture
+  out.picture_readback = rb.picture
+  out.picture_difference = dc.toDataURL('image/png')
   // grains: a crowd falls on a floor (motion rev 2, as mesh_view 0.1.13+); the grains drawn from the GPU state
   // buffer as it is, against grains placed from the read-back state — the same picture?
   const hz = 240, dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-0.5 / hz))
@@ -665,7 +678,7 @@ async function studioCheck(dev: any): Promise<unknown> {
     await sr.draw(0.6, 0.35)
     await dev.queue.onSubmittedWorkDone()
     const ms1 = performance.now() - t0
-    const c = document.querySelectorAll('canvas'); const pic = (c[c.length - 1] as HTMLCanvasElement).toDataURL('image/png')
+    const pic = await sr.capture(0.6, 0.35, undefined, 1, 640, 400)
     return { ms: +ms1.toFixed(2), picture: pic }
   }
   try {
