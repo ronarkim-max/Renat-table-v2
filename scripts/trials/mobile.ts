@@ -54,7 +54,7 @@ clock rate=${CR} duration=${DUR} audio=${AR}
 form = field_mesh(field=${JSON.stringify(join(parts))}, size=1.05, res=128)
 wx = noise(rate=0.15, amp=0.3)
 wy = noise(rate=0.11, amp=0.3)
-show = mesh_view(motion="(0.6 + 5.0 * (1.0 - r.z)) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)", solid="1.0 - p.z", bounce=0.4, friction=0.2, damping=0.08, motion_hz=240, bodies=pieces, joints=balls, reach=0.05, render="studio", environment=sky, sun_elevation=38, sun_azimuth=20, haze=2, clouds=0.3, metalness=0.2, roughness=0.35, clearcoat=0.6, hue=0.02, gi=6)
+show = mesh_view(motion="(0.6 + 5.0 * (1.0 - r.z)) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)", solid="1.0 - p.z", bounce=0.4, friction=0.2, damping=0.08, motion_hz=240, bodies=pieces, joints=balls, reach=0.05, render="studio", environment=sky, sun_elevation=38, sun_azimuth=20, haze=2, clouds=0.3, metalness=0.85, roughness=0.3, clearcoat=0.3, hue=0.07, gi=6, tilt=-22)
 form -> show.mesh; wx -> show.s1; wy -> show.s2
 ring = faust(code=${JSON.stringify(RING)})
 hard = map_range(in_min=0, in_max=1.0, out_min=0.2, out_max=1, clamp=true)
@@ -75,6 +75,7 @@ wx.amp @ 0..6 ramp 0.3..1.5
 wx.amp @ 14..${DUR} ramp 1.5..0.2
 wy.amp @ 0..6 ramp 0.3..1.2
 show.sun_elevation @ 0..${DUR} ramp 38..20
+show.orbit @ 0..${DUR} ramp -40..50
 `
 const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
 if (!low.ok) { console.log(JSON.stringify(low.errors, null, 1)); process.exit(1) }

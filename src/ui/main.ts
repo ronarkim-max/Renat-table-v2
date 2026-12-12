@@ -823,7 +823,7 @@ function fit(cv: HTMLCanvasElement) {
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
 
 // ---------------------------------------------------------------- live mesh views (mesh_view nodes)
-const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'sun_elevation', 'sun_azimuth'] as const
+const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'sun_elevation', 'sun_azimuth', 'orbit', 'tilt'] as const
 type ViewCtl = Record<(typeof VIEW_KEYS)[number], number>
 const isMeshView = (node: string) => view?.surfaces[node]?.module.id === 'renat.prim.mesh_view'
 /** A mesh_view's shape expression, if it moves the mesh (mesh_view ≥ 0.1.1; "p" = unchanged). */
@@ -1023,8 +1023,10 @@ function regionValueAt(regs: { from_s: number; to_s: number; mode: string; amoun
  * Current view controls of a mesh_view node. With sound on: its parameters + the live values of its
  * connected inputs read from the audio thread (taps). Otherwise: the batch result at the playhead.
  */
+/** the hand's pitch with the work's tilt (mesh_view ≥ 0.1.23, degrees), kept short of straight up or down */
+function camPitch(pitch: number, tilt: number): number { return Math.max(-1.45, Math.min(1.45, pitch + (tilt * Math.PI) / 180)) }
 function viewControls(node: string): ViewCtl {
-  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0, sun_elevation: 35, sun_azimuth: -40 }
+  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0, sun_elevation: 35, sun_azimuth: -40, orbit: 0, tilt: 0 }
   const surf = view?.surfaces[node]
   for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
   if (audio && live.values && live.taps.some(tp => tp.view === node)) {
@@ -1294,7 +1296,7 @@ function paintLane(el: HTMLElement) {
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
       const c = isMeshView(w.node) ? viewControls(w.node) : null
       const m = (isMeshView(w.node) && !motionOf(w.node) ? timedFieldMesh(w.node, () => paintLane(el)) : null) ?? out as MeshOut
-      paintStudio(el, null, m, v.yaw + (c ? c.turn * 2 * Math.PI : 0), v.pitch, c ? hueTint(c.hue) : undefined, c?.scale ?? 1)
+      paintStudio(el, null, m, v.yaw + (c ? c.turn * 2 * Math.PI + (c.orbit * Math.PI) / 180 : 0), camPitch(v.pitch, c?.tilt ?? 0), c ? hueTint(c.hue) : undefined, c?.scale ?? 1)
       el.querySelector('.v')!.textContent = `${(out as MeshOut).vertices.length} 정점 · 스튜디오(${(el as any).__studioBackend ?? '준비 중'}) · 움직임·모양 식은 WebGPU에서`
       return
     }
@@ -1314,7 +1316,7 @@ function paintLane(el: HTMLElement) {
         const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
         if (mo && mw && !tooMany) { if (mo.pieces) poseLaneMotion(el, st, w.node, mo.hz, m); else stepLaneMotion(el, st, w.node, mw, mo, m) }
         const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
-        if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, field)
+        if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw + c.turn * 2 * Math.PI + (c.orbit * Math.PI) / 180, camPitch(v.pitch, c.tilt), hueTint(c.hue), c.scale, field)
         else st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
         const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${say(li, fl, '빛 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}${tooMany ? ` · 점끼리 간격은 정점 32768개까지(이 형상 ${m.vertices.length}개): 움직이지 않음` : ''}`
@@ -2175,7 +2177,7 @@ async function drawInspector() {
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   // a mesh view's studio values (material, grains, sky, lens) in their own section: open when the work draws in the
   // studio, folded otherwise (they do nothing in the plain view), so the shape and motion values are not buried
-  const studioIds = new Set(['roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'environment', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'tone', 'gi'])
+  const studioIds = new Set(['roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'environment', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'tone', 'gi', 'orbit', 'tilt'])
   const studioCtl = selected && isMeshView(selected) ? s.controls.filter(c => studioIds.has(c.id)) : []
   for (const c of s.controls) if (!studioCtl.includes(c)) root.append(controlEl(selected, c))
   if (studioCtl.length) {
