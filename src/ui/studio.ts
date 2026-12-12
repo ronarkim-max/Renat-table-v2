@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -93,7 +93,11 @@ export class StudioRenderer {
     // what the passes after the scene read: its normals always (with occlusion), its diffuse colour for bounced
     // light, its metalness and roughness for reflections
     const reflect = withAo && this.reflectOn
-    if (withAo) scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), ...(this.giOn ? { diffuseColor } : {}), ...(reflect ? { metalness, roughness } : {}) }))
+    // (metalness and roughness share one image: five half-float images are 40 bytes a pixel, past WebGPU's default
+    // limit of 32, and every pipeline of the scene failed to build, a black film; PC Quicksilver, SwiftShader WebGPU)
+    if (withAo) scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), ...(this.giOn ? { diffuseColor } : {}), ...(reflect ? { metalrough: vec2(metalness, roughness) } : {}) }))
+    // the normals packed in 8 bits, as in the Three.js examples (a quarter of the bytes)
+    if (withAo) { const nt = scenePass.getTexture('normal'); nt.type = THREE.UnsignedByteType }
     if (withAo && this.giOn) {
       // light that bounces (mesh_view 0.1.22 `gi`): Three.js SSGI (screen-space indirect light and occlusion, after
       // SSRT3), its occlusion in place of GTAO's; no temporal filtering, so each frame is the same however often it
@@ -119,11 +123,11 @@ export class StudioRenderer {
       // only
       const depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
-      const metal = scenePass.getTextureNode('metalness').r
+      const mr = scenePass.getTextureNode('metalrough'), metal = mr.r
       // what it reflects: the scene's own colour image (SSR samples it at the hit; the occlusion-shaded colour is an
       // expression, not an image, and with it the SSR shader failed to build, "colorNode.sample is not a function",
       // so it drew nothing at all)
-      const r = ssr(scenePass.getTextureNode('output'), depth, nrm, { metalnessNode: metal, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: false, camera: this.camera } as any) as any
+      const r = ssr(scenePass.getTextureNode('output'), depth, nrm, { metalnessNode: metal, roughnessNode: mr.g, reflectNonMetals: false, camera: this.camera } as any) as any
       r.maxDistance.value = Math.max(1, this.restRadius * 3); r.thickness.value = Math.max(0.02, this.restRadius * 0.05); r.quality.value = 0.6
       // added to the colour, on metal only. SSR's rgb is already the reflection weighed by its fall-off and Fresnel,
       // and its alpha is the hit's distance (for its blur), not a strength: mixing by it, as before, mixed the frame
