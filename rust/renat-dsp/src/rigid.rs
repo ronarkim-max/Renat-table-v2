@@ -670,7 +670,18 @@ mod tests {
         r.step(&force, &sig, Some(&mut p));
         let mut dp: u64 = 0xcbf29ce484222325;
         for x in &p { for b in x.to_bits().to_le_bytes() { dp = (dp ^ b as u64).wrapping_mul(0x100000001b3) } }
-        eprintln!("mobile trial digests hulls {dh:016x} run {dp:016x}");
+        // where a difference starts: the poses' digest every 100 steps; and the same run without continuous collision.
+        // Linux x86-64: marks 9a97 c8b5 6073 8352 710a 082b e3f5 361a 0cdd e8e9 8036 5e6f 5a21 08bd a29a 9507 ca1b 303a
+        // 9e5c be71 3c4f 0522 8d36 7c30, no-ccd = run (06feca760c0a2a2b); Windows (6468f65): run d3467d07fa0bd3df
+        let mut marks = Vec::new();
+        for c in p.chunks(100 * 5 * 7) { let mut d: u64 = 0xcbf29ce484222325; for x in c { for b in x.to_bits().to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } } marks.push(format!("{:04x}", d & 0xffff)) }
+        let mut r2 = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
+        for h in r2.handles.clone() { r2.bodies[h].enable_ccd(false) }
+        let mut p2 = Vec::new();
+        r2.step(&force, &sig, Some(&mut p2));
+        let mut d2: u64 = 0xcbf29ce484222325;
+        for x in &p2 { for b in x.to_bits().to_le_bytes() { d2 = (d2 ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("mobile trial digests hulls {dh:016x} run {dp:016x} no-ccd {d2:016x} marks {}", marks.join(" "));
         assert_eq!((dh, dp), MOBILE_TRIAL_DIGESTS, "hulls, run");
     }
     #[test]
