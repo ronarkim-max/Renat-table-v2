@@ -106,7 +106,7 @@ export async function renderStudy(dir: string, score: string, edit: string | nul
       for (let i = 0; i < frames; i++) {
         const t = i / fps, k = i * (cr / fps)
         const signals = ['s1', 's2', 's3', 's4'].map(x => read(x, k))
-        const field = async (src: string, p = pos, n = normals) => {
+        const field = async (src: string, p: Float32Array = pos, n: Float32Array = normals) => {
           const value = await s.evalField(src, p, n, t, signals)
           if (value.length !== pos.length || !value.every(Number.isFinite)) throw new Error('failed vertex field at frame ' + i)
           return value
