@@ -114,3 +114,26 @@ test('a checkpoint the Rust engine takes mid-piece continues in the TypeScript g
   for (let i = 0; i < 48000; i += 128) { ref.process([L, R], 128); cont.process([L2, R2], 128); for (let j = 0; j < 128; j++) { const d = Math.abs(L[j]! - L2[j]!); if (d > 0 && first < 0) first = i + j; worst = Math.max(worst, d) } }
   assert.equal(worst, 0, `first difference ${first}; faust in plan: ${Object.keys(plan.faust ?? {})}; rust kernels: ${(r.state.kernels as any[]).map(x => x.id)}; state differences: ${diffs.join(' | ')}`)
 })
+
+test('an agent invents with Faust through Act: two drafts measured without changing the work, the chosen one committed', async t => {
+  const { startServer } = await import('../src/host/server.ts')
+  const s = await piece(t)
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base } = await ready
+  t.after(() => server.close())
+  const H = { 'x-renat-token': token, 'content-type': 'application/json' }
+  const act = async (body: object) => { const h = s.store.current.head; return (await fetch(`${base}/api/act`, { method: 'POST', headers: H, body: JSON.stringify({ origin: 'ai:inventor(test)', expected: { revision: h.revision, hash: h.hash }, ...body }) })).json() }
+  // two drafts of a new string: dark (strong damping) and bright (a fold after the string)
+  const dark = KS.replace('pm.ks(pm.f2l(freq), 0.4)', 'pm.ks(pm.f2l(freq), 0.9)')
+  const bright = KS.replace('* 0.3 <: _, _;', '* 0.3 : ef.cubicnl(0.6, 0) <: _, _;')
+  const head = s.store.current.head
+  const a = await act({ text: `ks.code = ${JSON.stringify(dark)}`, dry: true, probe: ['ks.out1'] })
+  const b = await act({ text: `ks.code = ${JSON.stringify(bright)}`, dry: true, probe: ['ks.out1'] })
+  assert.ok(a.ok && b.ok, JSON.stringify([a, b]).slice(0, 400))
+  assert.deepEqual(s.store.current.head, head, 'measuring drafts changes nothing')
+  const zc = (line: string) => Number(/zc (\d+)Hz/.exec(line)![1])
+  assert.ok(zc(b.probes[0]) > zc(a.probes[0]), `${a.probes[0]}\n${b.probes[0]}`)
+  const c = await act({ text: `ks.code = ${JSON.stringify(bright)}` })
+  assert.ok(c.ok, JSON.stringify(c))
+  assert.equal(s.store.current.content.nodes.ks!.params.code, bright)
+})

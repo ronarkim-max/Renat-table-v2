@@ -310,5 +310,6 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 결정: 기본 부품 `faust`(0.1.0) — 매개변수 `code`(Faust 원문), 입력 `in1, in2`(오디오), `k1..k4`(제어 → 프로그램 컨트롤 주소 순), 출력 `out1, out2`. 호스트가 faustwasm으로 한 번 컴파일(`src/host/faust.ts`, 원문 키 캐시, `-ftz 2`), 엔진은 렌더 전에 기다리고, 실시간 계획은 바이트를 싣고 간다(워크릿에는 컴파일러가 없다). 실행은 TS `Faust` 커널(WebAssembly 인스턴스), Rust는 `wasmi`로 같은 바이트.
 - 지키는 것: 실시간 콜백 안에서 컴파일·할당 없음(인스턴스는 init에서). WebAssembly 부동소수 연산은 결정적이라 TS = Rust = 브라우저가 같은 샘플. 공통 계약(LCE)은 바꾸지 않았다(기본 부품으로 들어감).
 - 근거: [evidence/faust-2026-12-12](../evidence/faust-2026-12-12/README.md). 작업 공간 검사기에는 컴파일하며 확인하는 Faust 편집기(`/api/faust/check`).
-- 남은 것: RENAT AI가 Faust로 새 처리 원리를 만들어 시험·측정하는 루프(제안 시험·probe와 결합), 출력 3개 이상·다채널, 프로그램 컨트롤을 이름으로 노출(지금은 k1..k4), PC(Windows) 실측.
+- 발명 루프: 에이전트가 Act `dry` + `probe`로 Faust 초안 둘(어두운 감쇠·밝은 접힘)을 작품을 바꾸지 않고 재고(영교차 밝기 비교), 고른 것을 한 번에 commit(`test/faust.test.ts`). Rust 체크포인트를 TS가 이어도 같은 샘플.
+- 남은 것: RENAT AI 모델이 이 경로를 실제로 쓰는 것(RENAT AI 저장소), 출력 3개 이상·다채널, 프로그램 컨트롤을 이름으로 노출(지금은 k1..k4), PC(Windows) 실측.
 
