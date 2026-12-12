@@ -26,9 +26,10 @@ for (let i = 0; i < 7; i++) {
   balls.push(`length(vec3(p.x - (${(R * Math.cos(a)).toFixed(3)}), p.y - (${(R * Math.sin(a)).toFixed(3)}), p.z - (${z.toFixed(3)}))) - ${rad.toFixed(3)}`)
 }
 const join = (xs: string[]): string => xs.length === 1 ? xs[0]! : `min(${join(xs.slice(0, xs.length >> 1))}, ${join(xs.slice(xs.length >> 1))})`
-// the bowl: rising 0.5 r² from 45 cm below, cut to a circle 2 m across above a flat base, edges rounded (2 cm)
+// the bowl: rising 0.5 r² from 45 cm below to a flat rim at 0 (the bowl alone met its wall in a knife edge, drawn
+// as a saw), 2.3 m across above a flat base, edges rounded (4 cm)
 const rmax = (a: string, b: string, r = 0.02) => `(min(max(${a}, ${b}), 0.0) + length(vec3(max(${a} + ${r}, 0.0), max(${b} + ${r}, 0.0), 0.0)) - ${r})`
-const BOWL = rmax(rmax('p.z + 0.45 - 0.5 * (p.x * p.x + p.y * p.y)', 'length(vec3(p.x, p.y, 0.0)) - 1.0'), '-0.6 - p.z')
+const BOWL = rmax(rmax(rmax('p.z + 0.45 - 0.5 * (p.x * p.x + p.y * p.y)', 'p.z', 0.04), 'length(vec3(p.x, p.y, 0.0)) - 1.15', 0.04), '-0.6 - p.z', 0.04)
 
 // a knock of steel on steel: a bright inharmonic bell (partials of a struck sphere), its pitch by the ball struck
 // (the first ball is the largest and lowest: a falling scale read upward, D lydian)
@@ -43,7 +44,7 @@ process = strike * v : pm.modalModel(4, (f, f*2.76, f*5.40, f*8.93), (1.6, 0.9, 
 const PIECE = `title "Quicksilver"
 clock rate=${CR} duration=${DUR} audio=${AR}
 balls = field_mesh(field=${JSON.stringify(join(balls))}, size=1.6, res=128)
-show = mesh_view(motion="vec3(0.0, 0.0, -9.8 * step(0.8 + 0.9 * floor((r.z - 0.15) / 0.2 + 0.5), t))", solid=${JSON.stringify(BOWL)}, bounce=0.45, friction=0.08, damping=0.02, motion_hz=240, bodies=pieces, render="studio", environment=sky, sun_elevation=9, sun_azimuth=-120, haze=6, clouds=0.25, roughness=0.05, metalness=1.0, clearcoat=0.0, colour="vec3(0.86, 0.87, 0.9)", reflect=1, gi=4, tilt=-8, orbit=20)
+show = mesh_view(motion="vec3(0.0, 0.0, -9.8 * step(0.8 + 0.9 * floor((r.z - 0.15) / 0.2 + 0.5), t))", solid=${JSON.stringify(BOWL)}, bounce=0.45, friction=0.08, damping=0.02, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.05, metalness=1.0, clearcoat=0.0, colour="vec3(0.86, 0.87, 0.9)", reflect=1, gi=4, tilt=-8, orbit=20)
 balls -> show.mesh
 bell = faust(code=${JSON.stringify(BELL)})
 hard = map_range(in_min=0, in_max=1.5, out_min=0.08, out_max=1, clamp=true)
