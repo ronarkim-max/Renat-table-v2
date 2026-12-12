@@ -1,0 +1,18 @@
+{
+ "work": "Struck pile (film)",
+ "revision": 1,
+ "hash": "2a642318d1a754426090273153f1d9d24b6e77ed196656faf743fa7f67108019",
+ "node": "show",
+ "fps": 30,
+ "width": 1280,
+ "height": 720,
+ "frames": 180,
+ "seconds": 6,
+ "frame_files": "frame-%05d.png",
+ "sound": "sound.wav",
+ "mp4": "film.mp4",
+ "encoder": "ffmpeg libx264 crf 16 + aac 320k",
+ "started": "2026-12-12T08:26:42.025Z",
+ "finished": "2026-12-12T08:27:11.551Z",
+ "problems": []
+}

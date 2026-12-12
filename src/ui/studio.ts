@@ -62,13 +62,13 @@ export class StudioRenderer {
       const pm = new THREE.PMREMGenerator(this.renderer)
       this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture
       this.scene.environmentIntensity = 0.9
-      this.pipeline = this.post(look.ao)
       // SMAA decodes its two lookup textures from images, asynchronously: frames drawn before they arrive are not
-      // antialiased (PC GTX 1660, 2026-12-12: the first renderer's pictures had jagged silhouettes, 3 % of pixels;
-      // a film's first frames would too). Ready means they are in.
-      const n = this.smaaNode as { _areaTexture?: { image?: HTMLImageElement }; _searchTexture?: { image?: HTMLImageElement } } | null
-      const imgs = [n?._areaTexture?.image, n?._searchTexture?.image].filter((i): i is HTMLImageElement => !!i)
-      return Promise.all(imgs.map(i => i.complete && i.naturalWidth > 0 ? undefined : new Promise<void>(r => { i.addEventListener('load', () => r(), { once: true }); i.addEventListener('error', () => r(), { once: true }) })))
+      // antialiased (PC GTX 1660, 2026-12-12). Ready means they are in.
+      // The chain is then built once more and that one is drawn with: on a device shared with RENAT's compute, the
+      // chain built at start-up drew differently (jagged silhouettes, other occlusion: 3-17 % of pixels), while one
+      // built afterwards matches a renderer on its own device to 16 pixels in 256000 (PC, 6acacc9).
+      this.pipeline = this.post(look.ao)
+      return this.smaaReady().then(() => { const first = this.pipeline; this.pipeline = this.post(look.ao); (first as { dispose?: () => void } | null)?.dispose?.(); return this.smaaReady() })
     }).then(() => {})
     this.backend = this.ready.then(() => ((this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2'))
   }
@@ -88,10 +88,17 @@ export class StudioRenderer {
     return p
   }
   private smaaNode: unknown = null
+  /** resolves when the current SMAA node's lookup images have loaded */
+  private smaaReady(): Promise<void> {
+    const n = this.smaaNode as { _areaTexture?: { image?: HTMLImageElement }; _searchTexture?: { image?: HTMLImageElement } } | null
+    const imgs = [n?._areaTexture?.image, n?._searchTexture?.image].filter((i): i is HTMLImageElement => !!i)
+    return Promise.all(imgs.map(i => i.complete && i.naturalWidth > 0 ? undefined : new Promise<void>(r => { i.addEventListener('load', () => r(), { once: true }); i.addEventListener('error', () => r(), { once: true }) }))).then(() => {})
+  }
   /** for checks: the post chain, full (default) / SMAA only / none; and whether Three.js runs in compatibility mode */
   setPost(mode: 'full' | 'smaa' | 'none'): void {
-    if (mode === 'none') { this.pipeline = null; return }
-    this.pipeline = this.post(mode === 'full')
+    const old = this.pipeline as { dispose?: () => void } | null
+    this.pipeline = mode === 'none' ? null : this.post(mode === 'full')
+    old?.dispose?.()
   }
   get compatibilityMode(): boolean | null { return (this.renderer.backend as { compatibilityMode?: boolean }).compatibilityMode ?? null }
 
