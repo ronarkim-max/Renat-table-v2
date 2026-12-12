@@ -92,7 +92,10 @@ function lex(s: string): Tok[] | string {
     if (s.startsWith('..', i)) { out.push({ k: 'sym', v: '..' }); i += 2; continue }
     // a number; "4..8" is 4, .., 8 (a point followed by a point is not a decimal point)
     const num = /^-?(\d+(?:\.(?!\.)\d*)?|\.\d+)([eE][-+]?\d+)?/.exec(s.slice(i))
-    if (num && (c !== '-' || !out.length || out[out.length - 1]!.k === 'sym' && out[out.length - 1]!.v !== ']' && out[out.length - 1]!.v !== ')')) { out.push({ k: 'num', v: num[0] }); i += num[0].length; continue }
+    // a minus starts a number after a symbol (not after ] or ), and after the word ramp (Act has no subtraction:
+    // `ramp -60..-120` is two numbers; it was refused, 2026-12-12, when a sun's azimuth swung below zero)
+    const prev = out[out.length - 1]
+    if (num && (c !== '-' || !prev || prev.k === 'sym' && prev.v !== ']' && prev.v !== ')' || prev.k === 'id' && prev.v === 'ramp')) { out.push({ k: 'num', v: num[0] }); i += num[0].length; continue }
     const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(i))
     if (id) { out.push({ k: 'id', v: id[0] }); i += id[0].length; continue }
     if (s.startsWith('->', i)) { out.push({ k: 'sym', v: '->' }); i += 2; continue }

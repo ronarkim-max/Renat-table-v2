@@ -318,6 +318,12 @@ test('time ranges in Act: written, read back as lines, the round trip keeps them
   assert.deepEqual(after.nodes.osc!.regions!.amp, c.nodes.osc!.regions!.amp)
   const out = await s.render()
   assert.equal(out.nodes.lp!.status, 'ok')
+  // negative values in a ramp (as the grammar allows): an offset swinging below zero, read back the same
+  const neg = lowerAct(c, reg, 'lfo.offset @ 0..1 ramp -0.5..-0.1\nlfo.offset @ 0..0.5 += -0.25\n')
+  assert.ok(neg.ok, JSON.stringify(neg))
+  const withNeg = applyOps(c, neg.ok ? neg.ops : [], reg, 'human').next
+  assert.deepEqual(withNeg.nodes.lfo!.regions!.offset, [{ from_s: 0, to_s: 1, mode: 'ramp', amount: -0.5, to: -0.1 }, { from_s: 0, to_s: 0.5, mode: 'add', amount: -0.25 }])
+  assert.match(renderAct(withNeg, reg), /^lfo\.offset @ 0\.\.1 ramp -0\.5\.\.-0\.1$/m)
 })
 
 test('one cause, named once: a line using a node whose own line failed points at that line', t => {
