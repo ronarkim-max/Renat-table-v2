@@ -412,6 +412,12 @@ export class StudioRenderer {
     this.drawNow(yaw, pitch, tint, scale, width, height)
     ctx.drawImage(this.canvas, 0, 0, width, height)
   }
+  /** for checks: one frame at the view's own size (as a lane draws), read in the same task */
+  async drawAndRead(yaw: number, pitch: number): Promise<string> {
+    await this.ready
+    this.drawNow(yaw, pitch)
+    return this.canvas.toDataURL('image/png')
+  }
   private drawNow(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, width?: number, height?: number): void {
     const dpr = width ? 1 : devicePixelRatio || 1, w = width ?? Math.max(1, this.canvas.clientWidth), h = height ?? Math.max(1, this.canvas.clientHeight)
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false)

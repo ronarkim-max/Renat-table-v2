@@ -724,6 +724,24 @@ async function studioCheck(dev: any): Promise<unknown> {
   out.picture_stage_none_shared = (zc.stages as any).none; out.picture_stage_none_separate = (rb.stages as any).none
   zc.stages = rb.stages = rbShared.stages = zcLast.stages = zcOneSize.stages = rbOneSize.stages = undefined as any
   out.picture_resized_once = resizedOnce; out.picture_one_size = rbOneSize.picture
+  // what a lane shows: 40 frames drawn at its own size, then read; and the same after a priming resize first
+  const laneLike = async (prime: boolean) => {
+    const st = (await MeshRenderer.create(mk(320, 200)))!
+    st.setMesh(verts, faces)
+    const sr = new StudioRenderer(mk(640, 400), undefined)
+    sr.setMesh(verts, faces); await sr.whenReady()
+    if (prime) for (let k = 0; k < 4; k++) await sr.capture(0.6, 0.5, undefined, 1, 1280, 800)
+    let pic = ''
+    for (let k = 0; k < 40; k++) {
+      const d = await st.deformed({ wgsl: f.wgsl, colour: cf.wgsl, t: k / 60, s: [0, 0, 0, 0] }); if (d) sr.setDeformed(d.pos, d.nrm, d.col)
+      if (k < 39) await sr.draw(0.6, 0.5); else pic = await sr.drawAndRead(0.6, 0.5)
+    }
+    sr.dispose(); st.dispose()
+    return pic
+  }
+  const laneA = await laneLike(false), laneB = await laneLike(true)
+  out.lane = { device_pixel_ratio: devicePixelRatio, lane_vs_lane_primed: await pairDiff(laneA, laneB) }
+  out.picture_lane = laneA; out.picture_lane_primed = laneB
   out.picture_readback_shared = rbShared.picture
   out.picture_zero_copy = zc.picture
   out.picture_readback = rb.picture
