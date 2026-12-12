@@ -320,6 +320,9 @@ const DEFS: Def[] = [
       // changes over the piece); the mesh output itself (motion, collisions, the batch) is the form at t = 0
       // 0.1.1: s1..s4 the field reads (values to turn by hand: the form, and its topology, follow)
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null], '1', 'rebuild')),
+      // 0.1.3: each vertex moved onto the surface itself (two Newton steps along the field's gradient): a surface cut
+      // from a grid lies off a curved one by up to a cell, which shows as rings and fluting where light grazes
+      { id: 'snap', type: 'boolean', default: true, update: 'rebuild', modulatable: false },
     ],
   },
   {

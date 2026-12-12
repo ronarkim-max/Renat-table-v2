@@ -187,7 +187,9 @@ fn handle(req: &Value) -> Result<Value, String> {
             if !(half > 0.0 && half.is_finite()) { return Err("half must be > 0".into()) }
             let sv: Vec<f32> = req["s"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
             let s4 = [sv.first().copied().unwrap_or(0.0), sv.get(1).copied().unwrap_or(0.0), sv.get(2).copied().unwrap_or(0.0), sv.get(3).copied().unwrap_or(0.0)];
-            let (v, f) = renat_ir::polygon::polygonize_at(&e, half, res, s4, req["t"].as_f64().unwrap_or(0.0) as f32);
+            let (mut v, f) = renat_ir::polygon::polygonize_at(&e, half, res, s4, req["t"].as_f64().unwrap_or(0.0) as f32);
+            // field_mesh ≥ 0.1.3 "snap": each vertex moved onto the surface itself
+            if req["snap"].as_bool() == Some(true) { renat_ir::polygon::refine(&e, &mut v, s4, req["t"].as_f64().unwrap_or(0.0) as f32, 2.0 * half / res as f32) }
             Ok(json!({ "vertices": v, "faces": f, "uses_time": e.uses_time }))
         }
         "motion" | "motion_run" | "motion_probe" => {

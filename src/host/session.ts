@@ -633,7 +633,7 @@ export class Session extends EventEmitter {
     if (!n || !e || e.manifest.module.id !== 'renat.prim.field_mesh') return { ok: false, error: 'not a field_mesh node' }
     const p = resolveParams(e.manifest, n.params) as Record<string, unknown>
     try {
-      const r = await rust.request({ cmd: 'field_mesh', src: String(p['field'] ?? ''), half: Number(p['size'] ?? 1.5), res: Number(p['res'] ?? 32), s: [1, 2, 3, 4].map(k => Number(p[`s${k}`] ?? 0)), t })
+      const r = await rust.request({ cmd: 'field_mesh', src: String(p['field'] ?? ''), half: Number(p['size'] ?? 1.5), res: Number(p['res'] ?? 32), s: [1, 2, 3, 4].map(k => Number(p[`s${k}`] ?? 0)), ...(p['snap'] === true ? { snap: true } : {}), t })
       return { ok: true, vertices: r.vertices, faces: r.faces, uses_time: r.uses_time }
     } catch (x) { return { ok: false, error: (x as Error).message } }
   }
