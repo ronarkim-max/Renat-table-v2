@@ -3,6 +3,8 @@
  * candidate and what the pitch button reads. Plain arithmetic on the batch render, deterministic.
  */
 
+import { pitchCorrelations } from './pitch-correlation.ts'
+
 /** Pitch by autocorrelation: the first strong peak (≥ 80 % of the best, avoids an octave below), parabolic refinement. */
 export function pitchAt(v: Float64Array, rate: number, a: number, n: number): { hz: number; clarity: number } | null {
   a = Math.max(0, Math.min(v.length - 2, a)); n = Math.min(n, v.length - a - 1)
@@ -12,14 +14,31 @@ export function pitchAt(v: Float64Array, rate: number, a: number, n: number): { 
   const ac = (L: number) => { let x = 0; for (let i = a; i + L < a + n; i++) x += (v[i]! - mean) * (v[i + L]! - mean); return x / (n - L) }
   const e0 = ac(0)
   if (!(e0 > 1e-12)) return null
-  const vals: number[] = []; for (let L = minLag; L <= maxLag; L++) vals.push(ac(L))
-  const best = Math.max(...vals)
-  let k = vals.findIndex((x, i) => x >= 0.8 * best && i > 0 && x >= vals[i - 1]! && x >= (vals[i + 1] ?? -Infinity))
-  // no peak inside the range: the strongest at an end of it is not a period (a chirp, a fading hit, a
-  // tone below 20 Hz) — no pitch rather than the range's edge
-  if (k < 0) { k = vals.indexOf(best); if (k <= 0 || k >= vals.length - 1) return null }
-  const y0 = vals[k - 1] ?? vals[k]!, y1 = vals[k]!, y2 = vals[k + 1] ?? vals[k]!, d = y0 - 2 * y1 + y2
-  const lag = minLag + k + (d !== 0 ? (0.5 * (y0 - y2)) / d : 0)
+  // The FFT only screens candidates. Resolve borderline comparisons directly,
+  // and always recompute the three interpolation values in their original order.
+  let L = -1
+  if (Number.isInteger(n) && Number.isInteger(a) && n * (maxLag - minLag) >= 250_000 &&
+      n + maxLag <= 262144 && Number.isFinite(e0)) {
+    const vals = pitchCorrelations(v, a, n, mean, maxLag)
+    let best = -Infinity
+    for (let i = minLag; i <= maxLag; i++) best = Math.max(best, vals[i]!)
+    const tol = 1e-8 * e0
+    for (let i = minLag + 1; i <= maxLag; i++) {
+      const x = vals[i]!, left = vals[i - 1]!, right = vals[i + 1] ?? -Infinity
+      if (x < .8 * best - tol || x < left - tol || x < right - tol) continue
+      if (x > .8 * best + tol && x > left + tol && x > right + tol) L = i
+      break
+    }
+  }
+  if (L < 0) {
+    const vals: number[] = []; for (let i = minLag; i <= maxLag; i++) vals.push(ac(i))
+    const best = Math.max(...vals)
+    let k = vals.findIndex((x, i) => x >= 0.8 * best && i > 0 && x >= vals[i - 1]! && x >= (vals[i + 1] ?? -Infinity))
+    if (k < 0) { k = vals.indexOf(best); if (k <= 0 || k >= vals.length - 1) return null }
+    L = minLag + k
+  }
+  const y0 = ac(L - 1), y1 = ac(L), y2 = L < maxLag ? ac(L + 1) : y1, d = y0 - 2 * y1 + y2
+  const lag = L + (d !== 0 ? (0.5 * (y0 - y2)) / d : 0)
   return { hz: rate / lag, clarity: y1 / e0 }
 }
 
