@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -212,7 +212,7 @@ export class StudioRenderer {
     const be = this.renderer.backend as any
     be.get(ip).buffer = pos; be.get(inr).buffer = nrm
     if (col) { const ic = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('color', new THREE.InterleavedBufferAttribute(ic, 3, 0)); be.get(ic).buffer = col }
-    if (lit) { const il = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('lightf', new THREE.InterleavedBufferAttribute(il, 1, 0)); be.get(il).buffer = lit }
+    if (lit) { const il = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('lightv', new THREE.InterleavedBufferAttribute(il, 3, 0)); be.get(il).buffer = lit }
     ;(be.get(ip) as any).version = ip.version; (be.get(inr) as any).version = inr.version
     this.geo = g; this.mesh.geometry = g
     this.mesh.frustumCulled = false // the GPU moves it: the CPU bounds would be stale
@@ -221,13 +221,14 @@ export class StudioRenderer {
   private boundLit: unknown = null
   private workLight = false
   /**
-   * The work's light expression (gpu.ts light pass: the plain view's 0.25 + 0.75·|n·l| per vertex) multiplies the
-   * base colour; the environment, shadows and occlusion stay physical. Off: the material's colour as it is.
+   * The work's light expression (gpu.ts light pass: the light vector per vertex; here 0.25 + 0.75·|n·l| per pixel,
+   * as the plain view) multiplies the base colour; the environment, shadows and occlusion stay physical.
    */
   private useWorkLight(on: boolean): void {
     if (this.workLight === on) return
     this.workLight = on
-    this.mat.colorNode = on ? vec4(materialColor.mul(attribute('lightf', 'float')), 1.0) : null
+    // per pixel, as the plain view: the interpolated light vector against the interpolated normal (both in the form's space)
+    this.mat.colorNode = on ? vec4(materialColor.mul(abs(dot(normalize(normalLocal), attribute('lightv', 'vec3'))).mul(0.75).add(0.25)), 1.0) : null
     this.mat.needsUpdate = true
   }
   private boundPos: unknown = null
@@ -283,9 +284,9 @@ export class StudioRenderer {
     const n = Math.min(this.count, pos4.length / 4)
     this.useVertexColours(col4 !== null)
     if (lit4) {
-      let l = this.geo.getAttribute('lightf') as THREE.BufferAttribute | undefined
-      if (!l || l.count !== this.count) { l = new THREE.BufferAttribute(new Float32Array(this.count), 1); this.geo.setAttribute('lightf', l) }
-      for (let i = 0; i < n; i++) l.setX(i, lit4[i * 4]!)
+      let l = this.geo.getAttribute('lightv') as THREE.BufferAttribute | undefined
+      if (!l || l.count !== this.count) { l = new THREE.BufferAttribute(new Float32Array(this.count * 3), 3); this.geo.setAttribute('lightv', l) }
+      for (let i = 0; i < n; i++) l.setXYZ(i, lit4[i * 4]!, lit4[i * 4 + 1]!, lit4[i * 4 + 2]!)
       l.needsUpdate = true
     }
     this.useWorkLight(lit4 !== null)

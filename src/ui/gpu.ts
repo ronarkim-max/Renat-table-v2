@@ -91,8 +91,9 @@ ${colour ? `@group(0) @binding(5) var<storage, read_write> cout: array<vec4f>;\n
 }`
 
 /**
- * The work's light expression per vertex for the studio (after the normals pass): the plain view's brightness
- * 0.25 + 0.75·|n·l| at the deformed position and normal, into lout.x. The studio multiplies its base colour by it.
+ * The work's light expression per vertex for the studio (after the normals pass): the light vector l at the
+ * deformed position and normal, into lout.xyz. The studio, like the plain view, interpolates it and takes
+ * 0.25 + 0.75·|n·l| per pixel, multiplying its base colour by it.
  */
 const lightWgsl = (light: string) => /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
@@ -106,7 +107,7 @@ ${light}
   if (i >= arrayLength(&lout)) { return; }
   let p = pout[i].xyz; let n = nout[i].xyz;
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
-  lout[i] = vec4f(0.25 + 0.75 * abs(dot(nn, light(p, nn, u.ft.x, u.fs))), 0.0, 0.0, 1.0);
+  lout[i] = vec4f(light(p, nn, u.ft.x, u.fs), 0.0);
 }`
 
 /** Vertex normals of the deformed surface: the sum of its faces' cross products (as meshNormals on the CPU). */

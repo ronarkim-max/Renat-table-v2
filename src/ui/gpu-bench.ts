@@ -755,11 +755,14 @@ async function studioCheck(dev: any): Promise<unknown> {
     const enc = st.gpuDevice.createCommandEncoder(); enc.copyBufferToBuffer(g.lit, 0, rb2, 0, g.count * 16); st.gpuDevice.queue.submit([enc.finish()])
     await rb2.mapAsync(1); const inPlace = new Float32Array(rb2.getMappedRange().slice(0)); rb2.unmap()
     const d = (await st.deformed(field))!
+    // the light vector per vertex (both paths the same bytes); the brightness the plain view's rule gives at each vertex
     let same = 0, top = 0, nt = 0, bottom = 0, nb = 0, side = 0, ns = 0
     for (let i = 0; i < g.count; i++) {
-      if (inPlace[i * 4] === d.lit![i * 4]) same++
-      const nz = d.nrm[i * 4 + 2]! / (Math.hypot(d.nrm[i * 4]!, d.nrm[i * 4 + 1]!, d.nrm[i * 4 + 2]!) || 1)
-      if (nz > 0.7) { top += d.lit![i * 4]!; nt++ } else if (nz < -0.7) { bottom += d.lit![i * 4]!; nb++ } else if (Math.abs(nz) < 0.2) { side += d.lit![i * 4]!; ns++ }
+      if (inPlace[i * 4] === d.lit![i * 4] && inPlace[i * 4 + 1] === d.lit![i * 4 + 1] && inPlace[i * 4 + 2] === d.lit![i * 4 + 2]) same++
+      const nl = Math.hypot(d.nrm[i * 4]!, d.nrm[i * 4 + 1]!, d.nrm[i * 4 + 2]!) || 1
+      const b = 0.25 + 0.75 * Math.abs((d.nrm[i * 4]! * d.lit![i * 4]! + d.nrm[i * 4 + 1]! * d.lit![i * 4 + 1]! + d.nrm[i * 4 + 2]! * d.lit![i * 4 + 2]!) / nl)
+      const nz = d.nrm[i * 4 + 2]! / nl
+      if (nz > 0.7) { top += b; nt++ } else if (nz < -0.7) { bottom += b; nb++ } else if (Math.abs(nz) < 0.2) { side += b; ns++ }
     }
     const sr = new StudioRenderer(mk(640, 400), undefined, st.gpuDevice)
     sr.setMesh(verts, faces); await sr.whenReady()
