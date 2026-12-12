@@ -1,5 +1,19 @@
 # 기술 포트폴리오 — 연구 자산과 선택 지도
 
+## 2026-12-12 — 병목 재정렬: 외부 성과 흡수와 잔여 연구
+
+12-11 사용자 지시의 실제 실행 보강. 사용자 감상에서 현재 시각 작품의 정적 구성과 전문 조형/렌더 품질 부족이 지적됐다. 이는 정적 미학 자체가 잘못이라는 의미가 아니다. 실제 엔진 표현 상한과 창작자가 활용한 능력을 분리하고, 검증된 외부 구현을 내장·개조하여 실제 표현 상한을 빠르게 높인다. [융합 시험](https://github.com/ronarkim-max/Renat-table-v2/blob/6704f276974867082899495154a29f2d8a30c1d6/evidence/fusion-2026-12-12/README.md)의 Faust/libm 재사용, 물리–오디오 피드백 및 성능 병목은 구체적인 사례다. 아래는 연구 참고 후보이며 중복 런타임 구축/전체 설치 지시가 아니다.
+
+| 실제 병목 | 우선 조사·흡수할 공개 원본 예시 | Table 고유 잔차 |
+|---|---|---|
+| 현대적 렌더·재질·조명·색관리 | [Filament](https://github.com/google/filament), [Bevy](https://github.com/bevyengine/bevy), [Babylon.js](https://github.com/BabylonJS/Babylon.js), [Three.js](https://github.com/mrdoob/three.js), [OpenPBR](https://github.com/AcademySoftwareFoundation/OpenPBR), [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO), 기존 Jolteon 후보/통합 구현 | Graph→렌더/관측·상태/편집·규칙 확장, 전문 품질/실시간과 최종 렌더의 비용 비교. 하나의 적합한 기반 우선 |
+| 형상·동적 표현·애니메이션·물리 | 기존 Sculta/Fidget/Manifold/meshoptimizer, [Rapier](https://rapier.rs/docs/), 기존 Bevy/물리 및 애니메이션 통합 | 실제 공통 시간·상태·가변 인과/법칙·인간 직접 편집, 결정성·실시간·복구. 일반 솔버 자체 재발명 축소 |
+| Faust 네이티브 비용 및 DSP 확장 | [Faust 공식 embedding/백엔드](https://faustdoc.grame.fr/manual/embedding/), [Wasmtime](https://github.com/bytecodealliance/wasmtime), 기존 Faust–Cmajor/Godot/BespokeSynth 등의 통합, AOT/JIT/native 후보 | 기존 ABI/상태/버전/실시간 보호·결정성·격리의 검증. wasmi 대비 동일 실제 부하에서 판단; JIT 강제 아님 |
+| 동기·미디어·감각 관측 | 기존 FFmpeg/OpenCV/WebGPU·공개 미디어 실행/편집 통합, Cochlea 및 기존 분석/probe | 공통 clock, 선택적 관측과 실제 감각 비교, 인과 및 작품 revision 연결 |
+| 안정성·UX·편집·저장 | 검증된 외부 파일 트랜잭션/장애 주입/편집/호스트 패턴 및 기존 감사 기록 | World Graph/Revision·Typed ABI·Execution Islands·인간 주권·독립 실행·실시간 회귀; 실제 작품에서 검증 |
+
+외부 앱에 의존하지 않는 제품은 적법한 코드/라이브러리의 내장과 양립한다. 공개 코드/라이선스/실제 버전·Windows/GTX1660 환경·배포/메모리/속도·작품 품질 검증 후 필요한 기능만 선택. 기존 P0~P5/VEP와 공통 계약/승인 유지, 전문 품질을 이유로 중복 엔진 또는 전체 재작성 금지. 검증된 외부 결과가 해결한 일반 문제는 불필요하게 재실험하지 않는다. 실제 작품과 동일 조건에서 비교하고 외부가 해결하지 못한 고유 잔차만 구현한다.
+
 ## 2026-12-12 — AI-native 표현·실행 초경량화: Sculta 및 다매체 기술 흡수
 
 사용자 요청에 따른 개발 방향/공개 자료 조사. 개별 기술 및 이미 통합한 연구·구현을 먼저 재사용·개조하고 필요한 잔차만 직접 연구한다. 기존 P0~P5와 3-Primitive Core, 독립 실행, 인간 주권, 실시간 안전/권리/승인은 그대로. 아래는 채택/설치/실측 완료 목록이 아니다. 외부 프로젝트의 README/논문/공식 문서 조회(2026-12-12) 기준이며, 도입 시 소스 commit·라이선스·빌드 옵션·원시 로그를 고정/확인한다. 특정 버전 수치를 제품 전체나 독립 재현 결과로 해석하지 않는다.
