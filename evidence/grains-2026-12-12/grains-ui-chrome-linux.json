@@ -1,0 +1,37 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the work's studio view opens in studio by itself",
+   "passed": true
+  },
+  {
+   "step": "the studio view draws (backend named)",
+   "passed": true,
+   "detail": "2880 정점 · 스튜디오(WebGL2) · 움직임·모양 식은 WebGPU에서"
+  },
+  {
+   "step": "the form is shaded (many tones)",
+   "passed": true,
+   "detail": 143
+  },
+  {
+   "step": "grains: not checked here (no WebGPU, so no motion)",
+   "passed": null,
+   "detail": "rest"
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "the work did not change (a view setting)",
+   "passed": true
+  },
+  {
+   "step": "switched by hand for this view: the plain view",
+   "passed": true
+  }
+ ]
+}

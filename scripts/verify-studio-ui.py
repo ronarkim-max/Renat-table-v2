@@ -49,6 +49,12 @@ try:
         im = Image.open(studio_png).convert("RGB").resize((96, 48))
         tones = len({(r >> 3, g >> 3, b_ >> 3) for r, g, b_ in im.getdata()})
         check("the form is shaded (many tones)", tones > 40, tones)
+        if "--grains" in sys.argv:
+            path = pg.evaluate("[...document.querySelectorAll('.lane.mesh')].map(c => c.__studioPath).find(Boolean) || ''")
+            if "움직임·모양 식은 WebGPU에서" in v:  # no WebGPU here: there is no motion to draw grains from (checked on the PC)
+                steps.append({"step": "grains: not checked here (no WebGPU, so no motion)", "passed": None, "detail": path})
+            else:
+                check("the moving points are drawn as grains (from the motion state)", "grains" in path, path)
         check("no page errors", not errors, errors[:3])
         check("the work did not change (a view setting)", head() == before)
         lane.locator(".studio-toggle").click(); time.sleep(1)
