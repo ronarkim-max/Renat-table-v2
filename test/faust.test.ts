@@ -137,3 +137,9 @@ test('an agent invents with Faust through Act: two drafts measured without chang
   assert.ok(c.ok, JSON.stringify(c))
   assert.equal(s.store.current.content.nodes.ks!.params.code, bright)
 })
+
+test('limits: an over-long program or one asking for too much memory is refused with a reason', async () => {
+  const { compileFaust } = await import('../src/host/faust.ts')
+  await assert.rejects(compileFaust('process = 0;' + ' '.repeat(70000)), /longer than/)
+  await assert.rejects(compileFaust('import("stdfaust.lib"); process = @(10000000) <: _, _;'), /MB of memory/)
+})
