@@ -358,7 +358,8 @@ export class MeshRenderer {
     return d ? new MeshRenderer(d, canvas) : null
   }
 
-  setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array): void {
+  /** keepFrame: a form changing over time keeps the framing it had (the camera does not jump with each new form) */
+  setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array, keepFrame = false): void {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as number[][]).flat())
     // Typed index arrays are used as-is (spreading millions of indices into push() overflows the stack).
     let idx: Uint32Array
@@ -371,8 +372,10 @@ export class MeshRenderer {
     const nrm = normals(pos, idx)
     let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
     for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, pos[i + k]!); hi[k] = Math.max(hi[k]!, pos[i + k]!) }
-    this.center = lo.map((l, k) => (l + hi[k]!) / 2)
-    this.radius = Math.max(1e-6, Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2)
+    if (!keepFrame || !this.radius) {
+      this.center = lo.map((l, k) => (l + hi[k]!) / 2)
+      this.radius = Math.max(1e-6, Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2)
+    }
     const mk = (data: ArrayBufferView, usage: number) => {
       const b = this.device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPU.COPY_DST })
       this.device.queue.writeBuffer(b, 0, data)

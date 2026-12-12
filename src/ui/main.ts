@@ -874,6 +874,17 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
 }
 /** field_mesh forms by time (/api/field-mesh), per render; fields that do not read t are remembered as still */
 const timedMeshes = new Map<string, MeshOut | 'pending'>(), stillFields = new Set<string>()
+/** forms per second of a field that reads t: 24 while playing; a film asks for its frames' (and shutter's) own times */
+let fieldQuantum = 24
+/** true while the form of this view's field at the playhead has been asked for and not yet come (a film frame waits) */
+function timedMeshPending(viewNode: string): boolean {
+  if (!view || !render) return false
+  const e = Object.values(view.content.edges).find(x => x.to.node === viewNode && x.to.port === 'mesh')
+  if (!e) return false
+  const still = `${render.hash}\n${e.from.node}`
+  if (stillFields.has(still)) return false
+  return timedMeshes.get(`${still}\n${Math.round(viewTime() * fieldQuantum) / fieldQuantum}`) === 'pending'
+}
 function timedFieldMesh(viewNode: string, ready: () => void): MeshOut | null {
   if (!view || !render) return null
   const e = Object.values(view.content.edges).find(x => x.to.node === viewNode && x.to.port === 'mesh')
@@ -883,7 +894,7 @@ function timedFieldMesh(viewNode: string, ready: () => void): MeshOut | null {
   if (!(a! > 0 || b! > 1 || (b === 1 && c! >= 2))) return null
   const still = `${render.hash}\n${e.from.node}`
   if (stillFields.has(still)) return null
-  const tq = Math.round(viewTime() * 24) / 24, key = `${still}\n${tq}`, have = timedMeshes.get(key)
+  const q = fieldQuantum, tq = Math.round(viewTime() * q) / q, key = `${still}\n${tq}`, have = timedMeshes.get(key)
   if (have && have !== 'pending') return have
   // until it arrives: the nearest form already here
   let near: MeshOut | null = null, best = Infinity
@@ -1040,7 +1051,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   // over the plain canvas, at its size (the plain one keeps taking the drags)
   const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement
   sc.style.top = `${plain.offsetTop}px`; sc.style.left = `${plain.offsetLeft}px`; sc.style.width = `${plain.clientWidth}px`; sc.style.height = `${plain.clientHeight}px`
-  if (x.__studioMesh !== m) { sr.setMesh(m.vertices, m.faces); x.__studioMesh = m }
+  if (x.__studioMesh !== m) { sr.setMesh(m.vertices, m.faces, m !== (el as any).__data?.out); x.__studioMesh = m }
   if (x.__studioBusy) { x.__studioAgain = true; return }
   x.__studioBusy = true
   const seq = x.__studioSeq = (x.__studioSeq ?? 0) + 1
@@ -1099,11 +1110,12 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     const n = start.frames as number
     const frame = (resolve: () => void) => requestAnimationFrame(() => resolve())
     const settle = async () => {
-      // the motion at this frame's step, then one studio paint begun after it
+      // the motion at this frame's step, the form at this frame's time (a field that reads t), then one studio
+      // paint begun after them
       for (let k = 0; k < 6000; k++) {
         const ms = x.__motion, mo = isMeshView(w.node) ? motionOf(w.node) : null
         const moving = mo && ms && ms.key && (ms.busy || ms.step !== Math.floor(viewTime() * mo.hz + 1e-9))
-        if (!moving && !x.__studioBusy) break
+        if (!moving && !x.__studioBusy && !timedMeshPending(w.node)) break
         await new Promise<void>(frame)
       }
       const need = (x.__studioSeq ?? 0) + 1
@@ -1112,6 +1124,8 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     }
     // motion blur: the frame is the average of `blur` instants spread over a half-frame shutter (180 degrees), each
     // the work at that time (the motion stepped to it, as in playback): the same every time, like everything else
+    // a form that changes over time is asked for at each frame's (and shutter instant's) own time
+    fieldQuantum = fps * Math.max(1, blur) * 2
     const acc = blur > 1 ? new Float32Array(width * height * 4) : null
     const c2 = blur > 1 ? Object.assign(document.createElement('canvas'), { width, height }) : null
     const g2 = c2?.getContext('2d', { willReadFrequently: true }) ?? null
@@ -1151,7 +1165,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     if (done.problems?.length) showSilent(done.problems)
   } catch (e) { el.querySelector('.why')!.textContent = `영상 내보내기 실패: ${(e as Error).message}` }
   finally {
-    x.__film = null; t01 = keepT; paintLane(el)
+    x.__film = null; t01 = keepT; fieldQuantum = 24; paintLane(el)
     // the result stays readable (the lane's own text comes back on its next paint)
     if (x.__filmMsg) {
       const why = el.querySelector('.why')!
@@ -1199,17 +1213,19 @@ function paintLane(el: HTMLElement) {
     }
     if (st === 'pending') return
     if (!st && el.classList.contains('studio')) {
-      // no WebGPU here: the studio view (Three.js on WebGL 2) still draws the form at rest
+      // no WebGPU here: the studio view (Three.js on WebGL 2) still draws the form, at rest or (a field that reads t)
+      // as the host computes it at the playhead's time
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
       const c = isMeshView(w.node) ? viewControls(w.node) : null
-      paintStudio(el, null, out as MeshOut, v.yaw + (c ? c.turn * 2 * Math.PI : 0), v.pitch, c ? hueTint(c.hue) : undefined, c?.scale ?? 1)
+      const m = (isMeshView(w.node) && !motionOf(w.node) ? timedFieldMesh(w.node, () => paintLane(el)) : null) ?? out as MeshOut
+      paintStudio(el, null, m, v.yaw + (c ? c.turn * 2 * Math.PI : 0), v.pitch, c ? hueTint(c.hue) : undefined, c?.scale ?? 1)
       el.querySelector('.v')!.textContent = `${(out as MeshOut).vertices.length} 정점 · 스튜디오(${(el as any).__studioBackend ?? '준비 중'}) · 움직임·모양 식은 WebGPU에서`
       return
     }
     if (st) {
       // a field_mesh (≥ 0.1.2) whose field reads t, drawn without a motion: its form at the playhead's time
       const m = (isMeshView(w.node) && !motionOf(w.node) ? timedFieldMesh(w.node, () => paintLane(el)) : null) ?? out as MeshOut
-      if ((el as any).__meshRef !== m) { st.setMesh(m.vertices, m.faces); (el as any).__meshRef = m }
+      if ((el as any).__meshRef !== m) { st.setMesh(m.vertices, m.faces, m !== out && !!(el as any).__meshRef); (el as any).__meshRef = m }
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
       if (isMeshView(w.node)) {
         const c = viewControls(w.node)

@@ -177,7 +177,7 @@ export class StudioRenderer {
   get compatibilityMode(): boolean | null { return (this.renderer.backend as { compatibilityMode?: boolean }).compatibilityMode ?? null }
 
   /** The form: vertices and triangles (rest pose, or as deformed this frame: `pos`/`nrm` are 4 floats per vertex). */
-  setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array): void {
+  setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array, keepShot = false): void {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as ArrayLike<number>[]).flatMap(v => [v[0]!, v[1]!, v[2]!]))
     const idx = faces instanceof Uint32Array ? faces : Uint32Array.from((faces as ArrayLike<number>[]).flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }))
     this.geo.dispose()
@@ -191,8 +191,8 @@ export class StudioRenderer {
     this.mesh.geometry = this.geo
     this.count = pos.length / 3
     const s = this.geo.boundingSphere!
-    this.restCenter.copy(s.center); this.restRadius = Math.max(1e-6, s.radius)
-    this.frameShot()
+    // a form changing over time keeps its shot (the camera does not jump with each new form)
+    if (!keepShot || !this.framed) { this.restCenter.copy(s.center); this.restRadius = Math.max(1e-6, s.radius); this.framed = true; this.frameShot() }
   }
 
   /** true when this renderer draws on the given device (WebGPU), so it can take RENAT's buffers as they are */
@@ -339,6 +339,7 @@ export class StudioRenderer {
   }
   private restCenter = new THREE.Vector3()
   private restRadius = 1
+  private framed = false
   private ground: number | null = null
 
   /** the floor and the key light around what is shown */
