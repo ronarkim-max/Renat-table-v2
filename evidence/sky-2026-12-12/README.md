@@ -95,3 +95,7 @@
   - `rack-focus-container.png`: 양 끝 프레임은 초점이 앞뒤로 벗어나 흐리다.
   - `rack-focus-mid-container.png`: 가운데 프레임은 코일 중심부가 선명해진다.
 - 남은 것: PC GPU 영상, 사람의 미감 판단.
+- PC 영상(0110636, `struck-pile-lens.ts`, blur=8, 120.2초):
+  - 조리개 2, 초점이 0.8 m 뒤에서 0.6 m 앞으로 움직인다.
+  - `struck-pile-lens-pc-0110636.jpg`: 처음에는 무더기 뒤쪽이 선명하고, 노을 끝에는 앞쪽 알갱이가 선명하고 뒤가 흐리다.
+  - 하늘·움직임 흐림·Faust 소리와 함께 한 리비전에서 나왔다.
