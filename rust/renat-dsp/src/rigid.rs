@@ -469,6 +469,7 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
+    const CHAIN_DIGEST: u64 = 0x637d_a4a7_69e4_6543;
     const DISH_DIGEST: u64 = 0xa260_65fe_bdec_cd10;
     const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
@@ -541,6 +542,11 @@ mod tests {
             swung = swung.max(pos(k, 2).x.abs());
         }
         assert!(swung > 0.1, "the bottom swings: {swung}");
+        // the same bits on every machine (joints too)
+        let mut dg: u64 = 0xcbf29ce484222325;
+        for x in &poses { for b in x.to_bits().to_le_bytes() { dg = (dg ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("chain digest {dg:016x}");
+        assert_eq!(dg, CHAIN_DIGEST, "a hung chain differs from the Linux run");
         // welded: the pushed chain moves as one stiff piece (the bottom stays under the top)
         let mut w = Rigid::with_joints(&v, &f, None, [0.0; 4], 0.2, 0.5, 0.0, 1.0 / 120.0, Joints { kind: JointKind::Weld, reach: 0.06 }).unwrap();
         let mut wp = Vec::new();
