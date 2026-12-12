@@ -425,6 +425,26 @@ export class MeshRenderer {
     return out
   }
 
+  /**
+   * The form as deformed this frame (shape field and/or motion, with its normals), read back: 4 floats per vertex
+   * each — for a renderer that draws it in its own way (studio.ts). Null when nothing deforms it (the rest pose).
+   */
+  async deformed(field?: FieldDraw): Promise<{ pos: Float32Array; nrm: Float32Array } | null> {
+    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion, field?.light || null)
+    if (!pp.deform || !this.pout || !this.nout) return null
+    const dev = this.device, bytes = this.pout.size
+    this.uniforms(1, 1, 0, 0, [1, 1, 1], 1, 0, field)
+    const rp = dev.createBuffer({ size: bytes, usage: GPU.MAP_READ | GPU.COPY_DST }), rn = dev.createBuffer({ size: bytes, usage: GPU.MAP_READ | GPU.COPY_DST })
+    const enc = dev.createCommandEncoder()
+    this.encodeDeform(enc, pp)
+    enc.copyBufferToBuffer(this.pout, 0, rp, 0, bytes); enc.copyBufferToBuffer(this.nout, 0, rn, 0, bytes)
+    dev.queue.submit([enc.finish()])
+    await Promise.all([rp.mapAsync(MAP.READ), rn.mapAsync(MAP.READ)])
+    const pos = new Float32Array(rp.getMappedRange().slice(0)), nrm = new Float32Array(rn.getMappedRange().slice(0))
+    rp.unmap(); rn.unmap(); rp.destroy(); rn.destroy()
+    return { pos, nrm }
+  }
+
   /** Resolves when all submitted GPU work has finished (for measurement). */
   done(): Promise<void> { return this.device.queue.onSubmittedWorkDone() }
 }

@@ -211,3 +211,11 @@ a.button:hover { border-color: var(--dim); }
 .sense .sense-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .sense .sense-img { width: 100%; height: auto; margin-top: 6px; border-radius: 3px; image-rendering: pixelated; background: #0c0c0c; }
 .sense audio { width: 100%; margin-top: 4px; }
+
+/* studio view of a mesh lane (Three.js, studio.ts): its canvas over the plain one, which still takes the drags */
+.lane.mesh { position: relative; }
+.lane .studio-canvas { position: absolute; left: 0; pointer-events: none; display: none; }
+.lane.studio .studio-canvas { display: block; }
+.lane.studio > canvas:not(.studio-canvas) { opacity: 0; }
+.lane .studio-toggle { margin-left: auto; font-size: 11px; padding: 1px 8px; }
+.lane .studio-toggle[aria-pressed="true"] { background: var(--accent, #8cc); color: #111; }

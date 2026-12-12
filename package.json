@@ -22,10 +22,12 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/three": "0.187.0",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "@grame/faustwasm": "0.23.3"
+    "@grame/faustwasm": "0.23.3",
+    "three": "0.187.0"
   }
 }

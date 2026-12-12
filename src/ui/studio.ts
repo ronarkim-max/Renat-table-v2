@@ -1,0 +1,143 @@
+/**
+ * Studio view of a mesh (2026-12-12, user direction: absorb a proven renderer rather than grow our own shader):
+ * Three.js (MIT, pinned 0.187.0) draws the form with physically based shading — a physical material, image based
+ * light from a studio environment (RoomEnvironment through PMREM), a key light with soft (VSM) shadows on a floor that
+ * only takes shadows, ground-truth ambient occlusion (GTAO), AgX tone mapping and SMAA. The form itself — its
+ * shape field, its motion, its normals — stays RENAT's (gpu.ts computes them; this takes the result). A view
+ * setting of the workspace, not part of the work: the work is unchanged and other views draw it as before.
+ * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
+ */
+import * as THREE from 'three/webgpu'
+import { pass, mrt, output, normalView, vec4, packNormalToRGB, unpackRGBToNormal, sample } from 'three/tsl'
+import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import { smaa } from 'three/addons/tsl/display/SMAANode.js'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+
+export interface StudioLook { roughness: number; metalness: number; clearcoat: number; ao: boolean }
+export const STUDIO_DEFAULT: StudioLook = { roughness: 0.38, metalness: 0.0, clearcoat: 0.35, ao: true }
+
+export class StudioRenderer {
+  private renderer: THREE.WebGPURenderer
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000)
+  private mesh: THREE.Mesh
+  private geo = new THREE.BufferGeometry()
+  private mat: THREE.MeshPhysicalNodeMaterial
+  private key: THREE.DirectionalLight
+  private floor: THREE.Mesh
+  private pipeline: THREE.RenderPipeline | null = null
+  private ready: Promise<void>
+  private center = new THREE.Vector3()
+  private radius = 1
+  private count = 0
+  readonly backend: Promise<string>
+
+  private canvas: HTMLCanvasElement
+  constructor(canvas: HTMLCanvasElement, look: StudioLook = STUDIO_DEFAULT) {
+    this.canvas = canvas
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, alpha: false })
+    this.renderer.toneMapping = THREE.AgXToneMapping
+    this.renderer.toneMappingExposure = 1.0
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.VSMShadowMap
+    this.scene.background = new THREE.Color(0x15171b)
+    this.mat = new THREE.MeshPhysicalNodeMaterial({ color: 0x80d1c7, roughness: look.roughness, metalness: look.metalness, clearcoat: look.clearcoat, clearcoatRoughness: 0.25, side: THREE.DoubleSide })
+    this.mesh = new THREE.Mesh(this.geo, this.mat)
+    this.mesh.castShadow = true; this.mesh.receiveShadow = true
+    this.scene.add(this.mesh)
+    this.key = new THREE.DirectionalLight(0xffffff, 2.2)
+    this.key.castShadow = true
+    this.key.shadow.mapSize.set(2048, 2048)
+    this.key.shadow.radius = 6
+    this.key.shadow.blurSamples = 16
+    this.key.shadow.bias = -0.0005
+    this.scene.add(this.key, this.key.target)
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.35 }))
+    this.floor.receiveShadow = true
+    this.scene.add(this.floor)
+    this.ready = this.renderer.init().then(() => {
+      const pm = new THREE.PMREMGenerator(this.renderer)
+      this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture
+      this.scene.environmentIntensity = 0.9
+      this.pipeline = this.post(look.ao)
+    })
+    this.backend = this.ready.then(() => ((this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2'))
+  }
+
+  /** scene pass → GTAO on its depth and normals → SMAA (the Three.js examples' chain) */
+  private post(withAo: boolean): THREE.RenderPipeline {
+    const p = new THREE.RenderPipeline(this.renderer)
+    const scenePass = pass(this.scene, this.camera)
+    if (!withAo) { p.outputNode = smaa(scenePass); return p }
+    scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
+    const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
+    const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
+    const aoPass = ao(depth, nrm, this.camera)
+    aoPass.resolutionScale = 0.5
+    const lit = vec4(colour.rgb.mul(aoPass.getTextureNode().x), colour.a)
+    p.outputNode = smaa(lit)
+    return p
+  }
+
+  /** The form: vertices and triangles (rest pose, or as deformed this frame: `pos`/`nrm` are 4 floats per vertex). */
+  setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array): void {
+    const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as ArrayLike<number>[]).flatMap(v => [v[0]!, v[1]!, v[2]!]))
+    const idx = faces instanceof Uint32Array ? faces : Uint32Array.from((faces as ArrayLike<number>[]).flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }))
+    this.geo.dispose()
+    this.geo = new THREE.BufferGeometry()
+    this.geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3))
+    this.geo.setIndex(new THREE.BufferAttribute(idx, 1))
+    this.geo.computeVertexNormals()
+    this.geo.computeBoundingSphere()
+    this.mesh.geometry = this.geo
+    this.count = pos.length / 3
+    const s = this.geo.boundingSphere!
+    this.center.copy(s.center); this.radius = Math.max(1e-6, s.radius)
+    this.frameLights()
+  }
+
+  /** This frame's deformed positions and normals (from gpu.ts: 4 floats per vertex). */
+  setDeformed(pos4: Float32Array, nrm4: Float32Array): void {
+    const n = Math.min(this.count, pos4.length / 4)
+    const p = this.geo.getAttribute('position') as THREE.BufferAttribute, q = this.geo.getAttribute('normal') as THREE.BufferAttribute
+    for (let i = 0; i < n; i++) {
+      p.setXYZ(i, pos4[i * 4]!, pos4[i * 4 + 1]!, pos4[i * 4 + 2]!)
+      const nx = nrm4[i * 4]!, ny = nrm4[i * 4 + 1]!, nz = nrm4[i * 4 + 2]!, l = Math.hypot(nx, ny, nz) || 1
+      q.setXYZ(i, nx / l, ny / l, nz / l)
+    }
+    p.needsUpdate = true; q.needsUpdate = true
+    this.geo.computeBoundingSphere()
+  }
+
+  /** the floor under the form and the key light around it, at the form's scale (rest pose) */
+  private frameLights(): void {
+    const r = this.radius, c = this.center
+    // far past the view: the floor writes depth, and its edge against the background made ambient occlusion draw a line
+    this.floor.scale.set(r * 200, r * 200, 1)
+    // the work is z-up (right-handed): the floor lies in x–y just below the form
+    this.floor.position.set(c.x, c.y, c.z - r * 1.02)
+    this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
+    this.key.target.position.copy(c)
+    const cam = this.key.shadow.camera as THREE.OrthographicCamera
+    cam.left = -r * 3; cam.right = r * 3; cam.top = r * 3; cam.bottom = -r * 3; cam.near = 0.01; cam.far = r * 14
+    cam.updateProjectionMatrix()
+    this.camera.near = r * 0.01; this.camera.far = r * 400; this.camera.up.set(0, 0, 1)
+  }
+
+  /** Draw with the same orbit as the plain view (yaw about z, pitch above the x–y plane), tint, scale. */
+  async draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1): Promise<void> {
+    await this.ready
+    const dpr = devicePixelRatio || 1, w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight)
+    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+    const d = (this.radius * scale) / Math.sin((this.camera.fov * Math.PI) / 360) * 1.15
+    this.camera.position.set(this.center.x + d * Math.cos(pitch) * Math.cos(yaw), this.center.y + d * Math.cos(pitch) * Math.sin(yaw), this.center.z + d * Math.sin(pitch))
+    this.camera.lookAt(this.center)
+    this.camera.updateProjectionMatrix()
+    this.mesh.scale.setScalar(scale)
+    this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
+    if (this.pipeline) this.pipeline.render(); else this.renderer.render(this.scene, this.camera)
+  }
+
+  dispose(): void { this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() }
+}

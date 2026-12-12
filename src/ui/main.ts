@@ -5,6 +5,7 @@
  */
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
+import { StudioRenderer } from './studio.ts'
 import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc } from '../core/types.ts'
@@ -478,6 +479,14 @@ function drawStage() {
     el.querySelector('.n')!.innerHTML = `<b></b> ${w.port}`
     el.querySelector('.n b')!.textContent = label
     el.classList.toggle('mesh', w.out?.kind === 'mesh')
+    if (w.out?.kind === 'mesh' && !el.querySelector('.studio-toggle')) {
+      // a view setting (not part of the work): the form drawn by Three.js with physical light (studio.ts)
+      const b = document.createElement('button'); b.className = 'studio-toggle'; b.textContent = '스튜디오'
+      b.title = '물리 기반 재질·환경광·부드러운 그림자·차폐(Three.js)로 그립니다. 작품은 바뀌지 않습니다'
+      b.setAttribute('aria-pressed', 'false')
+      b.onclick = ev => { ev.stopPropagation(); const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on)); el.classList.toggle('studio', on); paintLane(el) }
+      el.querySelector('header')!.append(b)
+    }
     el.classList.toggle('failed', w.status.status === 'failed' || w.status.status === 'blocked')
     el.querySelector('.why')!.textContent = w.status.error ? `${w.status.status === 'blocked' ? '대기' : '실패'}: ${w.status.error}${w.status.stale ? ' (이전 결과 표시 중)' : ''}` : ''
     ;(el as any).__data = w
@@ -958,6 +967,35 @@ function setWindow(a: number, b: number) {
   for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
 }
 
+/**
+ * A mesh lane in studio view: its own canvas over the plain one (which still takes the drags), the form as
+ * gpu.ts deforms it this frame, drawn by Three.js. One frame at a time (a frame still drawing skips the next).
+ */
+function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: number, pitch: number, tint?: number[], scale = 1, field?: FieldDraw) {
+  const x = el as any
+  if (!x.__studio) {
+    const cv = document.createElement('canvas'); cv.className = 'studio-canvas'
+    el.querySelector('canvas')!.after(cv)
+    x.__studio = new StudioRenderer(cv)
+    void (x.__studio as StudioRenderer).backend.then(b => { x.__studioBackend = b; paintLane(el) })
+  }
+  const sr = x.__studio as StudioRenderer
+  // over the plain canvas, at its size (the plain one keeps taking the drags)
+  const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement
+  sc.style.top = `${plain.offsetTop}px`; sc.style.left = `${plain.offsetLeft}px`; sc.style.width = `${plain.clientWidth}px`; sc.style.height = `${plain.clientHeight}px`
+  if (x.__studioMesh !== m) { sr.setMesh(m.vertices, m.faces); x.__studioMesh = m }
+  if (x.__studioBusy) { x.__studioAgain = true; return }
+  x.__studioBusy = true
+  void (async () => {
+    try {
+      const d = field && st ? await st.deformed(field) : null
+      if (d) sr.setDeformed(d.pos, d.nrm)
+      await sr.draw(yaw, pitch, tint, scale)
+    } catch (e) { el.querySelector('.why')!.textContent = `스튜디오 그리기 실패: ${(e as Error).message}` }
+    finally { x.__studioBusy = false; if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
+  })()
+}
+
 function paintLane(el: HTMLElement) {
   const w = (el as any).__data
   const cv = el.querySelector('canvas')!
@@ -972,6 +1010,13 @@ function paintLane(el: HTMLElement) {
       return
     }
     if (st === 'pending') return
+    if (!st && el.classList.contains('studio')) {
+      // no WebGPU here: the studio view (Three.js on WebGL 2) still draws the form at rest
+      const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+      paintStudio(el, null, out as MeshOut, v.yaw, v.pitch)
+      el.querySelector('.v')!.textContent = `${(out as MeshOut).vertices.length} 정점 · 스튜디오(${(el as any).__studioBackend ?? '준비 중'}) · 움직임·모양 식은 WebGPU에서`
+      return
+    }
     if (st) {
       // a field_mesh (≥ 0.1.2) whose field reads t, drawn without a motion: its form at the playhead's time
       const m = (isMeshView(w.node) && !motionOf(w.node) ? timedFieldMesh(w.node, () => paintLane(el)) : null) ?? out as MeshOut
@@ -988,12 +1033,14 @@ function paintLane(el: HTMLElement) {
         const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
         if (mo && mw && !tooMany) stepLaneMotion(el, st, w.node, mw, mo, m)
         const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
-        st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
+        if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, field)
+        else st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
         const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''
         el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · GPU · ${audio && live.taps.some(tp => tp.view === w.node) ? '실시간 입력' : '재생 위치 기준'} · 회전 ${c.turn.toFixed(2)} · 크기 ${c.scale.toFixed(2)} · 부풀림 ${c.swell.toFixed(2)}${say(shape, f, '모양 식')}${say(colour, fc, '색 식')}${say(mo?.src ?? null, fm, '움직임 식')}${say(li, fl, '빛 식')}${mo && mw ? ` ${(el as any).__motion?.step ?? 0}걸음` : ''}${tooMany ? ` · 점끼리 간격은 정점 32768개까지(이 형상 ${m.vertices.length}개): 움직이지 않음` : ''}`
       } else {
-        st.draw(v.yaw, v.pitch)
-        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전`
+        if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw, v.pitch)
+        else st.draw(v.yaw, v.pitch)
+        el.querySelector('.v')!.textContent = `${m.vertices.length} 정점 · ${m.faces.length} 면 · GPU · 끌어서 회전${el.classList.contains('studio') ? ` · 스튜디오(${(el as any).__studioBackend ?? '준비 중'})` : ''}`
       }
       return
     }
