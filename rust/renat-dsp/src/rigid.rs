@@ -469,6 +469,7 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
+    const MOBILE_DIGESTS: (u64, u64, u64) = (0x4875_8410_8d1d_c0d5, 0xb5be_034d_000f_0906, 0x3378_dad3_ea91_1d98);
     const CHAIN_DIGEST: u64 = 0x637d_a4a7_69e4_6543;
     const DISH_DIGEST: u64 = 0xa260_65fe_bdec_cd10;
     const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
@@ -625,6 +626,30 @@ mod tests {
         for x in &h { for b in x.to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } }
         eprintln!("dish digest {d:016x}");
         assert_eq!(d, DISH_DIGEST, "a turning dish differs from the Linux run");
+    }
+    /// A small mobile (an arm hung by a stem, a plate hung from the arm's end) made from a field like the trial's: its
+    /// surface (polygonised and snapped) and its run each pinned to the Linux digest, to tell which differs elsewhere
+    #[test]
+    fn a_small_mobile_gives_the_same_bits_everywhere() {
+        let src = "min(min(max(length(vec3(0, p.y, p.z - 0.78)) - 0.016, abs(p.x) - 0.62), max(length(vec3(p.x - 0.08, p.y, 0)) - 0.016, abs(p.z - 0.8775) - 0.0975)), min(max(length(vec3(p.x + 0.62, 0, p.z - 0.5)) - 0.17, abs(p.y) - 0.01), max(length(vec3(p.x + 0.62, p.y, 0)) - 0.016, abs(p.z - 0.6145) - 0.1145)))";
+        let field = renat_ir::compile(src, renat_ir::Ty::F).unwrap();
+        let (mut v, f) = renat_ir::polygon::polygonize_with(&field, 1.05, 128, [0.0; 4]);
+        let mut dm: u64 = 0xcbf29ce484222325;
+        for x in &v { for b in x.to_bits().to_le_bytes() { dm = (dm ^ b as u64).wrapping_mul(0x100000001b3) } }
+        renat_ir::polygon::refine(&field, &mut v, [0.0; 4], 0.0, 2.1 / 128.0);
+        let mut ds: u64 = 0xcbf29ce484222325;
+        for x in &v { for b in x.to_bits().to_le_bytes() { ds = (ds ^ b as u64).wrapping_mul(0x100000001b3) } }
+        let solid = renat_ir::compile("1.0 - p.z", renat_ir::Ty::F).unwrap();
+        let force = renat_ir::compile_motion("(0.6 + 5.0 * (1.0 - r.z)) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)").unwrap();
+        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
+        assert_eq!(r.count(), 2);
+        let sig: Vec<[f32; 4]> = (0..960).map(|k| { let t = k as f32 / 240.0; [libm::sinf(t * 1.3) * 1.2, libm::cosf(t * 0.7) * 0.9, 0.0, 0.0] }).collect();
+        let mut p = Vec::new();
+        r.step(&force, &sig, Some(&mut p));
+        let mut dp: u64 = 0xcbf29ce484222325;
+        for x in &p { for b in x.to_bits().to_le_bytes() { dp = (dp ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("mobile digests mesh {dm:016x} snapped {ds:016x} run {dp:016x}");
+        assert_eq!((dm, ds, dp), MOBILE_DIGESTS, "mesh, snapped mesh, run");
     }
     #[test]
     fn pieces_are_the_connected_parts() {
