@@ -127,3 +127,10 @@ export function comparePixels(a: Uint8Array, b: Uint8Array): { pixels: number; c
   }
   return { pixels: a.length / 4, covered_a: ca, covered_b: cb, coverage_diff: cov, colour_max: mx, colour_mean: n ? +(sum / n).toFixed(3) : 0, colour_over_2: over }
 }
+
+/** Hue 0..1 (wraps) → soft RGB tint for mesh views. */
+export function hueTint(h: number): number[] {
+  const x = ((h % 1) + 1) % 1, s = 0.45, l = 0.66
+  const f = (n: number) => { const k = (n + x * 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)) }
+  return [f(0), f(8), f(4)]
+}
