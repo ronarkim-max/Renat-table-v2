@@ -334,8 +334,9 @@ impl Rigid {
             } else if let Some((n, d)) = here {
                 colliders.insert(ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * d).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
             } else {
-                let half = (extent * 1.6).clamp(1.0, 20.0);
-                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 64, prev);
+                // a still curved solid reaches farther (3 times the form's reach): what rolls away still finds ground
+                let half = (extent * 3.0).clamp(1.5, 30.0);
+                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 96, prev);
                 if !f.is_empty() {
                     let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                     let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
