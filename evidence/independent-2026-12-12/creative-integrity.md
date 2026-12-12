@@ -47,3 +47,29 @@ node scripts/replay-study.ts new-dir
 ```
 
 모든 그림이 밝거나 복잡하거나 음악과 정확히 일치해야 한다는 전제는 없다. 관측값으로 기술적 의도를 검증하고, 감각적 완성도와 새로운 표현 규칙의 가치는 각각 별도 작품 비교에서 다뤄야 한다.
+
+## 공통 관측기 통합과 마지막 확인
+
+두 개의 래스터 준비 코드가 서로 다르게 동작했다. 감사용 `render-study`는 시변 `field_mesh`의 최초 위치를 끝까지 사용했고, PC 비교용 `referenceView`는 고정 sweep 외의 메시를 거절했다. 시간에 따라 형상이 바뀌는 기능은 이미 엔진에 있었다. 별도 메시 추출기나 물리 엔진을 만드는 대신 `codex/pc-lab-1212`의 [참조 관측기](https://github.com/ronarkim-max/Renat-table-v2/commit/cf56903)·[래스터 할당 절감](https://github.com/ronarkim-max/Renat-table-v2/commit/e49c52a)·[피크 보간 표 재사용](https://github.com/ronarkim-max/Renat-table-v2/commit/621ef3f)을 출처를 보존해 옮겼다. [299cbb6](https://github.com/ronarkim-max/Renat-table-v2/commit/299cbb6)에서 호스트의 기존 `fieldMeshAt`, 시계, 버전 확인, 스테레오 출력, 동일한 필드와 래스터를 공유한다. 시변 지원 전의 모듈 버전은 정지 상태를 유지한다. 사용자가 만든 물리 운동을 시간 0으로 대체하지 않도록 스텝 재생이 필요한 뷰는 현재도 명시적으로 거절한다.
+
+[재현 악보](timed.act)와 [실패를 먼저 확인한 테스트](../../test/reference-dynamics.test.ts)를 참조한다. 0.5초, 24 fps, 144×144에서 첫 프레임은 꼭짓점 1,198개·삼각형 2,392개다. 0.25초에 각각 544개·1,080개다. 수정 전에는 프레임 12장이 모두 동일했고, 수정 후에는 12장이 서로 달랐다. 같은 작품 버전과 악보 원문, WAV를 확인했다. 같은 화면에 카메라만 바꾼 실험이 아니다.
+
+| 0초 | 0.25초 | 11/24초 |
+|---|---|---|
+| ![두 구체](timed-1.png) | ![작아진 오른쪽 형상](timed-2.png) | ![다시 커지는 형상](timed-3.png) |
+
+- 전체 RGB의 SHA-256은 수정 전 `4d04c92475a72bc5105797c81a73eff229f5c3128241c17bafd6ea67919f80e1`, 수정 후 `55cb316674e8e18b347407f871b79b86488353171d8a1ba68109798eb1134149`였다. WAV는 둘 다 `27476d53741cfd22863c5da81a121c0636795b4ad5ad1c9f417e6e064f56a940`였다.
+- 새 관측을 열 때 캐시된 이전 녹음이 실제로 손상돼도 정상 반환되던 반례도 고쳤다. 이제 새 관측을 획득할 때 소스 파일을 검사한다. 정상일 때 이미 획득한 스냅샷을 과거 기록으로 쓰는 것은 허용한다.
+- 최종 타입 검사와 아래 21개 시험이 통과했다. 새 시변 작품의 디스크 재생, 중간 편집에 따른 무효화, 누락 녹음 복구를 포함한다. 앞서 4개 고해상도 작품의 전량 재생은 공통 관측기 통합 전 결과다. 통합 후 계획한 10개 고해상도 일괄 재생은 공유 PC 가용 메모리 부족으로 시작하지 않았다. 전 제품 회귀, 물리적인 GPU·스피커, 장기 무대 재생 결과로 해석하지 않는다.
+
+```sh
+node --test --test-concurrency=1 test/reference-view.test.ts test/reference-dynamics.test.ts test/render-study.test.ts test/observation-integrity.test.ts test/lighting.test.ts test/sweep-winding.test.ts test/true-peak.test.ts test/meshref.test.ts
+node scripts/render-study.ts new-timed evidence/independent-2026-12-12/timed.act - eye 144 144
+node scripts/replay-study.ts new-timed
+```
+
+### 표현력의 남은 한계
+
+장면 변화의 소실은 관측 결함이었고, 버전별 형상과 각도, 표면 색, 법선 방향에 따른 조명은 기존 엔진에서 조절할 수 있다. 반면 `meshref.ts`와 `gpu.ts`에서 확인한 표면 셰이딩은 색에 일정한 바탕빛과 법선·광원 내적의 절댓값을 반영한다. 이 경로에 시선에 따른 재질 반사·거칠기·투과·투영 그림자가 기본 제공되지는 않는다. [Khronos glTF Sample Renderer](https://github.com/KhronosGroup/glTF-Sample-Renderer)와 [Three.js r180 물리 재질 코드](https://github.com/mrdoob/three.js/blob/r180/src/renderers/shaders/ShaderChunk/lights_physical_pars_fragment.glsl.js), [Filament](https://github.com/google/filament/blob/main/shaders/src/surface_brdf.fs)는 소스 비교까지만 진행했다. 새 런타임·셰이더·외부 모델의 도입 또는 전문 렌더러 대비 우위를 주장하지 않는다.
+
+[UVA의 Our Time](https://www.uva.co.uk/features/our-time)과 [이케다 료지의 test pattern](https://www.ryojiikeda.com/project/testpattern/)은 작가 측 사진·설명만 참조했다. 전자는 여러 진자의 시간 관계와 공간 속 빛, 후자는 제한된 색을 활용하는 공간적 대비가 비교 기준이다. 두 작품을 현장에서 감상하거나 동등한 규모에서 대조하지 않았다. 이 시험에서 두 형상이 다르게 움직인다는 사실은 공간적 구성, 시간적 긴장, 전문 완성도, 변혁적 독창성을 판정해 주지 않는다.

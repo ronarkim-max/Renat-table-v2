@@ -1,0 +1,7 @@
+clock rate=192 duration=0.5 audio=48000 frame=24
+a = oscillator(freq=277.183, amp=0.12) @audio
+sp = audio_out()
+a -> sp.left, sp.right
+body = field_mesh(field="min(length(p + vec3(0.42, 0.0, 0.0))-0.38, length(p - vec3(0.42, 0.0, 0.0))-0.25-0.18*cos(t*9.4))", size=1.1, res=18)
+eye = mesh_view(scale=0.8, hue=0.4)
+body.mesh -> eye.mesh
