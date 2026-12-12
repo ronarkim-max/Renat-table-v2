@@ -993,12 +993,19 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   void (async () => {
     try {
       await sr.whenReady()
-      if (field && st && sr.sharesDevice(st.gpuDevice)) {
+      const grain = wd && isMeshView(wd.node) ? studioLookOf(wd.node).grain : 0, ms = st?.motionBuffer() ?? null
+      if (grain > 0 && ms && field?.motion) {
+        // grains: the moving points straight from the motion's state (shared device), or read back (WebGL 2)
+        if (sr.sharesDevice(st!.gpuDevice)) { sr.showGrains(grain, ms.count, ms.buf); x.__studioPath = 'GPU grains' }
+        else { sr.showGrains(grain, ms.count, null); const stt = await st!.motionState(); if (stt) sr.setGrainsFrom(stt); x.__studioPath = 'readback grains' }
+      } else if (field && st && sr.sharesDevice(st.gpuDevice)) {
+        sr.hideGrains()
         // one device: the compute writes the deformed form into its buffers, Three.js draws them (no round trip)
         const g = st.deformInPlace(field)
         if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col)
         x.__studioPath = g ? 'GPU' : 'rest'
       } else {
+        sr.hideGrains()
         // WebGL 2 (no shared device): the deformed form read back once a frame
         const d = field && st ? await st.deformed(field) : null
         if (d) sr.setDeformed(d.pos, d.nrm, d.col)
@@ -1011,7 +1018,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
-function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number } {
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number } {
   const n = view?.content.nodes[node], surf = view?.surfaces[node]
   const val = (k: string, d: number) => {
     const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
@@ -1019,7 +1026,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
     return regs?.length ? regionValueAt(regs as any, base, viewTime(), view?.content.clock.rate_hz ?? 100) : base
   }
   const r = surf?.controls.find(x => x.id === 'render')?.value
-  return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1) }
+  return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1), grain: val('grain', 0) }
 }
 
 function paintLane(el: HTMLElement) {

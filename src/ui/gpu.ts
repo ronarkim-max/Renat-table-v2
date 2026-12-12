@@ -430,6 +430,8 @@ export class MeshRenderer {
     return out
   }
 
+  /** the motion's state on the GPU (8 floats per point: position xyz, _, velocity xyz, _), when the form moves */
+  motionBuffer(): { buf: any; count: number } | null { return this.st && this.startState.length ? { buf: this.st, count: this.startState.length / 8 } : null }
   /** the device this renderer computes on (a studio renderer shares it: no copies between devices) */
   get gpuDevice(): any { return this.device }
   /**

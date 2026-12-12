@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, packNormalToRGB, unpackRGBToNormal, sample } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -133,6 +133,47 @@ export class StudioRenderer {
   /** the work's colour expression, per vertex (it replaces the tint, as in the plain view) */
   private useVertexColours(on: boolean): void { if (this.vertexColours !== on) { this.vertexColours = on; this.mat.vertexColors = on; this.mat.needsUpdate = true } }
 
+  /**
+   * Grains (mesh_view 0.1.15 `grain`): every moving point as a small sphere at its position in the motion's own
+   * state buffer (8 floats per point) on the shared device, coloured from the tint toward white by its speed —
+   * the simulation is not copied or run again. Without a shared device: `setGrainsFrom` with the read-back state.
+   */
+  showGrains(radius: number, count: number, stateBuf: unknown | null): void {
+    const key = `${radius}|${count}|${stateBuf === null ? 'cpu' : 'gpu'}`
+    if (this.grainKey !== key || (stateBuf && this.grainBuf !== stateBuf)) {
+      if (this.grains) { this.scene.remove(this.grains); this.grains.geometry.dispose(); (this.grains.material as THREE.Material).dispose() }
+      const geo = new THREE.IcosahedronGeometry(radius, 1)
+      const mat = new THREE.MeshPhysicalNodeMaterial({ roughness: this.mat.roughness, metalness: this.mat.metalness, clearcoat: this.mat.clearcoat })
+      const g = new THREE.InstancedMesh(geo, mat, count)
+      if (stateBuf) {
+        const attr = new THREE.StorageInstancedBufferAttribute(new Float32Array(count * 8), 4)
+        ;(this.renderer.backend as any).get(attr).buffer = stateBuf
+        const st = storage(attr, 'vec4', count * 2).toReadOnly()
+        const p = st.element(instanceIndex.mul(2)).xyz, v = st.element(instanceIndex.mul(2).add(1)).xyz
+        mat.positionNode = positionLocal.add(p)
+        mat.colorNode = mix(this.grainTint, vec3(1, 1, 1), saturate(length(v).div(this.grainVmax)))
+        g.instanceMatrix.setUsage(THREE.StaticDrawUsage)
+      } else mat.colorNode = this.grainTint
+      g.castShadow = true; g.receiveShadow = true; g.frustumCulled = false
+      this.scene.add(g)
+      this.grains = g; this.grainKey = key; this.grainBuf = stateBuf
+    }
+    this.mesh.visible = false; this.grains!.visible = true
+  }
+  /** grains from a read-back state (no shared device) */
+  setGrainsFrom(state: Float32Array): void {
+    if (!this.grains) return
+    const m = new THREE.Matrix4(), n = Math.min(this.grains.count, state.length / 8)
+    for (let i = 0; i < n; i++) { m.makeTranslation(state[i * 8]!, state[i * 8 + 1]!, state[i * 8 + 2]!); this.grains.setMatrixAt(i, m) }
+    this.grains.instanceMatrix.needsUpdate = true
+  }
+  hideGrains(): void { if (this.grains) this.grains.visible = false; this.mesh.visible = true }
+  private grains: THREE.InstancedMesh | null = null
+  private grainKey = ''
+  private grainBuf: unknown = null
+  private grainTint = uniform(new THREE.Color(0x80d1c7))
+  private grainVmax = uniform(3)
+
   /** This frame's deformed positions and normals (from gpu.ts: 4 floats per vertex). */
   setDeformed(pos4: Float32Array, nrm4: Float32Array, col4: Float32Array | null = null): void {
     const n = Math.min(this.count, pos4.length / 4)
@@ -181,6 +222,7 @@ export class StudioRenderer {
     this.camera.lookAt(this.center)
     this.camera.updateProjectionMatrix()
     this.mesh.scale.setScalar(scale)
+    ;(this.grainTint.value as THREE.Color).setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
     // with the work's colour per vertex the material is white (the colour replaces the tint, as in the plain view)
     if (this.vertexColours) this.mat.color.setRGB(1, 1, 1); else this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
     if (this.pipeline) this.pipeline.render(); else this.renderer.render(this.scene, this.camera)

@@ -645,5 +645,36 @@ async function studioCheck(dev: any): Promise<unknown> {
   out.zero_copy = { ...zc, picture: undefined }; out.readback = { ...rb, picture: undefined }
   out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit }
   out.picture_zero_copy = zc.picture
+  // grains: a crowd falls on a floor (motion rev 2, as mesh_view 0.1.13+); the grains drawn from the GPU state
+  // buffer as it is, against grains placed from the read-back state — the same picture?
+  const hz = 240, dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-0.5 / hz))
+  const tp = Float32Array.from(verts.flat()), ti = Uint32Array.from(faces.flat())
+  const k = await rust({ cmd: 'motion', src: 'vec3(0.0, 0.0, -9.8)', solid: 'p.z + 0.2', bounce: 0, moving: true, friction: 0.08, spacing: 0.08, rev: 2 })
+  const grainsRun = async (zeroCopy: boolean) => {
+    const st = (await MeshRenderer.create(mk(320, 200)))!
+    st.setMesh(verts, faces)
+    st.resetMotion()
+    await st.stepMotion(k.wgsl, 0, new Float32Array(240 * 4), dt, damp)
+    const sr = new StudioRenderer(mk(640, 400), undefined, st.gpuDevice)
+    sr.setMesh(tp, ti)
+    await sr.whenReady()
+    const ms = st.motionBuffer()!
+    const t0 = performance.now()
+    if (zeroCopy) sr.showGrains(0.04, ms.count, ms.buf)
+    else { sr.showGrains(0.04, ms.count, null); sr.setGrainsFrom(await st.motionState()) }
+    await sr.draw(0.6, 0.35)
+    await dev.queue.onSubmittedWorkDone()
+    const ms1 = performance.now() - t0
+    const c = document.querySelectorAll('canvas'); const pic = (c[c.length - 1] as HTMLCanvasElement).toDataURL('image/png')
+    return { ms: +ms1.toFixed(2), picture: pic }
+  }
+  try {
+    const gz = await grainsRun(true), gr = await grainsRun(false)
+    const a2 = await px(gz.picture), b2 = await px(gr.picture)
+    let w2 = 0, d2 = 0, l2 = 0
+    for (let i = 0; i < a2.length; i += 4) { const d = Math.max(Math.abs(a2[i]! - b2[i]!), Math.abs(a2[i + 1]! - b2[i + 1]!), Math.abs(a2[i + 2]! - b2[i + 2]!)); w2 = Math.max(w2, d); if (d > 8) d2++; if (a2[i]! + a2[i + 1]! + a2[i + 2]! > 120) l2++ }
+    out.grains = { points: verts.length, zero_copy_ms: gz.ms, readback_ms: gr.ms, worst_channel_diff: w2, pixels_differing_over_8: d2, lit_pixels: l2, note: 'colour by speed only in the zero-copy path (read-back grains take the tint): differences expected in colour, not placement' }
+    out.picture_grains = gz.picture
+  } catch (e) { out.grains = { error: String((e as Error)?.stack ?? e) } }
   return out
 }
