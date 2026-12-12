@@ -683,6 +683,22 @@ async function studioCheck(dev: any): Promise<unknown> {
   const rbShared = await run(false, true), zcLast = await run(true)
   // the renderer resized between its view size and the capture size every frame (draw, then capture): is that it?
   const zcOneSize = await run(true, true, true), rbOneSize = await run(false, false, true)
+  // a single resize (as a window resize does): drawn at another size for a few frames, then 40 at the capture size
+  const resizedOnce = await (async () => {
+    const st = (await MeshRenderer.create(mk(320, 200)))!
+    st.setMesh(verts, faces)
+    const sr = new StudioRenderer(mk(640, 400), undefined)
+    sr.setMesh(verts, faces); await sr.whenReady()
+    let pic = ''
+    for (let k = 0; k < 44; k++) {
+      const field = { wgsl: f.wgsl, colour: cf.wgsl, t: (k - 4) / 60, s: [0, 0, 0, 0] }
+      const d = await st.deformed(field); if (d) sr.setDeformed(d.pos, d.nrm, d.col)
+      if (k < 4) await sr.capture(0.6, 0.5, undefined, 1, 960, 600) // the other size first
+      else pic = await sr.capture(0.6, 0.5, undefined, 1, 640, 400)
+    }
+    sr.dispose(); st.dispose()
+    return pic
+  })()
   // the same picture both ways (decoded and compared pixel by pixel)
   const px = async (u: string) => { const im = new Image(); im.src = u; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height).data }
   const a = await px(zc.picture), b = await px(rb.picture)
@@ -702,7 +718,7 @@ async function studioCheck(dev: any): Promise<unknown> {
   out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit, differing_centre: differ ? [Math.round(sumDiffX / differ), Math.round(sumDiffY / differ)] : null }
   const pairDiff = async (u: string, v: string) => { const x = await px(u), y = await px(v); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n }
   const differs = async (u: string) => { const x = await px(u); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - b[i]!), Math.abs(x[i + 1]! - b[i + 1]!), Math.abs(x[i + 2]! - b[i + 2]!)) > 2) n++; return n }
-  out.isolate = { zero_copy_one_size_vs_separate_one_size: await pairDiff(zcOneSize.picture, rbOneSize.picture), separate_one_size_vs_separate: await differs(rbOneSize.picture), readback_on_shared_device: await differs(rbShared.picture), zero_copy_again_last: await differs(zcLast.picture), zero_copy_vs_itself: await (async () => { const x = await px(zc.picture), y = await px(zcLast.picture); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n })() }
+  out.isolate = { resized_once_vs_one_size: await pairDiff(resizedOnce, rbOneSize.picture), zero_copy_one_size_vs_separate_one_size: await pairDiff(zcOneSize.picture, rbOneSize.picture), separate_one_size_vs_separate: await differs(rbOneSize.picture), readback_on_shared_device: await differs(rbShared.picture), zero_copy_again_last: await differs(zcLast.picture), zero_copy_vs_itself: await (async () => { const x = await px(zc.picture), y = await px(zcLast.picture); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n })() }
   out.stages = { compat_shared: zc.compat, compat_separate: rb.compat } as Record<string, unknown>
   for (const m of ['none', 'smaa', 'full']) (out.stages as any)[`shared_vs_separate_${m}`] = await pairDiff((zc.stages as any)[m], (rb.stages as any)[m])
   out.picture_stage_none_shared = (zc.stages as any).none; out.picture_stage_none_separate = (rb.stages as any).none
