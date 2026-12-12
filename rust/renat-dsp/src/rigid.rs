@@ -212,10 +212,10 @@ impl Rigid {
             origin.push(o);
         }
         // the solid. A still plane (a distance that changes evenly: "p.z + 1", "1 - p.z", any tilt) is a half-space
-        // without edges, so a piece thrown far still lands; a moving solid (one that reads t or s1..s4) must be a plane
-        // at every moment and is a half-space carried by a kinematic body (it pushes, lifts and tips what rests on it,
-        // with its own speed); any other still solid is its surface inside a cube around the form (2.5 times its
-        // reach, 2..20 m half), 48 cells a side
+        // without edges, so a piece thrown far still lands; a moving solid (one that reads t or s1..s4) is carried by a
+        // kinematic body (it pushes, lifts and tips what rests on it, with its own speed): a plane as a half-space, any
+        // other shape as its start surface, fitted each step; a curved solid's surface is taken inside a cube around
+        // the form (1.6 times its reach, 1..20 m half), 64 cells a side
         let mut mover: Option<Mover> = None;
         let mut solid_mesh: Option<(Vec<f32>, Vec<u32>)> = None;
         let mut ground_body: Option<RigidBodyHandle> = None;
@@ -233,8 +233,8 @@ impl Rigid {
                 // a shape that moves as one (a bowl that tips, a paddle that turns): its surface at the start, carried by
                 // a kinematic body whose pose is found each step by fitting that surface to the solid's distance then
                 // (Gauss–Newton over its sample points); a solid that changes shape is refused with the reason
-                let half = (extent * 2.5).clamp(2.0, 20.0);
-                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 48, prev);
+                let half = (extent * 1.6).clamp(1.0, 20.0);
+                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 64, prev);
                 if f.is_empty() { return Err("the moving solid has no surface near the form".into()) }
                 let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                 let step = verts.len().div_ceil(FIT_POINTS).max(1);
@@ -255,8 +255,8 @@ impl Rigid {
             } else if let Some((n, d)) = here {
                 colliders.insert(ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * d).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
             } else {
-                let half = (extent * 2.5).clamp(2.0, 20.0);
-                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 48, prev);
+                let half = (extent * 1.6).clamp(1.0, 20.0);
+                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 64, prev);
                 if !f.is_empty() {
                     let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                     let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
@@ -467,7 +467,7 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
-    const DISH_DIGEST: u64 = 0x2adf_7c0a_fb3e_2905;
+    const DISH_DIGEST: u64 = 0xa260_65fe_bdec_cd10;
     const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
         let (mut v, mut f) = (Vec::new(), Vec::new());
