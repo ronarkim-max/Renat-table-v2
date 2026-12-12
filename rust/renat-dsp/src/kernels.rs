@@ -797,6 +797,10 @@ pub fn faust_register(key: &str, v: &Value) {
 }
 
 const FAUST_SUB: u64 = 32;
+/// rust/renat-fmath built for wasm32 (Rust libm); src/core/fmath-wasm.ts holds the same bytes for the TS host.
+static FMATH: &[u8] = include_bytes!("../../renat-fmath/fmath.wasm");
+const FMATH_NAMES: [&str; 20] = ["_acosf", "_acoshf", "_asinf", "_asinhf", "_atan2f", "_atanf", "_atanhf", "_cosf", "_coshf", "_expf",
+    "_fmodf", "_log10f", "_logf", "_powf", "_remainderf", "_roundf", "_sinf", "_sinhf", "_tanf", "_tanhf"];
 pub struct Faust {
     store: Option<wasmi::Store<()>>, mem: Option<wasmi::Memory>,
     compute: Option<wasmi::TypedFunc<(i32, i32, i32, i32), ()>>, set_param: Option<wasmi::TypedFunc<(i32, i32, f32), ()>>,
@@ -810,7 +814,11 @@ impl Faust {
         let engine = wasmi::Engine::default();
         let Ok(module) = wasmi::Module::new(&engine, &c.bytes[..]) else { return k };
         let mut store = wasmi::Store::new(&engine, ());
-        let linker = wasmi::Linker::<()>::new(&engine);
+        // the math the program imports (sinf, powf, …): the same wasm module the TS host links (rust/renat-fmath)
+        let Ok(fm) = wasmi::Module::new(&engine, FMATH) else { return k };
+        let Ok(fi) = wasmi::Linker::<()>::new(&engine).instantiate_and_start(&mut store, &fm) else { return k };
+        let mut linker = wasmi::Linker::<()>::new(&engine);
+        for name in FMATH_NAMES { if let Some(f) = fi.get_func(&store, name) { let _ = linker.define("env", name, f); } }
         let Ok(inst) = linker.instantiate_and_start(&mut store, &module) else { return k };
         let (Some(mem), Ok(init), Ok(compute), Ok(set_param)) = (inst.get_memory(&store, "memory"), inst.get_typed_func::<(i32, i32), ()>(&store, "init"), inst.get_typed_func::<(i32, i32, i32, i32), ()>(&store, "compute"), inst.get_typed_func::<(i32, i32, f32), ()>(&store, "setParamValue")) else { return k };
         let chans = c.inputs + c.outputs;

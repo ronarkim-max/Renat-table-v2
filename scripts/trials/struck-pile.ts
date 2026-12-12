@@ -16,19 +16,29 @@ import { Session } from '../../src/host/session.ts'
 
 const CR = 200, AR = 48000, DUR = 4
 const s = Session.create(process.argv[2] ?? 'trial-struck-pile', 'struck', 'Struck pile')
-const MARIMBA = 'import("stdfaust.lib");\nf = hslider("freq",220,40,2000,0.01);\ng = button("gate");\nv = hslider("vel",0.5,0,1,0.001);\nprocess = pm.marimba(f, 1, 7000, 0.25, v, g) * 0.6 <: _, _;'
+// a rain of strokes: contacts per control frame become a density of impulses (each sample a stroke with the
+// probability that gives that many per frame), each impulse as hard as the impact, into a bank of four modes
+// tuned by the pile's height. A modal bank is linear, so overlapping strokes add up: hundreds at once.
+const BODY = (ratios: string, t60: string, gains: string, out: string) => `import("stdfaust.lib");
+f = hslider("freq",220,40,2000,0.01);
+d = hslider("density",0,0,10000,0.01);
+v = hslider("vel",0.5,0,1,0.001);
+strike = (no.noise : abs) > (1 - d * ${CR / AR});
+process = strike * v : pm.modalModel(4, (${ratios.split(',').map(r => `f*${r.trim()}`).join(', ')}), (${t60}), (${gains})) * ${out} <: _, _;`
+const WOOD = BODY('1, 3.99, 10.65, 2.05', '0.25,0.12,0.06,0.1', '1,0.4,0.15,0.2', '0.02')
+const GLASS = BODY('1, 2.32, 4.25, 6.63', '2.5,1.8,1.2,0.9', '1,0.6,0.4,0.25', '0.006')
 const PIECE = `title "Struck pile"
 clock rate=${CR} duration=${DUR} audio=${AR}
 form = sweep_tube(segments=120, sides=24, radius=1, turns=2, height=1.5, tube=0.25, depth=0)
 push = oscillator(freq=0.5, amp=1)
 pile = points_motion(motion="vec3(s1 * 2.0, 0.0, -9.8)", solid="p.z + 0.4", bounce=0, friction=0.08, damping=0.5, motion_hz=240, spacing=0.25)
 form -> pile.mesh; push -> pile.s1
-# the bar: a stroke per new contact, as hard as the impact, pitched by how high the pile still is
-bar = faust(code=${JSON.stringify(MARIMBA)})
+# the body: as many strokes as contacts, as hard as the impact, pitched by how high the pile still is (k1 density, k2 freq, k3 vel: address order)
+bar = faust(code=${JSON.stringify(WOOD)})
 pitch = map_range(in_min=-0.4, in_max=1.5, out_min=110, out_max=660)
 hard = map_range(in_min=0, in_max=4, out_min=0.2, out_max=1, clamp=true)
-pile.centre_z -> pitch.in; pitch -> bar.k1
-pile.hits -> bar.k2
+pile.centre_z -> pitch.in; pitch -> bar.k2
+pile.hits -> bar.k1
 pile.impact -> hard.in; hard -> bar.k3
 at = place(x=0, y=1.5, z=0, glide_s=0.005, head=1, max_dist_m=30)
 cx = to_audio()
@@ -67,9 +77,8 @@ async function measure() {
 const first = await measure()
 const probes = []
 for (const [n, p] of [['bar', 'out1'], ['spk', 'out_left']] as const) { const q = await s.probe(n, p, 8); probes.push(q.ok ? q.line : `${n}: ${q.message}`) }
-// a one-line edit: a glass bar instead of wood (a brighter, longer modal body) — the sound's material, nothing else
+// a one-line edit: a glass body instead of wood (other mode ratios, longer ringing) — the sound's material, nothing else
 const h2 = s.store.current.head
-const GLASS = MARIMBA.replace('pm.marimba(f, 1, 7000, 0.25, v, g) * 0.6', 'g : ba.impulsify * v : pm.modalModel(4, (f, f*2.32, f*4.25, f*6.63), (2.5,1.8,1.2,0.9), (1,0.6,0.4,0.25)) * 0.08')
 const edit = lowerAct(s.store.current.content, s.store.registry, `bar.code = ${JSON.stringify(GLASS)}`)
 if (!edit.ok) { console.log(JSON.stringify(edit.errors)); process.exit(1) }
 s.commit({ commandId: 'glass', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'act: glass bar', ops: edit.ops })

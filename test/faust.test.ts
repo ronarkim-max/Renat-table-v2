@@ -143,3 +143,38 @@ test('limits: an over-long program or one asking for too much memory is refused 
   await assert.rejects(compileFaust('process = 0;' + ' '.repeat(70000)), /longer than/)
   await assert.rejects(compileFaust('import("stdfaust.lib"); process = @(10000000) <: _, _;'), /MB of memory/)
 })
+
+// trial 22's finding: Faust's libraries call sinf, tanf, powf, … — a marimba (physical model), a filter swept by
+// its control, a reverb. Linked to the shared libm module, they sound, and TS and Rust give the same samples.
+const MATHS = `import("stdfaust.lib");
+freq = hslider("freq", 220, 50, 1000, 0.01);
+gate = button("gate");
+bar = pm.marimba(freq, 1, 7000, 0.25, 0.8, gate);
+swept = os.sawtooth(freq * 0.5) * en.ar(0.002, 0.3, gate) : fi.resonlp(500 + 3000 * os.osc(0.7) * os.osc(0.7), 4, 0.2);
+process = bar * 0.4 + swept : co.compressor_mono(4, -18, 0.005, 0.08) <: re.zita_rev1_stereo(0, 200, 6000, 2, 3, 48000) : par(i, 2, *(0.6));`
+
+test('Faust library programs that call math functions run, and TS = Rust bit for bit (shared libm module)', async t => {
+  const { readFileSync } = await import('node:fs')
+  const { createHash } = await import('node:crypto')
+  const { FMATH_SHA256, FMATH_WASM } = await import('../src/core/fmath-wasm.ts')
+  const w = readFileSync(new URL('../rust/renat-fmath/fmath.wasm', import.meta.url))
+  assert.equal(createHash('sha256').update(w).digest('hex'), FMATH_SHA256, 'src/core/fmath-wasm.ts matches rust/renat-fmath/fmath.wasm (node scripts/gen-fmath.ts)')
+  assert.equal(Buffer.from(FMATH_WASM, 'base64').equals(w), true)
+  const s = await piece(t, MATHS)
+  const out = await s.render()
+  assert.equal(out.nodes['ks']!.status, 'ok', out.nodes['ks']!.error)
+  const probe = await s.probe('ks', 'out1', 4)
+  assert.ok(probe.ok && /rms -\d+dB/.test(probe.line) && !/rms -(1[2-9]\d|\d{3})dB/.test(probe.line), probe.ok ? probe.line : probe.message)
+  const { RustEngine } = await import('../src/host/rust-engine.ts')
+  if (!RustEngine.locate()) return t.skip('renat-engine not built')
+  const plan = buildRtPlan(s.store.current.content, s.store.registry, out, false)
+  const eng = new RustEngine(RustEngine.locate()!); t.after(() => eng.close())
+  const r = await eng.request({ cmd: 'render', plan: JSON.parse(JSON.stringify(plan)), frames: 48000, block: 128 })
+  const left = new Float32Array(Buffer.from(r.left, 'base64').buffer.slice(0))
+  const g = new RtGraph(JSON.parse(JSON.stringify(plan)), 128)
+  const L = new Float32Array(128), R = new Float32Array(128)
+  let worst = 0, sum = 0
+  for (let i = 0; i < 48000; i += 128) { g.process([L, R], 128); for (let j = 0; j < 128; j++) { worst = Math.max(worst, Math.abs(L[j]! - left[i + j]!)); sum += Math.abs(left[i + j]!) } }
+  assert.ok(sum > 100, 'Rust side sounds')
+  assert.equal(worst, 0, `TS vs Rust: ${worst}`)
+})
