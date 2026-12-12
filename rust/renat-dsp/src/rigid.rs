@@ -126,10 +126,21 @@ impl Rigid {
         }
         if let Some(se) = solid {
             if se.uses_time { return Err("a solid that bodies land on stays still: it must not read t".into()) }
-            // the solid's surface inside a cube around the form (2.5 times its reach, 2..20 m half), 48 cells a side
+            // a plane (a distance that changes evenly: "p.z + 1", "1 - p.z", any tilt) is a half-space without edges, so a
+            // piece thrown far still lands; any other solid is its surface inside a cube around the form (2.5 times its
+            // reach, 2..20 m half), 48 cells a side
+            let sd = |p: Vector| se.eval(&Inputs { p: [p.x, p.y, p.z], n: [0.0; 3], t: 0.0, s: prev, r: [p.x, p.y, p.z], l: [0.0; 3] }).as_f();
+            let c0 = sd(Vector::ZERO);
+            let g = Vector::new(sd(Vector::X) - c0, sd(Vector::Y) - c0, sd(Vector::Z) - c0);
+            let probes = [Vector::new(2.3, -1.7, 0.9), Vector::new(-3.1, 2.2, -2.6), Vector::new(0.4, 3.3, 2.8), Vector::new(-1.2, -2.9, 3.4)];
+            let plane = g.length() > 1e-6 && c0.is_finite() && probes.iter().all(|p| (sd(*p) - (c0 + g.dot(*p))).abs() <= 1e-4 * (1.0 + p.length()));
             let half = (extent * 2.5).clamp(2.0, 20.0);
-            let (v, f) = renat_ir::polygon::polygonize_with(se, half, 48, prev);
-            if !f.is_empty() {
+            let (v, f) = if plane { (Vec::new(), Vec::new()) } else { renat_ir::polygon::polygonize_with(se, half, 48, prev) };
+            if plane {
+                let n = g / g.length();
+                let floor = ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * (c0 / g.length()));
+                colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(InteractionGroups::new(Group::GROUP_1, Group::ALL, InteractionTestMode::And)).build());
+            } else if !f.is_empty() {
                 let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                 let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
                 let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
@@ -318,7 +329,7 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
-    const DIGEST: u64 = 0x6008_9984_a12d_ab81;
+    const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
         let (mut v, mut f) = (Vec::new(), Vec::new());
         cube([0.0, 0.0, 1.0], 0.2, &mut v, &mut f);
@@ -395,6 +406,26 @@ mod tests {
         w.step(&renat_ir::compile_motion("vec3(2, 0, 0)").unwrap(), &vec![[0.0; 4]; 60], Some(&mut wp));
         let o = 59 * 21;
         assert!((wp[o] - wp[o + 14]).abs() < 0.01 && (wp[o] - 0.25).abs() < 0.05, "welded: moved together {} {}", wp[o], wp[o + 14]);
+    }
+    #[test]
+    fn a_curved_solid_is_a_surface_and_a_plane_has_no_edge() {
+        // a bowl (the solid below z = 0.6 (x² + y²) − 1): a cube dropped off the middle slides to the bottom
+        let (mut v, mut f) = (Vec::new(), Vec::new());
+        cube([0.6, 0.0, 0.2], 0.1, &mut v, &mut f);
+        let bowl = renat_ir::compile("p.z + 1 - 0.6 * (p.x * p.x + p.y * p.y)", renat_ir::Ty::F).unwrap();
+        let g = renat_ir::compile_motion("vec3(0, 0, -9.8)").unwrap();
+        let mut r = Rigid::new(&v, &f, Some(&bowl), [0.0; 4], 0.0, 0.0, 0.8, 1.0 / 120.0).unwrap();
+        let mut p = Vec::new();
+        r.step(&g, &vec![[0.0; 4]; 1200], Some(&mut p));
+        let e = &p[p.len() - 7..];
+        assert!(e[0].abs() < 0.12 && (e[2] + 0.9).abs() < 0.08, "at the bottom of the bowl: {e:?}");
+        // a plane: a cube thrown 30 m sideways still lands on it
+        let floor = renat_ir::compile("p.z + 1", renat_ir::Ty::F).unwrap();
+        let mut r = Rigid::new(&v, &f, Some(&floor), [0.0; 4], 0.0, 0.3, 0.0, 1.0 / 120.0).unwrap();
+        let mut p = Vec::new();
+        r.step(&renat_ir::compile_motion("vec3(step(t, 0.5) * 120.0, 0, -9.8)").unwrap(), &vec![[0.0; 4]; 600], Some(&mut p));
+        let e = &p[p.len() - 7..];
+        assert!(e[0] > 20.0 && (e[2] + 0.9).abs() < 0.05, "far away, on the floor: {e:?}");
     }
     #[test]
     fn pieces_are_the_connected_parts() {
