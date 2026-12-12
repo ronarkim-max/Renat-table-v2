@@ -737,6 +737,18 @@ async function studioCheck(dev: any): Promise<unknown> {
         }
         ts.splice(0, 4); ts.sort((a, b) => a - b)
         row[zero ? 'zero_copy_ms_p50' : 'readback_ms_p50'] = +ts[Math.floor(ts.length / 2)]!.toFixed(2)
+        // the round trip alone (no drawing): deform and hand the form to the studio, until the GPU is done
+        const tx: number[] = []
+        for (let k = 0; k < 24; k++) {
+          const field = { wgsl: f.wgsl, colour: cf.wgsl, t: k / 60, s: [0, 0, 0, 0] }
+          const t0 = performance.now()
+          if (zero) { const g = st.deformInPlace(field); if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col) }
+          else { const d = await st.deformed(field); if (d) sr.setDeformed(d.pos, d.nrm, d.col) }
+          await st.gpuDevice.queue.onSubmittedWorkDone()
+          tx.push(performance.now() - t0)
+        }
+        tx.splice(0, 4); tx.sort((a, b) => a - b)
+        row[zero ? 'zero_copy_transfer_ms_p50' : 'readback_transfer_ms_p50'] = +tx[Math.floor(tx.length / 2)]!.toFixed(3)
         sr.dispose()
       }
       sweep.push(row)
