@@ -103,8 +103,8 @@ export class StudioRenderer {
     this.mesh.geometry = this.geo
     this.count = pos.length / 3
     const s = this.geo.boundingSphere!
-    this.center.copy(s.center); this.radius = Math.max(1e-6, s.radius)
-    this.frameLights()
+    this.restCenter.copy(s.center); this.restRadius = Math.max(1e-6, s.radius)
+    this.frameShot()
   }
 
   /** true when this renderer draws on the given device (WebGPU), so it can take RENAT's buffers as they are */
@@ -209,18 +209,35 @@ export class StudioRenderer {
   setGround(z: number | null): void {
     if (z === this.ground) return
     this.ground = z
-    const r = this.radius, c = this.center
-    this.floor.position.z = z ?? c.z - r * 1.02
+    this.frameShot()
   }
+  /**
+   * What the camera and the light take in. The form at rest; with a floor of the work's own, the whole fall as well:
+   * from the form's top down to the floor and the spread across it (PC film of trial 22, 2026-12-12: framed on
+   * the rest form, the settled pile sat half below the picture).
+   */
+  private frameShot(): void {
+    const c = this.restCenter, r = this.restRadius, g = this.ground
+    if (g === null || g >= c.z + r) { this.center.copy(c); this.radius = r }
+    else {
+      const top = c.z + r
+      // lower than halfway: the fall is brief, what settles on the floor stays (and spreads wider than the form)
+      this.center.set(c.x, c.y, g + (top - g) * 0.4)
+      this.radius = Math.max(r * 1.7, (top - g) * 0.6)
+    }
+    this.frameLights()
+  }
+  private restCenter = new THREE.Vector3()
+  private restRadius = 1
   private ground: number | null = null
 
-  /** the floor under the form and the key light around it, at the form's scale (rest pose) */
+  /** the floor and the key light around what is shown */
   private frameLights(): void {
     const r = this.radius, c = this.center
     // far past the view: the floor writes depth, and its edge against the background made ambient occlusion draw a line
     this.floor.scale.set(r * 200, r * 200, 1)
     // the work is z-up (right-handed): the floor lies in x–y just below the form
-    this.floor.position.set(c.x, c.y, this.ground ?? c.z - r * 1.02)
+    this.floor.position.set(c.x, c.y, this.ground ?? this.restCenter.z - this.restRadius * 1.02)
     this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
     this.key.target.position.copy(c)
     const cam = this.key.shadow.camera as THREE.OrthographicCamera
