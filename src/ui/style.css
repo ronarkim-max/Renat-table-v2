@@ -245,3 +245,6 @@ a.button:hover { border-color: var(--dim); }
   .transport input[type=range] { min-width: 120px; }
   .intent input { font-size: 16px; text-overflow: ellipsis; }
 }
+
+#inspector details.studio-values { margin: 6px 0; border-top: 1px solid var(--line, #333); padding-top: 4px; }
+#inspector details.studio-values > summary { cursor: pointer; font-size: 12px; color: var(--muted, #aaa); }

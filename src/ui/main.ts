@@ -2126,7 +2126,18 @@ async function drawInspector() {
   }
   const rs = render?.nodes[selected]
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
-  for (const c of s.controls) root.append(controlEl(selected, c))
+  // a mesh view's studio values (material, grains, sky, lens) in their own section: open when the work draws in the
+  // studio, folded otherwise (they do nothing in the plain view), so the shape and motion values are not buried
+  const studioIds = new Set(['roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'environment', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'tone'])
+  const studioCtl = selected && isMeshView(selected) ? s.controls.filter(c => studioIds.has(c.id)) : []
+  for (const c of s.controls) if (!studioCtl.includes(c)) root.append(controlEl(selected, c))
+  if (studioCtl.length) {
+    const det = document.createElement('details'); det.className = 'studio-values'
+    det.open = s.controls.find(c => c.id === 'render')?.value === 'studio'
+    const sum = document.createElement('summary'); sum.textContent = '스튜디오 (재질·알갱이·하늘·렌즈)'
+    det.append(sum, ...studioCtl.map(c => controlEl(selected!, c)))
+    root.append(det)
+  }
   root.append(constraintBlock(selected))
   root.append(sweepBlock(selected, s.controls))
   // this node's connections, as buttons: a wire can be chosen by keyboard, or when wires overlap
