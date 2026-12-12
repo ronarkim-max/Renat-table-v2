@@ -34,7 +34,7 @@ import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
-import { applyOps } from '../core/document.ts'
+import { applyOps, OpError, validate } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
 import { resolveParams } from '../core/contract.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
@@ -318,8 +318,8 @@ export class Session extends EventEmitter {
 
   private probeSync: RustSync | null = null
   /** An engine for this work: its recorded takes (assets) and a view's collisions (the Rust engine's CPU steps, synchronously). */
-  private makeEngine(): Engine {
-    const e = new Engine(this.store.registry)
+  private makeEngine(registry = this.store.registry): Engine {
+    const e = new Engine(registry)
     e.assetDir = join(this.store.dir, 'assets')
     if (RustEngine.locate()) e.motionProbe = req => (this.probeSync ??= new RustSync(RustEngine.locate()!)).call(req)
     return e
@@ -1061,12 +1061,14 @@ export class Session extends EventEmitter {
       p.manifest = man
       p.module = { id: man.module.id, version: man.module.version, hash: man.module.hash, runtime: man.source.runtime, trust: man.rights.trust, ...(man.module.title ? { title: man.module.title } : {}) }
       const rep = await tableConformance(dir)
+      if (p.status !== 'validating') return p // a decision made during validation wins
       p.evidence.conformance = rep
       p.evidence.isolation = [...new Set(rep.cases.map(c => c.isolation))].join(',')
       if (!rep.passed) throw new Error(`module failed its own fixture: ${rep.cases.flatMap(c => c.fails).slice(0, 3).join('; ') || rep.load_error}`)
       p.preview = nodeSurface(man, { id: 'preview', module: man.module.hash, label: man.module.title ?? man.module.id, params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } })
       p.status = 'validated'
     } catch (e) {
+      if (p.status !== 'validating') return p
       p.status = 'rejected'
       p.error = (e as Error).message
       rmSync(dir, { recursive: true, force: true })
@@ -1083,9 +1085,13 @@ export class Session extends EventEmitter {
     const content = this.store.current.content
     const s = p.suggest ?? {}
     const ops: Op[] = []
-    if (!content.modules[hash]) ops.push({ op: 'pinModule', pin: this.store.registry.pinOf(hash) })
+    if (!content.modules[hash]) {
+      const m = entry.manifest
+      ops.push({ op: 'pinModule', pin: { id: m.module.id, version: m.module.version, hash, runtime: m.source.runtime } })
+    }
     let nodeId: string
-    if (s.replace && content.nodes[s.replace]) {
+    if (s.replace !== undefined) {
+      if (!Object.hasOwn(content.nodes, s.replace)) throw new OpError('unknown-node', 'the replacement target is no longer in the work')
       nodeId = s.replace
       const keep = Object.fromEntries(Object.entries(content.nodes[nodeId]!.params).filter(([k]) => entry.manifest.parameters.some(x => x.id === k)))
       ops.push({ op: 'replaceModule', node: nodeId, to: hash, params: { ...keep, ...(s.node?.params ?? {}), ...(overrides.params ?? {}) } })
@@ -1127,8 +1133,25 @@ export class Session extends EventEmitter {
     const p = this.proposals.get(id)
     const head = this.store.current.head
     if (!p || p.status !== 'validated' || !p.manifest) return { ok: false, code: 'not-applicable', message: 'proposal is not validated', head }
-    const entry = this.store.registry.admit(this.stagingDir(id))
-    const { ops, nodeId } = this.proposalOps(p, entry, overrides)
+    if (head.revision !== expected.revision || head.hash !== expected.hash) {
+      return { ok: false, code: 'stale', message: 'work changed; re-read before approving', head }
+    }
+    // An approval must not install an unused module when the edit would be refused.
+    // The real store still validates and commits the ordinary typed transaction.
+    let ops: Op[], nodeId: string
+    try {
+      const dir = this.stagingDir(id), hash = p.manifest.module.hash
+      const { registry, entry } = this.store.registry.forProposal(dir, hash)
+      const plan = this.proposalOps(p, entry, overrides)
+      ops = plan.ops
+      nodeId = plan.nodeId
+      const preview = applyOps(this.store.current.content, ops, registry, p.origin)
+      const issue = validate(preview.next, registry).errors[0]
+      if (issue) return { ok: false, code: issue.code, message: issue.message, head }
+      this.store.registry.admit(dir, hash)
+    } catch (e) {
+      return { ok: false, code: e instanceof OpError ? e.code : 'invalid-module', message: (e as Error).message, head }
+    }
     // a human approval acting now: a conflict means the approver re-reads, not a new candidate
     const r = this.store.commit({
       commandId: `apply-${id}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: p.origin,
@@ -1140,9 +1163,30 @@ export class Session extends EventEmitter {
       p.appliedAt = { revision: r.head.revision, node: nodeId }
       this.saveProposal(p)
       this.emit('proposal', p)
-      rmSync(this.stagingDir(id), { recursive: true, force: true })
+      this.releaseStaging(p)
     }
     return { ...r, node: nodeId }
+  }
+
+  // An approval or rejection may arrive while several trials are reading.
+  // Keep those files only for the lifetime of the readers. No trial can pin them.
+  private trialReaders = new Map<string, number>()
+  private releaseStaging(p: Proposal): void {
+    if (!this.trialReaders.has(p.id) && (p.status === 'applied' || p.status === 'rejected')) {
+      rmSync(this.stagingDir(p.id), { recursive: true, force: true })
+    }
+  }
+  private beginTrial(p: Proposal) {
+    const { registry, entry } = this.store.registry.forProposal(this.stagingDir(p.id), p.manifest!.module.hash)
+    const engine = this.makeEngine(registry)
+    this.trialReaders.set(p.id, (this.trialReaders.get(p.id) ?? 0) + 1)
+    const done = () => {
+      engine.dispose()
+      const left = this.trialReaders.get(p.id)! - 1
+      if (left > 0) this.trialReaders.set(p.id, left)
+      else { this.trialReaders.delete(p.id); this.releaseStaging(p) }
+    }
+    return { registry, entry, engine, done }
   }
 
   /**
@@ -1153,16 +1197,22 @@ export class Session extends EventEmitter {
   async proposalRealtimePlan(id: string, params?: Record<string, ParamValue>): Promise<RtPlan | { error: string } | null> {
     const p = this.proposals.get(id)
     if (!p || p.status !== 'validated' || !p.manifest) return null
-    const reg = this.store.registry, st = reg.stage(this.stagingDir(id))
+    let finish: (() => void) | undefined
     try {
+      const { registry: reg, entry, engine, done } = this.beginTrial(p)
+      finish = done
       const { content } = this.store.current
-      const o = this.proposalOps(p, reg.get(st.hash)!, { params, surface: false })
+      const o = this.proposalOps(p, entry, { params, surface: false })
       const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
       const next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next
-      const render = await this.engine.render(next, { only: realtimeBatchNodes(next, reg), urgent: true })
+      const render = await engine.render(next, { only: realtimeBatchNodes(next, reg), urgent: true })
+      const proposed = render.nodes[o.nodeId]
+      if (proposed && (proposed.stale || proposed.status === 'failed' || proposed.status === 'blocked')) {
+        return { error: proposed.error ?? 'proposal output unavailable' }
+      }
       return buildRtPlan(next, reg, render, true)
     } catch (e) { return { error: (e as Error).message } }
-    finally { if (st.added) reg.unstage(st.hash) }
+    finally { finish?.() }
   }
 
   /**
@@ -1175,9 +1225,10 @@ export class Session extends EventEmitter {
   async trialProposal(id: string, opts: { params?: Record<string, ParamValue>; connect?: boolean } = {}) {
     const p = this.proposals.get(id)
     if (!p || p.status !== 'validated' || !p.manifest) return { ok: false as const, code: 'not-applicable', message: 'proposal is not validated' }
-    const reg = this.store.registry, st = reg.stage(this.stagingDir(id))
+    let finish: (() => void) | undefined
     try {
-      const entry = reg.get(st.hash)!
+      const { registry: reg, entry, engine, done } = this.beginTrial(p)
+      finish = done
       const { content } = this.store.current
       let next: WorkContent, nodeId: string
       try {
@@ -1187,7 +1238,6 @@ export class Session extends EventEmitter {
         const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
         next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next
       } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
-      this.sweepEngine ??= this.makeEngine()
       const d = content.clock.duration_s
       const speaker = async (c: WorkContent, r: RenderResult) => {
         const rate = domainRate(c.clock, 'audio'), n = Math.round(rate * d), L = new Float64Array(n), R = new Float64Array(n)
@@ -1202,7 +1252,11 @@ export class Session extends EventEmitter {
         const f = signalFeatures(L, rate, 0, n, true)
         return { ...measureLoudness(L, R, rate), rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null, pitch_hz: f.pitch_hz, crossings_hz: f.crossings_hz }
       }
-      const rNow = await this.render(), rTry = await this.sweepEngine.render(next)
+      const rNow = await this.render(), rTry = await engine.render(next)
+      const proposed = rTry.nodes[nodeId]
+      if (!proposed || proposed.stale || !['ok', 'cached'].includes(proposed.status)) {
+        return { ok: false as const, code: 'render-failed', message: proposed?.error ?? 'proposal output unavailable' }
+      }
       const outs: Record<string, unknown> = {}
       for (const [port, v] of Object.entries(rTry.nodes[nodeId]?.outputs ?? {})) {
         if (v instanceof Float64Array) { const f = signalFeatures(v, v.length / d, 0, v.length, true); outs[port] = { ...f, rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null } }
@@ -1210,7 +1264,7 @@ export class Session extends EventEmitter {
       }
       return { ok: true as const, node: nodeId, error: rTry.nodes[nodeId]?.error ?? null, outputs: outs, speaker: { now: await speaker(content, rNow), with_proposal: await speaker(next, rTry) } }
     } catch (e) { return { ok: false as const, code: 'render-failed', message: (e as Error).message } }
-    finally { if (st.added) reg.unstage(st.hash) }
+    finally { finish?.() }
   }
 
   reject(id: string): boolean {
@@ -1218,7 +1272,7 @@ export class Session extends EventEmitter {
     if (!p || p.status === 'applied') return false
     p.status = 'rejected'
     p.error = p.error ?? 'declined'
-    if (existsSync(this.stagingDir(id))) rmSync(this.stagingDir(id), { recursive: true, force: true })
+    this.releaseStaging(p)
     this.saveProposal(p)
     this.emit('proposal', p)
     return true
