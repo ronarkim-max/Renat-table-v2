@@ -78,7 +78,7 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
  * Measures frame pacing, how many frames saw new audio data, and how far the drawn audio time is ahead
  * of what the speaker is playing (tap time − getOutputTimestamp().contextTime).
  */
-async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio: false | 'full' | 'no-ao' | 'no-ao-no-shadow' | 'sky-still' | 'sky-moving' | true = false) {
+async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio: false | 'full' | 'no-ao' | 'no-ao-no-shadow' | 'sky-still' | 'sky-moving' | 'lens' | true = false) {
   const p = await (await fetch(`/plan?voices=${voices}&view=1`)).json()
   if (!p.mesh) return { error: 'no mesh in plan' }
   const isolated = (globalThis as any).crossOriginIsolated === true
@@ -96,6 +96,7 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number,
     sr = new StudioRenderer(c2, undefined, mr.gpuDevice)
     sr.setMesh(new Float32Array(p.mesh.vertices), new Uint32Array(p.mesh.faces))
     await sr.whenReady()
+    if (studio === 'lens') sr.setLens(2, 0, 'agx') // depth of field on (mesh_view 0.1.19)
     if (studio === 'no-ao' || studio === 'no-ao-no-shadow') sr.setPost('smaa')
     if (studio === 'no-ao-no-shadow') sr.setShadows(false)
   }
@@ -172,7 +173,7 @@ async function run() {
   // ?studio-live: where the studio's frame time goes while 64 voices play (the full chain, without occlusion, without
   // occlusion and shadows, and the plain view)
   if (dev && qs.has('studio-live')) {
-    for (const v of ['full', 'sky-still', 'sky-moving', 'no-ao', 'no-ao-no-shadow', false] as const) {
+    for (const v of ['full', 'lens', 'sky-still', 'sky-moving', 'no-ao', 'no-ao-no-shadow', false] as const) {
       const k = `live_${v === false ? 'plain' : v}`
       try { r[k] = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10, v) } catch (e) { r[k] = { error: String(e) } }
     }
