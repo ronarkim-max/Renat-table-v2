@@ -115,3 +115,23 @@ Still open:
 - The first `gi` film (27a9418) stood at the plain view and gave no film. The SSGI node is itself the result, and calling `getTextureNode` threw. The container's studio check (`scripts/verify-studio-ui.py`, WebGL2) caught it. That check is not part of `npm run check`, because it needs Chrome.
 - The page now titles itself `film failed: <reason>`, and `film.ps1` logs the page's title.
 - The rim's saw is a sharp edge sampled on the grid. The trial now rounds its edges by 2 cm.
+
+## The dish drawn well (cd15924 → ad2580d → 9bcb561)
+
+`pebble-tray-dish-cd15924-ad2580d-9bcb561.jpg` shows the same frames (3 s and 9 s) at three commits, top to
+bottom:
+
+1. cd15924: a 64-cell surface. The rim has a saw and the bowl has rings.
+2. ad2580d: the surface is drawn at 128 cells. Faint fluting remains.
+3. 9bcb561: each drawn vertex is moved onto the surface by two Newton steps (`renat_ir::polygon::refine`). The
+   sides and the bowl are smooth.
+
+The colliding surface stays at 64 cells, so the physics is unchanged: Linux and Windows give the same hits.
+
+Two PC films at 9bcb561 give a byte-identical MP4 (`4581a571…`) and WAV (`94fef81a…`); 156–159 s each.
+
+Still open:
+
+- A faint saw on the rounded rim.
+- The film's time varies from 102 to 351 s between runs and commits. Its cause has not been measured.
+- `field_mesh` itself does not yet refine its vertices. Doing so would need a new version, because the shapes would change.
