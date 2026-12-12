@@ -616,9 +616,8 @@ export class Session extends EventEmitter {
     const outs = man?.ports.filter(p => p.direction === 'out' && p.type === 'signal') ?? []
     const op = port ? outs.find(p => p.id === port) : outs.length === 1 ? outs[0] : undefined
     if (!op) return { ok: false, code: 'unknown-port', message: port ? `${node} has no signal output ${port}` : `${node}: which output? ${outs.map(p => p.id).join(', ')}` }
-    this.sweepEngine ??= this.makeEngine()
     let r: RenderResult
-    try { r = await this.sweepEngine.render(c, { only: upstreamOf(c, node) }) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
+    try { r = await this.measuredRender(c, node) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
     const v = r.nodes[node]?.outputs[op.id]
     if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: r.nodes[node]?.error ?? `${node}.${op.id} gives no signal` }
     const d = c.clock.duration_s, rate = v.length / d, audio = op.time_domain === 'audio'
@@ -687,19 +686,21 @@ export class Session extends EventEmitter {
     return Float32Array.from(r.vertices)
   }
 
-  /** An offline bounce must not silently substitute silence or stale previews.
-   * Check only the speaker dependencies, including delayed edges. Recheck the
-   * referenced files even on a cache hit: they live outside the revision. */
-  private audioDependencies(content: WorkContent): Set<string> {
-    const reg = this.store.registry
+  /** Verify only the observed path, including delayed edges. Asset files can change
+   * without changing the revision, so even a cache hit requires a file check. */
+  private audioDependencies(content: WorkContent, reg = this.store.registry): Set<string> {
     const speakers = Object.values(content.nodes).filter(n =>
       reg.get(n.module)?.manifest.module.id === 'renat.prim.audio_out').map(n => n.id)
-    const needed = upstreamOf(content, ...speakers)
+    return this.observedDependencies(content, speakers, reg)
+  }
+
+  private observedDependencies(content: WorkContent, outputs: string[], reg = this.store.registry): Set<string> {
+    const needed = upstreamOf(content, ...outputs)
     const verified = new Set<string>()
     for (const id of needed) {
-      const node = content.nodes[id]!
-      const entry = reg.get(node.module)
-      if (!entry) throw new Error('missing audio dependency: ' + id)
+      const node = content.nodes[id]
+      const entry = node && reg.get(node.module)
+      if (!node || !entry) throw new Error('missing output dependency: ' + id)
       if (!entry.manifest.capabilities.includes('signal.asset')) continue
       const hash = String(resolveParams(entry.manifest, node.params)['asset'] ?? '')
       if (!hash || verified.has(hash)) continue // an unassigned take is intentionally silent
@@ -709,14 +710,24 @@ export class Session extends EventEmitter {
     return needed
   }
 
-  private checkAudioRender(r: RenderResult, needed: Set<string>, partial = false): void {
+  private checkMeasuredRender(r: RenderResult, needed: Set<string>, partial = false): void {
     for (const id of needed) {
       const result = r.nodes[id]
       if (!result && partial) continue // native nodes will run in the realtime plan
       if (!result || result.stale || !['ok', 'cached'].includes(result.status)) {
-        throw new Error('audio dependency ' + id + ' failed: ' + (result?.error ?? 'unavailable or stale'))
+        throw new Error('output dependency ' + id + ' failed: ' + (result?.error ?? 'unavailable or stale'))
       }
     }
+  }
+
+  /** The interactive renderer may keep a last-good audition while code is incomplete.
+   * A probe or comparison must never attribute that audition to the new code. */
+  private async measuredRender(content: WorkContent, output: string): Promise<RenderResult> {
+    const needed = this.observedDependencies(content, [output])
+    this.sweepEngine ??= this.makeEngine()
+    const result = await this.sweepEngine.render(content, { only: needed })
+    this.checkMeasuredRender(result, needed)
+    return result
   }
 
   async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
@@ -729,7 +740,7 @@ export class Session extends EventEmitter {
     if (rust) {
       try {
         const partial = hash && hash !== head.hash ? await this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry) }) : await this.renderForRealtime()
-        this.checkAudioRender(partial, needed, true)
+        this.checkMeasuredRender(partial, needed, true)
         const plan = buildRtPlan(content, this.store.registry, partial, true)
         const n = Math.round(plan.audio_hz * content.clock.duration_s)
         const r = await rust.render(plan, n, 128)
@@ -740,7 +751,7 @@ export class Session extends EventEmitter {
     // An edit may have arrived while the Rust path was awaiting a response.
     // Keep the requested revision even when falling back to the batch renderer.
     const r = (hash ?? head.hash) !== this.store.current.head.hash ? await this.engine.render(content) : await this.render()
-    this.checkAudioRender(r, needed)
+    this.checkMeasuredRender(r, needed)
     const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
     const left = new Float64Array(n), right = new Float64Array(n)
     for (const [id, node] of Object.entries(content.nodes)) {
@@ -758,7 +769,8 @@ export class Session extends EventEmitter {
    * is changed. Kept per revision.
    */
   async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null }> {
-    const head = this.store.current.head
+    const { head, content } = this.store.current
+    if (this.lastLoudness?.hash === head.hash) this.audioDependencies(content)
     if (this.lastLoudness?.hash !== head.hash) { const a = await this.audio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate) } }
     const m = this.lastLoudness.m
     const g = m.integrated_lufs === null ? null : Math.min(target - m.integrated_lufs, m.true_peak_dbtp === null ? Infinity : -1 - m.true_peak_dbtp)
@@ -824,7 +836,6 @@ export class Session extends EventEmitter {
       if (values2.length < 2 || values.length * values2.length > 36) return { ok: false, code: 'invalid-command', message: 'a grid takes 2+ values each and at most 36 pairs' }
     }
     const out = spec.output ?? { node: spec.node, port: '' }
-    this.sweepEngine ??= this.makeEngine()
     const d = content.clock.duration_s
     const from = Math.max(0, Math.min(d, spec.from_s ?? 0)), to = Math.max(from, Math.min(d, spec.to_s ?? d))
     const candidates: Sweep['candidates'] = []
@@ -834,7 +845,7 @@ export class Session extends EventEmitter {
       const tag = value2 !== null ? { value2 } : {}
       try {
         const { next } = applyOps(content, ops, this.store.registry, 'human')
-        const r: RenderResult = await this.sweepEngine.render(next, { only: upstreamOf(next, out.node) }) // only what the measured output depends on
+        const r: RenderResult = await this.measuredRender(next, out.node) // only what the measured output depends on
         const res: RenderResult["nodes"][string] | undefined = r.nodes[out.node]
         const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
         const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
@@ -852,6 +863,7 @@ export class Session extends EventEmitter {
     }
     const sw: Sweep = { id: `s${head.revision}-${Date.now().toString(36)}`, base_revision: head.revision, base_hash: head.hash, node: spec.node, param: spec.param, current: n.params[spec.param] as number, values, ...(values2 ? { node2, param2: spec.param2!, values2, current2: content.nodes[node2]!.params[spec.param2!] as number } : {}), output: out, from_s: from, to_s: to, by, at: new Date().toISOString(), candidates }
     appendLine(this.sweepLog, sw)
+    if (candidates.every(x => x.error)) return { ok: false, code: 'render-failed', message: candidates[0]!.error! }
     return { ok: true, sweep: sw }
   }
   /**
@@ -865,11 +877,10 @@ export class Session extends EventEmitter {
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
     const e = this.store.registry.get(n.module)!
     const man = effectiveManifest(e.manifest, n)
-    this.sweepEngine ??= this.makeEngine()
     const out = spec.output ?? { node: spec.node, port: '' }
     const d = content.clock.duration_s, from = Math.max(0, spec.from_s ?? 0), to = Math.min(d, spec.to_s ?? d)
     const measure = async (c: typeof content) => {
-      const r: RenderResult = await this.sweepEngine!.render(c, { only: upstreamOf(c, out.node) })
+      const r: RenderResult = await this.measuredRender(c, out.node)
       const res: RenderResult['nodes'][string] | undefined = r.nodes[out.node]
       const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
       const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
@@ -946,10 +957,9 @@ export class Session extends EventEmitter {
     const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
     let next
     try { next = applyOps(content, [...unprotect, ...ops], this.store.registry, 'human').next } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
-    this.sweepEngine ??= this.makeEngine()
-    const d = content.clock.duration_s
     const feat = async (c2: typeof content) => {
-      const r: RenderResult = await this.sweepEngine!.render(c2, { only: upstreamOf(c2, out.node) })
+      const d = c2.clock.duration_s
+      const r: RenderResult = await this.measuredRender(c2, out.node)
       const v = r.nodes[out.node]?.outputs[out.port]
       if (!(v instanceof Float64Array)) throw new Error(r.nodes[out.node]?.error ?? `${out.node}.${out.port} gives no signal`)
       const f = signalFeatures(v, v.length / d, 0, v.length, true)
@@ -1256,6 +1266,9 @@ export class Session extends EventEmitter {
         return { ...measureLoudness(L, R, rate), rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null, pitch_hz: f.pitch_hz, crossings_hz: f.crossings_hz }
       }
       const rNow = await this.render(), rTry = await engine.render(next)
+      this.checkMeasuredRender(rNow, this.audioDependencies(content))
+      this.checkMeasuredRender(rTry, this.audioDependencies(next, reg))
+      this.checkMeasuredRender(rTry, this.observedDependencies(next, [nodeId], reg))
       const proposed = rTry.nodes[nodeId]
       if (!proposed || proposed.stale || !['ok', 'cached'].includes(proposed.status)) {
         return { ok: false as const, code: 'render-failed', message: proposed?.error ?? 'proposal output unavailable' }
