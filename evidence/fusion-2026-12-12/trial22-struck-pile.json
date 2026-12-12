@@ -1,12 +1,13 @@
 {
- "nodes": 9,
- "edges": 12,
- "written_chars": 1276,
- "read_back_chars": 1029,
+ "nodes": 10,
+ "edges": 14,
+ "written_chars": 1575,
+ "read_back_chars": 1198,
  "points": 2880,
  "wood": {
   "render_s": 2.09,
   "contacts": 2343,
+  "view_same_contacts": true,
   "rows": [
    {
     "t": 0,

@@ -171,3 +171,20 @@ test('live motion far into a long piece: the run restarts there in pieces the en
   assert.ok(a, 'past 100,000 steps (the engine takes at most that many at once)')
   assert.equal(a!.at, 120_001)
 })
+
+test('a view and a points_motion part of the same form and forces: the steps run once, both get them', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const { lowerAct } = await import('../src/core/act.ts')
+  const s = Session.create(join(tmp(t), 'w'), 'twice', 'Twice'); t.after(() => s.close())
+  const h = s.store.current.head
+  const f = 'motion="vec3(0.0, 0.0, -9.8)", solid="p.z + 1.0", bounce=0.5, damping=0, motion_hz=240'
+  const r = lowerAct(s.store.current.content, s.store.registry, `clock rate=200 duration=2\nform = sweep_tube(segments=4, sides=3, radius=0.5, turns=1, height=0.2, tube=0.1, depth=0)\nshow = mesh_view(${f})\npart = points_motion(${f})\nform -> show.mesh; form -> part.mesh`)
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.ok(s.commit({ commandId: 'c', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'c', ops: r.ops }).ok)
+  const eng = (s as any).engine, real = eng.motionProbe
+  let calls = 0
+  eng.motionProbe = (req: Record<string, unknown>) => { calls++; return real(req) }
+  const out = await s.render()
+  assert.equal(calls, 1, 'one run of the steps')
+  const a = out.nodes['show']!.outputs['hits'] as Float64Array, b = out.nodes['part']!.outputs['hits'] as Float64Array
+  assert.ok(a.some(x => x > 0) && a.every((x, i) => x === b[i]), 'the same contacts')
+})

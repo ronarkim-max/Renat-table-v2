@@ -33,6 +33,9 @@ form = sweep_tube(segments=120, sides=24, radius=1, turns=2, height=1.5, tube=0.
 push = oscillator(freq=0.5, amp=1)
 pile = points_motion(motion="vec3(s1 * 2.0, 0.0, -9.8)", solid="p.z + 0.4", bounce=0, friction=0.08, damping=0.5, motion_hz=240, spacing=0.25)
 form -> pile.mesh; push -> pile.s1
+# the same pile seen: mesh_view runs the same steps on the GPU (motion rev 2, fixed-point sums: what is seen is what sounds)
+show = mesh_view(motion="vec3(s1 * 2.0, 0.0, -9.8)", solid="p.z + 0.4", bounce=0, friction=0.08, damping=0.5, motion_hz=240, spacing=0.25)
+form -> show.mesh; push -> show.s1
 # the body: as many strokes as contacts, as hard as the impact, pitched by how high the pile still is
 bar = faust(code=${JSON.stringify(WOOD)})
 pitch = map_range(in_min=-0.4, in_max=1.5, out_min=110, out_max=660)
@@ -58,6 +61,8 @@ async function measure() {
   const ms = performance.now() - t0
   const failed = Object.entries(out.nodes).filter(([, n]) => n.status !== 'ok').map(([id, n]) => `${id}: ${n.error}`)
   if (failed.length) { console.log(JSON.stringify(failed)); process.exit(1) }
+  // the view's own sound outputs are the same steps as the part's (CPU reference of the GPU view)
+  const vh = out.nodes['show']!.outputs['hits'] as Float64Array | undefined
   const hits = out.nodes['pile']!.outputs['hits'] as Float64Array, cz = out.nodes['pile']!.outputs['centre_z'] as Float64Array
   const cx = out.nodes['pile']!.outputs['centre_x'] as Float64Array
   const y = out.nodes['bar']!.outputs['out1'] as Float64Array
@@ -72,7 +77,7 @@ async function measure() {
     for (let k = Math.floor(AR / 1000); k < Math.floor(AR / 80); k++) { let c = 0; for (let i = A; i < B - k; i += 4) c += y[i]! * y[i + k]!; if (c > best) { best = c; lag = k } }
     rows.push({ t, contacts: n, centre_z: +(z / (b - a)).toFixed(2), expected_hz: Math.round(110 + (z / (b - a) + 0.4) / 1.9 * 550), bar_db: e > 0 ? Math.round(10 * Math.log10(e / (B - A))) : null, bar_hz: lag ? Math.round(AR / lag) : null, right_over_left: l > 0 ? +Math.sqrt(rr / l).toFixed(2) : null, centre_x: +(x / (b - a)).toFixed(2) })
   }
-  return { render_s: +(ms / 1000).toFixed(2), contacts: hits.reduce((p, q) => p + q, 0), rows }
+  return { render_s: +(ms / 1000).toFixed(2), contacts: hits.reduce((p, q) => p + q, 0), view_same_contacts: vh ? vh.every((x, i) => x === hits[i]) : null, rows }
 }
 const first = await measure()
 const probes = []
