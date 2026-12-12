@@ -383,7 +383,7 @@ export class MeshRenderer {
     for (let i = 0; i < nv; i++) off[i + 1]! += off[i]!
     const fill = off.slice(0, nv)
     for (let f = 0; f < idx.length / 3; f++) for (let k = 0; k < 3; k++) adj[fill[idx[f * 3 + k]!]!++] = f
-    this.adjOff?.destroy(); this.adj?.destroy(); this.pout?.destroy(); this.nout?.destroy()
+    this.adjOff?.destroy(); this.adj?.destroy(); this.pout?.destroy(); this.nout?.destroy(); this.cout?.destroy(); this.lout?.destroy()
     this.adjOff = mk(off, GPU.STORAGE); this.adj = mk(adj.length ? adj : new Uint32Array(1), GPU.STORAGE)
     // the neighbours of each vertex for a motion's `l` (as rust/renat-ir motion::neighbours: ascending, each once)
     const sets: number[][] = Array.from({ length: nv }, () => [])
@@ -531,6 +531,20 @@ export class MeshRenderer {
     const read = (b: any) => { const a = new Float32Array(b.getMappedRange().slice(0)); b.unmap(); b.destroy(); return a }
     const pos = read(rp), nrm = read(rn), col = rc ? read(rc) : null, lit = rl ? read(rl) : null
     return { pos, nrm, col, lit }
+  }
+
+  /**
+   * Gives back this renderer's GPU memory (its buffers and textures; the shared device stays: other lanes and the
+   * studio use it). For a lane that goes away; the renderer is not used after.
+   */
+  dispose(): void {
+    for (const k of Object.keys(this) as (keyof this)[]) {
+      if (k === 'device') continue
+      const v = this[k] as unknown as { destroy?: () => void } | null
+      if (v && typeof v === 'object' && typeof v.destroy === 'function' && !(v instanceof Float32Array)) v.destroy()
+    }
+    const cb = (this as any).crowdBufs as Record<string, { destroy?: () => void }> | null
+    if (cb) for (const b of Object.values(cb)) if (b && typeof b === 'object' && typeof b.destroy === 'function') b.destroy()
   }
 
   /** Resolves when all submitted GPU work has finished (for measurement). */

@@ -669,7 +669,9 @@ async function studioCheck(dev: any): Promise<unknown> {
     // which adapter each device came from (Chrome may give Three.js's compatibility-level request another backend)
     const info = (d: any) => { const i = d?.adapterInfo ?? d?.__info ?? {}; return { vendor: i.vendor, architecture: i.architecture, description: i.description, device: i.device, maxStorageBuffersPerShaderStage: d?.limits?.maxStorageBuffersPerShaderStage, maxColorAttachments: d?.limits?.maxColorAttachments } }
     const adapters = { renat: info(st.gpuDevice), studio: info((sr as any).renderer?.backend?.device) }
-    return { adapters, compat: sr.compatibilityMode, stages, shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
+    const backendName = await sr.backend
+    sr.dispose(); st.dispose() // each run gives its GPU memory back (the live measurement after them is not burdened)
+    return { adapters, compat: sr.compatibilityMode, stages, shared, backend: backendName, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
   }
   const zc = await run(true), rb = await run(false)
   // which part makes a difference: the shared device (read back, drawn on RENAT's device), or the zero-copy

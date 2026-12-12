@@ -69,6 +69,9 @@ export class StudioRenderer {
       // built afterwards matches a renderer on its own device to 16 pixels in 256000 (PC, 6acacc9).
       this.pipeline = this.post(look.ao)
       return this.smaaReady().then(() => { const first = this.pipeline; this.pipeline = this.post(look.ao); (first as { dispose?: () => void } | null)?.dispose?.(); return this.smaaReady() })
+        // the scene's shaders compiled before the first frame (PC: the first studio frame during playback took
+        // 240-590 ms while they compiled; now that happens while the studio comes up)
+        .then(() => (this.renderer as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<void> }).compileAsync?.(this.scene, this.camera))
     }).then(() => {})
     this.backend = this.ready.then(() => ((this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2'))
   }
@@ -332,5 +335,9 @@ export class StudioRenderer {
     if (l.exposure !== undefined) this.renderer.toneMappingExposure = l.exposure
   }
 
-  dispose(): void { this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() }
+  dispose(): void {
+    ;(this.pipeline as { dispose?: () => void } | null)?.dispose?.()
+    if (this.grains) { this.grains.geometry.dispose(); (this.grains.material as THREE.Material).dispose() }
+    this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() // a device given to it is not destroyed (Three.js)
+  }
 }

@@ -497,7 +497,13 @@ function drawStage() {
     ;(el as any).__data = w
     paintLane(el)
   }
-  for (const [k, e] of existing) if (!keep.has(k)) e.remove()
+  for (const [k, e] of existing) if (!keep.has(k)) {
+    // a lane that goes away gives back its GPU memory (the studio's and the mesh renderer's; the device is shared)
+    const x = e as any
+    try { (x.__studio as StudioRenderer | undefined)?.dispose() } catch { /* already gone */ }
+    if (x.__gpu && x.__gpu !== 'pending') try { (x.__gpu as MeshRenderer).dispose() } catch { /* already gone */ }
+    e.remove()
+  }
 }
 
 function wireLane(el: HTMLElement) {
