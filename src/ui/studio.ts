@@ -116,10 +116,10 @@ export class StudioRenderer {
     if (reflect) {
       // reflections (mesh_view 0.1.25 `reflect`): Three.js SSR, the single mirror ray softened by roughness (not the
       // stochastic kind, which needs a temporal denoiser: each frame stays the same however often it is drawn); metal
-      // reflects, and so does a clear-coated dielectric when the work asks for more than half
+      // only (with dielectrics too, the whole PC frame came out darker, the floor and sky included)
       const depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
-      const r = ssr(image, depth, nrm, { metalnessNode: scenePass.getTextureNode('metalness').r, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: true, camera: this.camera } as any) as any
+      const r = ssr(image, depth, nrm, { metalnessNode: scenePass.getTextureNode('metalness').r, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: false, camera: this.camera } as any) as any
       r.maxDistance.value = Math.max(1, this.restRadius * 3); r.thickness.value = Math.max(0.02, this.restRadius * 0.05); r.quality.value = 0.6
       image = blendColor(image, vec4(r.rgb, r.a.mul(this.reflectU)))
     }
