@@ -1,0 +1,432 @@
+{
+  "date": "2026-12-12 KST",
+  "scope": "Isolated local scratch works, synthetic inputs, no real audio device. Revision hashes and synthetic audio digests only.",
+  "initial_main": "32222052ddc38cad3f38d9c6a999aa9db7ad6042",
+  "updated_development_base": "f21dd3e26cc1ffa8c3448c1b71f47c72e64d8301",
+  "initial_control": {
+    "existing": {
+      "pass": 26,
+      "fail": 0
+    },
+    "independent_history_before": {
+      "pass": 0,
+      "fail": 7
+    },
+    "independent_history_after": {
+      "pass": 7,
+      "fail": 0
+    },
+    "cases": [
+      "repeat-hash-after-eviction x2",
+      "recover-edit-same-address x2",
+      "lost-middle-line x2",
+      "TS double disposal"
+    ],
+    "diagnostics": [
+      "RangeError: Maximum call stack size exceeded",
+      "rust engine exited (3221225725)"
+    ]
+  },
+  "late_retry": {
+    "before": [
+      {
+        "engine": "WorkStore",
+        "receipt": 1,
+        "view": 2,
+        "seconds": 11,
+        "next": true,
+        "durable": 3,
+        "malformedAccepted": true
+      },
+      {
+        "engine": "RustWorkStore",
+        "receipt": 1,
+        "view": 1,
+        "seconds": 9,
+        "next": "stale",
+        "durable": 2,
+        "malformedAccepted": false
+      }
+    ],
+    "after": [
+      {
+        "engine": "WorkStore",
+        "receipt": 1,
+        "view": 2,
+        "seconds": 11,
+        "next": true,
+        "durable": 3,
+        "malformedAccepted": false
+      },
+      {
+        "engine": "RustWorkStore",
+        "receipt": 1,
+        "view": 2,
+        "seconds": 11,
+        "next": true,
+        "durable": 3,
+        "malformedAccepted": false
+      }
+    ]
+  },
+  "recording": {
+    "before": [
+      {
+        "value": "0",
+        "original": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "warm": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "cold": {
+          "digest": "2865fad017",
+          "signal": false
+        },
+        "render": "failed",
+        "repaired": {
+          "digest": "2865fad017",
+          "signal": false
+        },
+        "engine": {
+          "engine": "ts",
+          "reason": "RENAT_RUST=0"
+        }
+      },
+      {
+        "value": "1",
+        "original": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "warm": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "cold": {
+          "digest": "2865fad017",
+          "signal": false
+        },
+        "render": "failed",
+        "repaired": {
+          "digest": "2865fad017",
+          "signal": false
+        },
+        "engine": {
+          "engine": "rust"
+        }
+      }
+    ],
+    "after": [
+      {
+        "value": "0",
+        "original": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "warm": {
+          "error": "asset ec0bc764fbf6 is corrupt"
+        },
+        "cold": {
+          "error": "asset ec0bc764fbf6 is corrupt"
+        },
+        "render": "failed",
+        "repaired": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "engine": {
+          "engine": "ts",
+          "reason": "RENAT_RUST=0"
+        }
+      },
+      {
+        "value": "1",
+        "original": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "warm": {
+          "error": "asset ec0bc764fbf6 is corrupt"
+        },
+        "cold": {
+          "error": "asset ec0bc764fbf6 is corrupt"
+        },
+        "render": "failed",
+        "repaired": {
+          "digest": "945cd8c85a",
+          "signal": true
+        },
+        "engine": {
+          "engine": "rust"
+        }
+      }
+    ],
+    "notes": "value=0 TS renderer, value=1 Rust renderer. digest is first ten hex digits of the 16-bit WAV SHA-256. Regression compares complete bytes."
+  },
+  "proposal": {
+    "before_at": "60f3843",
+    "before": [
+      {
+        "scenario": "stale",
+        "leaked": false,
+        "apply": "stale",
+        "recorded": true,
+        "committed": [],
+        "open": "unchanged"
+      },
+      {
+        "scenario": "missing-target",
+        "leaked": false,
+        "apply": true,
+        "recorded": true,
+        "committed": [
+          "fx"
+        ],
+        "open": "ok"
+      },
+      {
+        "scenario": "overlap",
+        "leaked": true,
+        "apply": true,
+        "recorded": false,
+        "committed": [
+          "fx"
+        ],
+        "open": "failed",
+        "trial": true
+      },
+      {
+        "scenario": "realtime",
+        "leaked": true,
+        "apply": true,
+        "recorded": false,
+        "committed": [
+          "fx"
+        ],
+        "open": "failed",
+        "trial": true
+      }
+    ],
+    "after": [
+      {
+        "scenario": "stale",
+        "leaked": false,
+        "apply": "stale",
+        "recorded": false,
+        "committed": [],
+        "open": "unchanged"
+      },
+      {
+        "scenario": "missing-target",
+        "leaked": false,
+        "apply": "unknown-node",
+        "recorded": false,
+        "committed": [],
+        "open": "unchanged"
+      },
+      {
+        "scenario": "overlap",
+        "leaked": false,
+        "apply": true,
+        "recorded": true,
+        "committed": [
+          "fx"
+        ],
+        "open": "ok",
+        "trial": true
+      },
+      {
+        "scenario": "realtime",
+        "leaked": false,
+        "apply": true,
+        "recorded": true,
+        "committed": [
+          "fx"
+        ],
+        "open": "ok",
+        "trial": true
+      }
+    ],
+    "notes": "leaked means the temporary module appeared in the live registry. recorded means the persistent module.json exists. open is the reopened node render status."
+  },
+  "control_views": {
+    "desktop": {
+      "viewport": [
+        1500,
+        980
+      ],
+      "document": [
+        1500,
+        984
+      ]
+    },
+    "narrow": {
+      "viewport": [
+        390,
+        844
+      ],
+      "document_before": [
+        704,
+        1952
+      ],
+      "document_after": [
+        390,
+        2305
+      ]
+    },
+    "nodes_after_edit": 3,
+    "revision": 4,
+    "errors": []
+  },
+  "offline_audio": [
+    {
+      "store": "WorkStore",
+      "seconds": 3600,
+      "callbacks": 1350000,
+      "swaps": 720,
+      "reopens": 12,
+      "audio": "c27ccf14972b5c3291a0b669fa8532bd77d3030a74760084622e59d0fbb64afd",
+      "head": "3f9dc887323698110b57c57f550c76eb02dc0d7823ac58dd6988df4b9a66b2db",
+      "peak": 0.18827301263809204,
+      "largestHeap": 74068016,
+      "wallMs": 13720
+    },
+    {
+      "store": "RustWorkStore",
+      "seconds": 3600,
+      "callbacks": 1350000,
+      "swaps": 720,
+      "reopens": 12,
+      "audio": "c27ccf14972b5c3291a0b669fa8532bd77d3030a74760084622e59d0fbb64afd",
+      "head": "3f9dc887323698110b57c57f550c76eb02dc0d7823ac58dd6988df4b9a66b2db",
+      "peak": 0.18827301263809204,
+      "largestHeap": 76796512,
+      "wallMs": 13025
+    }
+  ],
+  "node_before_proposal_fix": {
+    "passed": 280,
+    "failed": 0,
+    "skipped": 2,
+    "seconds": 273.741,
+    "skips": [
+      "external JCS number file",
+      "POSIX shell handshake fixture"
+    ]
+  },
+  "proposal_regression": {
+    "passed": 10,
+    "failed": 0,
+    "skipped": 0
+  },
+  "native_control": {
+    "cases": 669,
+    "outside_tolerance": 0,
+    "bit_identical": 436,
+    "largest_error": 3.286433625238061e-14
+  },
+  "contract": {
+    "isolation_available": "wsl2+linux-ns(user,net,pid,mount)+ro-root+rlimits",
+    "all_table_passed": true,
+    "all_digests_match": true,
+    "rows": [
+      {
+        "fixture": "lce01.damped_spring",
+        "table": {
+          "passed": true,
+          "isolation": [
+            "wsl2+linux-ns(user,net,pid,mount)+ro-root+rlimits"
+          ],
+          "fails": [],
+          "wall_ms": [
+            707,
+            241,
+            285
+          ]
+        },
+        "reference": {
+          "passed": true,
+          "isolation": [
+            "none"
+          ],
+          "fails": []
+        },
+        "digests_compared": 3,
+        "digests_match": true
+      },
+      {
+        "fixture": "lce01.helix_mesh",
+        "table": {
+          "passed": true,
+          "isolation": [
+            "wsl2+linux-ns(user,net,pid,mount)+ro-root+rlimits"
+          ],
+          "fails": [],
+          "wall_ms": [
+            269,
+            265,
+            264
+          ]
+        },
+        "reference": {
+          "passed": true,
+          "isolation": [
+            "none"
+          ],
+          "fails": []
+        },
+        "digests_compared": 3,
+        "digests_match": true
+      },
+      {
+        "fixture": "lce01.network_denied",
+        "table": {
+          "passed": true,
+          "isolation": [
+            "wsl2+linux-ns(user,net,pid,mount)+ro-root+rlimits"
+          ],
+          "fails": [],
+          "wall_ms": [
+            247
+          ]
+        },
+        "reference": {
+          "passed": false,
+          "isolation": [
+            "none"
+          ],
+          "fails": [
+            "fixture requires OS isolation; host ran with isolation=none"
+          ]
+        },
+        "digests_compared": 0,
+        "digests_match": true
+      },
+      {
+        "fixture": "lce01.undeclared_output",
+        "table": {
+          "passed": true,
+          "isolation": [
+            "wsl2+linux-ns(user,net,pid,mount)+ro-root+rlimits"
+          ],
+          "fails": [],
+          "wall_ms": [
+            326
+          ]
+        },
+        "reference": {
+          "passed": true,
+          "isolation": [
+            "none"
+          ],
+          "fails": []
+        },
+        "digests_compared": 1,
+        "digests_match": true
+      }
+    ]
+  }
+}
