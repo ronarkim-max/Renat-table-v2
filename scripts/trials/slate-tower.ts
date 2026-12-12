@@ -65,7 +65,7 @@ mix = mix(g1=1, g2=1, g3=0.6, g4=0.6, g5=0, g6=0)
 at.left -> mix.in1; at.right -> mix.in2; rumble.out1 -> mix.in3
 spk = audio_out(gain=0.6)
 mix -> spk.left, spk.right
-sway.amp @ 0..${DUR} ramp 0..6
+sway.amp @ 0..${DUR} ramp 0..10
 show.sun_elevation @ 0..${DUR} ramp 9..3
 `
 const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
