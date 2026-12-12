@@ -17,6 +17,9 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   Set-Location $repo
   if (-not (Test-Path node_modules)) { npm ci --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
   node scripts/build-ui.ts 2>&1
+  # the host's engine from this commit too (its store checks the work's rules: an older engine refuses newer works)
+  $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+  Push-Location (Join-Path $repo 'rust'); cargo build --release --quiet 2>&1; "engine build: exit $LASTEXITCODE"; Pop-Location
   foreach ($p in @($prof, $work, $outDir)) { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
   node $q[0] $work 2>&1
   $si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/server.ts `"$work`" --port 0"
