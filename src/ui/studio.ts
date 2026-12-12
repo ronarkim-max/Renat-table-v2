@@ -138,9 +138,10 @@ export class StudioRenderer {
     this.sky.sunPosition.value.set(w.x, w.z, -w.y)
     this.skyScene ??= new THREE.Scene()
     if (!this.skyScene.children.includes(this.sky)) this.skyScene.add(this.sky)
-    const old = this.skyEnv
-    this.skyEnv = this.pmrem.fromScene(this.skyScene as unknown as THREE.Scene, 0).texture
-    old?.dispose()
+    // a sky is smooth: a 128 map is enough, and the same target is drawn into each time (PC, a sun moving every
+    // frame during playback: the 256 map, made anew each time, added about 11 ms a frame)
+    this.skyTarget = this.pmrem.fromScene(this.skyScene as unknown as THREE.Scene, 0, 0.1, 100, { size: 128, ...(this.skyTarget ? { renderTarget: this.skyTarget } : {}) } as any)
+    this.skyEnv = this.skyTarget.texture
     this.scene.environment = this.skyEnv; this.scene.background = this.skyEnv
     this.scene.environmentRotation.set(Math.PI / 2, 0, 0); this.scene.backgroundRotation.set(Math.PI / 2, 0, 0)
     this.scene.environmentIntensity = 0.6
@@ -155,6 +156,7 @@ export class StudioRenderer {
   private pmrem: THREE.PMREMGenerator | null = null
   private roomEnv: THREE.Texture | null = null
   private skyEnv: THREE.Texture | null = null
+  private skyTarget: THREE.RenderTarget | null = null
   private sky: SkyMesh | null = null
   private skyScene: THREE.Scene | null = null
   private envKind: 'room' | 'sky' = 'room'
