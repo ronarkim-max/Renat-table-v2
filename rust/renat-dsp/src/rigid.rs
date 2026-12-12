@@ -15,6 +15,8 @@ use std::collections::BTreeSet;
 
 /// at most this many pieces (each piece a body; a form of more pieces is refused, not cut short)
 pub const BODIES_MAX: usize = 512;
+/// cells a side of a curved solid's drawn surface (its colliding surface has 64: a grid's saw shows on sharp edges)
+const DRAW_CELLS: usize = 128;
 /// the most vertices a piece's hull is made of
 const HULL_POINTS: usize = 96;
 /// a piece's smallest moment of inertia is at least this share of its largest
@@ -247,7 +249,7 @@ impl Rigid {
                     pose = next;
                 }
                 let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                solid_mesh = Some((v.clone(), f.clone()));
+                solid_mesh = Some(renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev)); // drawn finer than it collides
                 let kb = bodies.insert(RigidBodyBuilder::kinematic_position_based().build());
                 colliders.insert_with_parent(ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build(), kb, &mut bodies);
                 mover = Some(Mover::Shape { kb, se: se.clone(), pts, pose: Pose::IDENTITY });
@@ -260,7 +262,7 @@ impl Rigid {
                 if !f.is_empty() {
                     let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                     let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                    solid_mesh = Some((v.clone(), f.clone()));
+                    solid_mesh = Some(renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev)); // drawn finer than it collides
                     let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
                     colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
                 }
