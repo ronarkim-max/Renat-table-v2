@@ -224,6 +224,7 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
+    const DIGEST: u64 = 0xcf37_7c97_561a_ccfb;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
         let (mut v, mut f) = (Vec::new(), Vec::new());
         cube([0.0, 0.0, 1.0], 0.2, &mut v, &mut f);
@@ -249,6 +250,11 @@ mod tests {
         assert_eq!(h, h2);
         assert_eq!(i.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), i2.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
         assert_eq!(p.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), p2.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
+        // the same bits on every machine (Rapier's enhanced determinism): the poses' digest as on Linux x86-64
+        let mut d: u64 = 0xcbf29ce484222325;
+        for x in p.iter().chain(i.iter()) { for b in x.to_bits().to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("rigid digest {d:016x}");
+        assert_eq!(d, DIGEST, "poses differ from the Linux run");
     }
     #[test]
     fn a_force_that_differs_across_a_piece_turns_it() {
