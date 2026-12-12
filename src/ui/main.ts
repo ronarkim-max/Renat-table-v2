@@ -997,7 +997,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     const look = studioLookOf(wd.node)
     sr.setLook(look)
     // the work's light: the room, or a sky whose one sun lights, reflects and stands behind the form (0.1.16)
-    void sr.whenReady().then(() => sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth))
+    // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)
+    void sr.whenReady().then(() => sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1))
     // a still plane the motion stands on (solid "p.z + c" or "p.z - c") is the floor drawn: one floor, not two
     const pl = /^\s*p\.z\s*([+-])\s*(\d+(?:\.\d+)?)\s*$/.exec(motionOf(wd.node)?.solid ?? '')
     // (grains are centred on their points: the floor drawn one grain lower, so they rest on it instead of sinking in)

@@ -113,9 +113,10 @@ export class StudioRenderer {
    * Preetham) whose sun gives the key light's direction and whose sky, rendered into an environment map, lights and
    * reflects in the form and stands behind it. One sun for all three. The sky is y-up; the work is z-up, so the
    * environment and background are turned a quarter about x and the sun mapped the same way. Rebuilt only when the
-   * sun moves (at least 0.25 degrees), so a still sky costs nothing per frame.
+   * sun moves at least `stepDeg` (0.25 for films; the live view passes 1, each rebuild costing ~11 ms on the PC),
+   * so a still sky costs nothing per frame.
    */
-  setEnvironment(kind: 'room' | 'sky', elevationDeg = 35, azimuthDeg = -40): void {
+  setEnvironment(kind: 'room' | 'sky', elevationDeg = 35, azimuthDeg = -40, stepDeg = 0.25): void {
     if (!this.pmrem) return
     if (kind === 'room') {
       if (this.envKind !== 'room') {
@@ -126,7 +127,7 @@ export class StudioRenderer {
       }
       return
     }
-    if (this.envKind === 'sky' && Math.abs(elevationDeg - this.sunEl) < 0.25 && Math.abs(azimuthDeg - this.sunAz) < 0.25) return
+    if (this.envKind === 'sky' && Math.abs(elevationDeg - this.sunEl) < stepDeg && Math.abs(azimuthDeg - this.sunAz) < stepDeg) return
     this.envKind = 'sky'; this.sunEl = elevationDeg; this.sunAz = azimuthDeg
     const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180
     // the sun in the work's frame (z up) and in the sky's (y up): (x, y, z)_work = (x, -z, y)_sky
