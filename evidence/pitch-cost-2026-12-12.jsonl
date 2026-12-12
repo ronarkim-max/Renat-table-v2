@@ -1,0 +1,7 @@
+{"rate":8000,"samples":1200,"direct_ms_p50_p95":[0.6057,0.7553],"candidate_ms_p50_p95":[0.1475,0.2057]}
+{"rate":22050,"samples":3308,"direct_ms_p50_p95":[4.5761,4.9639],"candidate_ms_p50_p95":[0.6266,0.7293]}
+{"rate":44100,"samples":6615,"direct_ms_p50_p95":[18.1177,19.5147],"candidate_ms_p50_p95":[1.3607,3.5035]}
+{"rate":48000,"samples":7200,"direct_ms_p50_p95":[16.6351,19.2195],"candidate_ms_p50_p95":[1.3311,1.6416]}
+{"rate":96000,"samples":14400,"direct_ms_p50_p95":[66.029,69.4751],"candidate_ms_p50_p95":[2.8348,4.9511]}
+{"paired":1024,"detected":700,"no_pitch":324}
+{"probe":"48kHz filtered saw, 8 segments","direct_ms_p50_p95":[148.3995,163.0138],"candidate_ms_p50_p95":[13.1681,18.3184]}
