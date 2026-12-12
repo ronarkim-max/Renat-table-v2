@@ -177,3 +177,23 @@ Still open:
 - Nothing marks where the mobile hangs from (the ceiling solid is not drawn).
 - The copper is pale against the sky.
 - Plates rarely meet, so the piece is almost silent except for the chord.
+
+## Balance (0.1.24 hinges)
+
+`scripts/trials/balance.ts`: a plank lies across a stone ridge and is hinged where it rests, turning about y. Five
+stones hang above it. The force reads each stone's rest height, so each one is let go at its own time and the
+higher stones fall later. Each landing tips the plank: it throws or rolls the stones on it, and the next stone
+finds it changed. Each struck piece sounds at its own pitch, the plank low.
+
+| What | Result |
+|---|---|
+| PC film at 3baafc5 (1280×720, 6 s) | The plank's tilt each second is the same as on Linux: −3.2, 26.8, 27.6, −32.4, −32.4, −32.4°. 42 s to film |
+
+![balance](balance-pc-3baafc5-sheet.jpg)
+
+Frames at 0.5, 1.3, 1.9, 2.4, 3.2 and 5.5 s.
+
+Still open:
+
+- The ground is drawn as a square patch, the extent of the solid's surface, and stones roll off its edge.
+- Everything happens in the first three seconds.
