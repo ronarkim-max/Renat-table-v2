@@ -178,3 +178,25 @@ test('Faust library programs that call math functions run, and TS = Rust bit for
   assert.ok(sum > 100, 'Rust side sounds')
   assert.equal(worst, 0, `TS vs Rust: ${worst}`)
 })
+
+test('Act wires a Faust program\'s controls by name; reads them back by name; says which names exist', async t => {
+  const { lowerActReady, renderAct } = await import('../src/core/act.ts')
+  const s = Session.create(tmp(t), 'faustnames'); t.after(() => s.close())
+  const prog = 'import("stdfaust.lib");\nvel = hslider("vel",0.5,0,1,0.001);\nf = hslider("freq",220,40,2000,0.01);\nd = hslider("density",0,0,10000,0.01);\nx = hslider("extra1",0,0,1,0.01);\ny = hslider("zeta",0,0,1,0.01);\nprocess = (no.noise : abs) > (1 - d / 240) : *(vel) : fi.resonlp(f, 8, 1) + x + y <: _, _;'
+  const text = `a = oscillator(freq=3, amp=100, offset=100)\nb = oscillator(freq=0.5, amp=200, offset=300)\nbody = faust(code=${JSON.stringify(prog)})\na -> body.density; b -> body.freq`
+  const r = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, text))
+  assert.ok(r.ok, JSON.stringify(r))
+  if (!r.ok) return
+  const h = s.store.current.head
+  assert.ok(s.commit({ commandId: 'n', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'n', ops: r.ops }).ok)
+  const edges = Object.values(s.store.current.content.edges).map(e => `${e.from.node}->${e.to.node}.${e.to.port}`).sort()
+  // address order: density, extra1, freq, vel, zeta → density = k1, freq = k3
+  assert.deepEqual(edges, ['a->body.k1', 'b->body.k3'])
+  const back = renderAct(s.store.current.content, s.store.registry)
+  assert.match(back, /^a\.out -> body\.density$/m)
+  assert.match(back, /^b\.out -> body\.freq$/m)
+  const bad = lowerAct(s.store.current.content, s.store.registry, 'a -> body.nope')
+  assert.ok(!bad.ok && /no control nope \(it has density, extra1, freq, vel, zeta\)/.test(bad.errors[0]!.message), JSON.stringify(bad))
+  const fifth = lowerAct(s.store.current.content, s.store.registry, 'a -> body.zeta')
+  assert.ok(!fifth.ok && /zeta is control 5 in address order; only the first four \(density, extra1, freq, vel\)/.test(fifth.errors[0]!.message), JSON.stringify(fifth))
+})

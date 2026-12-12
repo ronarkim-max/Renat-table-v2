@@ -77,4 +77,4 @@ lp.out -> spk.left, spk.right
 
 ## Faust 프로그램 (`faust` 부품)
 
-Act: `ks = faust(code="import(\"stdfaust.lib\");\nprocess = os.osc(220) * 0.2 <: _, _;")` — 입력 `in1, in2`(오디오), `k1..k4`(프로그램 컨트롤, 주소 순서; 버튼은 0.5 초과면 켬), 출력 `out1, out2`. `POST /api/faust/check { code }` → 컴파일만 해 보고 `{ ok, inputs, outputs, controls }` 또는 컴파일러 메시지. 한도: 프로그램 글 65,536자, 프로그램이 요구하는 메모리(지연선 등) 64 MB — 넘으면 이유와 함께 거부한다(편집 계약과 같은 엄격 원칙).
+Act: `ks = faust(code="import(\"stdfaust.lib\");\nprocess = os.osc(220) * 0.2 <: _, _;")` — 입력 `in1, in2`(오디오), `k1..k4`(프로그램 컨트롤, 주소 순서; 버튼은 0.5 초과면 켬), 출력 `out1, out2`. 컨트롤은 이름으로도 연결한다: `env.out -> ks.freq`는 프로그램의 `freq` 컨트롤이 놓인 k 포트로 내려가고(주소 순서), 읽을 때도 이름으로 보인다. 이름이 없거나 다섯째 이후면 있는 이름과 함께 거부한다. `POST /api/faust/check { code }` → 컴파일만 해 보고 `{ ok, inputs, outputs, controls }` 또는 컴파일러 메시지. 한도: 프로그램 글 65,536자, 프로그램이 요구하는 메모리(지연선 등) 64 MB — 넘으면 이유와 함께 거부한다(편집 계약과 같은 엄격 원칙).

@@ -11,7 +11,7 @@
  *   4. What was awkward (recorded as findings, not hidden).
  *   node scripts/trials/struck-pile.ts <dir>
  */
-import { lowerAct, renderAct } from '../../src/core/act.ts'
+import { lowerAct, lowerActReady, renderAct } from '../../src/core/act.ts'
 import { Session } from '../../src/host/session.ts'
 
 const CR = 200, AR = 48000, DUR = 4
@@ -33,20 +33,20 @@ form = sweep_tube(segments=120, sides=24, radius=1, turns=2, height=1.5, tube=0.
 push = oscillator(freq=0.5, amp=1)
 pile = points_motion(motion="vec3(s1 * 2.0, 0.0, -9.8)", solid="p.z + 0.4", bounce=0, friction=0.08, damping=0.5, motion_hz=240, spacing=0.25)
 form -> pile.mesh; push -> pile.s1
-# the body: as many strokes as contacts, as hard as the impact, pitched by how high the pile still is (k1 density, k2 freq, k3 vel: address order)
+# the body: as many strokes as contacts, as hard as the impact, pitched by how high the pile still is
 bar = faust(code=${JSON.stringify(WOOD)})
 pitch = map_range(in_min=-0.4, in_max=1.5, out_min=110, out_max=660)
 hard = map_range(in_min=0, in_max=4, out_min=0.2, out_max=1, clamp=true)
-pile.centre_z -> pitch.in; pitch -> bar.k2
-pile.hits -> bar.k1
-pile.impact -> hard.in; hard -> bar.k3
+pile.centre_z -> pitch.in; pitch -> bar.freq
+pile.hits -> bar.density
+pile.impact -> hard.in; hard -> bar.vel
 at = place(x=0, y=1.5, z=0, glide_s=0.005, head=1, max_dist_m=30)
 cx = to_audio()
 pile.centre_x -> cx; cx -> at.x; bar.out1 -> at.in
 spk = audio_out(gain=0.5)
 at.left -> spk.left; at.right -> spk.right
 `
-const low = lowerAct(s.store.current.content, s.store.registry, PIECE)
+const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
 if (!low.ok) { console.log(JSON.stringify(low.errors, null, 1)); process.exit(1) }
 const h = s.store.current.head
 const r = s.commit({ commandId: 'piece', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'act: struck pile', ops: low.ops }) as any
