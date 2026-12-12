@@ -32,6 +32,7 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
     const s = work(dir), head = s.store.current.head
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision - 1, hash: head.hash }).ok, false, 'an old revision is refused')
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 15, height: 16, revision: head.revision, hash: head.hash }).ok, false, 'odd sizes are refused (H.264)')
+    assert.equal(startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash, blur: 0 }).ok, false, 'blur is 1..32 instants')
     const f = startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash, camera: { yaw: 0.25, pitch: 0.4 } })
     assert.ok(f.ok); if (!f.ok) return
     assert.equal(f.frames, 5)
@@ -50,6 +51,7 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
     const meta = JSON.parse(readFileSync(join(done.dir, 'film.json'), 'utf8'))
     assert.equal(meta.hash, head.hash); assert.equal(meta.frames, 5); assert.equal(meta.fps, 10)
     assert.deepEqual(meta.camera, { yaw: 0.25, pitch: 0.4 }, 'the angle it was filmed from, to make it again')
+    assert.equal(meta.blur, 1)
     // listed with its revision, the current one; its files served, nothing outside its folder
     const list = listFilms(s)
     assert.equal(list.length, 1); assert.equal(list[0]!.id, done.id); assert.equal(list[0]!.current, true); assert.equal(list[0]!.frames, 5)

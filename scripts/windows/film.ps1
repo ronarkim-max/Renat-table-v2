@@ -2,7 +2,7 @@
 # Builds the work from a trial script into a temporary folder, starts the host, opens the workspace in a temporary
 # Chrome profile with #film=<node>,<fps>,<w>x<h>, waits for the film, copies it to scripts\windows\film-out, and
 # removes the profile. The user's own Chrome profile is not used. Run through run-branch.ps1 (fresh checkout).
-# Settings (optional) in scripts\windows\film.query: "<trial script> <node> <fps> <w>x<h>"
+# Settings (optional) in scripts\windows\film.query: "<trial script> <node> <fps> <w>x<h> [blur=<n>]"
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $dir)
 $prof = Join-Path $env:TEMP 'renat-film-profile'
@@ -26,6 +26,7 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   $launch = [regex]::Match($line, 'http://\S+/\?k=[\w-]+').Value
   "host: $($launch -replace 'k=[\w-]+', 'k=(hidden)')"
   $url = $launch + "#film=$($q[1]),$($q[2]),$($q[3])"
+  if ($q.Count -gt 4) { $url += ",$($q[4])" } # e.g. blur=8 (instants averaged per frame)
   $t0 = Get-Date
   $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru
   $film = $null

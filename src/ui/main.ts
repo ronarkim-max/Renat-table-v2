@@ -1038,9 +1038,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
  * gives the same frames. A second press stops it.
  */
 // for browser checks: film the n-th mesh lane at another rate or size than the button's
-;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number) =>
-  filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height)
-async function filmLane(el: HTMLElement, fps: number, width: number, height: number): Promise<void> {
+;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number, blur = 1) =>
+  filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height, blur)
+async function filmLane(el: HTMLElement, fps: number, width: number, height: number, blur = 1): Promise<void> {
   const x = el as any, w = x.__data
   if (!view || !w || w.out?.kind !== 'mesh') return
   if (x.__film) { x.__film.stop = true; return }
@@ -1051,7 +1051,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     if (!el.classList.contains('studio')) { el.dataset.studioView = 'on'; paintLane(el) }
     // the camera this lane is seen from (dragged by hand, not part of the work): recorded with the film so it can be made again
     const cam = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
-    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash, camera: { yaw: cam.yaw, pitch: cam.pitch } })
+    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash, camera: { yaw: cam.yaw, pitch: cam.pitch }, blur })
     if (!start.ok) throw new Error(start.message)
     const n = start.frames as number
     const frame = (resolve: () => void) => requestAnimationFrame(() => resolve())
@@ -1067,14 +1067,37 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
       paintLane(el)
       for (let k = 0; k < 6000 && (x.__studioDone ?? 0) < need; k++) await new Promise<void>(frame)
     }
+    // motion blur: the frame is the average of `blur` instants spread over a half-frame shutter (180 degrees), each
+    // the work at that time (the motion stepped to it, as in playback): the same every time, like everything else
+    const acc = blur > 1 ? new Float32Array(width * height * 4) : null
+    const c2 = blur > 1 ? Object.assign(document.createElement('canvas'), { width, height }) : null
+    const g2 = c2?.getContext('2d', { willReadFrequently: true }) ?? null
     for (let i = 0; i < n; i++) {
       if (film.stop) { await api(`/api/film/${start.id}/cancel`, {}); info.textContent = '영상 내보내기를 멈췄습니다'; return }
-      t01 = Math.min(1, (i / fps) / dur)
-      paintLane(el)
-      await settle()
-      const [yaw, pitch, tint, scale] = x.__studioArgs
-      const url = await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
-      const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0))
+      let bytes: Uint8Array<ArrayBuffer>
+      if (acc && g2 && c2) {
+        acc.fill(0)
+        for (let k = 0; k < blur; k++) {
+          t01 = Math.min(1, ((i + (k / blur) * 0.5) / fps) / dur)
+          paintLane(el)
+          await settle()
+          const [yaw, pitch, tint, scale] = x.__studioArgs
+          await (x.__studio as StudioRenderer).captureInto(g2, yaw, pitch, tint, scale, width, height)
+          const px = g2.getImageData(0, 0, width, height).data
+          for (let q = 0; q < px.length; q++) acc[q]! += px[q]!
+        }
+        const im = g2.createImageData(width, height)
+        for (let q = 0; q < acc.length; q++) im.data[q] = Math.round(acc[q]! / blur)
+        g2.putImageData(im, 0, 0)
+        bytes = new Uint8Array(await (await new Promise<Blob>(r => c2.toBlob(b => r(b!), 'image/png'))).arrayBuffer())
+      } else {
+        t01 = Math.min(1, (i / fps) / dur)
+        paintLane(el)
+        await settle()
+        const [yaw, pitch, tint, scale] = x.__studioArgs
+        const url = await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
+        bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0))
+      }
       const r = await fetch(`/api/film/${start.id}/frame/${i}`, { method: 'POST', headers: { 'content-type': 'image/png', 'x-renat-human': '1' }, body: bytes })
       if (!r.ok) throw new Error((await r.json()).message)
       info.textContent = `영상 ${i + 1}/${n} 프레임`
@@ -3093,17 +3116,17 @@ actLoadButton.onclick = () => void actLoad()
 actApplyButton.onclick = () => void actApply()
 void actLoad()
 
-// a film asked for in the address (#film=<node>,<fps>,<width>x<height>): for filming a work unattended on a
+// a film asked for in the address (#film=<node>,<fps>,<width>x<height>[,blur=<instants per frame>]): for filming a work unattended on a
 // machine with a GPU (scripts/windows/film.ps1); the launch link keeps the fragment through its redirect
 {
-  const m = /film=([\w-]+),(\d+),(\d+)x(\d+)/.exec(decodeURIComponent(location.hash))
+  const m = /film=([\w-]+),(\d+),(\d+)x(\d+)(?:,blur=(\d+))?/.exec(decodeURIComponent(location.hash))
   if (m) {
-    const [, node, fps, w, h] = m
+    const [, node, fps, w, h, bl] = m
     const go = () => {
       const el = [...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)
       if (!el) { setTimeout(go, 500); return }
       // let the motion's kernel and the studio come up first
-      setTimeout(() => void filmLane(el, Number(fps), Number(w), Number(h)).then(() => { document.title = 'film done' }), 4000)
+      setTimeout(() => void filmLane(el, Number(fps), Number(w), Number(h), Math.max(1, Math.min(32, Number(bl ?? 1)))).then(() => { document.title = 'film done' }), 4000)
     }
     go()
   }

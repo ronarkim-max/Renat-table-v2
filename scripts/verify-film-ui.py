@@ -2,7 +2,7 @@
 with the work's sound and an MP4 where ffmpeg is installed). Checks: the frames are there, in order, not empty,
 they change over time as the work does, the MP4 has the frames and the sound, and the work did not change.
 
-    python scripts/verify-film-ui.py <work-dir> [--node show] [--fps 12] [--size 640x360] [--chrome PATH] [--out e.json]
+    python scripts/verify-film-ui.py <work-dir> [--node show] [--fps 12] [--blur 1] [--size 640x360] [--chrome PATH] [--out e.json]
 """
 import json, re, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -33,7 +33,8 @@ try:
         before = head(); time.sleep(3)
         t0 = time.time()
         node = arg("--node", "show")
-        pg.evaluate(f"window.__renatFilm({json.dumps(node)}, {fps}, {w}, {h})")
+        blur = int(arg("--blur", "1"))
+        pg.evaluate(f"window.__renatFilm({json.dumps(node)}, {fps}, {w}, {h}, {blur})")
         pg.wait_for_function("[...document.querySelectorAll('.lane.mesh .why')].some(v => /영상:|실패/.test(v.textContent))", timeout=900000)
         secs = time.time() - t0
         msg = " ".join(t for t in pg.locator(".lane.mesh .why").all_text_contents() if t)

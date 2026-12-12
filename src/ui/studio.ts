@@ -297,6 +297,15 @@ export class StudioRenderer {
     this.drawNow(yaw, pitch, tint, scale, width, height)
     return this.canvas.toDataURL(type)
   }
+  /**
+   * One frame drawn at a size and copied, in the same task, onto a 2D canvas of that size (for averaging the
+   * instants of a film frame's shutter).
+   */
+  async captureInto(ctx: CanvasRenderingContext2D, yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number): Promise<void> {
+    await this.ready
+    this.drawNow(yaw, pitch, tint, scale, width, height)
+    ctx.drawImage(this.canvas, 0, 0, width, height)
+  }
   private drawNow(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, width?: number, height?: number): void {
     const dpr = width ? 1 : devicePixelRatio || 1, w = width ?? Math.max(1, this.canvas.clientWidth), h = height ?? Math.max(1, this.canvas.clientHeight)
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false)
