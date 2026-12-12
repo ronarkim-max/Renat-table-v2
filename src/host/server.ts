@@ -481,8 +481,15 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = await session.sweep({ node: String(b.node ?? ''), param: String(b.param ?? ''), values: Array.isArray(b.values) ? b.values : [], ...(b.param2 ? { ...(b.node2 ? { node2: String(b.node2) } : {}), param2: String(b.param2), values2: Array.isArray(b.values2) ? b.values2 : [] } : {}), ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) }, originOf(b.origin))
         return json(r.ok ? 200 : 409, r)
       }
-      if (p === '/api/undo') { const r = session.undo(originOf(b.origin)); return json(r.ok ? 200 : 409, r) }
-      if (p === '/api/redo') { const r = session.redo(originOf(b.origin)); return json(r.ok ? 200 : 409, r) }
+      if (p === '/api/undo' || p === '/api/redo') {
+        const origin = originOf(b.origin)
+        if (b.expected !== undefined) {
+          const base = expected(b.expected), { head } = session.store.current
+          if (base.revision !== head.revision || base.hash !== head.hash) return json(409, { ok: false, code: 'stale', message: 'work changed since the history was read', head })
+        }
+        const r = p === '/api/undo' ? session.undo(origin) : session.redo(origin)
+        return json(r.ok ? 200 : 409, r)
+      }
       if (p === '/api/capture') {
         if (typeof b.node !== 'string' || !Number.isFinite(Number(b.at_s))) return json(400, { error: 'node and at_s required' })
         const r = await session.captureState(b.node, Number(b.at_s), originOf(b.origin), expected(b.expected))
