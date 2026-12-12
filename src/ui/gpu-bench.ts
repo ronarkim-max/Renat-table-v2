@@ -639,7 +639,10 @@ async function studioCheck(dev: any): Promise<unknown> {
       if (k === 39) pic = await sr.capture(0.6, 0.5, undefined, 1, 640, 400)
     }
     times.sort((a, b) => a - b)
-    return { shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
+    // the same last frame through each stage of the post chain (which stage makes the shared device differ)
+    const stages: Record<string, string> = {}
+    for (const m of ['none', 'smaa', 'full'] as const) { sr.setPost(m); stages[m] = await sr.capture(0.6, 0.5, undefined, 1, 640, 400) }
+    return { compat: sr.compatibilityMode, stages, shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
   }
   const zc = await run(true), rb = await run(false)
   // which part makes a difference: the shared device (read back, drawn on RENAT's device), or the zero-copy
@@ -650,7 +653,7 @@ async function studioCheck(dev: any): Promise<unknown> {
   const a = await px(zc.picture), b = await px(rb.picture)
   let worst = 0, differ = 0, lit = 0
   for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i]! - b[i]!), Math.abs(a[i + 1]! - b[i + 1]!), Math.abs(a[i + 2]! - b[i + 2]!)); worst = Math.max(worst, d); if (d > 2) differ++; if (a[i]! + a[i + 1]! + a[i + 2]! > 120) lit++ }
-  out.zero_copy = { ...zc, picture: undefined }; out.readback = { ...rb, picture: undefined }
+  out.zero_copy = { ...zc, picture: undefined, stages: undefined }; out.readback = { ...rb, picture: undefined, stages: undefined }
   // where they differ: a picture of |a − b| ×4 (for finding the cause, e.g. bounds, normals, colour)
   const dc = document.createElement('canvas'); dc.width = 640; dc.height = 400
   const dg = dc.getContext('2d')!, di = dg.createImageData(640, 400)
@@ -664,6 +667,11 @@ async function studioCheck(dev: any): Promise<unknown> {
   out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit, differing_centre: differ ? [Math.round(sumDiffX / differ), Math.round(sumDiffY / differ)] : null }
   const differs = async (u: string) => { const x = await px(u); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - b[i]!), Math.abs(x[i + 1]! - b[i + 1]!), Math.abs(x[i + 2]! - b[i + 2]!)) > 2) n++; return n }
   out.isolate = { readback_on_shared_device: await differs(rbShared.picture), zero_copy_again_last: await differs(zcLast.picture), zero_copy_vs_itself: await (async () => { const x = await px(zc.picture), y = await px(zcLast.picture); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n })() }
+  const pairDiff = async (u: string, v: string) => { const x = await px(u), y = await px(v); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n }
+  out.stages = { compat_shared: zc.compat, compat_separate: rb.compat } as Record<string, unknown>
+  for (const m of ['none', 'smaa', 'full']) (out.stages as any)[`shared_vs_separate_${m}`] = await pairDiff((zc.stages as any)[m], (rb.stages as any)[m])
+  out.picture_stage_none_shared = (zc.stages as any).none; out.picture_stage_none_separate = (rb.stages as any).none
+  zc.stages = rb.stages = rbShared.stages = zcLast.stages = undefined as any
   out.picture_readback_shared = rbShared.picture
   out.picture_zero_copy = zc.picture
   out.picture_readback = rb.picture

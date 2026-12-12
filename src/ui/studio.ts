@@ -88,6 +88,12 @@ export class StudioRenderer {
     return p
   }
   private smaaNode: unknown = null
+  /** for checks: the post chain, full (default) / SMAA only / none; and whether Three.js runs in compatibility mode */
+  setPost(mode: 'full' | 'smaa' | 'none'): void {
+    if (mode === 'none') { this.pipeline = null; return }
+    this.pipeline = this.post(mode === 'full')
+  }
+  get compatibilityMode(): boolean | null { return (this.renderer.backend as { compatibilityMode?: boolean }).compatibilityMode ?? null }
 
   /** The form: vertices and triangles (rest pose, or as deformed this frame: `pos`/`nrm` are 4 floats per vertex). */
   setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array): void {
