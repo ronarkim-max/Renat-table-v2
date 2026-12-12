@@ -614,13 +614,14 @@ async function studioCheck(dev: any): Promise<unknown> {
   // and the work's colour expression, computed in the same pass (vertex colours of the physical material)
   const cf = await rust({ cmd: 'field', src: 'vec3(0.55 + 0.45 * sin(p.z * 6.0), 0.35, 0.75 - 0.3 * sin(p.z * 6.0))', type: 'v3', name: 'colour' })
   const out: any = { points: verts.length }
-  const run = async (zeroCopy: boolean) => {
+  // shareDevice: the studio on RENAT's device; zeroCopy: drawing its buffers as they are (else read back and uploaded)
+  const run = async (zeroCopy: boolean, shareDevice = zeroCopy) => {
     const st = (await MeshRenderer.create(mk(320, 200)))!
     // errors the device reports without throwing (a pass that silently does nothing shows up here)
     const errs: string[] = []
     st.gpuDevice.addEventListener?.('uncapturederror', (e: any) => { if (errs.length < 5) errs.push(String(e.error?.message ?? e)) })
     st.setMesh(verts, faces)
-    const sr = new StudioRenderer(mk(640, 400), undefined, zeroCopy ? st.gpuDevice : undefined)
+    const sr = new StudioRenderer(mk(640, 400), undefined, shareDevice ? st.gpuDevice : undefined)
     sr.setMesh(verts, faces)
     await sr.whenReady()
     const shared = sr.sharesDevice(st.gpuDevice)
@@ -641,6 +642,9 @@ async function studioCheck(dev: any): Promise<unknown> {
     return { shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
   }
   const zc = await run(true), rb = await run(false)
+  // which part makes a difference: the shared device (read back, drawn on RENAT's device), or the zero-copy
+  // binding (the same again, done last, so the order is not the cause)
+  const rbShared = await run(false, true), zcLast = await run(true)
   // the same picture both ways (decoded and compared pixel by pixel)
   const px = async (u: string) => { const im = new Image(); im.src = u; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height).data }
   const a = await px(zc.picture), b = await px(rb.picture)
@@ -658,6 +662,9 @@ async function studioCheck(dev: any): Promise<unknown> {
   }
   dg.putImageData(di, 0, 0)
   out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit, differing_centre: differ ? [Math.round(sumDiffX / differ), Math.round(sumDiffY / differ)] : null }
+  const differs = async (u: string) => { const x = await px(u); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - b[i]!), Math.abs(x[i + 1]! - b[i + 1]!), Math.abs(x[i + 2]! - b[i + 2]!)) > 2) n++; return n }
+  out.isolate = { readback_on_shared_device: await differs(rbShared.picture), zero_copy_again_last: await differs(zcLast.picture), zero_copy_vs_itself: await (async () => { const x = await px(zc.picture), y = await px(zcLast.picture); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n })() }
+  out.picture_readback_shared = rbShared.picture
   out.picture_zero_copy = zc.picture
   out.picture_readback = rb.picture
   out.picture_difference = dc.toDataURL('image/png')
