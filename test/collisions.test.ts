@@ -200,9 +200,12 @@ body = faust(code=${JSON.stringify(BODY)})
 pile.hits -> body.density
 loud = to_control(mode=rms)
 amt = math(op=mul, b=${gain})
-body.out1 -> loud; loud -> amt.a${loop ? '\namt -> pile.s1 delay=1' : ''}`
+body.out1 -> loud; loud -> amt.a${loop ? '\namt -> pile.s1 delay=1' : ''}
+spk = audio_out(gain=1)
+body.out1 -> spk.left`
+  let last: Session | null = null
   const run = async (gain: number, loop: boolean) => {
-    const s = Session.create(join(tmp(t), 'w'), 'loop'); t.after(() => s.close())
+    const s = Session.create(join(tmp(t), 'w'), 'loop'); t.after(() => s.close()); last = s
     const h = s.store.current.head
     const r = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, piece(gain, loop)))
     assert.ok(r.ok, JSON.stringify(r))
@@ -221,4 +224,13 @@ body.out1 -> loud; loud -> amt.a${loop ? '\namt -> pile.s1 delay=1' : ''}`
   const fed = await run(1, true)
   const cx0 = open.nodes['pile']!.outputs['centre_x'] as Float64Array, cx1 = fed.nodes['pile']!.outputs['centre_x'] as Float64Array
   assert.ok(Math.abs(cx1[cx1.length - 1]! - cx0[cx0.length - 1]!) > 0.01, `centre ${cx0[cx0.length - 1]} vs ${cx1[cx1.length - 1]}`)
+  // live: the loop's batch part (the pile) is played as rendered, the body runs live on it — the same samples
+  const { RtGraph } = await import('../src/core/rtgraph.ts')
+  const lastS = last as unknown as Session
+  const plan = buildRtPlan(lastS.store.current.content, lastS.store.registry, fed, false)
+  assert.equal(plan.problems, undefined, JSON.stringify(plan.problems))
+  const g = new RtGraph(plan, 128), L = new Float32Array(128), R = new Float32Array(128), body = fed.nodes['body']!.outputs['out1'] as Float64Array
+  let worst = 0
+  for (let i = 0; i + 128 <= body.length; i += 128) { g.process([L, R], 128); for (let j = 0; j < 128; j++) worst = Math.max(worst, Math.abs(L[j]! - Math.fround(body[i + j]!))) }
+  assert.equal(worst, 0, 'live = batch')
 })
