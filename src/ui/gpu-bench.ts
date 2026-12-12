@@ -611,6 +611,8 @@ async function studioCheck(dev: any): Promise<unknown> {
   for (let i = 0; i < seg; i++) { const u = i / (seg - 1), th = 2 * Math.PI * 2.5 * u, c = [Math.cos(th), Math.sin(th), 1.4 * u]; for (let j = 0; j < sides; j++) { const a = (2 * Math.PI * j) / sides, n = [Math.cos(th) * Math.cos(a), Math.sin(th) * Math.cos(a), Math.sin(a)]; verts.push([c[0]! + 0.22 * n[0]!, c[1]! + 0.22 * n[1]!, c[2]! + 0.22 * n[2]!]) } }
   for (let i = 0; i < seg - 1; i++) for (let j = 0; j < sides; j++) { const a0 = i * sides + j, a1 = i * sides + ((j + 1) % sides); faces.push([a0, a0 + sides, a1], [a1, a0 + sides, a1 + sides]) }
   const f = await rust({ cmd: 'field', src: 'p + n * 0.08 * sin(p.z * 9.0 + t * 4.0)', type: 'v3' })
+  // and the work's colour expression, computed in the same pass (vertex colours of the physical material)
+  const cf = await rust({ cmd: 'field', src: 'vec3(0.55 + 0.45 * sin(p.z * 6.0), 0.35, 0.75 - 0.3 * sin(p.z * 6.0))', type: 'v3', name: 'colour' })
   const out: any = { points: verts.length }
   const run = async (zeroCopy: boolean) => {
     const st = (await MeshRenderer.create(mk(320, 200)))!
@@ -622,10 +624,10 @@ async function studioCheck(dev: any): Promise<unknown> {
     const times: number[] = []
     let pic = ''
     for (let k = 0; k < 40; k++) {
-      const field = { wgsl: f.wgsl, t: k / 60, s: [0, 0, 0, 0] }
+      const field = { wgsl: f.wgsl, colour: cf.wgsl, t: k / 60, s: [0, 0, 0, 0] }
       const t0 = performance.now()
-      if (zeroCopy && shared) { const g = st.deformInPlace(field); if (g) sr.bindGpuForm(g.pos, g.nrm, g.count) }
-      else { const d = await st.deformed(field); if (d) sr.setDeformed(d.pos, d.nrm) }
+      if (zeroCopy && shared) { const g = st.deformInPlace(field); if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col) }
+      else { const d = await st.deformed(field); if (d) sr.setDeformed(d.pos, d.nrm, d.col) }
       await sr.draw(0.6, 0.5)
       await dev.queue.onSubmittedWorkDone()
       times.push(performance.now() - t0)

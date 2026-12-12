@@ -68,7 +68,7 @@ ${lt ?? ''}
 }
 
 /** Each vertex's deformed position: the shape field of (its motion position or rest, its original normal). */
-const deformWgsl = (field: string | null, motion: boolean) => /* wgsl */ `
+const deformWgsl = (field: string | null, motion: boolean, colour: string | null = null) => /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> rest: array<f32>;
@@ -76,6 +76,7 @@ struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, 
 @group(0) @binding(4) var<storage, read_write> pout: array<vec4f>;
 ${motion ? '@group(0) @binding(3) var<storage, read> st: array<vec4f>;' : ''}
 ${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
+${colour ? `@group(0) @binding(5) var<storage, read_write> cout: array<vec4f>;\n${field?.includes('fn rn_hash') && colour.includes('fn rn_hash') ? colour.slice(colour.indexOf('fn colour(')) : colour}` : ''}
 @compute @workgroup_size(64) fn deform(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= arrayLength(&pout)) { return; }
@@ -83,6 +84,7 @@ ${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; 
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
   let p0 = ${motion ? 'st[2u * i].xyz' : 'vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u])'};
   pout[i] = vec4f(field(p0, nn, u.ft.x, u.fs), 1.0);
+  ${colour ? 'cout[i] = vec4f(clamp(colour(p0, nn, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)), 1.0); // as the plain view: at the rest/motion position, the original normal' : ''}
 }`
 
 /** Vertex normals of the deformed surface: the sum of its faces' cross products (as meshNormals on the CPU). */
@@ -179,6 +181,7 @@ export class MeshRenderer {
   }
   private normalsPipe: any = null
   private pout: any = null
+  private cout: any = null
   private nout: any = null
   private adj: any = null
   private adjOff: any = null
@@ -364,6 +367,7 @@ export class MeshRenderer {
     this.nbOff = mk(nOff, GPU.STORAGE); this.nbr = mk(flat.length ? Uint32Array.from(flat) : new Uint32Array(1), GPU.STORAGE)
     // VERTEX: the studio renderer (Three.js, same device) draws from them; COPY_SRC: read back where it cannot
     this.pout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE | GPU.VERTEX | GPU.COPY_SRC }); this.nout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE | GPU.VERTEX | GPU.COPY_SRC })
+    this.cout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE | GPU.VERTEX | GPU.COPY_SRC })
     const st = new Float32Array((pos.length / 3) * 8)
     for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }
     this.st?.destroy(); this.startState = st; this.st = mk(st, GPU.STORAGE | GPU.COPY_SRC)
@@ -432,34 +436,56 @@ export class MeshRenderer {
    * Run this frame's deformation (shape field and/or motion, then normals) into this renderer's buffers without
    * drawing: for a renderer on the same device that draws from them (studio.ts). Null when nothing deforms the form.
    */
-  deformInPlace(field?: FieldDraw): { pos: any; nrm: any; count: number } | null {
-    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion, field?.light || null)
-    if (!pp.deform || !this.pout || !this.nout) return null
+  deformInPlace(field?: FieldDraw): { pos: any; nrm: any; col: any | null; count: number } | null {
+    const sp = this.studioPipe(field)
+    if (!sp) return null
     this.uniforms(1, 1, 0, 0, [1, 1, 1], 1, 0, field)
     const enc = this.device.createCommandEncoder()
-    this.encodeDeform(enc, pp)
+    this.encodeDeform(enc, sp)
     this.device.queue.submit([enc.finish()])
-    return { pos: this.pout, nrm: this.nout, count: this.startState.length / 8 }
+    return { pos: this.pout, nrm: this.nout, col: sp.colour ? this.cout : null, count: this.startState.length / 8 }
   }
+  /**
+   * The studio's pass: the deformation (identity when only a colour) and the work's colour expression in one
+   * traversal of the vertices, into pout/nout/cout. Null when nothing deforms or colours the form.
+   */
+  private studioPipe(field?: FieldDraw): { deform: any; dbind: any; colour: boolean } | null {
+    const colour = field?.colour || null, motion = !!field?.motion, wgsl = field?.wgsl || null
+    if (!wgsl && !motion && !colour) return null
+    if (!this.pout || !this.nout || !this.cout) return null
+    const key = `studio\n${wgsl ?? ''}\n${colour ?? ''}\n${motion}`
+    let deform = this.studioPipes.get(key)
+    if (!deform) {
+      deform = this.device.createComputePipeline({ layout: 'auto', compute: { module: this.device.createShaderModule({ code: deformWgsl(wgsl, motion, colour) }), entryPoint: 'deform' } })
+      if (this.studioPipes.size > 8) this.studioPipes.delete(this.studioPipes.keys().next().value!)
+      this.studioPipes.set(key, deform)
+    }
+    const B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
+    const dbind = this.device.createBindGroup({ layout: deform.getBindGroupLayout(0), entries: [B(0, this.ubuf), ...(motion ? [] : [B(1, this.vbuf)]), B(2, this.nbuf), B(4, this.pout), ...(motion ? [B(3, this.st)] : []), ...(colour ? [B(5, this.cout)] : [])] })
+    return { deform, dbind, colour: !!colour }
+  }
+  private studioPipes = new Map<string, any>()
 
   /**
-   * The form as deformed this frame (shape field and/or motion, with its normals), read back: 4 floats per vertex
-   * each — for a renderer that draws it in its own way (studio.ts). Null when nothing deforms it (the rest pose).
+   * The form as deformed (and coloured) this frame, read back: 4 floats per vertex each — for a renderer on
+   * another device (studio.ts on WebGL 2). Null when nothing deforms or colours it (the rest pose).
    */
-  async deformed(field?: FieldDraw): Promise<{ pos: Float32Array; nrm: Float32Array } | null> {
-    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion, field?.light || null)
-    if (!pp.deform || !this.pout || !this.nout) return null
+  async deformed(field?: FieldDraw): Promise<{ pos: Float32Array; nrm: Float32Array; col: Float32Array | null } | null> {
+    const sp = this.studioPipe(field)
+    if (!sp) return null
     const dev = this.device, bytes = this.pout.size
     this.uniforms(1, 1, 0, 0, [1, 1, 1], 1, 0, field)
-    const rp = dev.createBuffer({ size: bytes, usage: GPU.MAP_READ | GPU.COPY_DST }), rn = dev.createBuffer({ size: bytes, usage: GPU.MAP_READ | GPU.COPY_DST })
+    const mk = () => dev.createBuffer({ size: bytes, usage: GPU.MAP_READ | GPU.COPY_DST })
+    const rp = mk(), rn = mk(), rc = sp.colour ? mk() : null
     const enc = dev.createCommandEncoder()
-    this.encodeDeform(enc, pp)
+    this.encodeDeform(enc, sp)
     enc.copyBufferToBuffer(this.pout, 0, rp, 0, bytes); enc.copyBufferToBuffer(this.nout, 0, rn, 0, bytes)
+    if (rc) enc.copyBufferToBuffer(this.cout, 0, rc, 0, bytes)
     dev.queue.submit([enc.finish()])
-    await Promise.all([rp.mapAsync(MAP.READ), rn.mapAsync(MAP.READ)])
-    const pos = new Float32Array(rp.getMappedRange().slice(0)), nrm = new Float32Array(rn.getMappedRange().slice(0))
-    rp.unmap(); rn.unmap(); rp.destroy(); rn.destroy()
-    return { pos, nrm }
+    await Promise.all([rp.mapAsync(MAP.READ), rn.mapAsync(MAP.READ), ...(rc ? [rc.mapAsync(MAP.READ)] : [])])
+    const pos = new Float32Array(rp.getMappedRange().slice(0)), nrm = new Float32Array(rn.getMappedRange().slice(0)), col = rc ? new Float32Array(rc.getMappedRange().slice(0)) : null
+    rp.unmap(); rn.unmap(); rp.destroy(); rn.destroy(); if (rc) { rc.unmap(); rc.destroy() }
+    return { pos, nrm, col }
   }
 
   /** Resolves when all submitted GPU work has finished (for measurement). */

@@ -996,12 +996,12 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
       if (field && st && sr.sharesDevice(st.gpuDevice)) {
         // one device: the compute writes the deformed form into its buffers, Three.js draws them (no round trip)
         const g = st.deformInPlace(field)
-        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count)
+        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col)
         x.__studioPath = g ? 'GPU' : 'rest'
       } else {
         // WebGL 2 (no shared device): the deformed form read back once a frame
         const d = field && st ? await st.deformed(field) : null
-        if (d) sr.setDeformed(d.pos, d.nrm)
+        if (d) sr.setDeformed(d.pos, d.nrm, d.col)
         x.__studioPath = d ? 'readback' : 'rest'
       }
       await sr.draw(yaw, pitch, tint, scale)

@@ -87,7 +87,7 @@ export class StudioRenderer {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as ArrayLike<number>[]).flatMap(v => [v[0]!, v[1]!, v[2]!]))
     const idx = faces instanceof Uint32Array ? faces : Uint32Array.from((faces as ArrayLike<number>[]).flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }))
     this.geo.dispose()
-    this.boundPos = this.boundNrm = null; this.mesh.frustumCulled = true
+    this.boundPos = this.boundNrm = this.boundCol = null; this.mesh.frustumCulled = true
     this.geo = new THREE.BufferGeometry()
     this.geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3))
     this.geo.setIndex(new THREE.BufferAttribute(idx, 1))
@@ -108,8 +108,9 @@ export class StudioRenderer {
    * written by its compute each frame on the same device: no copy to the CPU and back. The buffers are handed to
    * Three.js as the backing store of two interleaved attributes (stride 16, xyz at 0).
    */
-  bindGpuForm(pos: unknown, nrm: unknown, count: number): void {
-    if (this.boundPos === pos && this.boundNrm === nrm) return
+  bindGpuForm(pos: unknown, nrm: unknown, count: number, col: unknown | null = null): void {
+    this.useVertexColours(col !== null)
+    if (this.boundPos === pos && this.boundNrm === nrm && this.boundCol === col) return
     const index = this.geo.getIndex()
     const g = new THREE.BufferGeometry()
     const ip = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4), inr = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4)
@@ -119,17 +120,29 @@ export class StudioRenderer {
     // Three.js keeps each attribute's GPU buffer in its backend record; one set beforehand is used as it is
     const be = this.renderer.backend as any
     be.get(ip).buffer = pos; be.get(inr).buffer = nrm
+    if (col) { const ic = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('color', new THREE.InterleavedBufferAttribute(ic, 3, 0)); be.get(ic).buffer = col }
     ;(be.get(ip) as any).version = ip.version; (be.get(inr) as any).version = inr.version
     this.geo = g; this.mesh.geometry = g
     this.mesh.frustumCulled = false // the GPU moves it: the CPU bounds would be stale
-    this.boundPos = pos; this.boundNrm = nrm
+    this.boundPos = pos; this.boundNrm = nrm; this.boundCol = col
   }
   private boundPos: unknown = null
   private boundNrm: unknown = null
+  private boundCol: unknown = null
+  private vertexColours = false
+  /** the work's colour expression, per vertex (it replaces the tint, as in the plain view) */
+  private useVertexColours(on: boolean): void { if (this.vertexColours !== on) { this.vertexColours = on; this.mat.vertexColors = on; this.mat.needsUpdate = true } }
 
   /** This frame's deformed positions and normals (from gpu.ts: 4 floats per vertex). */
-  setDeformed(pos4: Float32Array, nrm4: Float32Array): void {
+  setDeformed(pos4: Float32Array, nrm4: Float32Array, col4: Float32Array | null = null): void {
     const n = Math.min(this.count, pos4.length / 4)
+    this.useVertexColours(col4 !== null)
+    if (col4) {
+      let c = this.geo.getAttribute('color') as THREE.BufferAttribute | undefined
+      if (!c || c.count !== this.count) { c = new THREE.BufferAttribute(new Float32Array(this.count * 3), 3); this.geo.setAttribute('color', c) }
+      for (let i = 0; i < n; i++) c.setXYZ(i, col4[i * 4]!, col4[i * 4 + 1]!, col4[i * 4 + 2]!)
+      c.needsUpdate = true
+    }
     const p = this.geo.getAttribute('position') as THREE.BufferAttribute, q = this.geo.getAttribute('normal') as THREE.BufferAttribute
     for (let i = 0; i < n; i++) {
       p.setXYZ(i, pos4[i * 4]!, pos4[i * 4 + 1]!, pos4[i * 4 + 2]!)
@@ -168,7 +181,8 @@ export class StudioRenderer {
     this.camera.lookAt(this.center)
     this.camera.updateProjectionMatrix()
     this.mesh.scale.setScalar(scale)
-    this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
+    // with the work's colour per vertex the material is white (the colour replaces the tint, as in the plain view)
+    if (this.vertexColours) this.mat.color.setRGB(1, 1, 1); else this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
     if (this.pipeline) this.pipeline.render(); else this.renderer.render(this.scene, this.camera)
   }
 
