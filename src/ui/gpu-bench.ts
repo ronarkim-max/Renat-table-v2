@@ -78,7 +78,7 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
  * Measures frame pacing, how many frames saw new audio data, and how far the drawn audio time is ahead
  * of what the speaker is playing (tap time − getOutputTimestamp().contextTime).
  */
-async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio: false | 'full' | 'no-ao' | 'no-ao-no-shadow' | true = false) {
+async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio: false | 'full' | 'no-ao' | 'no-ao-no-shadow' | 'sky-still' | 'sky-moving' | true = false) {
   const p = await (await fetch(`/plan?voices=${voices}&view=1`)).json()
   if (!p.mesh) return { error: 'no mesh in plan' }
   const isolated = (globalThis as any).crossOriginIsolated === true
@@ -136,6 +136,9 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number,
     const turn = cur[iTurn]!, swell = cur[iSwell]!
     swellMax = Math.max(swellMax, swell)
     const d0 = performance.now()
+    // the sky: still (built once), or a sun moving every frame (its environment map rebuilt each time)
+    if (sr && studio === 'sky-still') sr.setEnvironment('sky', 35, -40)
+    if (sr && studio === 'sky-moving') sr.setEnvironment('sky', 5 + 40 * (0.5 + 0.5 * Math.sin(performance.now() / 1500)), -40)
     if (sr) await sr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1)
     else mr.draw(0.6 + turn * 2 * Math.PI, 0.5, hueTint(0.47), 1, swell)
     await mr.done()
@@ -169,7 +172,7 @@ async function run() {
   // ?studio-live: where the studio's frame time goes while 64 voices play (the full chain, without occlusion, without
   // occlusion and shadows, and the plain view)
   if (dev && qs.has('studio-live')) {
-    for (const v of ['full', 'no-ao', 'no-ao-no-shadow', false] as const) {
+    for (const v of ['full', 'sky-still', 'sky-moving', 'no-ao', 'no-ao-no-shadow', false] as const) {
       const k = `live_${v === false ? 'plain' : v}`
       try { r[k] = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10, v) } catch (e) { r[k] = { error: String(e) } }
     }
