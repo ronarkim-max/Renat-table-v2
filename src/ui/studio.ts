@@ -428,7 +428,8 @@ export class StudioRenderer {
     // a new drawing size: the post chain built anew for it. Built for one size and then resized, it kept something of
     // the first size (occlusion above all; PC 388a12d-9d026d6: up to 132,000 pixels of different shading after one
     // resize), so a picture would depend on what was drawn before. Now the same size always gives the same picture.
-    const px = `${Math.round(w * dpr)}x${Math.round(h * dpr)}`
+    // (the pixel ratio too: the same pixels at ratio 1 and 2 kept different state; PC 6f1b1d5, 131,646 pixels)
+    const px = `${w}x${h}@${dpr}`
     let rebuilt = false
     if (this.pipeline && this.chainSize && px !== this.chainSize) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.(); rebuilt = true }
     this.chainSize = px
