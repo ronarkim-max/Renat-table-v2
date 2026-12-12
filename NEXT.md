@@ -1,5 +1,8 @@
 # 현재 작업 — 2026-12-09
 
+## 2026-12-12 — 독립 시청각 관측과 창작 피드백 (후속 실행)
+[상세 조사·공통 관측 계약](docs/PERCEPTUAL_OBSERVATION.md). Astra는 목표 능력의 공개 사례일 뿐 제품·런타임 의존성이 아니다. 능동적 관측/재관측, 시청각 시간 정렬, raw/typed compact return, 증거 캐시 및 장시간 실험·복구를 기존 World Graph & Revision / Typed Capability ABI / Execution Islands와 Sculta 계열 최적화에 흡수한다. 최신 로컬/원격 HEAD, 열린 PR #5 및 기존 관측/ABI/실행기부터 확인. 동일 작품/예산에서 uniform vs adaptive, raw/typed·정렬/누락·xrun/VRAM·복구·직접 편집 비교. 실제 단계/승인 범위 내 최소 통합. AI 단절·오프라인 실행·pin/override/Undo·원본 보존 및 안전 유지. 새 실행기/버스/에이전트 조직 금지. 명세 변경이며 구현·실측 완료 아님.
+
 ## 최신 개발 지시 — 2026-12-12
 [Sculta 및 다매체 초경량화 조사](docs/TECHNOLOGY_PORTFOLIO.md#2026-12-12--ai-native-표현실행-초경량화-sculta-및-다매체-기술-흡수)의 실제 원본과 관련 구현을 더 깊게 확인한다. 기존 branch/dirty/실측/계약 우선, 이미 있는 기능 재사용. 개별 프로젝트와 **결합된 연구·코드**부터 흡수. 우선 표현/참조/부분 관측의 작은 적용, 이후 실제 P단계 작품에서 필요한 DSP/geometry/animation/render/video/goal-based cache 기술만 선별 통합. 품질/토큰/속도/메모리/편집·회귀 검증. 문서 목록은 의무 구현 아님; 신규 비용/설치 및 AI 계약 변경 승인 별도.
 
