@@ -18,7 +18,7 @@ import { tableConformance, type ConformanceReport } from '../core/conformance.ts
 import { Engine, motionRequest, motionSignals, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
-import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
+import { appendLine, atomicWrite, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { RustWorkStore } from './rust-store.ts'
 import { VERSIONS } from '../core/versions.ts'
 
@@ -116,19 +116,31 @@ export class Session extends EventEmitter {
   }
 
   // ------------------------------------------------- recorded takes (sensors)
-  /** Keep a recorded take (f32 little-endian samples) beside the work; its name is its sha256. Never overwrites. */
+  /** Keep a recorded take (f32 little-endian samples) beside the work; its name is its sha256. Preserve damaged copies on repair. */
   saveAsset(bytes: Buffer): { hash: string; samples: number } {
     if (bytes.length === 0 || bytes.length % 4 !== 0) throw Object.assign(new Error('a take is f32 samples: the length must be a non-zero multiple of 4'), { status: 400 })
     const f = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
     for (const x of f) if (!Number.isFinite(x)) throw Object.assign(new Error('a take holds a non-finite sample'), { status: 400 })
     const hash = createHash('sha256').update(bytes).digest('hex'), dir = this.engine.assetDir!, file = join(dir, `${hash}.f32`)
-    if (!existsSync(file)) { mkdirSync(dir, { recursive: true }); writeFileSync(file + '.tmp', bytes); renameSync(file + '.tmp', file) }
+    mkdirSync(dir, { recursive: true })
+    if (existsSync(file)) {
+      const previous = readFileSync(file)
+      if (previous.equals(bytes)) return { hash, samples: f.length }
+      // A re-import of the original is also an explicit repair. Keep the bad bytes for diagnosis.
+      atomicWrite(file + '.damaged-' + randomUUID(), previous)
+    }
+    atomicWrite(file, bytes)
     return { hash, samples: f.length }
   }
   asset(hash: string): Buffer | null {
     if (!/^[0-9a-f]{64}$/.test(hash)) return null
     const file = join(this.engine.assetDir!, `${hash}.f32`)
-    return existsSync(file) ? readFileSync(file) : null
+    if (!existsSync(file)) return null
+    const bytes = readFileSync(file)
+    if (createHash('sha256').update(bytes).digest('hex') !== hash) {
+      throw new Error(`asset ${hash.slice(0, 12)} is corrupt`)
+    }
+    return bytes
   }
 
   // ------------------------------------------------- fragments (cut out, keep in the library, put into a work)
