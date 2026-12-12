@@ -57,6 +57,20 @@ if (!low.ok) { console.log(JSON.stringify(low.errors)); process.exit(1) }
 const c = s.commit({ commandId: 'revise', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'act: mallet, sway, balance (after looking)', ops: low.ops }) as any
 if (!c.ok) { console.log(JSON.stringify(c)); process.exit(1) }
 const after = await measures('after')
+// D (a new rule, after the revision did not move the form): the body's sound lifts the pile it is struck by —
+// sand on a drumhead. Loudness (rms, control rate) is an upward force; the points jump, fall and strike again.
+// A loop across sound and motion (one control sample of delay): Table could not run it before today.
+const h2 = s.store.current.head
+const loop = lowerAct(s.store.current.content, s.store.registry, `pile.motion = "vec3(s1 * 2.0, 0.0, -9.8 + s2 * 400.0)"
+loud = to_control(mode=rms)
+bar.out1 -> loud; loud -> pile.s2 delay=1`)
+if (!loop.ok) { console.log(JSON.stringify(loop.errors)); process.exit(1) }
+const c2 = s.commit({ commandId: 'lift', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'act: the sound lifts the pile (loop across media)', ops: loop.ops }) as any
+if (!c2.ok) { console.log(JSON.stringify(c2)); process.exit(1) }
+const lifted = await measures('lifted')
+const r2 = await s.render(), cz = r2.nodes['pile']!.outputs['centre_z'] as Float64Array, hits = r2.nodes['pile']!.outputs['hits'] as Float64Array
+const per = (v: Float64Array, f: (a: number[]) => number) => [0, 1, 2, 3].map(q => +f(Array.from(v.subarray(q * 200, (q + 1) * 200))).toFixed(3))
+const motion = { centre_z_range_per_s: per(cz, a => Math.max(...a) - Math.min(...a)), contacts_per_s: per(hits, a => a.reduce((x, y) => x + y, 0)), runtime: r2.nodes['pile']!.runtime }
 // the original stays one undo away: the revision is a revision
-console.log(JSON.stringify({ before, after, revision: s.store.current.head.revision }, null, 1))
+console.log(JSON.stringify({ before, after, lifted, motion, revision: s.store.current.head.revision }, null, 1))
 s.close()

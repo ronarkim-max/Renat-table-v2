@@ -188,3 +188,37 @@ test('a view and a points_motion part of the same form and forces: the steps run
   const a = out.nodes['show']!.outputs['hits'] as Float64Array, b = out.nodes['part']!.outputs['hits'] as Float64Array
   assert.ok(a.some(x => x > 0) && a.every((x, i) => x === b[i]), 'the same contacts')
 })
+
+test('a loop across media: a body\'s sound pushes the pile that strikes it (control ↔ audio, stepped together)', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const { lowerAct, lowerActReady } = await import('../src/core/act.ts')
+  const BODY = 'import("stdfaust.lib");\nf = hslider("freq",220,40,2000,0.01);\nd = hslider("density",0,0,10000,0.01);\nstrike = (no.noise : abs) > (1 - d / 240);\nprocess = strike : pm.modalModel(3, (f, f*2.3, f*4.2), (1.5,1,0.6), (1,0.5,0.3)) * 0.02 <: _, _;'
+  const piece = (gain: number, loop: boolean) => `clock rate=200 duration=1.5 audio=48000
+form = sweep_tube(segments=24, sides=8, radius=1, turns=1, height=0.4, tube=0.2, depth=0)
+pile = points_motion(motion="vec3(s1 * 40.0, 0.0, -9.8)", solid="p.z + 0.4", bounce=0.2, damping=0.5, motion_hz=240, spacing=0.2)
+form -> pile.mesh
+body = faust(code=${JSON.stringify(BODY)})
+pile.hits -> body.density
+loud = to_control(mode=rms)
+amt = math(op=mul, b=${gain})
+body.out1 -> loud; loud -> amt.a${loop ? '\namt -> pile.s1 delay=1' : ''}`
+  const run = async (gain: number, loop: boolean) => {
+    const s = Session.create(join(tmp(t), 'w'), 'loop'); t.after(() => s.close())
+    const h = s.store.current.head
+    const r = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, piece(gain, loop)))
+    assert.ok(r.ok, JSON.stringify(r))
+    assert.ok(s.commit({ commandId: 'c', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'c', ops: r.ops }).ok)
+    const out = await s.render()
+    for (const [id, n] of Object.entries(out.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+    return out
+  }
+  // open loop vs the loop with no feedback: the same contacts and the same sound (stepping as the loop goes = the whole run)
+  const open = await run(0, false), closed0 = await run(0, true)
+  const same = (a: Float64Array, b: Float64Array) => a.length === b.length && a.every((x, i) => x === b[i])
+  assert.ok(same(open.nodes['pile']!.outputs['hits'] as Float64Array, closed0.nodes['pile']!.outputs['hits'] as Float64Array), 'contacts')
+  assert.ok(same(open.nodes['body']!.outputs['out1'] as Float64Array, closed0.nodes['body']!.outputs['out1'] as Float64Array), 'sound')
+  assert.match(closed0.nodes['pile']!.runtime, /across domains/)
+  // with feedback the sound moves the pile sideways: its centre departs from the open loop's
+  const fed = await run(1, true)
+  const cx0 = open.nodes['pile']!.outputs['centre_x'] as Float64Array, cx1 = fed.nodes['pile']!.outputs['centre_x'] as Float64Array
+  assert.ok(Math.abs(cx1[cx1.length - 1]! - cx0[cx0.length - 1]!) > 0.01, `centre ${cx0[cx0.length - 1]} vs ${cx1[cx1.length - 1]}`)
+})
