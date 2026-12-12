@@ -3,7 +3,8 @@
  * copper on the floor; the sound is the Faust marimba the pile plays. For filming on a machine with WebGPU
  * (scripts/windows/film.ps1). Written in Act.
  * With `dusk`: under the studio's sky (0.1.16), the sun sinking from 30 to 4 degrees as the pile settles.
- *   node scripts/trials/struck-pile-film.ts <dir> [dusk]
+ * With `dusk lens` also a lens: aperture 2, focus racking from behind the pile to its front.
+ *   node scripts/trials/struck-pile-film.ts <dir> [dusk [lens]]
  */
 import { lowerAct, lowerActReady } from '../../src/core/act.ts'
 import { Session } from '../../src/host/session.ts'
@@ -36,11 +37,14 @@ pile.centre_x -> cx; cx -> at.x; bar.out1 -> at.in
 spk = audio_out(gain=0.5)
 at.left -> spk.left; at.right -> spk.right
 `
+const LENS = process.argv[4] === 'lens' ? `show.aperture = 2
+show.focus @ 0..${DUR} ramp 0.8..-0.6
+` : ''
 const DUSK = process.argv[3] === 'dusk' ? `show.environment = sky
 show.sun_elevation @ 0..${DUR} ramp 30..4
 show.sun_azimuth @ 0..${DUR} ramp -60..-120
 ` : ''
-const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE + DUSK))
+const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE + DUSK + LENS))
 if (!low.ok) { console.log(JSON.stringify(low.errors, null, 1)); process.exit(1) }
 const h = s.store.current.head
 const r = s.commit({ commandId: 'piece', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'act: struck pile (film)', ops: low.ops }) as any
