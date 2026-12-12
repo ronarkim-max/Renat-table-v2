@@ -44,7 +44,7 @@ clock rate=${CR} duration=${DUR} audio=${AR}
 chimes = field_mesh(field=${JSON.stringify(join(parts))}, size=1.05, res=128)
 gx = noise(rate=2.5, amp=0.4)
 gy = noise(rate=2.1, amp=0.3)
-show = mesh_view(motion="(0.8 + 6.0 * exp(-30.0 * (r.x * r.x + r.y * r.y))) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)", solid="1.0 - p.z", bounce=0.6, friction=0.0, damping=0.15, motion_hz=240, bodies=pieces, joints=balls, reach=0.05, render="studio", environment=sky, sun_elevation=24, sun_azimuth=40, haze=3, metalness=0.92, roughness=0.22, clearcoat=0.1, hue=0.11, reflect=0.6)
+show = mesh_view(motion="(0.8 + 6.0 * exp(-30.0 * (r.x * r.x + r.y * r.y))) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)", solid="1.0 - p.z", bounce=0.6, friction=0.0, damping=0.15, motion_hz=240, bodies=pieces, joints=balls, reach=0.05, render="studio", environment=sky, sun_elevation=24, sun_azimuth=40, haze=3, metalness=0.92, roughness=0.22, clearcoat=0.1, hue=0.11)
 chimes -> show.mesh; gx -> show.s1; gy -> show.s2
 ring = faust(code=${JSON.stringify(CHIME)})
 hard = map_range(in_min=0, in_max=3, out_min=0.15, out_max=1, clamp=true)
