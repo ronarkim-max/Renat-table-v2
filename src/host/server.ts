@@ -417,28 +417,59 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // Act text (src/core/act.ts) → the ordinary typed commands → one commit under the same rules as /api/commit
         const origin = originOf(b.origin)
         if (typeof b.commandId === 'string' && RESERVED_COMMAND_ID.test(b.commandId)) return json(400, { ok: false, code: 'invalid-command', message: 'reserved commandId prefix' })
-        const before = session.store.current.content
-        // replace: the text is the whole work (or the part around b.around within b.depth, as GET /api/act showed it)
-        const low = b.replace ? reconcileAct(before, session.store.registry, String(b.text ?? ''), Array.isArray(b.around) && b.around.length ? actScope(before, b.around.map(String), Math.max(0, Math.min(8, Number(b.depth ?? 1)))) : undefined) : lowerAct(before, session.store.registry, String(b.text ?? ''))
+        const base = expected(b.expected)
+        if (typeof b.text !== 'string') return json(400, { ok: false, code: 'invalid-command', message: 'Act text required' })
+        const { content: before, head } = session.store.current
+        const scope = b.replace && Array.isArray(b.around) && b.around.length
+          ? actScope(before, b.around.map(String), Math.max(0, Math.min(8, Number(b.depth ?? 1)))) : undefined
+        const low = b.replace ? reconcileAct(before, session.store.registry, b.text, scope) : lowerAct(before, session.store.registry, b.text)
         if (!low.ok) return json(422, { ok: false, code: 'act-error', errors: low.errors })
-        if (!low.ops.length) return json(200, { ok: true, head: session.store.current.head, digest: '' })
-        // the history line says what changes (the digest), not the first line of the text
-        let wouldBe: string
-        try { wouldBe = actDigest(before, applyOps(before, low.ops, session.store.registry, 'human').next) } catch { wouldBe = '' }
-        const label = `act: ${wouldBe.slice(0, 80) || String(b.text ?? '').trim().split('\n')[0]!.slice(0, 60)}`
-        if (b.dry) {
-          const pv = session.store.preview({ commandId: 'act-dry', expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops }) as any
-          // probe: what the named outputs would sound like with the change (one round instead of three)
-          const probes = Array.isArray(b.probe) ? await Promise.all(b.probe.slice(0, 8).map(async (x: unknown) => { const [nd, pt] = String(x).split('.'); const r = await session.probe(nd!, pt, 8, applyOps(before, low.ops, session.store.registry, 'human').next); return r.ok ? r.line : `${nd}: ${r.message}` })) : undefined
-          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: wouldBe, preview: pv, ...(probes ? { probes } : {}) })
-        }
+        const stale = base.hash !== head.hash || base.revision !== head.revision
+        // A no-op must not acknowledge someone else's edit and silently advance the caller's base.
+        if (!low.ops.length) return stale
+          ? json(409, { ok: false, code: 'stale', message: 'the work changed since the text was read', head })
+          : json(200, { ok: true, head, digest: '' })
+        const attempt = { expectedRevision: base.revision, expectedHash: base.hash, origin, ops: low.ops }
+        const pv = b.dry ? session.store.preview({ ...attempt, commandId: 'act-dry', label: 'act preview' }) : null
+        if (pv && !pv.ok) return json(409, { ...pv, dry: true, preview: pv })
         if (origin !== 'human') {
           const bad = await session.badShapes(low.ops)
           if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}` })
         }
-        const r = session.commit({ commandId: typeof b.commandId === 'string' ? b.commandId : `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, expectedRevision: Number(b.expected?.revision), expectedHash: String(b.expected?.hash ?? ''), origin, label, ops: low.ops })
-        const probes = r.ok && Array.isArray(b.probe) ? await Promise.all(b.probe.slice(0, 8).map(async (x: unknown) => { const [nd, pt] = String(x).split('.'); const q = await session.probe(nd!, pt); return q.ok ? q.line : `${nd}: ${q.message}` })) : undefined
-        return json(r.ok ? 200 : 409, r.ok ? { ok: true, head: r.head, digest: actDigest(before, session.store.current.content), ...(probes ? { probes } : {}) } : r)
+        // Preview the authorised snapshot once. Do not recompute each probe with a person's privileges.
+        const measure = (content: typeof before) => Array.isArray(b.probe) ? Promise.all(b.probe.slice(0, 8).map(async (x: unknown) => {
+          const [nd, pt] = String(x).split('.')
+          const q = await session.probe(nd!, pt, 8, content)
+          return q.ok ? q.line : nd + ': ' + q.message
+        })) : undefined
+        if (pv) {
+          const probes = await measure(pv.next)
+          return json(200, { ok: true, dry: true, ops: low.ops.length, digest: actDigest(before, pv.next), preview: pv, ...(probes ? { probes } : {}) })
+        }
+        // An empty replacement can delete the entire view. The editor also asks before discarding
+        // protected or captured work. Confirmation is bound to the same expected head.
+        if (b.replace && !stale && b.confirmChange !== true) {
+          const affected = new Set<string>()
+          const empty = !b.text.split('\n').some((line: string) => line.trim() && !line.trim().startsWith('#'))
+          for (const op of low.ops) {
+            if (op.op !== 'removeNode' && op.op !== 'replaceModule' && op.op !== 'setProtected') continue
+            const id = op.op === 'removeNode' ? op.id : op.node
+            const n = before.nodes[id]
+            if (n && (empty || (origin === 'human' && (n.protected.length || n.pinned || n.state ||
+                Object.keys(n.overrides ?? {}).length || Object.keys(n.regions ?? {}).length)))) affected.add(id)
+          }
+          if (affected.size) return json(409, { ok: false, code: 'confirm-change', empty, affected: [...affected], message: 'review the replacement before applying it' })
+        }
+        let wouldBe: string
+        try { wouldBe = actDigest(before, applyOps(before, low.ops, session.store.registry, origin).next) } catch { wouldBe = '' }
+        const label = 'act: ' + (wouldBe.slice(0, 80) || b.text.trim().split('\n')[0]!.slice(0, 60))
+        const commandId = typeof b.commandId === 'string' ? b.commandId : `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+        const r = session.commit({ ...attempt, commandId, label })
+        if (!r.ok) return json(409, r)
+        if (r.reused) return json(200, { ok: true, head: r.head, reused: true, digest: '' })
+        const after = session.store.current.content
+        const probes = await measure(after)
+        return json(200, { ok: true, head: r.head, digest: actDigest(before, after), ...(probes ? { probes } : {}) })
       }
       if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
       if (p === '/api/sensitivity') {

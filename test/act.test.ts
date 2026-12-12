@@ -332,3 +332,68 @@ test('one cause, named once: a line using a node whose own line failed points at
     assert.ok(!r.errors.some(e => /not an Act statement/.test(e.message)))
   } finally { s.close() }
 })
+
+test('Act does not report refused or stale edits as a successful measurement, including a stale no-op', async t => {
+  const { startServer } = await import('../src/host/server.ts')
+  const s = Session.create(tmp(t), 'dry-refusal')
+  t.after(() => s.close())
+  const { server, token, ready } = startServer(s, 0)
+  const { url } = await ready
+  t.after(() => server.close())
+  const old = s.store.current.head
+  const l = lowerAct(s.store.current.content, s.store.registry, 'reed = oscillator(freq=220)\nprotect reed.freq')
+  assert.ok(l.ok)
+  assert.ok(s.commit({ commandId: 'maker', origin: 'human', expectedRevision: old.revision, expectedHash: old.hash, label: 'make', ops: l.ops }).ok)
+  const fresh = s.store.current.head
+  const post = async (text: string, expected: typeof old, dry = true) => {
+    const res = await fetch(url + '/api/act', { method: 'POST', headers: { 'x-renat-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ text, expected, origin: 'ai:test', dry, probe: ['reed.out'] }) })
+    return { status: res.status, data: await res.json() }
+  }
+  const calls = t.mock.method(s, 'probe')
+  for (const [text, expected, dry, code] of [
+    ['reed.amp = 0.3', old, true, 'stale'],
+    ['reed.freq = 330', fresh, true, 'protected'],
+    ['# unchanged', old, false, 'stale'],
+  ] as const) {
+    const { status, data } = await post(text, expected, dry)
+    assert.equal(status, 409)
+    assert.equal(data.ok, false)
+    assert.equal(data.code, code)
+    if (dry) assert.equal(data.preview.code, code)
+    assert.equal(data.probes, undefined)
+  }
+  assert.equal(calls.mock.callCount(), 0)
+  assert.deepEqual(s.store.current.head, fresh)
+  assert.deepEqual(s.store.pending(), [])
+  const ok = await post('reed.amp = 0.2', fresh)
+  assert.equal(ok.data.ok, true)
+  assert.equal(ok.data.preview.ok, true)
+  assert.equal(ok.data.probes.length, 1)
+  assert.deepEqual(s.store.current.head, fresh)
+})
+
+test('a delayed Act acknowledgement identifies the original edit and a reused receipt carries no new probes', async t => {
+  const { startServer } = await import('../src/host/server.ts')
+  const s = Session.create(tmp(t), 'act-retry')
+  t.after(() => s.close())
+  const { server, token, ready } = startServer(s, 0)
+  const { url } = await ready
+  t.after(() => server.close())
+  const post = async (text: string, expected: typeof s.store.current.head, commandId: string) => {
+    const res = await fetch(url + '/api/act', { method: 'POST', headers: { 'x-renat-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ text, expected, origin: 'ai:test', commandId, probe: ['reed.out'] }) })
+    return res.json()
+  }
+  assert.ok((await post('reed = oscillator(freq=220)', s.store.current.head, 'start')).ok)
+  const before = s.store.current.head
+  const first = await post('reed.freq = 330', before, 'left')
+  assert.ok(first.ok)
+  assert.ok((await post('reed.freq = 440', s.store.current.head, 'right')).ok)
+  const again = await post('reed.freq = 330', before, 'left')
+  assert.equal(again.ok, true)
+  assert.equal(again.reused, true)
+  assert.equal(again.head.hash, first.head.hash)
+  assert.equal(again.probes, undefined)
+  assert.equal(s.store.current.content.nodes.reed!.params.freq, 440)
+})

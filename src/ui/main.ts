@@ -2766,20 +2766,60 @@ $('loudness').onclick = async () => {
 // the same structure as the graph, in a few lines: read it (the selected node and its neighbours, or the
 // whole work), change it, apply it (one undo step). Nodes left out of the text go; what the text does not
 // show (protection, place, overrides, time ranges) stays.
-let actAround: string[] = []
+const actText = $<HTMLTextAreaElement>('act-text')
+const actLoadButton = $<HTMLButtonElement>('act-load'), actApplyButton = $<HTMLButtonElement>('act-apply')
+const actResult = $('act-result')
+let actDraft: { around: string[]; expected: Pick<WorkHead, 'revision' | 'hash'>; original: string } | null = null
+
+function actBusy(busy: boolean) {
+  actText.readOnly = busy || !actDraft
+  actLoadButton.disabled = busy
+  actApplyButton.disabled = busy || !actDraft
+}
+
 async function actLoad(keepResult = false) {
-  actAround = selected ? [selected] : []
-  const q = actAround.length ? `?around=${encodeURIComponent(actAround.join(','))}&depth=1` : ''
-  const r = await fetch(`/api/act${q}`)
-  ;($('act-text') as HTMLTextAreaElement).value = r.ok ? await r.text() : ''
-  $('act-scope').textContent = actAround.length ? `${actAround[0]}와 이웃` : '작품 전체'
-  if (!keepResult) $('act-result').textContent = ''
+  if (!keepResult && actDraft && actText.value !== actDraft.original && !confirm('편집한 글을 버리고 작품을 다시 읽을까요?')) return
+  const around = selected ? [selected] : []
+  const q = around.length ? `?around=${encodeURIComponent(around.join(','))}&depth=1` : ''
+  actBusy(true)
+  try {
+    const r = await fetch('/api/act' + q)
+    const rev = r.headers.get('X-Renat-Revision'), hash = r.headers.get('X-Renat-Hash')
+    if (!r.ok || !rev || !/^\d+$/.test(rev) || !Number.isSafeInteger(Number(rev)) || !hash || !/^[a-f0-9]{64}$/.test(hash)) throw new Error()
+    actText.value = await r.text()
+    actDraft = { around, expected: { revision: Number(rev), hash }, original: actText.value }
+    $('act-scope').textContent = (around.length ? around[0] + '와 이웃' : '작품 전체') + ' · r' + rev
+    if (!keepResult) actResult.textContent = ''
+  } catch {
+    actResult.textContent = (keepResult ? '적용했습니다. ' : '') + '작품을 읽지 못했습니다. 기존 글을 유지합니다.'
+  } finally { actBusy(false) }
 }
+
 async function actApply() {
-  if (!view) return
-  const r = await api('/api/act', { text: ($('act-text') as HTMLTextAreaElement).value, replace: true, ...(actAround.length ? { around: actAround, depth: 1 } : {}), expected: { revision: view.head.revision, hash: view.head.hash } })
-  if (r.ok) { await refresh(); await actLoad(true); $('act-result').textContent = r.digest ? `바뀜: ${r.digest}` : '바뀐 것 없음' }
-  else $('act-result').textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
+  if (!actDraft || actApplyButton.disabled) return
+  const { around, expected } = actDraft
+  const edit = { text: actText.value, replace: true, ...(around.length ? { around, depth: 1 } : {}), expected }
+  actBusy(true)
+  try {
+    let r = await api('/api/act', edit)
+    if (r.code === 'confirm-change') {
+      const risk = r.empty ? '범위 안의 노드를 모두 지웁니다.' : '보호하거나 따로 설정한 내용이 바뀔 수 있습니다.'
+      if (!confirm(risk + '\n' + r.affected.join(', ') + '\n이 글을 적용할까요?')) {
+        actResult.textContent = '적용하지 않았습니다. 편집한 글을 유지합니다.'
+        return
+      }
+      r = await api('/api/act', { ...edit, confirmChange: true })
+    }
+    if (r.ok) {
+      actResult.textContent = r.digest ? '바뀜: ' + r.digest : '바뀐 것 없음'
+      await refresh()
+      await actLoad(true)
+    } else if (r.code === 'stale') {
+      actResult.textContent = '그 사이 작품이 바뀌어 적용하지 않았습니다. 편집한 글은 남아 있습니다. 필요한 부분을 복사한 뒤 다시 읽어 주세요.'
+      await refresh()
+    } else actResult.textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
+  } finally { actBusy(false) }
 }
-$('act-load').onclick = () => void actLoad()
-$('act-apply').onclick = () => void actApply()
+actLoadButton.onclick = () => void actLoad()
+actApplyButton.onclick = () => void actApply()
+void actLoad()

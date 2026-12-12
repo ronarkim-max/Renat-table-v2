@@ -78,3 +78,9 @@ lp.out -> spk.left, spk.right
 ## Faust 프로그램 (`faust` 부품)
 
 Act: `ks = faust(code="import(\"stdfaust.lib\");\nprocess = os.osc(220) * 0.2 <: _, _;")` — 입력 `in1, in2`(오디오), `k1..k4`(프로그램 컨트롤, 주소 순서; 버튼은 0.5 초과면 켬), 출력 `out1, out2`. `POST /api/faust/check { code }` → 컴파일만 해 보고 `{ ok, inputs, outputs, controls }` 또는 컴파일러 메시지. 한도: 프로그램 글 65,536자, 프로그램이 요구하는 메모리(지연선 등) 64 MB — 넘으면 이유와 함께 거부한다(편집 계약과 같은 엄격 원칙).
+
+### 편집·미리 보기의 일관성
+
+`GET /api/act`, `/api/probe`, `/api/render`의 `X-Renat-Revision`과 `X-Renat-Hash`는 해당 관측의 버전이다. 그 값으로 `expected`를 만든다. 충돌 후 자동으로 최신 버전에 덮어쓰지 않는다. `dry` 거절은 `409`, `ok: false`와 사유를 주며 거절된 계획의 측정값은 반환하지 않는다. 명령이 없는 경우에도 버전이 다르면 거절된다. `reused: true`의 `head`는 과거 영수증이며 현재 작품을 설명하지 않는다.
+
+빈 글로 범위의 노드를 모두 없애거나 사람이 보호·캡처·개별 설정이 있는 노드를 교체할 때 `409 confirm-change`와 `affected`를 반환할 수 있다. 사용자가 영향을 확인했을 때만 같은 본문과 기대 버전에 `confirmChange: true`를 추가한다. 이 필드는 권한이나 보호 제약을 해제하지 않는다.

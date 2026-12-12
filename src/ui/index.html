@@ -79,9 +79,9 @@
     <h2>글로 보기</h2>
     <div id="act">
       <p class="quiet" id="act-scope">작품 전체</p>
-      <textarea id="act-text" spellcheck="false" rows="10" aria-label="작품의 글 표기"></textarea>
-      <div class="acts"><button id="act-load" title="지금 작품(선택한 노드가 있으면 그 노드와 이웃)을 글로 다시 읽습니다">다시 읽기</button><button id="act-apply" class="primary" title="글이 말하는 대로 바꿉니다. 한 번의 되돌리기로 취소할 수 있습니다">글대로 바꾸기</button></div>
-      <p class="quiet" id="act-result"></p>
+      <textarea id="act-text" readonly spellcheck="false" rows="10" aria-label="작품의 글 표기"></textarea>
+      <div class="acts"><button id="act-load" title="지금 작품(선택한 노드가 있으면 그 노드와 이웃)을 글로 다시 읽습니다">다시 읽기</button><button id="act-apply" disabled class="primary" title="글이 말하는 대로 바꿉니다. 한 번의 되돌리기로 취소할 수 있습니다">글대로 바꾸기</button></div>
+      <p class="quiet" id="act-result" role="status"></p>
     </div>
     <h2>새 기능 제안</h2>
     <div id="proposals"><p class="quiet">아직 제안이 없습니다.</p></div>
