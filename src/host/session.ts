@@ -485,7 +485,7 @@ export class Session extends EventEmitter {
    * not continue where the last ended (a jump, a new edit) starts again from rest and runs the rendered signals up
    * to `from` first, so a live run picks up where the piece is. Null without the Rust engine or a motion.
    */
-  liveMotion(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; at: number; hz: number } | null> {
+  liveMotion(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; struck?: number[]; at: number; hz: number } | null> {
     // one at a time per node: two at once would both restart the run (and leave one open in the engine)
     const prev = this.liveQueue.get(nodeId) ?? Promise.resolve(null)
     const next = prev.catch(() => null).then(() => this.liveMotionNow(nodeId, from, sig))
@@ -493,7 +493,7 @@ export class Session extends EventEmitter {
     return next
   }
   private liveQueue = new Map<string, Promise<unknown>>()
-  private async liveMotionNow(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; at: number; hz: number } | null> {
+  private async liveMotionNow(nodeId: string, from: number, sig: number[]): Promise<{ hits: number[]; impact: number[]; centre: number[]; struck?: number[]; at: number; hz: number } | null> {
     const rust = this.rustEngine()
     if (!rust || !Number.isSafeInteger(from) || from < 0 || sig.length % 4 || sig.length > 4 * 10_000) return null
     const r = await this.render(), { head, content } = this.store.current
@@ -529,7 +529,7 @@ export class Session extends EventEmitter {
     }
     const a = await rust.request({ cmd: 'motion_live_step', live: run.id, sig })
     run.at = a.at as number
-    return { hits: a.hits, impact: a.impact, centre: a.centre, at: run.at, hz: run.hz }
+    return { hits: a.hits, impact: a.impact, centre: a.centre, ...(a.struck ? { struck: a.struck } : {}), at: run.at, hz: run.hz }
   }
   private liveRuns = new Map<string, { key: string; id: number; at: number; hz: number }>()
   /**

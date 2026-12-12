@@ -21,7 +21,7 @@
 //!       {"cmd":"motion_live_step","live":id,"sig":[s1..s4 per step]} → {"hits","impact","centre","at"} (motion_probe's answers for
 //!       those steps, continuing the run); {"cmd":"motion_live_close","live":id}
 //!   with "rigid":true (mesh_view ≥ 0.1.20 bodies: pieces) the three above move each connected piece (by "faces") as one
-//!       rigid body (renat_dsp::rigid, Rapier); motion_probe with "poses":true adds "poses" (7 per piece per step), "owner", "origin"
+//!       rigid body (renat_dsp::rigid, Rapier; "joints": "balls" | "welds" with "reach" join them); motion_probe with "poses":true adds "poses" (7 per piece per step), "owner", "origin"
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
 //!   {"id":9,"cmd":"apply","content":{…work…},"ops":[…],"origin":"human"|"ai:…","registry":{hash:{manifest,native}}}
 //!       → {"hash": next content's hash, "changed": [keys]} or {"error": {code, message, at}}   (= applyOps)
@@ -233,12 +233,12 @@ fn handle(req: &Value) -> Result<Value, String> {
                 if renat_ir::uses_neighbours(&e) { return Err("pieces that move as bodies take a force of p, v, t, s, r (not l)".into()) }
                 if spacing > 0.0 { return Err("pieces that move as bodies keep apart by their own shapes (spacing is for points)".into()) }
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.0 };
-                let mut rg = renat_dsp::rigid::Rigid::new(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt)?;
+                let mut rg = renat_dsp::rigid::Rigid::with_joints(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt, joints_of(&req))?;
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
-                let (hits, impact, centre) = rg.step(&e, &sig, if want { Some(&mut poses) } else { None });
+                let (hits, impact, centre, struck) = rg.step_struck(&e, &sig, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Ok(json!({ "state": rg.state() })) }
-                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>() });
+                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck });
                 if want { out["poses"] = json!(poses); out["owner"] = json!(rg.owner); out["origin"] = json!(rg.origin.iter().flatten().collect::<Vec<_>>()) }
                 return Ok(out)
             }
@@ -265,7 +265,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 return RUNS.with(|r| {
                     let mut r = r.borrow_mut();
                     let Some((_, l)) = r.iter_mut().find(|x| x.0 == id) else { return Err("no such live run".into()) };
-                    if let Some(rg) = l.rg.as_mut() { let (hits, impact, centre) = rg.step(&l.e, &sig, None); return Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "at": rg.at })) }
+                    if let Some(rg) = l.rg.as_mut() { let (hits, impact, centre, struck) = rg.step_struck(&l.e, &sig, None); return Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "at": rg.at })) }
                     let solid = if l.solid_e.is_some() || l.spacing > 0.0 { Some(renat_ir::motion::Solid { e: l.solid_e.as_ref(), bounce: l.bounce, moving: l.moving, prev: [0.0; 4], friction: l.friction, spacing: l.spacing, rev: l.rev }) } else { None };
                     let (hits, impact, centre) = l.run.step(&l.e, solid.as_ref(), &l.rest, l.nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), l.dt, l.damp, &sig);
                     Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "at": l.run.at }))
@@ -289,7 +289,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let dt = req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32;
                 let damp = req["damp"].as_f64().unwrap_or(1.0) as f32;
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.0 };
-                Some(renat_dsp::rigid::Rigid::new(&rest, &faces, solid_e.as_ref(), prev, (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0), damping, dt)?)
+                Some(renat_dsp::rigid::Rigid::with_joints(&rest, &faces, solid_e.as_ref(), prev, (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0), damping, dt, joints_of(&req))?)
             } else { None };
             let live = Live { rg, bounce: (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), moving: req["moving"].as_bool() == Some(true), friction: (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0),
                 rev: req["rev"].as_u64().unwrap_or(0).min(2) as u8, spacing, run: renat_ir::motion::Observer::new(&rest, prev), rest, nb, e, solid_e,
@@ -345,4 +345,11 @@ fn main() {
         };
         if writeln!(out, "{reply}").is_err() || out.flush().is_err() { break }
     }
+}
+
+/// The joints of a rigid run ("joints": "balls" | "welds", "reach" in metres; mesh_view ≥ 0.1.21).
+fn joints_of(req: &Value) -> renat_dsp::rigid::Joints {
+    use renat_dsp::rigid::{JointKind, Joints};
+    let kind = match req["joints"].as_str() { Some("balls") => JointKind::Ball, Some("welds") => JointKind::Weld, _ => JointKind::None };
+    Joints { kind, reach: (req["reach"].as_f64().unwrap_or(0.05) as f32).clamp(0.0, 1.0) }
 }

@@ -1445,7 +1445,7 @@ function liveFrame() {
  * the collisions and centre sent to the audio thread in place of the rendered ones. A control sample goes out
  * once all its steps are in (the steps of one control sample can come in two frames).
  */
-const lm = { busy: false, at: new Map<string, number>(), carry: new Map<string, { c: number; v: Record<string, number> }>(), lastS: new Map<string, number[]>() }
+const lm = { busy: false, at: new Map<string, number>(), carry: new Map<string, { c: number; v: Record<string, number> }>(), lastS: new Map<string, number[]>(), struck: new Map<string, number>() }
 async function stepLiveMotion() {
   const plan = playingPlan, vals = live.values
   if (!liveIn || !audio || !plan?.live_motion?.length || lm.busy || !vals) return
@@ -1471,7 +1471,9 @@ async function stepLiveMotion() {
       const emit = (c: { c: number; v: Record<string, number> }) => { for (const p of m.outs) out[p]!.push(c.v[p] ?? 0) }
       for (let j = 0; j < r.hits.length; j++) {
         const k = from + j, c = Math.floor((k * rate) / m.hz + 1e-9)
-        const v = { hits: r.hits[j], impact: r.impact[j], centre_x: r.centre[j * 3], centre_y: r.centre[j * 3 + 1], centre_z: r.centre[j * 3 + 2] }
+        // the piece struck (bodies: pieces), held between contacts as the render holds it
+        if (Array.isArray(r.struck) && r.struck[j] >= 0) lm.struck.set(m.node, r.struck[j])
+        const v = { hits: r.hits[j], impact: r.impact[j], centre_x: r.centre[j * 3], centre_y: r.centre[j * 3 + 1], centre_z: r.centre[j * 3 + 2], struck: lm.struck.get(m.node) ?? 0 }
         if (carry && carry.c !== c) {
           emit(carry)
           // control samples with no step of their own: no new collision, the same centre

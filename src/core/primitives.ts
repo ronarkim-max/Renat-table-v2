@@ -420,7 +420,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -440,6 +440,10 @@ const DEFS: Def[] = [
       // 0.1.10: where the moving points are, their centre (m, before the shape field), per control sample:
       // a sound placed there follows what is drawn. Without a motion: the mesh's centre
       sig('centre_x', 'out', 'm'), sig('centre_y', 'out', 'm'), sig('centre_z', 'out', 'm'),
+      // 0.1.21: which piece was struck (bodies: pieces): the number (0, 1, …, in the form's order) of the piece hit
+      // hardest by a new contact — of two that meet, the one moving slower before — held until the next contact.
+      // A sound can give each piece its own voice (a chime its pitch). Points: 0
+      sig('struck', 'out'),
     ],
     parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),
@@ -474,6 +478,11 @@ const DEFS: Def[] = [
       // build in the Rust engine). The same motion force (read at points of each piece, so it can turn it), the same
       // solid (still), bounce, friction and damping, and the same answers (hits, impact, centre)
       ENUM('bodies', 'points', ['points', 'pieces']),
+      // 0.1.21: joints between pieces (bodies: pieces): pieces that come within `reach` (m) of each other at rest are
+      // joined where they come closest — 'balls' turn freely about that point (chains, pendulums, mobiles), 'welds'
+      // hold (a solid of several pieces). A piece within reach of the solid is held by it there (hung from a ceiling)
+      ENUM('joints', 'none', ['none', 'balls', 'welds']),
+      { id: 'reach', type: 'number', default: 0.05, range: [0, 1], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.14: how the form is rendered (V2-IMPL-27): 'plain' (one light term, as before) or 'studio' (Three.js:
       // physical material, environment light, soft shadows, ambient occlusion, AgX). The material's values are
       // the work's (time ranges and Act edit them like any value): roughness, metalness, clearcoat, exposure

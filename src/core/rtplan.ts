@@ -144,7 +144,7 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       if (!e || !e.manifest.capabilities.includes('motion.collisions')) continue
       const sIn = Object.values(c.edges).filter(x => x.to.node === n.id && /^s[1-4]$/.test(x.to.port))
       if (!sIn.some(x => reaches(x.from.node))) continue
-      const outs = plan.externals.filter(x => x.node === n.id && x.domain === 'control').map(x => x.port).filter(p => /^(hits|impact|centre_[xyz])$/.test(p))
+      const outs = plan.externals.filter(x => x.node === n.id && x.domain === 'control').map(x => x.port).filter(p => /^(hits|impact|centre_[xyz]|struck)$/.test(p))
       if (!outs.length) continue
       const hz = Math.max(1, Math.round(Number(nodeParams(effectiveManifest(e.manifest, n), n)['motion_hz'] ?? 60)))
       ;(plan.live_motion ??= []).push({ node: n.id, hz, outs })
