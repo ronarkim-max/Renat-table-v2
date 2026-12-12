@@ -66,7 +66,7 @@ export async function renderStudy(dir: string, score: string, edit: string | nul
     if (frames * width * height > 500_000_000) throw new Error('study exceeds offline frame budget')
     assert.ok(content.nodes[view] && moduleOf(view) === 'renat.prim.mesh_view', 'expected a mesh view')
     const params = content.nodes[view]!.params
-    if (params.motion || params.light) throw new Error('motion and custom light fields need their own playback renderer')
+    if (params.motion) throw new Error('motion fields require motion state at the displayed step')
     const out = rendered.nodes[view]!.outputs
     const mesh = out.shown as { vertices: number[][]; faces: number[][] }
     assert.ok(mesh?.vertices?.length && mesh?.faces?.length, 'missing geometry')
@@ -106,16 +106,21 @@ export async function renderStudy(dir: string, score: string, edit: string | nul
       for (let i = 0; i < frames; i++) {
         const t = i / fps, k = i * (cr / fps)
         const signals = ['s1', 's2', 's3', 's4'].map(x => read(x, k))
-        const field = async (src: string) => {
-          const value = await s.evalField(src, pos, normals, t, signals)
+        const field = async (src: string, p = pos, n = normals) => {
+          const value = await s.evalField(src, p, n, t, signals)
           if (value.length !== pos.length || !value.every(Number.isFinite)) throw new Error('failed vertex field at frame ' + i)
           return value
         }
         const shape = String(params.shape ?? 'p'), colour = String(params.colour ?? '')
+        // Match the view shader: shape and albedo use the original object space.
+        // Light sees the moved surface and its recomputed unit normal, before swell.
+        const moved = shape === 'p' ? undefined : await field(shape)
+        const lights = params.light ? await field(String(params.light), moved ?? pos,
+          moved ? unitNormals(moved, idx) : normals) : undefined
         const rgba = rasterize(pos, idx, width, height, {
           yaw: .6 + 2 * Math.PI * read('turn', k), pitch: .5, tint: hueTint(read('hue', k)),
           scale: read('scale', k), swell: read('swell', k),
-          moved: shape === 'p' ? undefined : await field(shape), colours: colour ? await field(colour) : undefined,
+          moved, lights, colours: colour ? await field(colour) : undefined,
         })
         for (let j = 0, b = 0; j < rgba.length; j += 4) {
           rgb[b++] = rgba[j]!; rgb[b++] = rgba[j + 1]!; rgb[b++] = rgba[j + 2]!

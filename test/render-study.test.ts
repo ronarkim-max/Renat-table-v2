@@ -49,7 +49,8 @@ test('absent output, unsupported view simulation and a no-op never get a complet
     ['speaker', SCORE.replace('spk = audio_out()\nreed -> spk.left, spk.right\n', ''), null, 'show'],
     ['empty', SCORE, '# just a comment', 'show'],
     ['broken', SCORE, 'reed.unknown = 42', 'show'],
-    ['lighting', SCORE.replace('scale=0.6', 'scale=0.6, light="vec3(1.0, 1.0, 0.5)"'), null, 'show'],
+    ['bad-light', SCORE, 'show.light = "vec3(1.0,"', 'show'],
+    ['motion', SCORE.replace('scale=0.6', 'scale=0.6, motion="vec3(0.0, 0.0, -1.0)"'), null, 'show'],
   ] as const) {
     const dir = join(root, id)
     await assert.rejects(renderStudy(dir, text, edit, view, 64, 64))
