@@ -415,7 +415,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun (manifest only; the kernel is the same)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze (manifest only; the kernel is the same)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -475,7 +475,10 @@ const DEFS: Def[] = [
       // key light all from one sun direction (degrees; z up, azimuth from +x toward +y); room = as before
       ENUM('environment', 'room', ['room', 'sky']),
       { id: 'sun_elevation', type: 'number', default: 35, range: [-10, 90], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
-      { id: 'sun_azimuth', type: 'number', default: -40, range: [-180, 180], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'sun_azimuth', type: 'number', default: -40, range: [-180, 180], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.17: the sky's air: clouds (coverage, held still: the same picture every time) and haze (turbidity)
+      { id: 'clouds', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'haze', type: 'number', default: 4, range: [1, 20], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

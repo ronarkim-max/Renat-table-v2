@@ -1030,7 +1030,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     sr.setLook(look)
     // the work's light: the room, or a sky whose one sun lights, reflects and stands behind the form (0.1.16)
     // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)
-    void sr.whenReady().then(() => sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1))
+    void sr.whenReady().then(() => sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1, look.clouds, look.haze))
     // a still plane the motion stands on (solid "p.z + c" or "p.z - c") is the floor drawn: one floor, not two
     const pl = /^\s*p\.z\s*([+-])\s*(\d+(?:\.\d+)?)\s*$/.exec(motionOf(wd.node)?.solid ?? '')
     // (grains are centred on their points: the floor drawn one grain lower, so they rest on it instead of sinking in)
@@ -1164,7 +1164,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
-function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number } {
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number } {
   const n = view?.content.nodes[node], surf = view?.surfaces[node]
   const val = (k: string, d: number) => {
     const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
@@ -1174,7 +1174,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
   const r = surf?.controls.find(x => x.id === 'render')?.value
   const env = surf?.controls.find(x => x.id === 'environment')?.value
   return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1), grain: val('grain', 0),
-    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40) }
+    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4) }
 }
 
 function paintLane(el: HTMLElement) {

@@ -116,7 +116,7 @@ export class StudioRenderer {
    * sun moves at least `stepDeg` (0.25 for films; the live view passes 1, each rebuild costing ~11 ms on the PC),
    * so a still sky costs nothing per frame.
    */
-  setEnvironment(kind: 'room' | 'sky', elevationDeg = 35, azimuthDeg = -40, stepDeg = 0.25): void {
+  setEnvironment(kind: 'room' | 'sky', elevationDeg = 35, azimuthDeg = -40, stepDeg = 0.25, clouds = 0, haze = 4): void {
     if (!this.pmrem) return
     if (kind === 'room') {
       if (this.envKind !== 'room') {
@@ -127,15 +127,19 @@ export class StudioRenderer {
       }
       return
     }
-    if (this.envKind === 'sky' && Math.abs(elevationDeg - this.sunEl) < stepDeg && Math.abs(azimuthDeg - this.sunAz) < stepDeg) return
+    if (this.envKind === 'sky' && Math.abs(elevationDeg - this.sunEl) < stepDeg && Math.abs(azimuthDeg - this.sunAz) < stepDeg && Math.abs(clouds - this.air[0]) < 0.01 && Math.abs(haze - this.air[1]) < 0.05) return
+    this.air = [clouds, haze]
     this.envKind = 'sky'; this.sunEl = elevationDeg; this.sunAz = azimuthDeg
     const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180
     // the sun in the work's frame (z up) and in the sky's (y up): (x, y, z)_work = (x, -z, y)_sky
     const w = new THREE.Vector3(Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e))
     this.sky ??= new SkyMesh()
     this.sky.scale.setScalar(1000)
-    this.sky.turbidity.value = 4; this.sky.rayleigh.value = 1.6; this.sky.mieCoefficient.value = 0.005; this.sky.mieDirectionalG.value = 0.8
-    ;(this.sky as unknown as { cloudCoverage?: { value: number } }).cloudCoverage && ((this.sky as any).cloudCoverage.value = 0)
+    this.sky.turbidity.value = haze; this.sky.rayleigh.value = 1.6; this.sky.mieCoefficient.value = 0.005; this.sky.mieDirectionalG.value = 0.8
+    // clouds held still (their drift follows the renderer's own clock, which would make films differ run to run)
+    const sk = this.sky as unknown as Record<string, { value: number } | undefined>
+    if (sk.cloudCoverage) sk.cloudCoverage.value = clouds
+    if (sk.cloudSpeed) sk.cloudSpeed.value = 0
     this.sky.sunPosition.value.set(w.x, w.z, -w.y)
     this.skyScene ??= new THREE.Scene()
     if (!this.skyScene.children.includes(this.sky)) this.skyScene.add(this.sky)
@@ -164,6 +168,7 @@ export class StudioRenderer {
   private skyScene: THREE.Scene | null = null
   private envKind: 'room' | 'sky' = 'room'
   private sunEl = NaN
+  private air: [number, number] = [NaN, NaN]
   private sunDir: THREE.Vector3 | null = null
   private sunAz = NaN
 
