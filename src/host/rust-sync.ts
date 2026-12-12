@@ -52,5 +52,9 @@ export class RustSync {
     const pid = Atomics.load(this.flag, 1)
     if (pid > 0) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } } else this.port.postMessage({ kill: true })
   }
-  close(): void { void this.w.terminate() }
+  close(): void {
+    this.dead ??= 'rust engine closed'
+    this.port.close()
+    void this.w.terminate()
+  }
 }
