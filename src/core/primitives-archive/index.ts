@@ -13,6 +13,7 @@
  * No imports but types: this module is bundled into the AudioWorklet with the realtime graph.
  */
 import type { Manifest } from '../types.ts'
+import * as mesh_view_0_1_15 from './mesh_view@0.1.15.ts'
 import * as mesh_view_0_1_14 from './mesh_view@0.1.14.ts'
 import * as mesh_view_0_1_13 from './mesh_view@0.1.13.ts'
 import * as sweep_tube_0_1_0 from './sweep_tube@0.1.0.ts'
@@ -61,6 +62,7 @@ export interface ArchivedPrimitive {
 export const archivedKernelKey = (a: ArchivedPrimitive) => `${a.manifest.source.entrypoint.replace(/^native:/, '')}@${a.manifest.module.version}`
 
 export const ARCHIVE: ArchivedPrimitive[] = [
+  { manifest: mesh_view_0_1_15.manifest, kernel: mesh_view_0_1_15.kernel, realtime: mesh_view_0_1_15.realtime, source: mesh_view_0_1_15.source },
   { manifest: mesh_view_0_1_14.manifest, kernel: mesh_view_0_1_14.kernel, realtime: mesh_view_0_1_14.realtime, source: mesh_view_0_1_14.source },
   { manifest: mesh_view_0_1_13.manifest, kernel: mesh_view_0_1_13.kernel, realtime: mesh_view_0_1_13.realtime, source: mesh_view_0_1_13.source },
   { manifest: sweep_tube_0_1_0.manifest, kernel: sweep_tube_0_1_0.kernel, realtime: sweep_tube_0_1_0.realtime, source: sweep_tube_0_1_0.source },

@@ -12,6 +12,7 @@ import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBTo
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
 export interface StudioLook { roughness: number; metalness: number; clearcoat: number; exposure: number; ao: boolean }
 export const STUDIO_DEFAULT: StudioLook = { roughness: 0.38, metalness: 0.0, clearcoat: 0.35, exposure: 1, ao: true }
@@ -59,8 +60,9 @@ export class StudioRenderer {
     this.floor.receiveShadow = true
     this.scene.add(this.floor)
     this.ready = this.renderer.init().then(() => {
-      const pm = new THREE.PMREMGenerator(this.renderer)
-      this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture
+      this.pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.roomEnv = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+      this.scene.environment = this.roomEnv
       this.scene.environmentIntensity = 0.9
       // SMAA decodes its two lookup textures from images, asynchronously: frames drawn before they arrive are not
       // antialiased (PC GTX 1660, 2026-12-12). Ready means they are in.
@@ -106,6 +108,60 @@ export class StudioRenderer {
     this.pipeline = mode === 'none' ? null : this.post(mode === 'full')
     old?.dispose?.()
   }
+  /**
+   * The light the work asks for (mesh_view 0.1.16): the room (as before), or a physical sky (Three.js SkyMesh,
+   * Preetham) whose sun gives the key light's direction and whose sky, rendered into an environment map, lights and
+   * reflects in the form and stands behind it. One sun for all three. The sky is y-up; the work is z-up, so the
+   * environment and background are turned a quarter about x and the sun mapped the same way. Rebuilt only when the
+   * sun moves (at least 0.25 degrees), so a still sky costs nothing per frame.
+   */
+  setEnvironment(kind: 'room' | 'sky', elevationDeg = 35, azimuthDeg = -40): void {
+    if (!this.pmrem) return
+    if (kind === 'room') {
+      if (this.envKind !== 'room') {
+        this.envKind = 'room'
+        this.scene.environment = this.roomEnv; this.scene.background = new THREE.Color(0x15171b)
+        this.scene.environmentRotation.set(0, 0, 0); this.scene.backgroundRotation.set(0, 0, 0); this.scene.backgroundIntensity = 1
+        this.scene.environmentIntensity = 0.9; this.key.intensity = 2.2; this.sunDir = null; this.frameLights()
+      }
+      return
+    }
+    if (this.envKind === 'sky' && Math.abs(elevationDeg - this.sunEl) < 0.25 && Math.abs(azimuthDeg - this.sunAz) < 0.25) return
+    this.envKind = 'sky'; this.sunEl = elevationDeg; this.sunAz = azimuthDeg
+    const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180
+    // the sun in the work's frame (z up) and in the sky's (y up): (x, y, z)_work = (x, -z, y)_sky
+    const w = new THREE.Vector3(Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e))
+    this.sky ??= new SkyMesh()
+    this.sky.scale.setScalar(1000)
+    this.sky.turbidity.value = 4; this.sky.rayleigh.value = 1.6; this.sky.mieCoefficient.value = 0.005; this.sky.mieDirectionalG.value = 0.8
+    ;(this.sky as unknown as { cloudCoverage?: { value: number } }).cloudCoverage && ((this.sky as any).cloudCoverage.value = 0)
+    this.sky.sunPosition.value.set(w.x, w.z, -w.y)
+    this.skyScene ??= new THREE.Scene()
+    if (!this.skyScene.children.includes(this.sky)) this.skyScene.add(this.sky)
+    const old = this.skyEnv
+    this.skyEnv = this.pmrem.fromScene(this.skyScene as unknown as THREE.Scene, 0).texture
+    old?.dispose()
+    this.scene.environment = this.skyEnv; this.scene.background = this.skyEnv
+    this.scene.environmentRotation.set(Math.PI / 2, 0, 0); this.scene.backgroundRotation.set(Math.PI / 2, 0, 0)
+    this.scene.environmentIntensity = 0.6
+    // the sky behind the form, quieter than the light it gives (at full strength it washed the picture out and
+    // flattened the form against it; container film of trial `sunset`)
+    this.scene.backgroundIntensity = 0.3
+    // the key light along the sun, dimming as it sets (no direct sun below the horizon)
+    this.sunDir = w
+    this.key.intensity = 3.0 * Math.max(0, Math.min(1, Math.sin(e) * 3))
+    this.frameLights()
+  }
+  private pmrem: THREE.PMREMGenerator | null = null
+  private roomEnv: THREE.Texture | null = null
+  private skyEnv: THREE.Texture | null = null
+  private sky: SkyMesh | null = null
+  private skyScene: THREE.Scene | null = null
+  private envKind: 'room' | 'sky' = 'room'
+  private sunEl = NaN
+  private sunDir: THREE.Vector3 | null = null
+  private sunAz = NaN
+
   /** for checks: the key light's shadow on or off */
   setShadows(on: boolean): void { this.key.castShadow = on; this.mesh.castShadow = on; this.renderer.shadowMap.enabled = on }
   get compatibilityMode(): boolean | null { return (this.renderer.backend as { compatibilityMode?: boolean }).compatibilityMode ?? null }
@@ -281,7 +337,9 @@ export class StudioRenderer {
     this.floor.scale.set(r * 200, r * 200, 1)
     // the work is z-up (right-handed): the floor lies in x–y just below the form
     this.floor.position.set(c.x, c.y, this.ground ?? this.restCenter.z - this.restRadius * 1.02)
-    this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
+    // the key light: the work's sun when it has a sky, else above and to the side
+    if (this.sunDir) this.key.position.set(c.x + this.sunDir.x * r * 4.2, c.y + this.sunDir.y * r * 4.2, c.z + this.sunDir.z * r * 4.2)
+    else this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
     this.key.target.position.copy(c)
     const cam = this.key.shadow.camera as THREE.OrthographicCamera
     cam.left = -r * 3; cam.right = r * 3; cam.top = r * 3; cam.bottom = -r * 3; cam.near = 0.01; cam.far = r * 14
