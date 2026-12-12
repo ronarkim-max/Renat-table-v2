@@ -125,6 +125,80 @@ fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
     Some(x)
 }
 
+/// Mass properties of a convex hull at density 1, deterministically: volume, centre and inertia from tetrahedra (a fan
+/// over each face from the first corner), principal axes by Jacobi rotations in f64 (square roots only, a fixed
+/// number of sweeps), the frame as a quaternion by Shepperd's method. None for a flat hull.
+fn hull_mass(cp: &ConvexPolyhedron) -> Option<MassProperties> {
+    let pts = cp.points();
+    let o = *pts.first()?;
+    let (adj, faces) = (cp.vertices_adj_to_face(), cp.faces());
+    let (mut m6, mut c24, mut cov) = (0f64, [0f64; 3], [[0f64; 3]; 3]);
+    for f in faces {
+        let (s0, n) = (f.first_vertex_or_edge as usize, f.num_vertices_or_edges as usize);
+        if n < 3 { continue }
+        let a = pts[adj[s0] as usize] - o;
+        for k in 1..n - 1 {
+            let (b, c) = (pts[adj[s0 + k] as usize] - o, pts[adj[s0 + k + 1] as usize] - o);
+            let col = [[a.x as f64, a.y as f64, a.z as f64], [b.x as f64, b.y as f64, b.z as f64], [c.x as f64, c.y as f64, c.z as f64]];
+            let det = col[0][0] * (col[1][1] * col[2][2] - col[1][2] * col[2][1]) - col[0][1] * (col[1][0] * col[2][2] - col[1][2] * col[2][0]) + col[0][2] * (col[1][0] * col[2][1] - col[1][1] * col[2][0]);
+            m6 += det;
+            for i in 0..3 { c24[i] += det * (col[0][i] + col[1][i] + col[2][i]) }
+            // the tetrahedron's second moments about o: det/120 · (Σ vᵢvⱼ over its corners + (Σ v)(Σ v))
+            for i in 0..3 { for j in 0..3 {
+                let sv = (col[0][i] + col[1][i] + col[2][i]) * (col[0][j] + col[1][j] + col[2][j]);
+                let vv = col[0][i] * col[0][j] + col[1][i] * col[1][j] + col[2][i] * col[2][j];
+                cov[i][j] += det / 120.0 * (vv + sv);
+            } }
+        }
+    }
+    let mass = m6 / 6.0;
+    if !(mass > 1e-15) { return None }
+    let g = [c24[0] / (4.0 * m6), c24[1] / (4.0 * m6), c24[2] / (4.0 * m6)];
+    // about the centre of mass, then the inertia tensor
+    let mut c = [[0f64; 3]; 3];
+    for i in 0..3 { for j in 0..3 { c[i][j] = cov[i][j] - mass * g[i] * g[j] } }
+    let tr = c[0][0] + c[1][1] + c[2][2];
+    let mut a = [[0f64; 3]; 3];
+    for i in 0..3 { for j in 0..3 { a[i][j] = if i == j { tr - c[i][j] } else { -c[i][j] } } }
+    // Jacobi: rotate away each off-diagonal entry in turn
+    let mut v = [[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..12 {
+        for (p, q) in [(0usize, 1usize), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-30 { continue }
+            let th = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = if th >= 0.0 { 1.0 } else { -1.0 } / (th.abs() + (th * th + 1.0).sqrt());
+            let cs = 1.0 / (t * t + 1.0).sqrt();
+            let sn = t * cs;
+            for k in 0..3 { let (akp, akq) = (a[k][p], a[k][q]); a[k][p] = cs * akp - sn * akq; a[k][q] = sn * akp + cs * akq }
+            for k in 0..3 { let (apk, aqk) = (a[p][k], a[q][k]); a[p][k] = cs * apk - sn * aqk; a[q][k] = sn * apk + cs * aqk }
+            for k in 0..3 { let (vkp, vkq) = (v[k][p], v[k][q]); v[k][p] = cs * vkp - sn * vkq; v[k][q] = sn * vkp + cs * vkq }
+        }
+    }
+    // a right-handed frame (columns of v are the axes)
+    let det = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) - v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) + v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
+    if det < 0.0 { for row in v.iter_mut() { row[2] = -row[2] } }
+    // Shepperd: the quaternion of the rotation whose columns are the axes
+    let (m00, m11, m22) = (v[0][0], v[1][1], v[2][2]);
+    let trace = m00 + m11 + m22;
+    let (x, y, z, w) = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        ((v[2][1] - v[1][2]) / s, (v[0][2] - v[2][0]) / s, (v[1][0] - v[0][1]) / s, 0.25 * s)
+    } else if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+        (0.25 * s, (v[0][1] + v[1][0]) / s, (v[0][2] + v[2][0]) / s, (v[2][1] - v[1][2]) / s)
+    } else if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+        ((v[0][1] + v[1][0]) / s, 0.25 * s, (v[1][2] + v[2][1]) / s, (v[0][2] - v[2][0]) / s)
+    } else {
+        let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+        ((v[0][2] + v[2][0]) / s, (v[1][2] + v[2][1]) / s, 0.25 * s, (v[1][0] - v[0][1]) / s)
+    };
+    let frame = Rotation::from_xyzw(x as f32, y as f32, z as f32, w as f32).normalize();
+    let com = o + Vector::new(g[0] as f32, g[1] as f32, g[2] as f32);
+    let principal = Vector::new(a[0][0].max(0.0) as f32, a[1][1].max(0.0) as f32, a[2][2].max(0.0) as f32);
+    Some(MassProperties::with_principal_inertia_frame(com, mass as f32, principal, frame))
+}
+
 /// The plane a distance describes at time t with signals s, if it is one: (outward unit normal, offset), the plane
 /// being n·p + offset = 0 (the distance changes evenly in p: read at the origin, one step along each axis and four
 /// probes up to 4 m away).
@@ -203,7 +277,10 @@ impl Rigid {
             // a slender piece turns about its length as if it were no more than ten times as slender: its smallest
             // moment of inertia is raised to a tenth of its largest (the usual guard for thin bodies; a tube a hundred
             // times thinner about its axis than across was spun up without end by the solver)
-            let mp = col.mass_properties();
+            // (a hull's mass, centre and principal axes computed here: parry's 3×3 eigen solver calls the platform's
+            // acos and cos, which differ in the last place between Linux and Windows, and a piece whose inertia is not
+            // already diagonal then moved differently on each)
+            let mp = col.shape().as_convex_polyhedron().and_then(hull_mass).unwrap_or_else(|| col.mass_properties());
             let ip = mp.principal_inertia();
             let floor = ip.max_element() * INERTIA_RATIO;
             let raised = MassProperties::with_principal_inertia_frame(mp.local_com, mp.mass(), ip.max(Vector::splat(floor)), mp.principal_inertia_local_frame);
@@ -469,11 +546,11 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
-    const MOBILE_DIGESTS: (u64, u64, u64) = (0x4875_8410_8d1d_c0d5, 0xb5be_034d_000f_0906, 0x3378_dad3_ea91_1d98);
-    const MOBILE_TRIAL_DIGESTS: (u64, u64) = (0x14e3_23e4_11ac_5fe6, 0x06fe_ca76_0c0a_2a2b);
-    const CHAIN_DIGEST: u64 = 0x637d_a4a7_69e4_6543;
-    const DISH_DIGEST: u64 = 0xa260_65fe_bdec_cd10;
-    const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
+    const MOBILE_DIGESTS: (u64, u64, u64) = (0x4875_8410_8d1d_c0d5, 0xb5be_034d_000f_0906, 0xb891_2ce2_dcc8_7cbe);
+    const MOBILE_TRIAL_DIGESTS: (u64, u64) = (0x14e3_23e4_11ac_5fe6, 0xeb3b_9e12_534a_2162);
+    const CHAIN_DIGEST: u64 = 0xe100_20b8_e958_a893;
+    const DISH_DIGEST: u64 = 0x7c0a_4fac_d907_6925;
+    const DIGEST: u64 = 0x2df6_de64_b0e7_b09e;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
         let (mut v, mut f) = (Vec::new(), Vec::new());
         cube([0.0, 0.0, 1.0], 0.2, &mut v, &mut f);
@@ -671,8 +748,9 @@ mod tests {
         let mut dp: u64 = 0xcbf29ce484222325;
         for x in &p { for b in x.to_bits().to_le_bytes() { dp = (dp ^ b as u64).wrapping_mul(0x100000001b3) } }
         // where a difference starts: the poses' digest every 100 steps; and the same run without continuous collision.
-        // Linux x86-64: marks 9a97 c8b5 6073 8352 710a 082b e3f5 361a 0cdd e8e9 8036 5e6f 5a21 08bd a29a 9507 ca1b 303a
-        // 9e5c be71 3c4f 0522 8d36 7c30, no-ccd = run (06feca760c0a2a2b); Windows (6468f65): run d3467d07fa0bd3df
+        // (6468f65: Windows parted from Linux; the cause was parry's eigen solver using the platform's acos and cos, now
+        // replaced by hull_mass) Linux x86-64: marks 461d 95ea c07c b53b c2b3 92d5 c7cc 13e0 154d 49db 4971 a883 415f
+        // 1957 4362 b92d e56f 9fc7 5d07 ecd4 1864 68a1 6804 dbfc, no-ccd = run
         let mut marks = Vec::new();
         for c in p.chunks(100 * 5 * 7) { let mut d: u64 = 0xcbf29ce484222325; for x in c { for b in x.to_bits().to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } } marks.push(format!("{:04x}", d & 0xffff)) }
         let mut r2 = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
@@ -683,6 +761,24 @@ mod tests {
         for x in &p2 { for b in x.to_bits().to_le_bytes() { d2 = (d2 ^ b as u64).wrapping_mul(0x100000001b3) } }
         eprintln!("mobile trial digests hulls {dh:016x} run {dp:016x} no-ccd {d2:016x} marks {}", marks.join(" "));
         assert_eq!((dh, dp), MOBILE_TRIAL_DIGESTS, "hulls, run");
+    }
+    #[test]
+    fn hull_mass_agrees_with_parry() {
+        // an irregular hull (a tilted, uneven set of points) and a box: mass, centre and principal moments as parry has them
+        let pts: Vec<Vector> = [[0.0, 0.0, 0.0], [1.0, 0.1, 0.0], [0.2, 0.7, 0.1], [0.1, 0.2, 0.9], [0.8, 0.8, 0.5], [0.4, -0.3, 0.6], [-0.2, 0.4, 0.4]].iter().map(|p| Vector::new(p[0], p[1], p[2])).collect();
+        for set in [pts, (0..8).map(|k| Vector::new(if k & 1 == 1 { 0.3 } else { -0.3 }, if k & 2 == 2 { 0.1 } else { -0.1 }, if k & 4 == 4 { 0.5 } else { -0.5 })).collect()] {
+            let col = ColliderBuilder::convex_hull(&set).unwrap().density(1.0).build();
+            let (a, b) = (hull_mass(col.shape().as_convex_polyhedron().unwrap()).unwrap(), col.mass_properties());
+            assert!((a.mass() - b.mass()).abs() < 1e-5 * b.mass(), "mass {} {}", a.mass(), b.mass());
+            assert!((a.local_com - b.local_com).length() < 1e-5, "centre {:?} {:?}", a.local_com, b.local_com);
+            let (mut x, mut y) = ([a.principal_inertia().x, a.principal_inertia().y, a.principal_inertia().z], [b.principal_inertia().x, b.principal_inertia().y, b.principal_inertia().z]);
+            x.sort_by(f32::total_cmp); y.sort_by(f32::total_cmp);
+            for k in 0..3 { assert!((x[k] - y[k]).abs() < 1e-4 * y[2], "moments {x:?} {y:?}") }
+            // the frame turns the principal moments into the same tensor: compare the inertia about a fixed axis
+            let ax = Vector::new(0.3, -0.5, 0.81).normalize();
+            let about = |m: &MassProperties| { let l = m.principal_inertia_local_frame.inverse() * ax; l.x * l.x * m.principal_inertia().x + l.y * l.y * m.principal_inertia().y + l.z * l.z * m.principal_inertia().z };
+            assert!((about(&a) - about(&b)).abs() < 1e-4 * y[2], "about an axis {} {}", about(&a), about(&b));
+        }
     }
     #[test]
     fn pieces_are_the_connected_parts() {
