@@ -21,13 +21,17 @@ async function theCompiler(): Promise<any> {
 }
 
 /** Compile a Faust program; its messages come back as the error (the compiler's own words). */
+/** Limits for a program anyone with a token can send: its text, and the memory its DSP asks for (delay lines). */
+export const FAUST_MAX_CODE = 65536, FAUST_MAX_MEMORY = 64 * 1024 * 1024
 export async function compileFaust(code: string): Promise<FaustCompiled> {
+  if (code.length > FAUST_MAX_CODE) throw new Error(`Faust: the program is longer than ${FAUST_MAX_CODE} characters`)
   const c = await theCompiler()
   // -ftz 2: denormals flushed by bit masks (the same in every WebAssembly engine)
   let f: any
   try { f = await c.createMonoDSPFactory('table', code, '-ftz 2') } catch (e) { throw new Error(`Faust: ${String((e as Error).message ?? e).trim()}`) }
   if (!f) throw new Error(`Faust: ${String(c.getErrorMessage?.() ?? 'does not compile').trim()}`)
   const meta = JSON.parse(f.json)
+  if (!(meta.size <= FAUST_MAX_MEMORY)) throw new Error(`Faust: the program needs ${(meta.size / 1048576).toFixed(1)} MB of memory (at most ${FAUST_MAX_MEMORY / 1048576} MB)`)
   return { bytes: new Uint8Array(f.code), meta: { size: meta.size, inputs: meta.inputs, outputs: meta.outputs, controls: faustControls(meta) } }
 }
 
