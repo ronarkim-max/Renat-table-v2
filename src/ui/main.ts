@@ -802,7 +802,7 @@ function fit(cv: HTMLCanvasElement) {
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
 
 // ---------------------------------------------------------------- live mesh views (mesh_view nodes)
-const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4'] as const
+const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'sun_elevation', 'sun_azimuth'] as const
 type ViewCtl = Record<(typeof VIEW_KEYS)[number], number>
 const isMeshView = (node: string) => view?.surfaces[node]?.module.id === 'renat.prim.mesh_view'
 /** A mesh_view's shape expression, if it moves the mesh (mesh_view ≥ 0.1.1; "p" = unchanged). */
@@ -961,7 +961,7 @@ function regionValueAt(regs: { from_s: number; to_s: number; mode: string; amoun
  * connected inputs read from the audio thread (taps). Otherwise: the batch result at the playhead.
  */
 function viewControls(node: string): ViewCtl {
-  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0 }
+  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0, sun_elevation: 35, sun_azimuth: -40 }
   const surf = view?.surfaces[node]
   for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
   if (audio && live.values && live.taps.some(tp => tp.view === node)) {
@@ -975,6 +975,11 @@ function viewControls(node: string): ViewCtl {
   for (const k of VIEW_KEYS) {
     const s = outs?.[`${k}_now`] as SignalOut | undefined
     if (s?.kind === 'signal' && s.lo.length) { const i = Math.min(s.lo.length - 1, Math.round(t01 * (s.lo.length - 1))); ctl[k] = (s.lo[i]! + s.hi[i]!) / 2 }
+    else {
+      // a view pinned before its value became a signal (the sun before mesh_view 0.1.18): its time ranges as they are
+      const regs = view?.content.nodes[node]?.regions?.[k]
+      if (regs?.length) ctl[k] = regionValueAt(regs as any, ctl[k], viewTime(), view?.content.clock.rate_hz ?? 100)
+    }
   }
   return ctl
 }
@@ -1036,6 +1041,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   if (wd && isMeshView(wd.node)) {
     const look = studioLookOf(wd.node)
     // while the sun is being dragged, where the hand is (the work gets it on release)
+    // the sun as the work has it at this moment (its time ranges and any signal moving it, 0.1.18: viewControls)
+    const vc = viewControls(wd.node)
+    look.sun_elevation = vc.sun_elevation; look.sun_azimuth = vc.sun_azimuth
     const pv = (el as any).__sunPreview as { el: number; az: number } | null
     if (pv) { look.sun_elevation = pv.el; look.sun_azimuth = pv.az }
     sr.setLook(look)

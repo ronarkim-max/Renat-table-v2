@@ -139,7 +139,8 @@ test('mesh_view 0.1.1 adds shape and s1..s4 (0.1.2 colour): an old pin (0.1.0, b
   const v10 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.0')!
   assert.ok(v10 && !v10.realtime, '0.1.0 archived as a batch Instance')
   const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.mesh_view')!.manifest
-  assert.equal(cur.module.version, '0.1.17')
+  assert.equal(cur.module.version, '0.1.18')
+  assert.ok(cur.ports.some(p => p.id === 'daylight_now'), '0.1.18: the daylight as a signal')
   assert.ok(cur.parameters.some(p => p.id === 'clouds' && p.default === 0), '0.1.17: no clouds unless the work asks')
   assert.ok(cur.parameters.some(p => p.id === 'environment' && p.default === 'room'), '0.1.16: the room as before unless the work asks for the sky')
   assert.ok(cur.parameters.some(p => p.id === 'grain' && p.default === 0), '0.1.15: grain, default 0 (the surface)')

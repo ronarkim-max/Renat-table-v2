@@ -159,7 +159,12 @@ class MeshView implements Instance {
       return o
     }
     // 0.1.1: `shape` (a field expression, drawn by the GPU) and its four live values s1..s4
-    return { shown: inputs.mesh ?? { vertices: [], faces: [] }, turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue'), s1_now: ctl('s1'), s2_now: ctl('s2'), s3_now: ctl('s3'), s4_now: ctl('s4') }
+    // 0.1.18: the sun as signals, both ways: inputs add to it (an envelope, an LFO moves the light), outputs give it
+    // to the rest of the work (a sound follows the light); daylight = the sun's direct light, as the studio's key light
+    const el = ctl('sun_elevation'), az = ctl('sun_azimuth'), day = new Float64Array(n)
+    for (let i = 0; i < n; i++) day[i] = Math.max(0, Math.min(1, Math.sin((el[i]! * Math.PI) / 180) * 3))
+    return { shown: inputs.mesh ?? { vertices: [], faces: [] }, turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue'), s1_now: ctl('s1'), s2_now: ctl('s2'), s3_now: ctl('s3'), s4_now: ctl('s4'),
+      sun_elevation_now: el, sun_azimuth_now: az, daylight_now: day }
   }
 }
 
@@ -415,15 +420,19 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze (manifest only; the kernel is the same)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
       sig('turn', 'in', 'turn', { optional: true }), sig('scale', 'in', '1', { optional: true }), sig('swell', 'in', '1', { optional: true }), sig('hue', 'in', '1', { optional: true }),
       ...[1, 2, 3, 4].map(k => sig(`s${k}`, 'in', '1', { optional: true })),
+      // 0.1.18: the sun moved by a signal (degrees added to sun_elevation / sun_azimuth)
+      sig('sun_elevation', 'in', 'deg', { optional: true }), sig('sun_azimuth', 'in', 'deg', { optional: true }),
       { id: 'shown', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' },
       sig('turn_now', 'out', 'turn'), sig('scale_now', 'out'), sig('swell_now', 'out'), sig('hue_now', 'out'),
       ...[1, 2, 3, 4].map(k => sig(`s${k}_now`, 'out')),
+      // 0.1.18: the sun as it is at each moment, and the daylight it gives (0..1), for the rest of the work
+      sig('sun_elevation_now', 'out', 'deg'), sig('sun_azimuth_now', 'out', 'deg'), sig('daylight_now', 'out'),
       // 0.1.7: what the moving points' collisions with the solid sound like, per control sample: new contacts
       // (a point resting on the solid counts once) and the sum of their speeds into the surface (m/s). The same
       // steps as the view draws (Rust CPU reference of the GPU kernel), from rest at the start of the piece
