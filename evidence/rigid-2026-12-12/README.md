@@ -162,3 +162,17 @@ Windows, all five pinned rigid digests now pass, the Mobile trial's included.
 
 Still a risk: parry's triangle-mesh pseudo-normals use the platform's `acos`. These affect curved still solids.
 The turning-dish digest passes on Windows, but no test covers it in general.
+
+## Mobile with the work's camera (0.1.23 `orbit` and `tilt`)
+
+PC film at 780062e: `mobile-pc-780062e-orbit-sheet.jpg`. The camera starts low (tilt −22°) and orbits from −40°
+to +50°. It first sees the sculpture edge-on, then the whole balance of arms and plates. The copper is light.
+
+After `hull_mass`, the lowest point at the end matches between Windows and Linux to every printed digit
+(0.20340439677238464).
+
+Still open:
+
+- Nothing marks where the mobile hangs from (the ceiling solid is not drawn).
+- The copper is pale against the sky.
+- Plates rarely meet, so the piece is almost silent except for the chord.
