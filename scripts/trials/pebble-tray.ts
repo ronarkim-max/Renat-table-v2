@@ -1,7 +1,8 @@
 /**
  * Pebble tray — a moving solid under rigid pieces (mesh_view 0.1.21; the solid a plane that moves).
  *
- * Twelve pebbles lie in a shallow dish. Two slow swells tip it (the dish is one shape that turns), the same swells a low drone is tuned by, so what is
+ * Twelve pebbles lie in a shallow dish. Two slow swells tip it (the dish is one shape that turns), a knock
+ * now and then jolts it, the same swells a low drone is tuned by, so what is
  * heard leans the tray. The pebbles slide, roll and knock into each other, and each knock clicks at its own
  * pebble's pitch (`struck`), as hard as they met. The loop runs from sound to solid to bodies and back to sound.
  * The dish is drawn where it is (its pose per step comes from the same run as the pebbles).
@@ -26,9 +27,10 @@ for (let i = 0; i < 12; i++) {
   parts.push(`(length(vec3((p.x - (${cx.toFixed(3)})) / ${a.toFixed(3)}, (p.y - (${cy.toFixed(3)})) / ${b.toFixed(3)}, (p.z - (${(-0.4 + 0.4 * (cx * cx + cy * cy) + c + 0.006).toFixed(3)})) / ${c.toFixed(3)})) - 1.0) * ${c.toFixed(3)}`)
 }
 // the tray: a shallow dish (rising 0.4 r²), turned by s1 about y and by s2 about x — one shape that tips
-const qx = '(cos(s1) * p.x - sin(s1) * p.z)', qz1 = '(sin(s1) * p.x + cos(s1) * p.z)'
+const qx = '(cos(s1) * p.x - sin(s1) * (p.z - 0.012 * s3))', qz1 = '(sin(s1) * p.x + cos(s1) * (p.z - 0.012 * s3))'
 const qy = `(cos(s2) * p.y - sin(s2) * ${qz1})`, qz = `(sin(s2) * p.y + cos(s2) * ${qz1})`
-const DISH = `${qz} + 0.4 - 0.4 * (${qx} * ${qx} + ${qy} * ${qy})`
+// (a round dish 1.5 m across and 12 cm thick at its middle: the bowl cut to that circle, above a flat base)
+const DISH = `max(max(${qz} + 0.4 - 0.4 * (${qx} * ${qx} + ${qy} * ${qy}), length(vec3(${qx}, ${qy}, 0)) - 0.75), -0.52 - ${qz})`
 const join = (xs: string[]): string => xs.length === 1 ? xs[0]! : `min(${join(xs.slice(0, xs.length >> 1))}, ${join(xs.slice(xs.length >> 1))})`
 
 // a knock of stone on stone: short, bright, its pitch by the pebble struck (a pentatonic over two octaves)
@@ -53,6 +55,10 @@ tide = oscillator(freq=0.27, amp=0.3, shape=triangle)
 swell = oscillator(freq=0.19, amp=0.25, phase=0.25, shape=triangle)
 show = mesh_view(motion="vec3(0.0, 0.0, -9.8)", solid=${JSON.stringify(DISH)}, bounce=0.3, friction=0.12, damping=0.05, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.55, metalness=0.0, clearcoat=0.25, hue=0.08)
 pebbles -> show.mesh; tide -> show.s1; swell -> show.s2
+# a knock under the dish now and then: it jumps 1.2 cm and the pebbles hop
+knock = oscillator(freq=0.9, amp=1, shape=square)
+jolt = envelope(attack_s=0.03, decay_s=0.08, sustain=0, release_s=0.02)
+knock -> jolt.gate; jolt -> show.s3
 click = faust(code=${JSON.stringify(CLICK)})
 hard = map_range(in_min=0, in_max=1.2, out_min=0.1, out_max=1, clamp=true)
 show.struck -> click.piece; show.hits -> click.density
