@@ -987,7 +987,14 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   }
   const sr = x.__studio as StudioRenderer
   const wd = (el as any).__data
-  if (wd && isMeshView(wd.node)) sr.setLook(studioLookOf(wd.node))
+  if (wd && isMeshView(wd.node)) {
+    sr.setLook(studioLookOf(wd.node))
+    // a still plane the motion stands on (solid "p.z + c" or "p.z - c") is the floor drawn: one floor, not two
+    const pl = /^\s*p\.z\s*([+-])\s*(\d+(?:\.\d+)?)\s*$/.exec(motionOf(wd.node)?.solid ?? '')
+    // (grains are centred on their points: the floor drawn one grain lower, so they rest on it instead of sinking in)
+    const gr = studioLookOf(wd.node).grain
+    sr.setGround(pl ? (pl[1] === '+' ? -1 : 1) * Number(pl[2]) - gr : null)
+  }
   // over the plain canvas, at its size (the plain one keeps taking the drags)
   const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement
   sc.style.top = `${plain.offsetTop}px`; sc.style.left = `${plain.offsetLeft}px`; sc.style.width = `${plain.clientWidth}px`; sc.style.height = `${plain.clientHeight}px`
@@ -3076,3 +3083,19 @@ async function actApply() {
 actLoadButton.onclick = () => void actLoad()
 actApplyButton.onclick = () => void actApply()
 void actLoad()
+
+// a film asked for in the address (#film=<node>,<fps>,<width>x<height>): for filming a work unattended on a
+// machine with a GPU (scripts/windows/film.ps1); the launch link keeps the fragment through its redirect
+{
+  const m = /film=([\w-]+),(\d+),(\d+)x(\d+)/.exec(decodeURIComponent(location.hash))
+  if (m) {
+    const [, node, fps, w, h] = m
+    const go = () => {
+      const el = [...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)
+      if (!el) { setTimeout(go, 500); return }
+      // let the motion's kernel and the studio come up first
+      setTimeout(() => void filmLane(el, Number(fps), Number(w), Number(h)).then(() => { document.title = 'film done' }), 4000)
+    }
+    go()
+  }
+}

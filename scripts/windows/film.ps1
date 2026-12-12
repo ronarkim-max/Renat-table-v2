@@ -1,0 +1,51 @@
+# Film a work on this PC's GPU (WebGPU: motion and grains as the workspace draws them), unattended.
+# Builds the work from a trial script into a temporary folder, starts the host, opens the workspace in a temporary
+# Chrome profile with #film=<node>,<fps>,<w>x<h>, waits for the film, copies it to scripts\windows\film-out, and
+# removes the profile. The user's own Chrome profile is not used. Run through run-branch.ps1 (fresh checkout).
+# Settings (optional) in scripts\windows\film.query: "<trial script> <node> <fps> <w>x<h>"
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = Split-Path -Parent (Split-Path -Parent $dir)
+$prof = Join-Path $env:TEMP 'renat-film-profile'
+$work = Join-Path $env:TEMP 'renat-film-work'
+$outDir = Join-Path $dir 'film-out'
+$chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+& {
+  'commit:'; git -C $repo rev-parse --short HEAD
+  $qf = Join-Path $dir 'film.query'
+  $q = if (Test-Path $qf) { (Get-Content $qf -Raw).Trim() -split '\s+' } else { @('scripts/trials/struck-pile-film.ts', 'show', '30', '1280x720') }
+  "settings: $q"
+  Set-Location $repo
+  if (-not (Test-Path node_modules)) { npm ci --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
+  node scripts/build-ui.ts 2>&1
+  foreach ($p in @($prof, $work, $outDir)) { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
+  node $q[0] $work 2>&1
+  $si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/server.ts `"$work`" --port 0"
+  $si.WorkingDirectory = $repo; $si.RedirectStandardOutput = $true; $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+  $srv = [System.Diagnostics.Process]::Start($si)
+  $line = $srv.StandardOutput.ReadLine()
+  $launch = [regex]::Match($line, 'http://\S+/\?k=[\w-]+').Value
+  "host: $($launch -replace 'k=[\w-]+', 'k=…')"
+  $url = $launch + "#film=$($q[1]),$($q[2]),$($q[3])"
+  $t0 = Get-Date
+  $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru
+  $film = $null
+  while (((Get-Date) - $t0).TotalMinutes -lt 25) {
+    $film = Get-ChildItem (Join-Path $work 'films') -Filter film.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($film) { break }
+    Start-Sleep -Seconds 3
+  }
+  "seconds: $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1))"
+  Get-CimInstance Win32_Process -Filter "Name like '%chrome%'" | Where-Object { $_.CommandLine -like "*renat-film-profile*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  if (-not $srv.HasExited) { $srv.Kill() }
+  if ($film) {
+    Copy-Item -Recurse $film.Directory.FullName $outDir
+    'film:'; Get-Content $film.FullName
+  } else {
+    'no film (timed out)'
+    Get-ChildItem (Join-Path $work 'films') -Recurse -ErrorAction SilentlyContinue | Select-Object -Last 3 | ForEach-Object { $_.FullName }
+  }
+  Start-Sleep -Seconds 1
+  Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
+  'profile removed:'; -not (Test-Path $prof)
+} *>&1 | Out-File -Encoding utf8 (Join-Path $dir 'film.log')
+'done' | Out-File -Encoding utf8 (Join-Path $dir 'film.done')

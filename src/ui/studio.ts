@@ -194,13 +194,25 @@ export class StudioRenderer {
     this.geo.computeBoundingSphere()
   }
 
+  /**
+   * The work's own floor, when its motion collides with a plane (a solid `p.z + c`: the floor at z = −c), so what
+   * is seen standing is what the simulation stands on; null = the floor just under the form (the default).
+   */
+  setGround(z: number | null): void {
+    if (z === this.ground) return
+    this.ground = z
+    const r = this.radius, c = this.center
+    this.floor.position.z = z ?? c.z - r * 1.02
+  }
+  private ground: number | null = null
+
   /** the floor under the form and the key light around it, at the form's scale (rest pose) */
   private frameLights(): void {
     const r = this.radius, c = this.center
     // far past the view: the floor writes depth, and its edge against the background made ambient occlusion draw a line
     this.floor.scale.set(r * 200, r * 200, 1)
     // the work is z-up (right-handed): the floor lies in x–y just below the form
-    this.floor.position.set(c.x, c.y, c.z - r * 1.02)
+    this.floor.position.set(c.x, c.y, this.ground ?? c.z - r * 1.02)
     this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
     this.key.target.position.copy(c)
     const cam = this.key.shadow.camera as THREE.OrthographicCamera
