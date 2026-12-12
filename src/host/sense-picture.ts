@@ -59,3 +59,32 @@ export function sensePicture(v: Float64Array, rate: number, a: number, n: number
   }
   return { png: encodePng(W, H, px), lo_hz, hi_hz }
 }
+
+/**
+ * A moving form as a filmstrip: each frame its points from the front (x–z, top row) and from above (x–y, bottom
+ * row), one scale for all frames (so motion reads as motion), coloured by speed, the time written under each.
+ */
+export function motionPicture(frames: { t: number; pos: Float32Array; speed: Float32Array }[]): Uint8Array {
+  const F = frames.length, cell = Math.max(110, Math.min(220, Math.floor(1320 / Math.max(1, F)))), W = cell * F, H = cell * 2 + AXIS
+  const px = new Uint8Array(W * H * 3).fill(12)
+  const set = (x: number, y: number, c: [number, number, number]) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const o = (y * W + x) * 3; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2] }
+  const text = (s: string, x: number, y: number, c: [number, number, number]) => { for (const ch of s) { const g = GLYPHS[ch]; if (g) for (let k = 0; k < 15; k++) if (g[k] === '1') set(x + (k % 3), y + Math.floor(k / 3), c); x += 4 } }
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  let vmax = 1e-6
+  for (const f of frames) { for (let i = 0; i < f.pos.length; i += 3) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j]!, f.pos[i + j]!); hi[j] = Math.max(hi[j]!, f.pos[i + j]!) } for (const s of f.speed) vmax = Math.max(vmax, s) }
+  const span = Math.max(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!, 1e-6) * 1.08
+  const mid = [0, 1, 2].map(j => (lo[j]! + hi[j]!) / 2)
+  frames.forEach((f, q) => {
+    const ox = q * cell
+    for (let y = 0; y < 2 * cell; y++) set(ox, y, [50, 50, 50])
+    for (let x = 0; x < cell; x++) set(ox + x, cell, [50, 50, 50])
+    for (let i = 0; i < f.pos.length / 3; i++) {
+      const p = [f.pos[i * 3]!, f.pos[i * 3 + 1]!, f.pos[i * 3 + 2]!], c = colour(0.25 + 0.75 * Math.min(1, f.speed[i]! / vmax))
+      const u = (p[0]! - mid[0]!) / span + 0.5
+      set(ox + Math.round(u * (cell - 1)), Math.round((0.5 - (p[2]! - mid[2]!) / span) * (cell - 1)), c)
+      set(ox + Math.round(u * (cell - 1)), cell + Math.round((0.5 - (p[1]! - mid[1]!) / span) * (cell - 1)), c)
+    }
+    text(`${+f.t.toFixed(2)}s`, ox + 3, H - AXIS + 4, [230, 230, 230])
+  })
+  return encodePng(W, H, px)
+}

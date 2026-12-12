@@ -234,3 +234,24 @@ body.out1 -> spk.left`
   for (let i = 0; i + 128 <= body.length; i += 128) { g.process([L, R], 128); for (let j = 0; j < 128; j++) worst = Math.max(worst, Math.abs(L[j]! - Math.fround(body[i + j]!))) }
   assert.equal(worst, 0, 'live = batch')
 })
+
+test('look at a moving form: its points at a few times (front and above) as a picture', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const { lowerAct } = await import('../src/core/act.ts')
+  const s = Session.create(join(tmp(t), 'w'), 'lookm'); t.after(() => s.close())
+  const h = s.store.current.head
+  const r = lowerAct(s.store.current.content, s.store.registry, `clock rate=200 duration=1
+form = sweep_tube(segments=8, sides=6, radius=0.5, turns=1, height=0.3, tube=0.1, depth=0)
+pile = points_motion(motion="vec3(0.0, 0.0, -9.8)", solid="p.z + 0.5", bounce=0.5)
+form -> pile.mesh
+tone = oscillator(freq=3)`)
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.ok(s.commit({ commandId: 'c', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'c', ops: r.ops }).ok)
+  const m = await s.senseMotion('pile', 0, 1, 4)
+  assert.ok(m.ok, JSON.stringify(m))
+  if (!m.ok) return
+  assert.deepEqual(m.times, [0, 0.3333333333333333, 0.6666666666666666, 1].map(x => Math.round(x * 60) / 60))
+  assert.equal(m.points, 48)
+  assert.deepEqual([...m.png.subarray(1, 4)], [80, 78, 71])
+  const bad = await s.senseMotion('tone')
+  assert.ok(!bad.ok && bad.code === 'not-motion')
+})

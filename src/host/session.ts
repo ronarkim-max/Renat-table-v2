@@ -3,7 +3,7 @@ import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
-import { sensePicture } from './sense-picture.ts'
+import { motionPicture, sensePicture } from './sense-picture.ts'
 import { measure, measure as measureLoudness } from '../core/loudness.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -609,6 +609,49 @@ export class Session extends EventEmitter {
     const wav = encodeWav([o.v.subarray(a, b)], Math.round(o.rate), 32).bytes
     let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(o.v[i]!))
     return { ok: true, png: pic.png, wav, port: o.port, from_s: a / o.rate, to_s: b / o.rate, rate: o.rate, lo_hz: pic.lo_hz, hi_hz: pic.hi_hz, peak }
+  }
+
+  /**
+   * What a moving form looks like: its points at `frames` times over [from_s, to_s) (the Rust CPU reference of the
+   * motion the view draws, with the signals the render gave it), as a filmstrip from the front and from above.
+   */
+  async senseMotion(node: string, from_s = 0, to_s?: number, frames = 6): Promise<{ ok: true; png: Uint8Array; times: number[]; points: number } | { ok: false; code: string; message: string }> {
+    const c = this.store.current.content, n = c.nodes[node]
+    if (!n) return { ok: false, code: 'unknown-node', message: `no node ${node}` }
+    const e = this.store.registry.get(n.module)
+    const man = e ? effectiveManifest(e.manifest, n) : null
+    if (!man || !man.capabilities.includes('motion.collisions')) return { ok: false, code: 'not-motion', message: `${node} moves no points (a points_motion or mesh_view with a motion)` }
+    const rust = this.rustEngine()
+    if (!rust) return { ok: false, code: 'no-rust', message: 'motion needs the Rust engine' }
+    this.sweepEngine ??= this.makeEngine()
+    const r = await this.sweepEngine.render(c, { only: upstreamOf(c, node) })
+    const res = r.nodes[node]
+    if (!res || (res.status !== 'ok' && res.status !== 'cached')) return { ok: false, code: 'render-failed', message: res?.error ?? `${node} did not render` }
+    const edge = Object.values(c.edges).find(x => x.to.node === node && x.to.port === 'mesh')
+    const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
+    const req = motionRequest(man, n, mesh)
+    if (!req) return { ok: false, code: 'not-motion', message: `${node} has no motion or no mesh` }
+    const rate = c.clock.rate_hz, nC = Math.round(c.clock.duration_s * rate), { hz, ...base } = req
+    // a part run inside a loop across domains read its signals held per control sample (no look-ahead)
+    const sig = motionSignals(res.outputs, nC, rate, hz, motionFlagsOf(man).moving && !/across domains/.test(res.runtime))
+    const total = sig.length / 4, end = Math.min(total, Math.round((to_s ?? c.clock.duration_s) * hz)), start = Math.min(end, Math.max(0, Math.round(from_s * hz)))
+    const F = Math.max(1, Math.min(12, Math.round(frames)))
+    const at = Array.from({ length: F }, (_, i) => Math.round(start + ((end - start) * i) / Math.max(1, F - 1)))
+    const out: { t: number; pos: Float32Array; speed: Float32Array }[] = []
+    const rest = Float32Array.from(base.positions as number[]), np = rest.length / 3
+    let state: Float32Array | null = null, k = 0
+    for (const goal of at) {
+      const piece = Array.from(sig.subarray(k * 4, goal * 4))
+      const prev = k > 0 ? Array.from(sig.subarray((k - 1) * 4, k * 4)) : undefined
+      const rq: Record<string, unknown> = { cmd: 'motion_run', ...base, from: k, sig: piece.length ? piece : [0, 0, 0, 0].slice(0, 0), ...(prev ? { prev } : {}) }
+      if (state) { delete rq['positions']; rq['state'] = Array.from(state); rq['rest'] = Array.from(rest) }
+      if (piece.length || !state) state = Float32Array.from((await rust.request(rq)).state as number[])
+      k = goal
+      const pos = new Float32Array(np * 3), speed = new Float32Array(np)
+      for (let i = 0; i < np; i++) { for (let j = 0; j < 3; j++) pos[i * 3 + j] = state[i * 8 + j]!; speed[i] = Math.hypot(state[i * 8 + 4]!, state[i * 8 + 5]!, state[i * 8 + 6]!) }
+      out.push({ t: goal / hz, pos, speed })
+    }
+    return { ok: true, png: motionPicture(out), times: out.map(f => f.t), points: np }
   }
 
   async probe(node: string, port: string | undefined, segs = 8, content?: WorkContent): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {

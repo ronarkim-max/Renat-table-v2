@@ -358,6 +358,13 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (req.method === 'GET' && (p === '/api/look' || p === '/api/listen')) {
         // the sense itself (Session.sense): a picture of one output's waveform and spectrogram, or its samples as WAV
         const q = url.searchParams, num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined)
+        if (p === '/api/look' && q.get('view') === 'motion') {
+          // a moving form: its points at a few times, from the front and from above
+          const m = await session.senseMotion(q.get('node') ?? '', num('from') ?? 0, num('to'), num('frames') ?? 6)
+          if (!m.ok) return json(409, m)
+          res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'x-renat-axes': encodeURIComponent(JSON.stringify({ node: q.get('node'), view: 'motion', times_s: m.times, points: m.points, rows: ['front x-z', 'above x-y'], colour: 'speed' })) })
+          return res.end(Buffer.from(m.png))
+        }
         const r = await session.sense(q.get('node') ?? '', q.get('port') ?? undefined, num('from') ?? 0, num('to'))
         if (!r.ok) return json(409, r)
         const axes = JSON.stringify({ node: q.get('node'), port: r.port, from_s: r.from_s, to_s: r.to_s, rate: r.rate, peak: r.peak, spectrogram_hz: r.hi_hz ? [r.lo_hz, r.hi_hz] : null, frequency_axis: 'log', db_range: 80 })

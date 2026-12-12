@@ -75,7 +75,7 @@ lp.out -> spk.left, spk.right
 
 `GET /api/probe?node=vca[&port=out][&segs=8][&format=json]` → 한 줄: 수준·최고값·음높이·밝기(영교차) 전체와 `segs` 구간별, 대략의 시작점(onset), 오디오면 가장 큰 구간의 부분음 셋(`partials 193 454 846Hz @2`, 비조화 몸체·종·막대에서 음높이 하나보다 많은 걸 말한다). 그 출력이 의존하는 노드만 렌더하고 나머지는 노드별 캐시를 쓴다. 바뀌는 것 없음. 예: `vca.out audio 48000/s 1s | rms -16dB peak 0.73 pitch 221Hz zc 132Hz | rms/4: -16 -16 -16 -16 | pitch/4: 220 220 220 220 | onsets 4 (0 0.25 0.5 0.75)`.
 
-`GET /api/look?node=bar[&port=out1][&from=2][&to=2.5]` → PNG 800×404(오디오: 파형 + 로그 주파수 스펙트로그램, 초·100 Hz/1 kHz/10 kHz 표시, 상위 80 dB 색 척도) 또는 800×194(제어 신호: 파형). `GET /api/listen?…`(같은 인자) → 그 출력 구간의 WAV(32비트 float, 모노). 축 정보는 `x-renat-axes` 헤더(JSON). 바뀌는 것 없음. probe 줄은 요약이고, 감각 자체가 필요할 때(비평·비교·"정말 그런가") 이것을 본다/듣는다. 실제로 보거나 듣지 않았으면 그렇다고 적는다.
+`GET /api/look?node=bar[&port=out1][&from=2][&to=2.5]` → PNG 800×404(오디오: 파형 + 로그 주파수 스펙트로그램, 초·100 Hz/1 kHz/10 kHz 표시, 상위 80 dB 색 척도) 또는 800×194(제어 신호: 파형). `GET /api/listen?…`(같은 인자) → 그 출력 구간의 WAV(32비트 float, 모노). 축 정보는 `x-renat-axes` 헤더(JSON). 바뀌는 것 없음. 움직이는 형상(`points_motion`, 움직임 있는 `mesh_view`)은 `&view=motion[&frames=6]`으로 그 점들을 몇 시점에서 앞(x–z)·위(x–y)에서 본 필름 띠로 받는다(속도로 색칠, 같은 축척). probe 줄은 요약이고, 감각 자체가 필요할 때(비평·비교·"정말 그런가") 이것을 본다/듣는다. 실제로 보거나 듣지 않았으면 그렇다고 적는다.
 
 ## Faust 프로그램 (`faust` 부품)
 
