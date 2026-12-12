@@ -2,7 +2,7 @@
  * The studio's sky (mesh_view 0.1.16): a copper coil under a physical sky whose sun sinks from 50 to 2 degrees and
  * swings round over the piece (time ranges on sun_elevation and sun_azimuth), with a low tone that fades as
  * the light goes. For a film: one sun lights, reflects and stands behind the form.
- *   node scripts/trials/sunset.ts <dir> [seconds]
+ *   node scripts/trials/sunset.ts <dir> [seconds] [still]   (still: no sun ramps, the sun where it is put)
  */
 import { Session } from '../../src/host/session.ts'
 import type { Op } from '../../src/core/types.ts'
@@ -18,8 +18,9 @@ const ops: Op[] = [...['sweep_tube', 'mesh_view', 'oscillator', 'filter', 'audio
   node('form', 'sweep_tube', { segments: 160, sides: 32, radius: 1, turns: 2.5, height: 1.6, tube: 0.24, depth: 0 }),
   node('show', 'mesh_view', { render: 'studio', environment: 'sky', metalness: 0.95, roughness: 0.16, clearcoat: 0.1, hue: 0.07 }),
   edge('e0', 'form', 'mesh', 'show', 'mesh'),
-  { op: 'setRegions', node: 'show', param: 'sun_elevation', regions: [{ from_s: 0, to_s: DUR, mode: 'ramp', amount: 50, to: 2 }] } as Op,
-  { op: 'setRegions', node: 'show', param: 'sun_azimuth', regions: [{ from_s: 0, to_s: DUR, mode: 'ramp', amount: -40, to: -110 }] } as Op,
+  ...(process.argv[4] === 'still' ? [] : [
+    { op: 'setRegions', node: 'show', param: 'sun_elevation', regions: [{ from_s: 0, to_s: DUR, mode: 'ramp', amount: 50, to: 2 }] } as Op,
+    { op: 'setRegions', node: 'show', param: 'sun_azimuth', regions: [{ from_s: 0, to_s: DUR, mode: 'ramp', amount: -40, to: -110 }] } as Op]),
   node('tone', 'oscillator', { freq: 110, amp: 0.25, shape: 'saw' }, 'audio'),
   node('dark', 'filter', { type: 'lowpass', freq: 900, q: 0.7 }, 'audio'), edge('e1', 'tone', 'out', 'dark', 'in'),
   { op: 'setRegions', node: 'tone', param: 'amp', regions: [{ from_s: 0, to_s: DUR, mode: 'ramp', amount: 0.25, to: 0.03, curve: 'exp' }] } as Op,

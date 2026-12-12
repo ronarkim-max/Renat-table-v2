@@ -509,10 +509,20 @@ function drawStage() {
 function wireLane(el: HTMLElement) {
   const cv = el.querySelector('canvas')!
   let drag: { x: number; y: number } | null = null
+  // Alt + drag on a studio lane whose work has a sky: move the work's sun (seen at once; one revision on release)
+  let sunDrag: { node: string; el: number; az: number; moved: boolean } | null = null
   cv.addEventListener('pointerdown', e => {
     cv.setPointerCapture(e.pointerId)
     drag = { x: e.clientX, y: e.clientY }
     const w = (el as any).__data
+    if (w?.out?.kind === 'mesh' && e.altKey && isMeshView(w.node) && el.classList.contains('studio')) {
+      const look = studioLookOf(w.node), regs = view?.content.nodes[w.node]?.regions
+      if (look.environment !== 'sky') { toast('하늘(environment = sky)일 때 Alt+끌기로 해를 옮길 수 있습니다'); drag = null; return }
+      if (regs?.sun_elevation?.length || regs?.sun_azimuth?.length) { toast('해에 시간 구간이 있어 끌어서 바꾸지 않습니다. 검사기에서 구간을 고치세요'); drag = null; return }
+      sunDrag = { node: w.node, el: look.sun_elevation, az: look.sun_azimuth, moved: false }
+      select(w.node)
+      return
+    }
     // Shift + drag on a signal lane: choose the section to repeat
     if (w?.out?.kind === 'signal' && e.shiftKey && view) { sweep = { from: x2u(e.offsetX / cv.clientWidth) }; setSweep(sweep.from, sweep.from); return }
     if (w?.out?.kind === 'signal') setTime(x2u(e.offsetX / cv.clientWidth))
@@ -520,6 +530,16 @@ function wireLane(el: HTMLElement) {
   })
   cv.addEventListener('pointermove', e => {
     if (!drag) return
+    if (sunDrag) {
+      // right/left turns the sun around the form, up/down raises or lowers it
+      sunDrag.az = ((sunDrag.az + (e.clientX - drag.x) * 0.5 + 540) % 360) - 180
+      sunDrag.el = Math.max(-10, Math.min(90, sunDrag.el - (e.clientY - drag.y) * 0.3))
+      sunDrag.moved = true
+      drag = { x: e.clientX, y: e.clientY }
+      ;(el as any).__sunPreview = { el: sunDrag.el, az: sunDrag.az }
+      paintLane(el)
+      return
+    }
     const w = (el as any).__data
     if (sweep) { setSweep(sweep.from, x2u(e.offsetX / cv.clientWidth)); return }
     if (w?.out?.kind === 'signal') setTime(x2u(e.offsetX / cv.clientWidth))
@@ -541,6 +561,15 @@ function wireLane(el: HTMLElement) {
   }, { passive: false })
   cv.addEventListener('dblclick', () => { if ((el as any).__data?.out?.kind === 'signal' && zoomed()) setWindow(0, 1) })
   cv.addEventListener('pointerup', () => {
+    if (sunDrag) {
+      const d = sunDrag; sunDrag = null; drag = null
+      if (d.moved) {
+        const r1 = (v: number) => Math.round(v * 10) / 10
+        void commit('해 옮기기', [{ op: 'setParam', node: d.node, param: 'sun_elevation', value: r1(d.el) } as Op, { op: 'setParam', node: d.node, param: 'sun_azimuth', value: r1(d.az) } as Op])
+          .finally(() => { (el as any).__sunPreview = null; paintLane(el) })
+      }
+      return
+    }
     const w = (el as any).__data
     if (sweep) {
       sweep = null; drag = null
@@ -995,6 +1024,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   const wd = (el as any).__data
   if (wd && isMeshView(wd.node)) {
     const look = studioLookOf(wd.node)
+    // while the sun is being dragged, where the hand is (the work gets it on release)
+    const pv = (el as any).__sunPreview as { el: number; az: number } | null
+    if (pv) { look.sun_elevation = pv.el; look.sun_azimuth = pv.az }
     sr.setLook(look)
     // the work's light: the room, or a sky whose one sun lights, reflects and stands behind the form (0.1.16)
     // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)

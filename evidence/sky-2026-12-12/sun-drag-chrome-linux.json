@@ -1,0 +1,54 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the press lands on the lane's picture",
+   "passed": true,
+   "detail": "CANVAS"
+  },
+  {
+   "step": "one human revision on release",
+   "passed": true,
+   "detail": [
+    1,
+    2
+   ]
+  },
+  {
+   "step": "the sun moved: higher (dragged up) and turned (dragged right)",
+   "passed": true,
+   "detail": [
+    "47",
+    "0"
+   ]
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "the press lands on the lane's picture",
+   "passed": true,
+   "detail": "CANVAS"
+  },
+  {
+   "step": "with time ranges on the sun: refused, nothing changes",
+   "passed": true,
+   "detail": [
+    1,
+    1
+   ]
+  },
+  {
+   "step": "the person is told why",
+   "passed": true,
+   "detail": "해에 시간 구간이 있어 끌어서 바꾸지 않습니다. 검사기에서 구간을 고치세요"
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}
