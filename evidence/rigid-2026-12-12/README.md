@@ -135,3 +135,30 @@ Still open:
 - A faint saw on the rounded rim.
 - The film's time varies from 102 to 351 s between runs and commits. Its cause has not been measured.
 - `field_mesh` itself does not yet refine its vertices. Doing so would need a new version, because the shapes would change.
+
+## Mobile, and the last cross-machine difference
+
+`scripts/trials/mobile.ts` is a jointed hanging sculpture. A top arm hangs by its stem. A plate hangs at the
+arm's left end and a second arm at its right end, with two plates on that arm. A draught drags the plates harder
+than the arms, so the sculpture turns. A soft chord follows the sculpture's centre, and the plates ring when they
+meet, which is rare.
+
+PC film at bfe5dce, 20 s, 600 frames: `mobile-pc-bfe5dce-sheet.jpg`. The film's pace (now in `film.json`) is
+208 ms per frame, steady. The composition is weak: pale on pale, a camera that reads the sculpture badly, and no
+work-level camera.
+
+Linux and Windows gave the same work hash and the same yaw at the end, but the lowest point differed in the
+fifth decimal. The search went as follows:
+
+- Pinned Rust digests of a small mobile (two pieces) matched.
+- The trial's own form did not. Hull corners matched; the run differed.
+- Without continuous collision the run was the same, so continuous collision was not the cause.
+- parry's 3×3 eigen solver, used for the principal axes of a piece whose inertia is not diagonal, calls the
+  platform's `acos` and `cos`. Cubes and chains have diagonal inertia, so they never reached that branch.
+
+The fix, 2aac247: `hull_mass` computes the mass, centre and principal axes here. It uses tetrahedra, Jacobi
+rotations in f64 with square roots only, and Shepperd's quaternion. It agrees with parry to 1e-5 (tested). On
+Windows, all five pinned rigid digests now pass, the Mobile trial's included.
+
+Still a risk: parry's triangle-mesh pseudo-normals use the platform's `acos`. These affect curved still solids.
+The turning-dish digest passes on Windows, but no test covers it in general.
