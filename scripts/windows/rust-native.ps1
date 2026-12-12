@@ -19,6 +19,9 @@ function Step($name, [scriptblock]$b) {
 }
 & {
   git -C $repo fetch --quiet origin $branch 2>&1; git -C $repo checkout --quiet -B $branch FETCH_HEAD 2>&1
+  # a checkout that did not happen (a file changed in the clone) must not pass as a run of the new commit
+  # (2026-12-12: npm install had changed package-lock.json, checkout refused, and the old commit was tested)
+  if ((git -C $repo rev-parse HEAD) -ne (git -C $repo rev-parse FETCH_HEAD)) { 'CHECKOUT FAILED: this run would test an old commit; stopping'; git -C $repo status --short; '== checkout: exit 2'; return }
   'commit:'; git -C $repo rev-parse --short HEAD
   'cpu:'; (Get-CimInstance Win32_Processor | Select-Object -First 1).Name; "logical cores: $([Environment]::ProcessorCount)"
   Set-Location $repo
@@ -38,7 +41,7 @@ function Step($name, [scriptblock]$b) {
   Set-Location $repo
   # the test clone's own packages: installed when missing or when package-lock.json changed (2026-12-12: @grame/faustwasm, approved)
   $lockStamp = Get-Item node_modules/.package-lock.json -ErrorAction SilentlyContinue
-  if (-not (Test-Path node_modules) -or -not $lockStamp -or (Get-Item package-lock.json).LastWriteTime -gt $lockStamp.LastWriteTime) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
+  if (-not (Test-Path node_modules) -or -not $lockStamp -or (Get-Item package-lock.json).LastWriteTime -gt $lockStamp.LastWriteTime) { npm ci --no-audit --no-fund 2>&1 | Select-Object -Last 2 } # ci: installs the lock as it is (install rewrote it, which then blocked the next checkout)
   $plan = Join-Path $env:TEMP 'renat-native-plan.json'
   $play = Join-Path $repo 'rust\target\release\renat-play.exe'
   $rate = if (Test-Path $play) { (& $play --device-rate) } else { 48000 }
