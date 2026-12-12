@@ -723,6 +723,7 @@ async function studioCheck(dev: any): Promise<unknown> {
   for (const m of ['none', 'smaa', 'full']) (out.stages as any)[`shared_vs_separate_${m}`] = await pairDiff((zc.stages as any)[m], (rb.stages as any)[m])
   out.picture_stage_none_shared = (zc.stages as any).none; out.picture_stage_none_separate = (rb.stages as any).none
   zc.stages = rb.stages = rbShared.stages = zcLast.stages = zcOneSize.stages = rbOneSize.stages = undefined as any
+  out.picture_resized_once = resizedOnce; out.picture_one_size = rbOneSize.picture
   out.picture_readback_shared = rbShared.picture
   out.picture_zero_copy = zc.picture
   out.picture_readback = rb.picture
