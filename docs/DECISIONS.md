@@ -314,5 +314,16 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 지키는 것: 실시간 콜백 안에서 컴파일·할당 없음(인스턴스는 init에서). WebAssembly 부동소수 연산은 결정적이라 TS = Rust = 브라우저가 같은 샘플. 공통 계약(LCE)은 바꾸지 않았다(기본 부품으로 들어감).
 - 근거: [evidence/faust-2026-12-12](../evidence/faust-2026-12-12/README.md). 작업 공간 검사기에는 컴파일하며 확인하는 Faust 편집기(`/api/faust/check`).
 - 발명 루프: 에이전트가 Act `dry` + `probe`로 Faust 초안 둘(어두운 감쇠·밝은 접힘)을 작품을 바꾸지 않고 재고(영교차 밝기 비교), 고른 것을 한 번에 commit(`test/faust.test.ts`). Rust 체크포인트를 TS가 이어도 같은 샘플.
-- 남은 것: RENAT AI 모델이 이 경로를 실제로 쓰는 것(RENAT AI 저장소), 출력 3개 이상·다채널, 프로그램 컨트롤을 이름으로 노출(지금은 k1..k4), PC(Windows) 실측.
+- 남은 것: RENAT AI 모델이 이 경로를 실제로 쓰는 것(RENAT AI 저장소), 출력 3개 이상·다채널, PC(Windows) 실측. (컨트롤 이름과 라이브러리 수학 함수는 V2-IMPL-25)
 
+
+## V2-IMPL-25 Faust 라이브러리 전체를 쓸 수 있게: 두 호스트가 같은 수학 모듈을 링크 (2026-12-12)
+
+- 발견(시험 22, 두드리는 무더기): Faust 표준 라이브러리의 대부분이 실행되지 않았다. marimba 같은 물리 모델, `fi.*` 필터, `re.zita_rev1` 리버브, `co.*` 압축기, `os.osc`가 `env`에서 `_sinf`, `_tanf`, `_powf`, `_expf` 등 float 수학 함수 20개를 가져오는데 Table이 주지 않았다. TS는 인스턴스 오류를 냈고, Rust(wasmi)는 노드를 소리 없이 0으로 냈다. V2-IMPL-24의 시험은 이런 함수를 부르지 않는 `pm.ks`만 썼다.
+- 결정: Rust `libm`(musl 이식)을 wasm32로 빌드한 작은 모듈 `rust/renat-fmath`(17 KB)를 TS(V8)와 Rust(wasmi)가 똑같이 링크한다. JS `Math`는 비트 단위로 정해져 있지 않아서 쓰지 않았다(faustwasm 기본 인스턴스는 JS `Math`를 쓴다). 바이트는 `rust/renat-fmath/fmath.wasm`과 `src/core/fmath-wasm.ts`(생성, 시험이 일치 확인)에 둔다.
+  - 컨테이너에는 wasm32 표준 라이브러리가 없어 PC 단계(`rust-native.ps1`)에서 빌드하고 sha256으로 대조한다.
+  - 커널 변경이므로 `faust` 0.1.1로 올리고 0.1.0은 그대로 보관했다.
+- 확인: marimba + 휩쓰는 필터 + 압축기 + 리버브에서 TS = Rust 차이 0.
+- 같이 한 것: Act에서 Faust 컨트롤을 이름으로 연결한다(`hits -> body.density` → 주소 순서의 k 포트). 읽을 때도 이름으로 보이고, 없는 이름이나 다섯째 이후 컨트롤은 있는 이름과 함께 거부한다. 서버는 프로그램을 먼저 컴파일한 뒤 한 번 더 내린다(`lowerActReady`).
+- 비용(컨테이너, 1 오디오초당): TS(V8 wasm)는 ks 4.2 ms, marimba 9.2, zita 리버브 4.8 ms. Rust(wasmi 인터프리터, IPC 포함)는 15 / 91 / 50 ms. 네이티브 플레이어에서 marimba 하나가 한 코어의 약 9%이므로 여러 성부에는 무겁다. JIT(wasmtime)나 Faust의 Rust 백엔드는 새 의존성 판단이 필요해 미정이다.
+- 근거: [evidence/fusion-2026-12-12](../evidence/fusion-2026-12-12/README.md).

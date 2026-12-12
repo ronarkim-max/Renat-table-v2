@@ -25,6 +25,7 @@
  * ends a statement.
  */
 import { autoLayout } from './layout.ts'
+import { FAUST, FAUST_ERRORS, faustKey } from './kernels.ts'
 import { applyOps } from './document.ts'
 import { diffOps } from './diff.ts'
 import { effectiveManifest, paramSpec, portCompatibility, POLYMORPHIC, resolveParams } from './contract.ts'
@@ -32,7 +33,38 @@ import type { Registry, ModuleEntry } from './registry.ts'
 import type { EdgeDoc, Manifest, NodeDoc, Op, ParamValue, RegionOverride, WorkContent } from './types.ts'
 
 export interface ActError { line: number; message: string }
-export type ActResult = { ok: true; ops: Op[]; names: Record<string, string> } | { ok: false; errors: ActError[] }
+export type ActResult = { ok: true; ops: Op[]; names: Record<string, string> } | { ok: false; errors: ActError[]; faust?: string[] }
+
+/**
+ * A Faust node's controls by name: `x -> bar.density` is `x -> bar.k<n>`, n its place in address order (the
+ * kernel's order) among the four wired ones. Needs the program compiled (lowerActReady compiles and retries).
+ * Returns the port id, null when the program is not compiled yet, or an error.
+ */
+export function faustControlPort(code: string, name: string): string | null | { error: string } {
+  const key = faustKey(code), f = FAUST.get(key)
+  if (!f) return FAUST_ERRORS.has(key) ? { error: `its Faust program does not compile: ${FAUST_ERRORS.get(key)!.split('\n')[0]}` } : null
+  const names = f.meta.controls.map(c => c.address.split('/').pop()!)
+  const i = names.indexOf(name)
+  if (i < 0) return { error: `its Faust program has no control ${name} (it has ${names.join(', ') || 'none'})` }
+  if (names.indexOf(name, i + 1) >= 0) return { error: `its Faust program has two controls named ${name}; write k1..k4 (address order: ${f.meta.controls.map(c => c.address).join(', ')})` }
+  if (i >= 4) return { error: `${name} is control ${i + 1} in address order; only the first four (${names.slice(0, 4).join(', ')}) can be wired` }
+  return `k${i + 1}`
+}
+/** a Faust node's k<n> port by its control's name, when the program is compiled */
+function faustControlName(code: string, port: string): string | null {
+  const m = /^k([1-4])$/.exec(port), f = m && FAUST.get(faustKey(code))
+  if (!f) return null
+  const names = f.meta.controls.map(c => c.address.split('/').pop()!), n = names[Number(m![1]) - 1]
+  return n && isWord(n) && names.indexOf(n) === names.lastIndexOf(n) && !['in1', 'in2', 'out1', 'out2', 'code', 'k1', 'k2', 'k3', 'k4'].includes(n) ? n : null
+}
+/** lowerAct, compiling first the Faust programs whose controls it names (then once more) */
+export async function lowerActReady(lower: () => ActResult): Promise<ActResult> {
+  const r = lower()
+  if (r.ok || !r.faust?.length) return r
+  const { ensureFaust } = await import('./kernels.ts')
+  await Promise.all(r.faust.map(code => ensureFaust(code)))
+  return lower()
+}
 
 // ---------------------------------------------------------------- tokens
 
@@ -254,6 +286,7 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
   let c: WorkContent = { ...content, nodes: Object.fromEntries(Object.entries(content.nodes).map(([k, n]) => [k, { ...n, protected: [], pinned: false }])) }
   const names: Record<string, string> = {}
   const added = new Set<string>()
+  const needFaust = new Set<string>()
   // time ranges by node and value: all the lines for one value make its whole list (one command)
   const regionSets = new Map<string, { line: number; node: string; param: string; list: RegionOverride[] }>()
   const man = (nodeId: string): Manifest | null => { const n = c.nodes[nodeId]; const e = n && reg.get(n.module); return e && n ? effectiveManifest(e.manifest, n) : null }
@@ -282,7 +315,19 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
   const endpoint = (toks: Tok[], i: number): { id: string; port?: string; next: number } | string => {
     const r = nodeRef(toks, i)
     if (typeof r === 'string') return r
-    if (toks[r.next]?.v === '.' && toks[r.next + 1]?.k === 'id') return { id: r.id, port: toks[r.next + 1]!.v, next: r.next + 2 }
+    if (toks[r.next]?.v === '.' && toks[r.next + 1]?.k === 'id') {
+      let port = toks[r.next + 1]!.v
+      // a Faust node's control by its name (not one of its values or ports)
+      const m = man(r.id), n = c.nodes[r.id]
+      if (m && n && c.modules[n.module]?.id === 'renat.prim.faust' && !paramSpec(m, port) && !m.ports.some(p => p.id === port)) {
+        const code = String(n.params.code ?? paramSpec(m, 'code')?.default ?? '')
+        const k = faustControlPort(code, port)
+        if (k === null) { needFaust.add(code); return `${r.id}.${port}: its Faust program is not compiled yet` }
+        if (typeof k !== 'string') return `${r.id}.${port}: ${k.error}`
+        port = k
+      }
+      return { id: r.id, port, next: r.next + 2 }
+    }
     return r
   }
   const value = (t: Tok | undefined, spec: ReturnType<typeof paramSpec>): ParamValue | string => {
@@ -309,9 +354,16 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
   const isAdd = (x: { toks: Tok[] | string }) => typeof x.toks !== 'string' && x.toks[0]?.k === 'id' && x.toks[1]?.v === '=' && x.toks[2]?.k === 'id' && x.toks[3]?.v === '('
   const stmts = [...all.filter(isAdd), ...all.filter(x => !isAdd(x))]
   const audioNodes = inferAudio(stmts, c, reg)
+  // where each new node is written: a line that uses a node whose own line failed says so (one cause, named once)
+  const defLine = new Map<string, number>()
+  for (const x of stmts) if (isAdd(x)) defLine.set((x.toks as Tok[])[0]!.v, x.line)
   for (const st of stmts) {
     const before = errors.length
-    const err = (m: string) => errors.push({ line: st.line, message: m })
+    const err = (m: string) => {
+      const miss = /^no node (\S+)$/.exec(m)
+      if (miss && defLine.has(miss[1]!)) m += ` (its line ${defLine.get(miss[1]!)} has an error)`
+      errors.push({ line: st.line, message: m })
+    }
     if (typeof st.toks === 'string') { err(st.toks); continue }
     const t = st.toks
     try {
@@ -488,13 +540,13 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
           }
           continue
         }
-        if (typeof a === 'string' && t[0]!.k !== 'id') { err(a); continue }
+        if (typeof a === 'string' && (t[0]!.k !== 'id' || ['->', '.', '=', '@'].includes(t[1]?.v ?? ''))) { err(a); continue }
       }
       err(`not an Act statement: ${t.map(x => (x.k === 'str' ? JSON.stringify(x.v) : x.v)).join(' ')}`)
     } catch (e) { errors.push({ line: st.line, message: (e as Error).message }) }
   }
   for (const r of regionSets.values()) step(r.line, { op: 'setRegions', node: r.node, param: r.param, regions: r.list })
-  if (errors.length) return { ok: false, errors }
+  if (errors.length) return needFaust.size ? { ok: false, errors, faust: [...needFaust] } : { ok: false, errors }
   // place the new nodes (the same layout as the workspace's tidy)
   if (added.size) {
     const pos = autoLayout(c, id => { const m = man(id); return { ins: m?.ports.filter(p => p.direction === 'in').length ?? 1, outs: m?.ports.filter(p => p.direction === 'out').length ?? 1 } }, [...added])
@@ -604,7 +656,8 @@ export function renderAct(c: WorkContent, reg: Registry, opts: { around?: string
   }
   const ref = (id: string) => (isWord(id) ? id : JSON.stringify(c.nodes[id]?.label ?? id))
   for (const e of Object.values(c.edges).filter(e => !keep || (keep.has(e.from.node) && keep.has(e.to.node))).sort((a, b) => a.id.localeCompare(b.id))) {
-    lines.push(`${ref(e.from.node)}.${e.from.port} -> ${ref(e.to.node)}.${e.to.port}${e.delay ? ` delay=${e.delay}` : ''}`)
+    const tn = c.nodes[e.to.node], toFaust = tn && c.modules[tn.module]?.id === 'renat.prim.faust' && faustControlName(String(tn.params.code ?? ''), e.to.port)
+    lines.push(`${ref(e.from.node)}.${e.from.port} -> ${ref(e.to.node)}.${toFaust || e.to.port}${e.delay ? ` delay=${e.delay}` : ''}`)
   }
   if (keep) {
     const outside = Object.values(c.edges).filter(e => keep!.has(e.from.node) !== keep!.has(e.to.node)).length

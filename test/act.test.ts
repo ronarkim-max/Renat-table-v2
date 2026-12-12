@@ -312,3 +312,16 @@ test('time ranges in Act: written, read back as lines, the round trip keeps them
   const out = await s.render()
   assert.equal(out.nodes.lp!.status, 'ok')
 })
+
+test('one cause, named once: a line using a node whose own line failed points at that line', t => {
+  const s = Session.create(tmp(t), 'w', 'w')
+  try {
+    const r = lowerAct(s.store.current.content, s.store.registry, 'a = oscillator(freq=2)\npitch = map_range(in_lo=0)\na -> pitch.in; pitch -> a.freq')
+    assert.equal(r.ok, false)
+    if (r.ok) return
+    assert.deepEqual(r.errors.map(e => e.line), [2, 3, 3])
+    assert.match(r.errors[1]!.message, /^no node pitch \(its line 2 has an error\)$/)
+    assert.match(r.errors[2]!.message, /^no node pitch \(its line 2 has an error\)$/)
+    assert.ok(!r.errors.some(e => /not an Act statement/.test(e.message)))
+  } finally { s.close() }
+})

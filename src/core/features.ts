@@ -78,6 +78,40 @@ export function signalFeatures(v: Float64Array, rate: number, a = 0, n = v.lengt
   return { rms_db: rms > 0 ? 20 * Math.log10(rms) : -Infinity, peak: pk, mean, crossings_hz: n > 1 ? (zc / 2) * (rate / n) : 0, pitch_hz: p && p.clarity > 0.5 ? p.hz : null }
 }
 
+/**
+ * The strongest spectral peaks of samples [a, a + n) (Hann window, up to 8192 points, peak positions refined by
+ * a parabola on the log magnitude), within 30 dB of the strongest, at least 3 bins apart, low to high. For a sound
+ * whose partials are not harmonic (a bar, a bell, a struck pile) these say more than one pitch.
+ */
+export function partials(v: Float64Array, rate: number, a: number, n: number, count = 3): number[] {
+  let N = 1; while (N * 2 <= Math.min(n, 8192)) N *= 2
+  if (N < 256) return []
+  const st = a + Math.floor((n - N) / 2), re = new Float64Array(N), im = new Float64Array(N)
+  for (let i = 0; i < N; i++) re[i] = v[st + i]! * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)))
+  for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { const t = re[i]!; re[i] = re[j]!; re[j] = t } }
+  for (let len = 2; len <= N; len <<= 1) {
+    const ang = (-2 * Math.PI) / len, wr = Math.cos(ang), wi = Math.sin(ang)
+    for (let i = 0; i < N; i += len) {
+      let cr = 1, ci = 0
+      for (let k = 0; k < len >> 1; k++) {
+        const u = i + k, w = u + (len >> 1), xr = re[w]! * cr - im[w]! * ci, xi = re[w]! * ci + im[w]! * cr
+        re[w] = re[u]! - xr; im[w] = im[u]! - xi; re[u] = re[u]! + xr; im[u] = im[u]! + xi
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t
+      }
+    }
+  }
+  const H = N >> 1, db = new Float64Array(H)
+  for (let k = 0; k < H; k++) db[k] = 10 * Math.log10(re[k]! * re[k]! + im[k]! * im[k]! + 1e-30)
+  const lo = Math.max(2, Math.ceil((20 * N) / rate))
+  let top = -Infinity; for (let k = lo; k < H; k++) if (db[k]! > top) top = db[k]!
+  const peaks: { k: number; db: number }[] = []
+  for (let k = lo; k < H - 1; k++) if (db[k]! > db[k - 1]! && db[k]! >= db[k + 1]! && db[k]! > top - 30) peaks.push({ k, db: db[k]! })
+  peaks.sort((x, y) => y.db - x.db)
+  const kept: number[] = []
+  for (const p of peaks) { if (kept.length >= count) break; if (kept.every(k => Math.abs(k - p.k) >= 3)) kept.push(p.k) }
+  return kept.sort((x, y) => x - y).map(k => { const d = db[k - 1]! - 2 * db[k]! + db[k + 1]!; const off = d < 0 ? (0.5 * (db[k - 1]! - db[k + 1]!)) / d : 0; return ((k + off) * rate) / N })
+}
+
 /** min/max per bucket, for a small picture of a signal. */
 export function preview(v: Float64Array, a: number, n: number, points: number): { lo: number[]; hi: number[] } {
   const lo: number[] = [], hi: number[] = []

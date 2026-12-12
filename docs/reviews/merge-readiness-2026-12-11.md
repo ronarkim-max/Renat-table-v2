@@ -41,13 +41,15 @@ Rust 코어(DSP·저장소·문서 명령·식 언어·움직임), Rust 저장�
 
 | 조건 | 결과 |
 |---|---|
-| PC 검증 | 아래 "PC 확인" 줄 참조(병합 직전 커밋에서 다시 실행) |
-| 회귀 | 컨테이너 `npm run check`(타입, UI 빌드, Rust 빌드, 시험, 계약 적합성, 버전, TS = Rust) — 아래 "컨테이너" 줄 |
+| PC 검증 | 1bf56ad(병합 기록 직전 커밋, 코드 동일): i5-12400F·GTX 1660 SUPER·Windows 11에서 Rust 빌드·시험, wasm32, 네이티브 재생, 먼 이동, 군중 충돌, TS = Rust 모두 exit 0, `node --test` 263개 중 260 통과·실패 0·건너뜀 3(Faust 한도 시험 포함). pytest는 PC에 미설치(이전과 같음) |
+| 회귀 | 컨테이너 `npm run check`(타입, UI 빌드, Rust 빌드, 시험, 계약 적합성, 버전, TS = Rust) exit 0, 시험 262개 중 261 통과·실패 0 |
 | 보안 | `npm audit` 운영·전체 의존성 취약점 0. 새 의존성 2개는 정확한 버전 고정: `@grame/faustwasm` 0.23.3(Faust 컴파일러, 2026-12-12 09:09 승인), Rust `wasmi =2.0.6`(검증·결정적 모드). 에이전트 토큰이 보낼 수 있는 Faust 프로그램에 글 길이(65,536자)·요구 메모리(64 MB) 한도를 둠(31e493e, 시험 포함). Act 텍스트는 확장 문장 4096개 한도, 엄격 적용(오류 하나면 아무것도 바꾸지 않음), 보호된 값은 기존 규칙대로 대기 후보 |
 | 공통 계약 | `contracts/lce-01` SHA256SUMS 일치, 4cf55f6(병합 1) 이후 계약 파일 변경 없음, 계약 pytest 8 통과·1 건너뜀. RENAT AI `genesis/integration-01` cbadf0f의 계약 사본과 바이트 동일. RENAT AI의 Table 시험 14 통과·1 건너뜀 |
 | Codex 작업 | PR #8(`codex/pitch-cost` → 이 브랜치): FFT로 후보만 고르고 최종 보간은 기존 직접 계산 — 결과 동일, probe 148 → 13 ms. 검토 후 병합 커밋 eea982a로 받음(Codex 기록 보존). PR #7(문서, → main): 이 브랜치 위에 충돌 없이 합쳐짐을 확인, 소유자 판단으로 남김(이번 병합에 넣지 않음). PR #5·#3은 이전 설계·계약 PR로 이미 반영된 내용과 겹침 — 손대지 않음. 중복 구현 없음: Codex는 음높이 비용, 이 브랜치는 Act·Faust·GPU |
 
 이번에 main에 들어가는 것(병합 1 이후): Act(글로 보기·쓰기·재기, GBNF), 제안 적용 전 시험·듣기, probe, 군중 움직임 rev 2(GPU 고정소수점, GTX 1660에서 31.9 → 8.2 ms), 형상 구간 가지치기, 식 언어 GBNF, Faust 부품(TS = Rust = 워클릿), Codex의 음높이 FFT 선별.
 
+- 방법: `main`(f38993c, 이 브랜치의 조상)을 이 기록 커밋으로 빨리 감기. 병합 커밋·force 없음. V1·다른 브랜치·Codex 브랜치는 바꾸지 않음.
+- RENAT AI 쪽 조율: `claude/table-act-faust-2026-12-12`(6fae7e8, `genesis/integration-01` cbadf0f 기준)에 `table_link`의 Act·probe·Faust 메서드와 종단 시험(실제 Table 서버, 8 통과). PR은 열지 않음.
 - **병합은 제품 완성이나 출시 승인이 아니다.**
 - 미검증: 사람이 듣고 보는 품질 판단 없음. RENAT AI 실제 모델의 Act 작성 성공률 없음(모델 미준비 — 동시 부하 검증 완료라고 보고하지 않음). Faust는 출력 2개·컨트롤 4개까지만. PC의 pytest 미설치. 실시간 Faust의 장시간 부하 측정 없음.

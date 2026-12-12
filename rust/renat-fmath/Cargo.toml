@@ -1,0 +1,26 @@
+# The math functions every Faust program imports (sinf, tanf, powf, …), as one small WebAssembly module that the
+# TS host (V8) and the Rust host (wasmi) both link into each program: one implementation (Rust libm, a port of
+# musl), so a Faust node gives the same samples in both. Built for wasm32 only; outside the workspace.
+#   cargo build --release --target wasm32-unknown-unknown   (scripts/windows/rust-native.ps1 does this on the PC)
+[package]
+name = "renat-fmath"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+libm = "=0.2.16"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+
+[workspace]

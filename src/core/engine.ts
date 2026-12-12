@@ -200,7 +200,8 @@ export class Engine {
    * The collisions of a view's motion with its solid, step by step (the Rust engine's `motion_probe`, called
    * synchronously). Set by the host; without it a view whose motion has a solid fails (it needs Rust anyway).
    */
-  motionProbe: ((req: Record<string, unknown>) => { hits: number[]; impact: number[] }) | null = null  // also field_mesh (any synchronous Rust engine call)
+  motionProbe: ((req: Record<string, unknown>) => { hits: number[]; impact: number[] }) | null = null
+  private motionMemo = new Map<string, { hits: number[]; impact: number[] }>()  // also field_mesh (any synchronous Rust engine call)
 
   /** mesh_view ≥ 0.1.7 (motion.collisions): hits and impact from the same steps the view draws. */
   private collisions(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, out: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
@@ -218,7 +219,13 @@ export class Engine {
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
     const fl = motionFlags(man)
     const sig = Array.from(motionSignals(out, n, rate, hz, fl.moving))
-    const r = this.motionProbe({ cmd: 'motion_probe', ...motionRequest(man, node, mesh)!, from: 0, sig })
+    // the same steps asked twice (a view and a points_motion part of the same form and forces: what is seen is
+    // what sounds) are computed once: the request is the whole input of a pure function
+    const req = { cmd: 'motion_probe', ...motionRequest(man, node, mesh)!, from: 0, sig }
+    const rk = sha(JSON.stringify(req))
+    let r = this.motionMemo.get(rk)
+    if (r) { this.motionMemo.delete(rk); this.motionMemo.set(rk, r) }
+    else { r = this.motionProbe(req); this.motionMemo.set(rk, r); if (this.motionMemo.size > 8) this.motionMemo.delete(this.motionMemo.keys().next().value!) }
     for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); hits[c]! += r.hits[k] ?? 0; impact[c]! += r.impact[k] ?? 0 }
     if (wantCentre) {
       // each control sample: the centre after the last step in it (held until the next step)
