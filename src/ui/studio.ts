@@ -185,10 +185,11 @@ export class StudioRenderer {
       c.needsUpdate = true
     }
     const p = this.geo.getAttribute('position') as THREE.BufferAttribute, q = this.geo.getAttribute('normal') as THREE.BufferAttribute
+    // the normals as the GPU wrote them (area-weighted sums, as the zero-copy path draws them): normalizing them
+    // here made the two paths shade differently (PC GTX 1660, 2026-12-12: 3 % of pixels, at silhouettes)
     for (let i = 0; i < n; i++) {
       p.setXYZ(i, pos4[i * 4]!, pos4[i * 4 + 1]!, pos4[i * 4 + 2]!)
-      const nx = nrm4[i * 4]!, ny = nrm4[i * 4 + 1]!, nz = nrm4[i * 4 + 2]!, l = Math.hypot(nx, ny, nz) || 1
-      q.setXYZ(i, nx / l, ny / l, nz / l)
+      q.setXYZ(i, nrm4[i * 4]!, nrm4[i * 4 + 1]!, nrm4[i * 4 + 2]!)
     }
     p.needsUpdate = true; q.needsUpdate = true
     this.geo.computeBoundingSphere()
