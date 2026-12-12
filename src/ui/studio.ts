@@ -102,6 +102,7 @@ export class StudioRenderer {
     return p
   }
   private aoOn = true
+  private chainSize = ''
   private dofOn = false
   private focusU = uniform(5)
   private focalU = uniform(1)
@@ -400,7 +401,9 @@ export class StudioRenderer {
    */
   async capture(yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number, type = 'image/png'): Promise<string> {
     await this.ready
-    this.drawNow(yaw, pitch, tint, scale, width, height)
+    // a chain built anew for this size: its antialiasing images first, then the frame again (a film's first frame
+    // after the size change would otherwise be drawn without antialiasing, and by timing)
+    if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
     return this.canvas.toDataURL(type)
   }
   /**
@@ -409,18 +412,26 @@ export class StudioRenderer {
    */
   async captureInto(ctx: CanvasRenderingContext2D, yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number): Promise<void> {
     await this.ready
-    this.drawNow(yaw, pitch, tint, scale, width, height)
+    if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
     ctx.drawImage(this.canvas, 0, 0, width, height)
   }
   /** for checks: one frame at the view's own size (as a lane draws), read in the same task */
   async drawAndRead(yaw: number, pitch: number): Promise<string> {
     await this.ready
-    this.drawNow(yaw, pitch)
+    if (this.drawNow(yaw, pitch)) { await this.smaaReady(); this.drawNow(yaw, pitch) }
     return this.canvas.toDataURL('image/png')
   }
-  private drawNow(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, width?: number, height?: number): void {
+  /** draws one frame; true when the post chain was built anew for a new size (its SMAA images may still be loading) */
+  private drawNow(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, width?: number, height?: number): boolean {
     const dpr = width ? 1 : devicePixelRatio || 1, w = width ?? Math.max(1, this.canvas.clientWidth), h = height ?? Math.max(1, this.canvas.clientHeight)
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false)
+    // a new drawing size: the post chain built anew for it. Built for one size and then resized, it kept something of
+    // the first size (occlusion above all; PC 388a12d-9d026d6: up to 132,000 pixels of different shading after one
+    // resize), so a picture would depend on what was drawn before. Now the same size always gives the same picture.
+    const px = `${Math.round(w * dpr)}x${Math.round(h * dpr)}`
+    let rebuilt = false
+    if (this.pipeline && this.chainSize && px !== this.chainSize) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.(); rebuilt = true }
+    this.chainSize = px
     this.camera.aspect = w / h
     const d = (this.radius * scale) / Math.sin((this.camera.fov * Math.PI) / 360) * 1.15
     this.camera.position.set(this.center.x + d * Math.cos(pitch) * Math.cos(yaw), this.center.y + d * Math.cos(pitch) * Math.sin(yaw), this.center.z + d * Math.sin(pitch))
@@ -434,6 +445,7 @@ export class StudioRenderer {
     // with the work's colour per vertex the material is white (the colour replaces the tint, as in the plain view)
     if (this.vertexColours) this.mat.color.setRGB(1, 1, 1); else this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
     if (this.pipeline) this.pipeline.render(); else this.renderer.render(this.scene, this.camera)
+    return rebuilt
   }
 
   /** The work's material values (mesh_view 0.1.14 roughness, metalness, clearcoat, exposure) for the next frame. */
