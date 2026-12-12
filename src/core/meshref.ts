@@ -73,12 +73,15 @@ export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: num
   for (let v = 0; v < nv; v++) {
     const nx = nrm[v * 3]!, ny = nrm[v * 3 + 1]!, nz = nrm[v * 3 + 2]!, nl = Math.hypot(nx, ny, nz), k = nl > 0 ? 1 / nl : 0
     const P = d.moved ?? pos
-    const q = [0, 1, 2].map(i => center[i]! + (P[v * 3 + i]! - center[i]!) * d.scale + [nx, ny, nz][i]! * k * swell)
-    const cx = M[0]! * q[0]! + M[4]! * q[1]! + M[8]! * q[2]! + M[12]!, cyy = M[1]! * q[0]! + M[5]! * q[1]! + M[9]! * q[2]! + M[13]!
-    const cz = M[2]! * q[0]! + M[6]! * q[1]! + M[10]! * q[2]! + M[14]!, cw = M[3]! * q[0]! + M[7]! * q[1]! + M[11]! * q[2]! + M[15]!
+    const x = center[0]! + (P[v * 3]! - center[0]!) * d.scale + nx * k * swell
+    const y = center[1]! + (P[v * 3 + 1]! - center[1]!) * d.scale + ny * k * swell
+    const z = center[2]! + (P[v * 3 + 2]! - center[2]!) * d.scale + nz * k * swell
+    const cx = M[0]! * x + M[4]! * y + M[8]! * z + M[12]!, cyy = M[1]! * x + M[5]! * y + M[9]! * z + M[13]!
+    const cz = M[2]! * x + M[6]! * y + M[10]! * z + M[14]!, cw = M[3]! * x + M[7]! * y + M[11]! * z + M[15]!
     iw[v] = 1 / cw
     sx[v] = (cx * iw[v]! * 0.5 + 0.5) * w; sy[v] = (1 - (cyy * iw[v]! * 0.5 + 0.5)) * h; sz[v] = cz * iw[v]!
   }
+  const cl = (v: number) => Math.min(1, Math.max(0, v))
   const depth = new Float64Array(w * h).fill(1), px = new Uint8Array(w * h * 4)
   for (let f = 0; f < idx.length; f += 3) {
     const a = idx[f]!, b = idx[f + 1]!, c = idx[f + 2]!
@@ -98,12 +101,19 @@ export function rasterize(pos: Float32Array, idx: Uint32Array, w: number, h: num
       depth[o] = z
       // perspective-correct interpolation of the (unnormalised) vertex normal, then the fragment shader
       const pa = w0 * iw[a]!, pb = w1 * iw[b]!, pc = w2 * iw[c]!, s = pa + pb + pc
-      const n = [0, 1, 2].map(i => (pa * nrm[a * 3 + i]! + pb * nrm[b * 3 + i]! + pc * nrm[c * 3 + i]!) / s)
-      const nl = Math.hypot(n[0]!, n[1]!, n[2]!) || 1
+      // Scalar interpolation preserves the operation order without allocating
+      // arrays per visible pixel. The reference also renders long offline clips.
+      const ai = a * 3, bi = b * 3, ci = c * 3
+      const nx = (pa * nrm[ai]! + pb * nrm[bi]! + pc * nrm[ci]!) / s
+      const ny = (pa * nrm[ai + 1]! + pb * nrm[bi + 1]! + pc * nrm[ci + 1]!) / s
+      const nz = (pa * nrm[ai + 2]! + pb * nrm[bi + 2]! + pc * nrm[ci + 2]!) / s
+      const nl = Math.hypot(nx, ny, nz) || 1
       const Lg = d.lights
-      const lv = Lg ? [0, 1, 2].map(i => (pa * Lg[a * 3 + i]! + pb * Lg[b * 3 + i]! + pc * Lg[c * 3 + i]!) / s) : l
-      const dd = Math.abs((n[0]! * lv[0]! + n[1]! * lv[1]! + n[2]! * lv[2]!) / nl)
-      const C = d.colours, cl = (v: number) => Math.min(1, Math.max(0, v))
+      const lx = Lg ? (pa * Lg[ai]! + pb * Lg[bi]! + pc * Lg[ci]!) / s : l[0]!
+      const ly = Lg ? (pa * Lg[ai + 1]! + pb * Lg[bi + 1]! + pc * Lg[ci + 1]!) / s : l[1]!
+      const lz = Lg ? (pa * Lg[ai + 2]! + pb * Lg[bi + 2]! + pc * Lg[ci + 2]!) / s : l[2]!
+      const dd = Math.abs((nx * lx + ny * ly + nz * lz) / nl)
+      const C = d.colours
       for (let k = 0; k < 3; k++) {
         const base = C ? (pa * cl(C[a * 3 + k]!) + pb * cl(C[b * 3 + k]!) + pc * cl(C[c * 3 + k]!)) / s : d.tint[k]!
         px[o * 4 + k] = Math.round(cl(base * (0.25 + 0.75 * dd)) * 255)
