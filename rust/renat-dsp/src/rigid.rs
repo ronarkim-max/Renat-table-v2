@@ -27,10 +27,10 @@ const MIN_STRIKE: f32 = 0.05;
 /// How touching pieces are joined (mesh_view ≥ 0.1.21 `joints`): not at all, by balls (they turn about the
 /// point), or welded (one solid of several pieces; it can still strike others).
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum JointKind { #[default] None, Ball, Weld }
+pub enum JointKind { #[default] None, Ball, Weld, /** turns only about `Joints::axis` (a door, a wheel, a seesaw) */ Hinge }
 /// Joints and how close (m, at rest) two pieces, or a piece and the solid, must come to be joined.
 #[derive(Clone, Copy, Default, Debug)]
-pub struct Joints { pub kind: JointKind, pub reach: f32 }
+pub struct Joints { pub kind: JointKind, pub reach: f32, /** a hinge's axis at rest (unit) */ pub axis: [f32; 3] }
 
 /// A run of rigid pieces from rest (step 0), stepped forward with the signals per step.
 pub struct Rigid {
@@ -349,6 +349,7 @@ impl Rigid {
         if joints.kind != JointKind::None && joints.reach > 0.0 {
             let make = |a: Vector, b: Vector| -> GenericJoint {
                 match joints.kind { JointKind::Weld => FixedJointBuilder::new().local_anchor1(a).local_anchor2(b).contacts_enabled(false).build().into(),
+                    JointKind::Hinge => RevoluteJointBuilder::new(Vector::new(joints.axis[0], joints.axis[1], joints.axis[2])).local_anchor1(a).local_anchor2(b).contacts_enabled(false).build().into(),
                     _ => SphericalJointBuilder::new().local_anchor1(a).local_anchor2(b).contacts_enabled(false).build().into() }
             };
             let ov = |b: usize| Vector::new(origin[b][0], origin[b][1], origin[b][2]);
@@ -392,9 +393,12 @@ impl Rigid {
                     if *k == 0 { continue }
                     let p = *acc / *k as f32;
                     ij.insert(ground, handles[b], make(p - g0, p - ov(b)), true);
-                    // a piece hung from the solid no longer touches it (a chime does not rub its ceiling)
-                    let cs: Vec<ColliderHandle> = bodies[handles[b]].colliders().to_vec();
-                    for c in cs { colliders[c].set_collision_groups(InteractionGroups::new(Group::GROUP_2, Group::ALL ^ Group::GROUP_1, InteractionTestMode::And)) }
+                    // a piece hung from the solid by a ball no longer touches it (a chime does not rub its ceiling); a hinged
+                    // or welded one still does (a seesaw's plank stops on the ground)
+                    if joints.kind == JointKind::Ball {
+                        let cs: Vec<ColliderHandle> = bodies[handles[b]].colliders().to_vec();
+                        for c in cs { colliders[c].set_collision_groups(InteractionGroups::new(Group::GROUP_2, Group::ALL ^ Group::GROUP_1, InteractionTestMode::And)) }
+                    }
                 }
             }
         }
@@ -607,7 +611,7 @@ mod tests {
         // gravity and a push along x for the first quarter second
         let force = renat_ir::compile_motion("vec3(s1 * 6, 0, -9.8)").unwrap();
         let mut sig = vec![[1.0, 0.0, 0.0, 0.0]; 30]; sig.extend(vec![[0.0; 4]; 450]);
-        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.2, 0.5, 0.0, 1.0 / 120.0, Joints { kind: JointKind::Ball, reach: 0.06 }).unwrap();
+        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.2, 0.5, 0.0, 1.0 / 120.0, Joints { kind: JointKind::Ball, reach: 0.06, axis: [0.0; 3] }).unwrap();
         let mut poses = Vec::new();
         r.step(&force, &sig, Some(&mut poses));
         // the chain stays together: the holds are at corners (each centre 0.18 from its hold), so each centre stays
@@ -627,7 +631,7 @@ mod tests {
         eprintln!("chain digest {dg:016x}");
         assert_eq!(dg, CHAIN_DIGEST, "a hung chain differs from the Linux run");
         // welded: the pushed chain moves as one stiff piece (the bottom stays under the top)
-        let mut w = Rigid::with_joints(&v, &f, None, [0.0; 4], 0.2, 0.5, 0.0, 1.0 / 120.0, Joints { kind: JointKind::Weld, reach: 0.06 }).unwrap();
+        let mut w = Rigid::with_joints(&v, &f, None, [0.0; 4], 0.2, 0.5, 0.0, 1.0 / 120.0, Joints { kind: JointKind::Weld, reach: 0.06, axis: [0.0; 3] }).unwrap();
         let mut wp = Vec::new();
         w.step(&renat_ir::compile_motion("vec3(2, 0, 0)").unwrap(), &vec![[0.0; 4]; 60], Some(&mut wp));
         let o = 59 * 21;
@@ -719,7 +723,7 @@ mod tests {
         for x in &v { for b in x.to_bits().to_le_bytes() { ds = (ds ^ b as u64).wrapping_mul(0x100000001b3) } }
         let solid = renat_ir::compile("1.0 - p.z", renat_ir::Ty::F).unwrap();
         let force = renat_ir::compile_motion("(0.6 + 5.0 * (1.0 - r.z)) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)").unwrap();
-        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
+        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05, axis: [0.0; 3] }).unwrap();
         assert_eq!(r.count(), 2);
         let sig: Vec<[f32; 4]> = (0..960).map(|k| { let t = k as f32 / 240.0; [libm::sinf(t * 1.3) * 1.2, libm::cosf(t * 0.7) * 0.9, 0.0, 0.0] }).collect();
         let mut p = Vec::new();
@@ -738,7 +742,7 @@ mod tests {
         renat_ir::polygon::refine(&field, &mut v, [0.0; 4], 0.0, 2.1 / 128.0);
         let solid = renat_ir::compile("1.0 - p.z", renat_ir::Ty::F).unwrap();
         let force = renat_ir::compile_motion("(0.6 + 5.0 * (1.0 - r.z)) * (vec3(s1, s2, 0.0) - v) + vec3(0.0, 0.0, -9.8)").unwrap();
-        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
+        let mut r = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05, axis: [0.0; 3] }).unwrap();
         assert_eq!(r.count(), 5);
         let mut dh: u64 = 0xcbf29ce484222325;
         for h in &r.handles { for c in r.bodies[*h].colliders() { if let Some(cp) = r.colliders[*c].shape().as_convex_polyhedron() { for q in cp.points() { for x in [q.x, q.y, q.z] { for b in x.to_bits().to_le_bytes() { dh = (dh ^ b as u64).wrapping_mul(0x100000001b3) } } } } } }
@@ -753,7 +757,7 @@ mod tests {
         // 1957 4362 b92d e56f 9fc7 5d07 ecd4 1864 68a1 6804 dbfc, no-ccd = run
         let mut marks = Vec::new();
         for c in p.chunks(100 * 5 * 7) { let mut d: u64 = 0xcbf29ce484222325; for x in c { for b in x.to_bits().to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } } marks.push(format!("{:04x}", d & 0xffff)) }
-        let mut r2 = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05 }).unwrap();
+        let mut r2 = Rigid::with_joints(&v, &f, Some(&solid), [0.0; 4], 0.4, 0.2, 0.08, 1.0 / 240.0, Joints { kind: JointKind::Ball, reach: 0.05, axis: [0.0; 3] }).unwrap();
         for h in r2.handles.clone() { r2.bodies[h].enable_ccd(false) }
         let mut p2 = Vec::new();
         r2.step(&force, &sig, Some(&mut p2));
@@ -779,6 +783,27 @@ mod tests {
             let about = |m: &MassProperties| { let l = m.principal_inertia_local_frame.inverse() * ax; l.x * l.x * m.principal_inertia().x + l.y * l.y * m.principal_inertia().y + l.z * l.z * m.principal_inertia().z };
             assert!((about(&a) - about(&b)).abs() < 1e-4 * y[2], "about an axis {} {}", about(&a), about(&b));
         }
+    }
+    #[test]
+    fn a_hinge_turns_only_about_its_axis() {
+        // a plank lying on the floor near z = −1, hinged to it about y at its middle: a weight-like push down on its +x end
+        // tips it about y only (no turn about x or z)
+        let (mut v, mut f) = (Vec::new(), Vec::new());
+        let b = 0u32;
+        for k in 0..8 { v.extend_from_slice(&[if k & 1 == 1 { 0.8 } else { -0.8 }, if k & 2 == 2 { 0.1 } else { -0.1 }, if k & 4 == 4 { -0.86 } else { -0.94 }]) }
+        for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
+        let floor = renat_ir::compile("p.z + 1", renat_ir::Ty::F).unwrap();
+        let force = renat_ir::compile_motion("vec3(0, 0, -9.8 - 30.0 * step(0.0, p.x) * step(t, 0.3))").unwrap();
+        let mut r = Rigid::with_joints(&v, &f, Some(&floor), [0.0; 4], 0.0, 0.5, 0.0, 1.0 / 240.0, Joints { kind: JointKind::Hinge, reach: 0.08, axis: [0.0, 1.0, 0.0] }).unwrap();
+        let mut p = Vec::new();
+        r.step(&force, &vec![[0.0; 4]; 120], Some(&mut p));
+        let q = &p[p.len() - 4..];
+        assert!(q[1].abs() > 0.01, "tipped about y: {q:?}");
+        assert!(q[0].abs() < 1e-3 && q[2].abs() < 1e-3, "not about x or z: {q:?}");
+        // the hinge point (the bottom face's middle, 4 cm under the plank's centre) stays where it was
+        let (t, qq) = (Vector::new(p[p.len() - 7], p[p.len() - 6], p[p.len() - 5]), Rotation::from_xyzw(q[0], q[1], q[2], q[3]));
+        let hinge = qq * Vector::new(0.0, 0.0, -0.04) + t;
+        assert!((hinge - Vector::new(0.0, 0.0, -0.94)).length() < 0.01, "stays on its hinge: {hinge:?}");
     }
     #[test]
     fn pieces_are_the_connected_parts() {

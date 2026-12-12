@@ -352,6 +352,8 @@ fn main() {
 /// The joints of a rigid run ("joints": "balls" | "welds", "reach" in metres; mesh_view ≥ 0.1.21).
 fn joints_of(req: &Value) -> renat_dsp::rigid::Joints {
     use renat_dsp::rigid::{JointKind, Joints};
-    let kind = match req["joints"].as_str() { Some("balls") => JointKind::Ball, Some("welds") => JointKind::Weld, _ => JointKind::None };
-    Joints { kind, reach: (req["reach"].as_f64().unwrap_or(0.05) as f32).clamp(0.0, 1.0) }
+    let kind = match req["joints"].as_str() { Some("balls") => JointKind::Ball, Some("welds") => JointKind::Weld, Some("hinges") => JointKind::Hinge, _ => JointKind::None };
+    // a hinge's axis at rest (mesh_view ≥ 0.1.24 "hinge_axis": x | y | z)
+    let axis = match req["axis"].as_str() { Some("x") => [1.0, 0.0, 0.0], Some("z") => [0.0, 0.0, 1.0], _ => [0.0, 1.0, 0.0] };
+    Joints { kind, reach: (req["reach"].as_f64().unwrap_or(0.05) as f32).clamp(0.0, 1.0), axis }
 }

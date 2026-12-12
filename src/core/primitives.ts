@@ -423,7 +423,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -484,7 +484,9 @@ const DEFS: Def[] = [
       // 0.1.21: joints between pieces (bodies: pieces): pieces that come within `reach` (m) of each other at rest are
       // joined where they come closest — 'balls' turn freely about that point (chains, pendulums, mobiles), 'welds'
       // hold (a solid of several pieces). A piece within reach of the solid is held by it there (hung from a ceiling)
-      ENUM('joints', 'none', ['none', 'balls', 'welds']),
+      // 0.1.24: 'hinges' turn only about `hinge_axis` (at rest): a door, a wheel on its axle, a seesaw on its fulcrum
+      ENUM('joints', 'none', ['none', 'balls', 'welds', 'hinges']),
+      ENUM('hinge_axis', 'y', ['x', 'y', 'z']),
       { id: 'reach', type: 'number', default: 0.05, range: [0, 1], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.14: how the form is rendered (V2-IMPL-27): 'plain' (one light term, as before) or 'studio' (Three.js:
       // physical material, environment light, soft shadows, ambient occlusion, AgX). The material's values are

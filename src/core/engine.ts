@@ -53,7 +53,7 @@ export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: n
   const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60)))
   const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz)), fl = motionFlags(man)
   const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
-  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'pieces' ? { rigid: true, ...(p['joints'] === 'balls' || p['joints'] === 'welds' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05) } : {}) } : {}) }
+  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'pieces' ? { rigid: true, ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
 }
 
 export interface NodeResult {
