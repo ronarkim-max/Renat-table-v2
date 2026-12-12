@@ -10,6 +10,7 @@ renat-core = { path = "../renat-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 libm = "0.2"
+wasmi = { version = "=2.0.6", default-features = false, features = ["std", "validate", "deterministic"] }   # runs Faust programs (the same WebAssembly as the TypeScript side)
 renat-ir = { path = "../renat-ir" }
 cpal = { version = "0.15", optional = true }
 

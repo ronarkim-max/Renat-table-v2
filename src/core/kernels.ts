@@ -686,6 +686,102 @@ export class AudioOut implements RtKernel {
   }
 }
 
+// ---------------------------------------------------------------- Faust
+
+/** A Faust program compiled to WebAssembly (by the host with the Faust compiler, @grame/faustwasm), keyed by
+ *  faustKey(code). The same bytes run in the host and in the AudioWorklet; WebAssembly's float arithmetic is
+ *  deterministic, so both give the same samples. */
+export interface FaustCompiled { bytes: Uint8Array; meta: { size: number; inputs: number; outputs: number; controls: { index: number; address: string; init: number; min: number; max: number; button: boolean }[] }; module?: WebAssembly.Module }
+export const FAUST: Map<string, FaustCompiled> = new Map()
+/** why a program did not compile, by key */
+export const FAUST_ERRORS: Map<string, string> = new Map()
+let faustCompiler: ((code: string) => Promise<FaustCompiled>) | null = null
+/** The host gives the compiler (core has none: it runs in the AudioWorklet too). */
+export function setFaustCompiler(f: (code: string) => Promise<FaustCompiled>): void { faustCompiler = f }
+/** Compile a program once (outside any realtime callback); a failure is kept as the node's error. */
+export async function ensureFaust(code: string): Promise<void> {
+  const key = faustKey(code)
+  if (FAUST.has(key) || FAUST_ERRORS.has(key)) return
+  if (!faustCompiler) { FAUST_ERRORS.set(key, 'no Faust compiler in this host'); return }
+  try { FAUST.set(key, await faustCompiler(code)) } catch (e) { FAUST_ERRORS.set(key, String((e as Error).message ?? e).slice(0, 2000)) }
+}
+/** FNV-1a 64 of the program text (a cache key, not a security hash) */
+export function faustKey(code: string): string {
+  let h = 0xcbf29ce484222325n
+  for (let i = 0; i < code.length; i++) { h ^= BigInt(code.charCodeAt(i)); h = (h * 0x100000001b3n) & 0xffffffffffffffffn }
+  return 'f' + h.toString(16).padStart(16, '0')
+}
+/** The Faust controls of a meta JSON (sliders, number boxes, buttons, checkboxes), in address order. */
+export function faustControls(meta: any): FaustCompiled['meta']['controls'] {
+  const out: FaustCompiled['meta']['controls'] = []
+  const walk = (items: any[]) => { for (const it of items ?? []) { if (it.items) walk(it.items); else if (typeof it.index === 'number' && /slider|nentry|button|checkbox/.test(it.type)) out.push({ index: it.index, address: it.address, init: it.init ?? 0, min: it.min ?? 0, max: it.max ?? 1, button: it.type === 'button' || it.type === 'checkbox' }) } }
+  walk(meta.ui)
+  return out.sort((a, b) => (a.address < b.address ? -1 : a.address > b.address ? 1 : 0))
+}
+
+const FAUST_SUB = 32 // controls are read on a fixed grid of 32 samples counted from the start (block size does not matter)
+/**
+ * A Faust program as a node: in1, in2 (audio) into its inputs, k1..k4 (control) onto its first four controls in
+ * address order (a button/checkbox is on above 0.5), its first two outputs to out1, out2. The DSP state is the
+ * module's memory below `size`, so a snapshot restores it exactly.
+ */
+export class Faust implements RtKernel {
+  private ex: any = null; private mem: Uint8Array | null = null; private f32: Float32Array | null = null
+  private meta: FaustCompiled['meta'] | null = null; private ptrs = 0; private bufs: number[] = []; private nIn = 0; private nOut = 0
+  private t = 0; private err = ''; private ar = 48000; private cr = 100
+  // control inputs arrive at their own rate in pieces: how many each has given, and its last value
+  private cBase = [0, 0, 0, 0]; private cLast = [0, 0, 0, 0]
+  init(p: Record<string, any>, _seed: number, rate: number, _mb: number, inRate?: number): void {
+    this.ar = rate; this.cr = inRate ?? 100; this.cBase = [0, 0, 0, 0]; this.cLast = [0, 0, 0, 0]
+    const key = faustKey(String(p.code ?? '')), c = FAUST.get(key)
+    if (!c) { this.err = FAUST_ERRORS.get(key) ?? 'Faust program not compiled yet'; return }
+    c.module ??= new WebAssembly.Module(c.bytes as BufferSource)
+    const inst = new WebAssembly.Instance(c.module, {})
+    this.ex = inst.exports; this.meta = c.meta
+    this.nIn = c.meta.inputs; this.nOut = c.meta.outputs
+    // after the DSP: the channel pointer arrays, then one FAUST_SUB-sample buffer per channel
+    const base = (c.meta.size + 15) & ~15, chans = this.nIn + this.nOut, need = base + 8 * chans + 4 * FAUST_SUB * chans + 16
+    const memory = this.ex.memory as WebAssembly.Memory
+    if (memory.buffer.byteLength < need) memory.grow(Math.ceil((need - memory.buffer.byteLength) / 65536))
+    this.mem = new Uint8Array(memory.buffer); this.f32 = new Float32Array(memory.buffer)
+    this.ptrs = base
+    const dv = new DataView(memory.buffer)
+    this.bufs = []
+    for (let k = 0; k < chans; k++) { const b = base + 8 * chans + 4 * FAUST_SUB * k; this.bufs.push(b); dv.setInt32(base + 4 * k, b, true) }
+    this.ex.init(0, Math.round(rate))
+    this.t = 0
+  }
+  set(): void {}
+  process(ins: (Float64Array | null)[], _inN: number[], outs: Float64Array[], n: number): void {
+    if (!this.ex) { for (const o of outs) o.fill(0, 0, n); return }
+    const f = this.f32!, ctl = this.meta!.controls
+    let i = 0
+    while (i < n) {
+      const m = Math.min(n - i, FAUST_SUB - (this.t % FAUST_SUB))
+      // each control is the control sample at this absolute time (as ToAudio reads it), on a 32-sample grid
+      if (this.t % FAUST_SUB === 0) for (let k = 0; k < 4 && k < ctl.length; k++) {
+        const x = ins[2 + k], xn = _inN[2 + k] ?? 0
+        if (!x) continue
+        const at = Math.floor((this.t * this.cr) / this.ar) - this.cBase[k]!
+        const v = at < 0 ? this.cLast[k]! : xn > 0 ? x[Math.min(xn - 1, at)]! : this.cLast[k]!
+        this.ex.setParamValue(0, ctl[k]!.index, ctl[k]!.button ? (v > 0.5 ? 1 : 0) : v)
+      }
+      for (let c = 0; c < this.nIn; c++) { const x = c < 2 ? ins[c] : null, o = this.bufs[c]! >> 2; for (let j = 0; j < m; j++) f[o + j] = x ? x[i + j]! : 0 }
+      this.ex.compute(0, m, this.ptrs, this.ptrs + 4 * this.nIn)
+      for (let c = 0; c < 2; c++) { const out = outs[c]!; if (c < this.nOut) { const o = this.bufs[this.nIn + c]! >> 2; for (let j = 0; j < m; j++) out[i + j] = f[o + j]! } else out.fill(0, i, i + m) }
+      i += m; this.t += m
+    }
+    for (let k = 0; k < 4; k++) { const x = ins[2 + k], xn = _inN[2 + k] ?? 0; if (x && xn > 0) { this.cLast[k] = x[xn - 1]!; this.cBase[k]! += xn } }
+  }
+  snapshot(): Record<string, unknown> { return { t: this.t, cBase: [...this.cBase], cLast: [...this.cLast], ...(this.mem ? { dsp: Array.from(this.mem.subarray(0, this.meta!.size)) } : {}) } }
+  restore(s: any): void {
+    this.t = Number(s?.t ?? 0); if (Array.isArray(s?.cBase)) this.cBase = s.cBase.map(Number); if (Array.isArray(s?.cLast)) this.cLast = s.cLast.map(Number)
+    if (this.mem && Array.isArray(s?.dsp)) this.mem.set(s.dsp, 0)
+  }
+  reset(): void { if (this.ex) this.ex.instanceClear(0); this.t = 0; this.cBase = [0, 0, 0, 0]; this.cLast = [0, 0, 0, 0] }
+  error(): string { return this.err }
+}
+
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place, Faust,
 }

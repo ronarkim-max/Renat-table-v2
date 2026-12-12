@@ -1,0 +1,96 @@
+/**
+ * The `faust` primitive: a program in Faust, compiled by the host to WebAssembly, run in the batch render and
+ * the realtime graph with the same samples; its whole state is restorable; a program that does not compile
+ * fails its node with the compiler's words.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { lowerAct } from '../src/core/act.ts'
+import { buildRtPlan } from '../src/core/rtplan.ts'
+import { RtGraph } from '../src/core/rtgraph.ts'
+import { Session } from '../src/host/session.ts'
+import { tmp } from './helpers.ts'
+
+const KS = `import("stdfaust.lib");
+freq = hslider("freq", 220, 50, 1000, 0.01);
+gate = button("gate");
+process = no.noise * en.ar(0.001, 0.005, gate) : pm.ks(pm.f2l(freq), 0.4) * 0.3 <: _, _;`
+
+async function piece(t: any, code = KS) {
+  const s = Session.create(tmp(t), 'faust'); t.after(() => s.close())
+  const h = s.store.current.head
+  const r = lowerAct(s.store.current.content, s.store.registry, `clock rate=200 duration=2 audio=48000
+pulse = oscillator(freq=2, shape=square, amp=0.5, offset=0.5)
+pitch = steps(values="220 330")
+ks = faust(code=${JSON.stringify(code)})
+spk = audio_out(gain=0.5)
+pulse -> ks.k2; pulse -> pitch.clock; pitch.value -> ks.k1
+ks.out1 -> spk.left; ks.out2 -> spk.right`)
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.ok(s.commit({ commandId: 'p', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'p', ops: r.ops }).ok)
+  return s
+}
+
+test('a plucked string in Faust: it sounds, plays the two pitches it is given, and runs live with the same samples', async t => {
+  const s = await piece(t)
+  const out = await s.render()
+  assert.equal(out.nodes.ks!.status, 'ok', out.nodes.ks!.error)
+  const y = out.nodes.ks!.outputs.out1 as Float64Array
+  assert.equal(y.length, 96000)
+  assert.ok(y.some(v => Math.abs(v) > 0.05), 'it sounds')
+  // k1 (freq, first control in address order) follows the step sequencer: 220 then 330 Hz plucks
+  const { pitchAt } = await import('../src/core/features.ts')
+  const at = (t0: number) => pitchAt(y, 48000, Math.round(t0 * 48000), 4800)?.hz ?? 0
+  assert.ok(Math.abs(at(0.05) - 220) < 3 && Math.abs(at(0.55) - 330) < 4, `${at(0.05)} ${at(0.55)}`)
+  // the realtime graph: the same program from the plan's bytes, sample for sample with the batch render
+  const plan = buildRtPlan(s.store.current.content, s.store.registry, out, false)
+  assert.ok(plan.faust && Object.keys(plan.faust).length === 1)
+  const g = new RtGraph(JSON.parse(JSON.stringify(plan)), 128)
+  const L = new Float32Array(128), R = new Float32Array(128), got: number[] = []
+  for (let i = 0; i < 48000; i += 128) { g.process([L, R], 128); for (const v of L) got.push(v) }
+  const want = out.nodes.spk!.outputs.out_left as Float64Array
+  let worst = 0
+  for (let i = 0; i < 48000; i++) worst = Math.max(worst, Math.abs(got[i]! - Math.fround(want[i]!)))
+  assert.ok(worst < 1e-6, `live vs batch: ${worst}`)
+})
+
+test('its state is the program memory: a snapshot mid-way continues exactly', async t => {
+  const s = await piece(t)
+  const { KERNELS, ensureFaust, FAUST, faustKey } = await import('../src/core/kernels.ts')
+  await ensureFaust(KS)
+  assert.ok(FAUST.has(faustKey(KS)), 'compiled')
+  const mk = () => { const k = new KERNELS.Faust!(); k.init({ code: KS }, 0, 48000, 64); return k }
+  const a = mk(), b = mk()
+  const gate = new Float64Array(64).fill(1), outA = [new Float64Array(64), new Float64Array(64)], outB = [new Float64Array(64), new Float64Array(64)]
+  for (let i = 0; i < 10; i++) a.process([null, null, null, gate, null, null], [0, 0, 0, 64, 0, 0], outA, 64)
+  const snap = JSON.parse(JSON.stringify(a.snapshot!()))
+  b.restore!(snap)
+  assert.ok(outA[0]!.some(v => v !== 0), 'it was sounding')
+  for (let i = 0; i < 20; i++) { a.process([null, null, null, null, null, null], [0, 0, 0, 0, 0, 0], outA, 64); b.process([null, null, null, null, null, null], [0, 0, 0, 0, 0, 0], outB, 64); assert.deepEqual(outB[0], outA[0], `block ${i}`) }
+  void s
+})
+
+test('a program that does not compile fails its node with the compiler\'s message; the rest still renders', async t => {
+  const s = await piece(t, 'process = os.osc(;')
+  const out = await s.render()
+  assert.equal(out.nodes.ks!.status, 'failed')
+  assert.match(out.nodes.ks!.error ?? '', /Faust/)
+  assert.equal(out.nodes.pulse!.status, 'ok')
+})
+
+test('the Rust graph runs the same program bytes (wasmi) with the same samples as the TypeScript graph', async t => {
+  const { RustEngine } = await import('../src/host/rust-engine.ts')
+  if (!RustEngine.locate()) return t.skip('renat-engine not built')
+  const s = await piece(t)
+  const out = await s.render()
+  const plan = buildRtPlan(s.store.current.content, s.store.registry, out, false)
+  const eng = new RustEngine(RustEngine.locate()!); t.after(() => eng.close())
+  const r = await eng.request({ cmd: 'render', plan: JSON.parse(JSON.stringify(plan)), frames: 48000, block: 128 })
+  const left = new Float32Array(Buffer.from(r.left, 'base64').buffer.slice(0))
+  const g = new RtGraph(JSON.parse(JSON.stringify(plan)), 128)
+  const L = new Float32Array(128), R = new Float32Array(128)
+  let worst = 0, sum = 0
+  for (let i = 0; i < 48000; i += 128) { g.process([L, R], 128); for (let j = 0; j < 128; j++) { worst = Math.max(worst, Math.abs(L[j]! - left[i + j]!)); sum += Math.abs(left[i + j]!) } }
+  assert.ok(sum > 100, 'Rust side sounds')
+  assert.equal(worst, 0, `TS vs Rust: ${worst}`)
+})

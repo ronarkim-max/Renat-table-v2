@@ -44,7 +44,8 @@ function lex(s: string): Tok[] | string {
     if (c === ' ' || c === '\t') { i++; continue }
     if (c === '"') {
       let j = i + 1, v = ''
-      while (j < s.length && s[j] !== '"') { if (s[j] === '\\' && j + 1 < s.length) { v += s[j + 1]; j += 2 } else v += s[j++] }
+      // JSON-style escapes: \n \t \" \\ (a program text keeps its lines inside one statement)
+      while (j < s.length && s[j] !== '"') { if (s[j] === '\\' && j + 1 < s.length) { const e = s[j + 1]!; v += e === 'n' ? '\n' : e === 't' ? '\t' : e; j += 2 } else v += s[j++] }
       if (j >= s.length) return 'a text in quotes is not closed'
       out.push({ k: 'str', v }); i = j + 1; continue
     }
@@ -64,10 +65,14 @@ function statements(text: string): { line: number; toks: Tok[] | string }[] {
   const out: { line: number; toks: Tok[] | string }[] = []
   for (const { line, text: raw } of expand(text)) {
     // a # inside quotes is text
+    // quotes: a backslash takes the next character as text (\" does not end the text)
     let s = '', q = false
-    for (const ch of raw) { if (ch === '"') q = !q; if (ch === '#' && !q) break; s += ch }
+    for (let i = 0; i < raw.length; i++) { const ch = raw[i]!; if (q && ch === '\\') { s += ch + (raw[i + 1] ?? ''); i++; continue } if (ch === '"') q = !q; if (ch === '#' && !q) break; s += ch }
     let part = '', inQ = false
-    for (const ch of s + ';') {
+    const t = s + ';'
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i]!
+      if (inQ && ch === '\\') { part += ch + (t[i + 1] ?? ''); i++; continue }
       if (ch === '"') inQ = !inQ
       if (ch === ';' && !inQ) { if (part.trim()) out.push({ line, toks: lex(part.trim()) }); part = '' } else part += ch
     }
@@ -119,6 +124,7 @@ function subst(t: string, env: Record<string, number>, line: number): string {
   let out = '', q = false
   for (let i = 0; i < t.length; i++) {
     const c = t[i]!
+    if (q && c === '\\') { out += c + (t[i + 1] ?? ''); i++; continue }
     if (c === '"') q = !q
     if (c === '#' && !q) { out += t.slice(i); break }
     if (c === '{' && !q) { const j = t.indexOf('}', i); if (j < 0) throw new Error(`line ${line}: '{' is not closed`); const v = arith(t.slice(i + 1, j), env, line); out += Number.isInteger(v) ? String(v) : String(+v.toPrecision(9)); i = j; continue }
@@ -641,7 +647,7 @@ export function actGbnf(reg: Registry): string {
     'node ::= name | "\\"" [^"\\n]{1,40} "\\"" | "[" name "]"',
     'end ::= node ("." name)?',
     'num ::= "-"? [0-9]{1,9} ("." [0-9]{1,6})? ([eE] [-+]? [0-9]{1,2})?',
-    'str ::= "\\"" [^"\\n\\\\]{0,200} "\\""',
+    'str ::= "\\"" ([^"\\\\\\n] | "\\\\" ["\\\\nt]){0,4000} "\\""',
     'int ::= "-"? [0-9]{1,9}',
     'val ::= num | str | "true" | "false" | name',
     'set ::= node "." name ws "=" ws val',

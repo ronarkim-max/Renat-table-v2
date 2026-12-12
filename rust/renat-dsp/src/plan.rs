@@ -56,6 +56,8 @@ pub struct RtPlan {
     #[serde(default)] pub live_inputs: Vec<LiveInput>,
     /// motions a live take moves: stepped on the host while the live input is on (src/core/rtplan.ts)
     #[serde(default)] pub live_motion: Vec<LiveMotion>,
+    /// compiled Faust programs by key (rtgraph.ts RtPlan.faust)
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub faust: Option<serde_json::Value>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LiveMotion { pub node: String, pub hz: f64, pub outs: Vec<String> }

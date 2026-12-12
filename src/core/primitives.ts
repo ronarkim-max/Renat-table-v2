@@ -61,6 +61,8 @@ export class KernelInstance implements Instance {
     if (!this.k || this.rate !== rate) {
       this.k = new this.ctor()
       this.k.init(this.params, this.seed, rate, Math.max(1, n), this.inRate?.(rate))
+      const bad = (this.k as { error?(): string }).error?.()
+      if (bad) { this.k = null; throw new Error(bad) }
       this.rate = rate
       if (this.pending !== null) { this.k.restore?.(this.pending); this.pending = null }
     }
@@ -396,6 +398,15 @@ const DEFS: Def[] = [
     ],
   },
   {
+    // a sound written in Faust (faust.grame.fr), compiled by the host to WebAssembly and run in the batch render
+    // and live alike (V2-IMPL-24): the language RENAT AI and people can write DSP in, without a new engine here
+    name: 'faust', title: 'Faust program', kernel: 'Faust', capabilities: ['signal.dsp', 'signal.generate', 'signal.process'], stateful: true,
+    state_schema: { t: 'samples since the start', dsp: "the program's memory (its whole state)" },
+    ports: [audio('in1', 'in', '1', { optional: true }), audio('in2', 'in', '1', { optional: true }),
+      ...[1, 2, 3, 4].map(k => sig(`k${k}`, 'in', '1', { optional: true })), audio('out1', 'out'), audio('out2', 'out')],
+    parameters: [{ id: 'code', type: 'string', default: 'import("stdfaust.lib");\nprocess = os.osc(220) * 0.2 <: _, _;', update: 'rebuild', modulatable: false }],
+  },
+  {
     name: 'steps', title: 'Step sequencer', kernel: 'Steps', capabilities: ['signal.sequence', 'signal.generate', POLY], stateful: true,
     state_schema: { idx: 'step (−1 before the first clock edge)', prev: 'last clock input', prevR: 'last reset input' },
     ports: [sig('clock', 'in', '1', { optional: true }), sig('reset', 'in', '1', { optional: true }), sig('value', 'out'), sig('gate', 'out')],
@@ -527,7 +538,7 @@ function kernelInstance(ctor: new () => RtKernel, kernelName: string, ports: Por
   const outs = ports.filter(p => p.direction === 'out').map(p => p.id)
   // rate converters need the other side's rate: it is the clock of the other domain
   const other = kernelName === 'ToAudio' ? (r: number) => (r === CLOCK_HINT.audio ? CLOCK_HINT.control : CLOCK_HINT.control)
-    : kernelName === 'ToControl' ? () => CLOCK_HINT.audio : undefined
+    : kernelName === 'ToControl' ? () => CLOCK_HINT.audio : kernelName === 'Faust' ? () => CLOCK_HINT.control : undefined
   return new KernelInstance(ctor, ins, outs, other)
 }
 

@@ -1378,6 +1378,37 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   return box
 }
 
+/**
+ * A Faust program (the faust node's code): a text box compiled by the host's Faust compiler as you type, with
+ * the compiler's message, or the program's inputs, outputs and controls (k1..k4 in this order). Ctrl+Enter or
+ * leaving the box commits.
+ */
+function faustEditor(node: string, c: ControlSpec): HTMLElement {
+  const box = document.createElement('div')
+  box.className = 'expr'
+  const ta = document.createElement('textarea')
+  ta.rows = 8; ta.spellcheck = false; ta.value = String(c.value ?? ''); ta.disabled = !c.editable
+  ta.setAttribute('aria-label', c.label)
+  const note = document.createElement('div')
+  note.className = 'expr-note'
+  let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
+  const check = () => {
+    const my = ++seq
+    api('/api/faust/check', { code: ta.value }).then((r: any) => {
+      if (my !== seq) return
+      if (r.ok) { note.classList.remove('bad'); note.textContent = `컴파일됨 · 입력 ${r.inputs} · 출력 ${r.outputs}${r.controls.length ? ` · ${r.controls.slice(0, 4).map((x: any, i: number) => `k${i + 1} ${x.address.split('/').at(-1)}`).join(' · ')}` : ''}` }
+      else { note.classList.add('bad'); note.textContent = r.message }
+    }, () => { if (my === seq) { note.textContent = '호스트에 닿지 않음'; note.classList.add('bad') } })
+  }
+  ta.oninput = () => { clearTimeout(timer); timer = setTimeout(check, 300) }
+  const save = () => { if (ta.value !== String(c.value ?? '')) commit(`${c.label}: Faust 프로그램`, [{ op: 'setParam', node, param: c.id, value: ta.value }]) }
+  ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save() } }
+  ta.onblur = save
+  box.append(ta, note)
+  check()
+  return box
+}
+
 /** parameters whose curve editor was opened (kept across inspector redraws) */
 const curvesOpen = new Set<string>()
 type Region = { from_s: number; to_s: number; mode: 'set' | 'add' | 'mul' | 'ramp'; amount: number; to?: number; curve?: 'linear' | 'exp' | 'smooth' }
@@ -1532,6 +1563,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   }
   const fieldShape = c.id === 'field' && view?.content.modules[view?.content.nodes[node]?.module ?? '']?.id === 'renat.prim.field_mesh'
   if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  if (c.id === 'code' && view?.content.modules[view.content.nodes[node]?.module ?? '']?.id === 'renat.prim.faust') { row.append(label, faustEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
   if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room

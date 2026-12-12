@@ -13,7 +13,7 @@
  * Nodes whose module is not realtime-capable (python workers, geometry) are fed in as pre-rendered
  * "external" buffers indexed by timeline position (LCE-01 §5: precompute/cache), never called live.
  */
-import { KERNELS, type RtKernel } from './kernels.ts'
+import { FAUST, KERNELS, type FaustCompiled, type RtKernel } from './kernels.ts'
 import { ARCHIVED_KERNELS } from './primitives-archive/index.ts'
 import { restorable } from './contract.ts'
 
@@ -45,6 +45,8 @@ export interface RtPlan {
   externals: { node: string; port: string; domain: 'audio' | 'control'; data: ArrayLike<number> }[]
   /** which audio signals reach the device (summed per channel) */
   outputs: { node: string; port: string; channel: number; gain: number }[]
+  /** compiled Faust programs the plan's `faust` nodes run (by faustKey of their code): the AudioWorklet has no compiler */
+  faust?: Record<string, { bytes: number[]; meta: FaustCompiled['meta'] }>
   /**
    * Signals the workspace reads live (e.g. the inputs of a mesh_view): the source is a realtime node's
    * output, or a pre-rendered external. Published after every block into the tap buffer.
@@ -214,6 +216,7 @@ export class RtGraph {
     const ctlMax = Math.ceil(maxBlock * ratio) + 2
     this.ctlTmp = new Float64Array(ctlMax)
     plan.nodes.forEach((p, i) => this.index.set(p.id, i))
+    for (const [key, f] of Object.entries(plan.faust ?? {})) if (!FAUST.has(key)) FAUST.set(key, { bytes: Uint8Array.from(f.bytes), meta: f.meta })
     for (const p of plan.nodes) {
       const Ctor = KERNELS[p.kernel] ?? ARCHIVED_KERNELS[p.kernel]
       if (!Ctor) throw new Error(`no realtime kernel ${p.kernel}`)
@@ -222,7 +225,7 @@ export class RtGraph {
       const mb = p.domain === 'audio' ? maxBlock : ctlMax
       // converters need the rate of the other side: ToControl reads audio, ToAudio reads control
       const base = p.kernel.split('@')[0]
-      k.init({ ...p.params }, p.seed, rate, mb, base === 'ToControl' ? plan.audio_hz : base === 'ToAudio' ? plan.control_hz : undefined)
+      k.init({ ...p.params }, p.seed, rate, mb, base === 'ToControl' ? plan.audio_hz : base === 'ToAudio' || base === 'Faust' ? plan.control_hz : undefined)
       // a captured state whose positions are outside its buffers is not taken (as the batch engine and Rust)
       if (p.state && restorable(p.state)) k.restore?.(p.state)
       this.n.push({ plan: p, k, outs: p.outs.map(() => new Float64Array(mb)), ins: p.ins.map(() => null), inN: p.ins.map(() => 0), feeds: [], produced: 0, consumesOtherDomain: p.kernel.split('@')[0] === 'ToControl' })

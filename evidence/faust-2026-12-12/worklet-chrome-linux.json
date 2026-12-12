@@ -1,0 +1,10 @@
+{
+ "browser_render_ms": 29.5,
+ "audio_seconds": 2,
+ "rate": 48000,
+ "nodes": 4,
+ "browser_load_pct": 1.47,
+ "max_abs_diff_vs_node": 0,
+ "peak": 0.40502026677131653,
+ "passed": true
+}

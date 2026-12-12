@@ -152,12 +152,13 @@ impl Graph {
         let ratio = plan.control_hz / plan.audio_hz;
         let ctl_max = (max_block as f64 * ratio).ceil() as usize + 2;
         let mut n: Vec<NodeRt> = Vec::with_capacity(plan.nodes.len());
+        if let Some(f) = plan.faust.as_ref().and_then(|v| v.as_object()) { for (key, v) in f { kernels::faust_register(key, v) } }
         for p in &plan.nodes {
             let audio = p.domain == "audio";
             let rate = if audio { plan.audio_hz } else { plan.control_hz };
             let mb = if audio { max_block } else { ctl_max };
             let base = p.kernel.split('@').next().unwrap_or("");
-            let in_rate = match base { "ToControl" => Some(plan.audio_hz), "ToAudio" => Some(plan.control_hz), _ => None };
+            let in_rate = match base { "ToControl" => Some(plan.audio_hz), "ToAudio" | "Faust" => Some(plan.control_hz), _ => None };
             let mut k = kernels::make(&p.kernel, &p.params, p.seed, rate, in_rate).ok_or_else(|| PlanError(format!("no realtime kernel {}", p.kernel)))?;
             if !p.state.is_null() { k.restore(&p.state) }
             n.push(NodeRt {

@@ -3,6 +3,7 @@
  * every other node (python worker, geometry) contributes its last rendered outputs as pre-rendered
  * buffers. Audio reaches the device only through `audio_out` nodes.
  */
+import { FAUST, faustKey } from './kernels.ts'
 import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
 import { topoOrder, type RenderResult } from './engine.ts'
 import type { Registry } from './registry.ts'
@@ -54,6 +55,10 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
         ins: man.ports.filter(p => p.direction === 'in').map(p => p.id), outs: man.ports.filter(p => p.direction === 'out').map(p => p.id),
         ...(n.regions ? { breaks: paramBreaks(man, n, domainRate(c.clock, d), Math.round(c.clock.duration_s * domainRate(c.clock, d)), c.clock.rate_hz) } : {}),
         live: man.parameters.filter(p => p.update === 'live' && !n.regions?.[p.id]).map(p => p.id) })
+      if (e.manifest.module.id === 'renat.prim.faust') {
+        const key = faustKey(String(n.params.code ?? '')), f = FAUST.get(key)
+        if (f) (plan.faust ??= {})[key] = { bytes: Array.from(f.bytes), meta: f.meta }
+      }
       if (e.manifest.module.id === 'renat.prim.audio_out') {
         plan.outputs.push({ node: id, port: 'out_left', channel: 0, gain: 1 }, { node: id, port: 'out_right', channel: 1, gain: 1 })
       }

@@ -18,6 +18,7 @@ import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import type { ParamValue } from '../core/types.ts'
 import { actDigest, actGbnf, actScope, actSpec, lowerAct, reconcileAct, renderAct } from '../core/act.ts'
+import { compileFaust } from './faust.ts'
 import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -399,6 +400,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
           if (bad.length) return json(422, { ok: false, code: 'bad-shape', message: `shape does not compile: ${bad.map(x => `${x.node}${x.at !== undefined ? ` at ${x.at}` : ''}: ${x.error}`).join('; ')}`, shapes: bad })
         }
         const r = session.commit({ ...b, origin }); return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/faust/check') {
+        // compile a Faust program (nothing changes): the compiler's message, or its inputs, outputs and controls
+        try { const f = await compileFaust(String(b.code ?? '')); return json(200, { ok: true, inputs: f.meta.inputs, outputs: f.meta.outputs, controls: f.meta.controls, bytes: f.bytes.length }) }
+        catch (e) { return json(200, { ok: false, message: (e as Error).message }) }
       }
       if (p === '/api/act') {
         // Act text (src/core/act.ts) → the ordinary typed commands → one commit under the same rules as /api/commit

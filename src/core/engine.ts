@@ -20,6 +20,7 @@ import { domainRate, effectiveManifest, motionFlags, nodeDomain, nodeParams, par
 import { canonical } from './jcs.ts'
 import { KernelInstance, type Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
+import { ensureFaust } from './kernels.ts'
 import type { Registry } from './registry.ts'
 import type { Manifest, NodeDoc, WorkContent } from './types.ts'
 
@@ -310,6 +311,8 @@ export class Engine {
       const rate = domainRate(c.clock, d)
       return { domain: d, rate, n: Math.round(rate * c.clock.duration_s) }
     }
+    // Faust programs are compiled (by the host's compiler, once per program text) before anything runs
+    for (const [id, n] of Object.entries(c.nodes)) if (this.registry.get(n.module)?.manifest.module.id === 'renat.prim.faust' && (!opts.only || opts.only.has(id))) await ensureFaust(String(n.params.code ?? ''))
     for (const unit of units) {
       if (opts.only && !unit.some(id => opts.only!.has(id))) continue
       await this.yieldPoint(c, urgent)

@@ -761,6 +761,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Pan" => Box::new(Pan::new(p)),
         "Place" => Box::new(Place::new(p, rate, version)),
         "Chance" => Box::new(Chance::new(p, seed, rate)),
+        "Faust" => Box::new(Faust::new(p, rate, in_rate)),
         _ => return None,
     })
 }
@@ -772,4 +773,105 @@ mod tests {
         assert_eq!(js_round(2.5), 3.0); assert_eq!(js_round(-2.5), -2.0); assert_eq!(js_round(-2.6), -3.0);
         assert_eq!(js_number("0x10"), 16.0); assert!(js_number("inf").is_nan()); assert_eq!(js_number("1e3"), 1000.0); assert_eq!(js_number("Infinity"), f64::INFINITY);
     }
+}
+
+// ---------------------------------------------------------------- Faust (kernels.ts Faust)
+
+/// A compiled Faust program (WebAssembly bytes) and what the node needs of its meta.
+pub struct FaustCompiled { pub bytes: Vec<u8>, pub size: usize, pub inputs: usize, pub outputs: usize, pub controls: Vec<(i32, bool)> }
+static FAUST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<FaustCompiled>>>> = std::sync::OnceLock::new();
+fn faust_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<FaustCompiled>>> { FAUST.get_or_init(Default::default) }
+/// FNV-1a 64 over the UTF-16 code units of the program text (kernels.ts faustKey)
+pub fn faust_key(code: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for u in code.encode_utf16() { h ^= u as u64; h = h.wrapping_mul(0x100000001b3) }
+    format!("f{h:016x}")
+}
+/// Register a plan's compiled programs (RtPlan.faust); before any kernel is made, never in a callback.
+pub fn faust_register(key: &str, v: &Value) {
+    let bytes: Vec<u8> = v["bytes"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect()).unwrap_or_default();
+    let m = &v["meta"];
+    let controls = m["controls"].as_array().map(|a| a.iter().map(|c| (c["index"].as_i64().unwrap_or(0) as i32, c["button"].as_bool().unwrap_or(false))).collect()).unwrap_or_default();
+    let c = FaustCompiled { bytes, size: m["size"].as_u64().unwrap_or(0) as usize, inputs: m["inputs"].as_u64().unwrap_or(0) as usize, outputs: m["outputs"].as_u64().unwrap_or(0) as usize, controls };
+    faust_map().lock().unwrap().insert(key.to_string(), std::sync::Arc::new(c));
+}
+
+const FAUST_SUB: u64 = 32;
+pub struct Faust {
+    store: Option<wasmi::Store<()>>, mem: Option<wasmi::Memory>,
+    compute: Option<wasmi::TypedFunc<(i32, i32, i32, i32), ()>>, set_param: Option<wasmi::TypedFunc<(i32, i32, f32), ()>>,
+    c: Option<std::sync::Arc<FaustCompiled>>, ptrs: usize, bufs: Vec<usize>, t: u64, ar: f64, cr: f64, c_base: [f64; 4], c_last: [f64; 4],
+}
+impl Faust {
+    pub fn new(p: &Map<String, Value>, rate: f64, in_rate: Option<f64>) -> Faust {
+        let mut k = Faust { store: None, mem: None, compute: None, set_param: None, c: None, ptrs: 0, bufs: vec![], t: 0, ar: rate, cr: in_rate.unwrap_or(100.0), c_base: [0.0; 4], c_last: [0.0; 4] };
+        let code = p.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(c) = faust_map().lock().unwrap().get(&faust_key(code)).cloned() else { return k };
+        let engine = wasmi::Engine::default();
+        let Ok(module) = wasmi::Module::new(&engine, &c.bytes[..]) else { return k };
+        let mut store = wasmi::Store::new(&engine, ());
+        let linker = wasmi::Linker::<()>::new(&engine);
+        let Ok(inst) = linker.instantiate_and_start(&mut store, &module) else { return k };
+        let (Some(mem), Ok(init), Ok(compute), Ok(set_param)) = (inst.get_memory(&store, "memory"), inst.get_typed_func::<(i32, i32), ()>(&store, "init"), inst.get_typed_func::<(i32, i32, i32, i32), ()>(&store, "compute"), inst.get_typed_func::<(i32, i32, f32), ()>(&store, "setParamValue")) else { return k };
+        let chans = c.inputs + c.outputs;
+        let base = (c.size + 15) & !15;
+        let need = base + 8 * chans + 4 * FAUST_SUB as usize * chans + 16;
+        let have = mem.data(&store).len();
+        if have < need && mem.grow(&mut store, ((need - have + 65535) / 65536) as u64).is_err() { return k }
+        let mut bufs = vec![];
+        for ch in 0..chans {
+            let b = base + 8 * chans + 4 * FAUST_SUB as usize * ch;
+            bufs.push(b);
+            mem.data_mut(&mut store)[base + 4 * ch..base + 4 * ch + 4].copy_from_slice(&(b as i32).to_le_bytes());
+        }
+        if init.call(&mut store, (0, js_round(rate) as i32)).is_err() { return k }
+        k.ptrs = base; k.bufs = bufs; k.mem = Some(mem); k.compute = Some(compute); k.set_param = Some(set_param); k.c = Some(c); k.store = Some(store);
+        k
+    }
+}
+impl Kernel for Faust {
+    fn set(&mut self, _id: &str, _v: &Value) {}
+    fn process(&mut self, ins: &Ins, in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let (Some(store), Some(mem), Some(compute), Some(set_param), Some(c)) = (self.store.as_mut(), self.mem, self.compute, self.set_param, self.c.clone()) else { for o in outs.iter_mut() { o[..n].fill(0.0) } return };
+        let mut i = 0;
+        while i < n {
+            let m = (n - i).min((FAUST_SUB - self.t % FAUST_SUB) as usize);
+            if self.t % FAUST_SUB == 0 {
+                for k in 0..4.min(c.controls.len()) {
+                    let Some(x) = ins.get(2 + k).copied().flatten() else { continue };
+                    let xn = in_n.get(2 + k).copied().unwrap_or(0);
+                    let at = ((self.t as f64 * self.cr) / self.ar).floor() - self.c_base[k];
+                    let v = if at < 0.0 { self.c_last[k] } else if xn > 0 { x[(at as usize).min(xn - 1)] } else { self.c_last[k] };
+                    let (idx, button) = c.controls[k];
+                    let _ = set_param.call(&mut *store, (0, idx, if button { if v > 0.5 { 1.0 } else { 0.0 } } else { v as f32 }));
+                }
+            }
+            {
+                let d = mem.data_mut(&mut *store);
+                for ch in 0..c.inputs {
+                    let x = if ch < 2 { ins.get(ch).copied().flatten() } else { None };
+                    let o = self.bufs[ch];
+                    for j in 0..m { let v = x.map_or(0.0, |x| x[i + j]) as f32; d[o + 4 * j..o + 4 * j + 4].copy_from_slice(&v.to_le_bytes()) }
+                }
+            }
+            let _ = compute.call(&mut *store, (0, m as i32, self.ptrs as i32, (self.ptrs + 4 * c.inputs) as i32));
+            let d = mem.data(&*store);
+            for ch in 0..2 {
+                if ch < c.outputs { let o = self.bufs[c.inputs + ch]; for j in 0..m { outs[ch][i + j] = f32::from_le_bytes(d[o + 4 * j..o + 4 * j + 4].try_into().unwrap()) as f64 } }
+                else { outs[ch][i..i + m].fill(0.0) }
+            }
+            i += m; self.t += m as u64;
+        }
+        for k in 0..4 { if let Some(x) = ins.get(2 + k).copied().flatten() { let xn = in_n.get(2 + k).copied().unwrap_or(0); if xn > 0 { self.c_last[k] = x[xn - 1]; self.c_base[k] += xn as f64 } } }
+    }
+    fn restore(&mut self, s: &Value) {
+        self.t = s["t"].as_f64().unwrap_or(0.0) as u64;
+        if let Some(a) = s["cBase"].as_array() { for k in 0..4 { self.c_base[k] = a.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) } }
+        if let Some(a) = s["cLast"].as_array() { for k in 0..4 { self.c_last[k] = a.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) } }
+        if let (Some(store), Some(mem), Some(dsp)) = (self.store.as_mut(), self.mem, s["dsp"].as_array()) {
+            let d = mem.data_mut(store);
+            for (j, v) in dsp.iter().enumerate() { if j < d.len() { d[j] = v.as_u64().unwrap_or(0) as u8 } }
+        }
+    }
+    fn as_any(&self) -> &dyn Any { self }
 }

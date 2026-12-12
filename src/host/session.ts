@@ -1,3 +1,4 @@
+import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
@@ -92,6 +93,9 @@ export interface Sweep {
 
 /** Pieces at least this long get their jump checkpoints filled in the background (Session.warmSeek). */
 export const WARM_MIN_S = 30
+
+// the Faust compiler for the engine's `faust` nodes (src/host/faust.ts)
+installFaust()
 
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
