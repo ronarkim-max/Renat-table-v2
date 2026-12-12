@@ -53,7 +53,7 @@ clock rate=${CR} duration=${DUR} audio=${AR}
 pebbles = field_mesh(field=${JSON.stringify(join(parts))}, size=0.8, res=96)
 tide = oscillator(freq=0.27, amp=0.3, shape=triangle)
 swell = oscillator(freq=0.19, amp=0.25, phase=0.25, shape=triangle)
-show = mesh_view(motion="vec3(0.0, 0.0, -9.8)", solid=${JSON.stringify(DISH)}, bounce=0.3, friction=0.12, damping=0.05, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.55, metalness=0.0, clearcoat=0.25, hue=0.08)
+show = mesh_view(motion="vec3(0.0, 0.0, -9.8)", solid=${JSON.stringify(DISH)}, bounce=0.3, friction=0.12, damping=0.05, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.55, metalness=0.0, clearcoat=0.25, hue=0.08, gi=8)
 pebbles -> show.mesh; tide -> show.s1; swell -> show.s2
 # a knock under the dish now and then: it jumps 1.2 cm and the pebbles hop
 knock = oscillator(freq=0.9, amp=1, shape=square)

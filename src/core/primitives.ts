@@ -420,7 +420,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -506,7 +506,10 @@ const DEFS: Def[] = [
       // toward or away from the camera, so a time range racks focus) and the tone mapping
       { id: 'aperture', type: 'number', default: 0, range: [0, 10], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       { id: 'focus', type: 'number', default: 0, range: [-100, 100], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
-      ENUM('tone', 'agx', ['agx', 'neutral', 'aces'])],
+      ENUM('tone', 'agx', ['agx', 'neutral', 'aces']),
+      // 0.1.22: light that bounces (studio): 0 = none (ambient occlusion as before); more = the scene's own colours
+      // lighting each other — screen-space global illumination (Three.js SSGI), deterministic per frame
+      { id: 'gi', type: 'number', default: 0, range: [0, 40], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

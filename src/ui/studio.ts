@@ -8,8 +8,9 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -88,7 +89,20 @@ export class StudioRenderer {
     const p = new THREE.RenderPipeline(this.renderer)
     const scenePass = pass(this.scene, this.camera)
     let image: any = scenePass
-    if (withAo) {
+    if (withAo && this.giOn) {
+      // light that bounces (mesh_view 0.1.22 `gi`): Three.js SSGI (screen-space indirect light and occlusion, after
+      // SSRT3), its occlusion in place of GTAO's; no temporal filtering, so each frame is the same however often it
+      // is drawn (a film stays byte for byte); the surfaces' own diffuse colour takes the bounced light
+      scenePass.setMRT(mrt({ output, diffuseColor, normal: packNormalToRGB(normalView) }))
+      const colour = scenePass.getTextureNode('output'), diffuse = scenePass.getTextureNode('diffuseColor'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
+      const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
+      const gi = ssgi(colour, depth, nrm, this.camera) as any
+      gi.useTemporalFiltering = false
+      gi.sliceCount.value = 3; gi.stepCount.value = 8
+      gi.giIntensity = this.giU
+      const g = gi.getTextureNode()
+      image = vec4(colour.rgb.mul(g.a).add(diffuse.rgb.mul(g.rgb)), colour.a)
+    } else if (withAo) {
       scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
       const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
@@ -102,6 +116,17 @@ export class StudioRenderer {
     return p
   }
   private aoOn = true
+  private giOn = false
+  private giU = uniform(0)
+  /**
+   * Bounced light (mesh_view 0.1.22 `gi`): 0 = none (ambient occlusion as before); more = the scene's own colours
+   * lighting each other (SSGI intensity). The chain is rebuilt only when it turns on or off.
+   */
+  setGi(gi: number): void {
+    this.giU.value = Math.max(0, gi)
+    const want = gi > 0
+    if (want !== this.giOn) { this.giOn = want; if (this.pipeline) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.() } }
+  }
   private chainSize = ''
   private dofOn = false
   private focusU = uniform(5)
