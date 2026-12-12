@@ -75,6 +75,8 @@ lp.out -> spk.left, spk.right
 
 `GET /api/probe?node=vca[&port=out][&segs=8][&format=json]` → 한 줄: 수준·최고값·음높이·밝기(영교차) 전체와 `segs` 구간별, 대략의 시작점(onset), 오디오면 가장 큰 구간의 부분음 셋(`partials 193 454 846Hz @2`, 비조화 몸체·종·막대에서 음높이 하나보다 많은 걸 말한다). 그 출력이 의존하는 노드만 렌더하고 나머지는 노드별 캐시를 쓴다. 바뀌는 것 없음. 예: `vca.out audio 48000/s 1s | rms -16dB peak 0.73 pitch 221Hz zc 132Hz | rms/4: -16 -16 -16 -16 | pitch/4: 220 220 220 220 | onsets 4 (0 0.25 0.5 0.75)`.
 
+`GET /api/look?node=bar[&port=out1][&from=2][&to=2.5]` → PNG 800×404(오디오: 파형 + 로그 주파수 스펙트로그램, 초·100 Hz/1 kHz/10 kHz 표시, 상위 80 dB 색 척도) 또는 800×194(제어 신호: 파형). `GET /api/listen?…`(같은 인자) → 그 출력 구간의 WAV(32비트 float, 모노). 축 정보는 `x-renat-axes` 헤더(JSON). 바뀌는 것 없음. probe 줄은 요약이고, 감각 자체가 필요할 때(비평·비교·"정말 그런가") 이것을 본다/듣는다. 실제로 보거나 듣지 않았으면 그렇다고 적는다.
+
 ## Faust 프로그램 (`faust` 부품)
 
 Act: `ks = faust(code="import(\"stdfaust.lib\");\nprocess = os.osc(220) * 0.2 <: _, _;")` — 입력 `in1, in2`(오디오), `k1..k4`(프로그램 컨트롤, 주소 순서; 버튼은 0.5 초과면 켬), 출력 `out1, out2`. 컨트롤은 이름으로도 연결한다: `env.out -> ks.freq`는 프로그램의 `freq` 컨트롤이 놓인 k 포트로 내려가고(주소 순서), 읽을 때도 이름으로 보인다. 이름이 없거나 다섯째 이후면 있는 이름과 함께 거부한다. `POST /api/faust/check { code }` → 컴파일만 해 보고 `{ ok, inputs, outputs, controls }` 또는 컴파일러 메시지. 한도: 프로그램 글 65,536자, 프로그램이 요구하는 메모리(지연선 등) 64 MB — 넘으면 이유와 함께 거부한다(편집 계약과 같은 엄격 원칙).

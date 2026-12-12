@@ -355,6 +355,16 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const q = url.searchParams, r = await session.probe(q.get('node') ?? '', q.get('port') ?? undefined, Number(q.get('segs') ?? 8))
         return q.get('format') === 'json' ? json(r.ok ? 200 : 409, r) : text(r.ok ? 200 : 409, r.ok ? r.line + '\n' : `${r.code}: ${r.message}\n`)
       }
+      if (req.method === 'GET' && (p === '/api/look' || p === '/api/listen')) {
+        // the sense itself (Session.sense): a picture of one output's waveform and spectrogram, or its samples as WAV
+        const q = url.searchParams, num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined)
+        const r = await session.sense(q.get('node') ?? '', q.get('port') ?? undefined, num('from') ?? 0, num('to'))
+        if (!r.ok) return json(409, r)
+        const axes = JSON.stringify({ node: q.get('node'), port: r.port, from_s: r.from_s, to_s: r.to_s, rate: r.rate, peak: r.peak, spectrogram_hz: r.hi_hz ? [r.lo_hz, r.hi_hz] : null, frequency_axis: 'log', db_range: 80 })
+        const body = p === '/api/look' ? r.png : r.wav
+        res.writeHead(200, { 'content-type': p === '/api/look' ? 'image/png' : 'audio/wav', 'cache-control': 'no-store', 'x-renat-axes': encodeURIComponent(axes) })
+        return res.end(Buffer.from(body))
+      }
       if (req.method === 'GET' && p === '/api/act/grammar') return text(200, actGbnf(session.store.registry))
       if (req.method === 'GET' && p === '/api/act/spec') return text(200, actSpec(session.store.registry, url.searchParams.get('module') ?? undefined))
       if (req.method === 'GET' && p === '/api/grammar') { const r = await session.grammar(url.searchParams.get('kind') ?? 'shape'); return json(r.ok ? 200 : 422, r) }

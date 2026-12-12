@@ -80,8 +80,21 @@ export function signalFeatures(v: Float64Array, rate: number, a = 0, n = v.lengt
 export function partials(v: Float64Array, rate: number, a: number, n: number, count = 3): number[] {
   let N = 1; while (N * 2 <= Math.min(n, 8192)) N *= 2
   if (N < 256) return []
-  const st = a + Math.floor((n - N) / 2), re = new Float64Array(N), im = new Float64Array(N)
-  for (let i = 0; i < N; i++) re[i] = v[st + i]! * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)))
+  const H = N >> 1, db = powerDb(v, a + Math.floor((n - N) / 2), N)
+  const lo = Math.max(2, Math.ceil((20 * N) / rate))
+  let top = -Infinity; for (let k = lo; k < H; k++) if (db[k]! > top) top = db[k]!
+  const peaks: { k: number; db: number }[] = []
+  for (let k = lo; k < H - 1; k++) if (db[k]! > db[k - 1]! && db[k]! >= db[k + 1]! && db[k]! > top - 30) peaks.push({ k, db: db[k]! })
+  peaks.sort((x, y) => y.db - x.db)
+  const kept: number[] = []
+  for (const p of peaks) { if (kept.length >= count) break; if (kept.every(k => Math.abs(k - p.k) >= 3)) kept.push(p.k) }
+  return kept.sort((x, y) => x - y).map(k => { const d = db[k - 1]! - 2 * db[k]! + db[k + 1]!; const off = d < 0 ? (0.5 * (db[k - 1]! - db[k + 1]!)) / d : 0; return ((k + off) * rate) / N })
+}
+
+/** Hann-windowed power spectrum (dB) of N samples from `st` (N a power of two): N/2 bins. */
+export function powerDb(v: Float64Array, st: number, N: number): Float64Array {
+  const re = new Float64Array(N), im = new Float64Array(N)
+  for (let i = 0; i < N; i++) { const j = st + i; re[i] = (j >= 0 && j < v.length ? v[j]! : 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1))) }
   for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { const t = re[i]!; re[i] = re[j]!; re[j] = t } }
   for (let len = 2; len <= N; len <<= 1) {
     const ang = (-2 * Math.PI) / len, wr = Math.cos(ang), wi = Math.sin(ang)
@@ -96,14 +109,27 @@ export function partials(v: Float64Array, rate: number, a: number, n: number, co
   }
   const H = N >> 1, db = new Float64Array(H)
   for (let k = 0; k < H; k++) db[k] = 10 * Math.log10(re[k]! * re[k]! + im[k]! * im[k]! + 1e-30)
-  const lo = Math.max(2, Math.ceil((20 * N) / rate))
-  let top = -Infinity; for (let k = lo; k < H; k++) if (db[k]! > top) top = db[k]!
-  const peaks: { k: number; db: number }[] = []
-  for (let k = lo; k < H - 1; k++) if (db[k]! > db[k - 1]! && db[k]! >= db[k + 1]! && db[k]! > top - 30) peaks.push({ k, db: db[k]! })
-  peaks.sort((x, y) => y.db - x.db)
-  const kept: number[] = []
-  for (const p of peaks) { if (kept.length >= count) break; if (kept.every(k => Math.abs(k - p.k) >= 3)) kept.push(p.k) }
-  return kept.sort((x, y) => x - y).map(k => { const d = db[k - 1]! - 2 * db[k]! + db[k + 1]!; const off = d < 0 ? (0.5 * (db[k - 1]! - db[k + 1]!)) / d : 0; return ((k + off) * rate) / N })
+  return db
+}
+
+/**
+ * A spectrogram of samples [a, a + n): `cols` columns in time, `rows` rows on a log frequency axis from `lo` Hz to
+ * the Nyquist frequency, values in dB (the strongest cell of each row band). For a picture a person or a
+ * multimodal critic can look at; the summary numbers (probe) do not replace it.
+ */
+export function spectrogram(v: Float64Array, rate: number, a: number, n: number, cols: number, rows: number, lo = 30): { db: Float32Array; cols: number; rows: number; lo_hz: number; hi_hz: number } {
+  const N = rate >= 16000 ? 2048 : 256, H = N >> 1, hi = rate / 2, out = new Float32Array(cols * rows).fill(-120)
+  const edge = (r: number) => lo * Math.pow(hi / lo, r / rows)
+  for (let x = 0; x < cols; x++) {
+    const centre = a + Math.round(((x + 0.5) / cols) * n)
+    const db = powerDb(v, centre - (N >> 1), N)
+    for (let r = 0; r < rows; r++) {
+      const k0 = Math.max(1, Math.floor((edge(r) / hi) * H)), k1 = Math.min(H - 1, Math.max(k0, Math.ceil((edge(r + 1) / hi) * H)))
+      let m = -120; for (let k = k0; k <= k1; k++) if (db[k]! > m) m = db[k]!
+      out[(rows - 1 - r) * cols + x] = m
+    }
+  }
+  return { db: out, cols, rows, lo_hz: lo, hi_hz: hi }
 }
 
 /** min/max per bucket, for a small picture of a signal. */
