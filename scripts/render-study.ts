@@ -77,7 +77,7 @@ export async function renderStudy(dir: string, score: string, edit: string | nul
       if (!(a instanceof Float64Array) || !Number.isFinite(a[tick])) throw new Error('absent view channel ' + name)
       return a[tick]!
     }
-    const art = await s.audio()
+    const art = await s.completeAudio()
     assert.equal(art.revisionHash, head.hash)
     const sr = art.rate
     const wave = encodeWav([art.left, art.right], sr, 16)

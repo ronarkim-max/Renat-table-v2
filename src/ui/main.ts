@@ -1210,6 +1210,15 @@ async function loadPlan() {
   if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
 }
 
+/** what will not sound and why (the realtime graph's problems): once per distinct list, never hidden as silence */
+let lastSilent = ''
+function showSilent(list: { node: string; message: string }[]) {
+  const text = list.map(p => `${p.node}: ${p.message}`).join(' · ')
+  if (text === lastSilent) return
+  lastSilent = text
+  if (text) toast(`소리가 나지 않는 곳이 있습니다 — ${text}`, true)
+}
+
 async function startAudio() {
   lastPlan = null // a new worklet has no plan yet
   const plan = await api('/api/realtime-plan')
@@ -1230,6 +1239,7 @@ async function startAudio() {
       armLoop() // a new plan ended the repeat: start it again with that plan
       warmSeek(soundingPlan())
     }
+    else if (e.data.type === 'problems') showSilent(e.data.problems ?? [])
     else if (e.data.type === 'held') { ($('fire') as HTMLButtonElement).hidden = false; toast('구조 변경은 기록되었고, 소리는 "보류된 변경 반영"을 누를 때까지 그대로입니다.') }
     else if (e.data.type === 'armed') toast(`구조 변경은 ${e.data.node}.${e.data.port}의 다음 상승 에지 뒤에 소리에 반영됩니다 (기록은 이미 저장됨)`)
     else if (e.data.type === 'scheduled') toast(`구조 변경은 ${Number(e.data.at_s).toFixed(2)} s에 소리에 반영됩니다 (기록은 이미 저장됨)`)

@@ -58,7 +58,11 @@ pub struct RtPlan {
     #[serde(default)] pub live_motion: Vec<LiveMotion>,
     /// compiled Faust programs by key (rtgraph.ts RtPlan.faust)
     #[serde(default, skip_serializing_if = "Option::is_none")] pub faust: Option<serde_json::Value>,
+    /// what will not sound and why (rtgraph.ts RtPlan.problems)
+    #[serde(default)] pub problems: Vec<Problem>,
 }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Problem { pub node: String, pub message: String }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LiveMotion { pub node: String, pub hz: f64, pub outs: Vec<String> }
 #[derive(Clone, Debug, Deserialize, Serialize)]

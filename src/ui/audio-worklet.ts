@@ -63,6 +63,8 @@ class RenatGraphProcessor extends AudioWorkletProcessor {
         const plan = m.plan as RtPlan
         if (plan.audio_hz !== sampleRate) this.port.postMessage({ type: 'error', message: `plan rate ${plan.audio_hz} ≠ device ${sampleRate}` })
         const next = new RtGraph(plan, 128)
+        // what will be silent and why (a failure must not pass as silence): shown by the workspace
+        this.port.postMessage({ type: 'problems', problems: next.problems })
         if (this.shared && this.taps && this.taps.length < TAP_HEADER + (plan.taps?.length ?? 0)) this.port.postMessage({ type: 'error', message: 'tap buffer too small for this plan' })
         const every = Math.round(Number(m.every_s ?? 0) * sampleRate)
         const at = m.at_s !== undefined ? Math.round(Number(m.at_s) * sampleRate) : undefined

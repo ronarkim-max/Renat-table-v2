@@ -32,7 +32,7 @@ import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.t
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
-import type { RtPlan } from '../core/rtgraph.ts'
+import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps, OpError, validate } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
@@ -710,14 +710,21 @@ export class Session extends EventEmitter {
     return needed
   }
 
-  private checkMeasuredRender(r: RenderResult, needed: Set<string>, partial = false): void {
+  private pathProblems(r: RenderResult, needed: Set<string>, partial = false) {
+    const problems: { node: string; message: string }[] = []
     for (const id of needed) {
       const result = r.nodes[id]
       if (!result && partial) continue // native nodes will run in the realtime plan
       if (!result || result.stale || !['ok', 'cached'].includes(result.status)) {
-        throw new Error('output dependency ' + id + ' failed: ' + (result?.error ?? 'unavailable or stale'))
+        problems.push({ node: id, message: result?.error ?? 'unavailable or stale' })
       }
     }
+    return problems
+  }
+
+  private checkMeasuredRender(r: RenderResult, needed: Set<string>): void {
+    const issue = this.pathProblems(r, needed)[0]
+    if (issue) throw new Error('output dependency ' + issue.node + ' failed: ' + issue.message)
   }
 
   /** The interactive renderer may keep a last-good audition while code is incomplete.
@@ -730,37 +737,68 @@ export class Session extends EventEmitter {
     return result
   }
 
-  async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
+  /**
+   * The speaker output, with `problems`: what is silent in it and why (a part that failed, a Faust program that
+   * does not start). A failure is reported, never passed off as quiet (2026-12-12 audit).
+   */
+  async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string; problems: { node: string; message: string }[] }> {
     const head = this.store.current.head
     const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content
     const needed = this.audioDependencies(content)
+    // Report a failed speaker dependency once, even if it is diagnosed by both the plan and a kernel.
+    const relevant = (list: { node: string; message: string }[]) => {
+      const seen = new Set<string>()
+      return list.filter(p => needed.has(p.node) && !seen.has(p.node) && seen.add(p.node))
+    }
     // Rust first: the realtime plan (batch only for what the audio thread cannot run) rendered natively.
     // Same speaker output as the TypeScript path (scripts/rust-golden.ts, test/rust-engine.test.ts).
     const rust = this.rustEngine()
     if (rust) {
       try {
         const partial = hash && hash !== head.hash ? await this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry) }) : await this.renderForRealtime()
-        this.checkMeasuredRender(partial, needed, true)
         const plan = buildRtPlan(content, this.store.registry, partial, true)
         const n = Math.round(plan.audio_hz * content.clock.duration_s)
         const r = await rust.render(plan, n, 128)
+        if (r.left.length !== n || r.right.length !== n) throw new Error('incomplete Rust render')
+        const problems = relevant([...r.problems, ...(plan.problems ?? []), ...this.pathProblems(partial, needed, true)])
         this.lastAudioEngine = { engine: 'rust' }
-        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash }
+        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash, problems }
       } catch (e) { this.lastAudioEngine = { engine: 'ts', reason: (e as Error).message } }
     } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : RustEngine.whyNot ?? 'no Rust engine') }
     // An edit may have arrived while the Rust path was awaiting a response.
     // Keep the requested revision even when falling back to the batch renderer.
     const r = (hash ?? head.hash) !== this.store.current.head.hash ? await this.engine.render(content) : await this.render()
-    this.checkMeasuredRender(r, needed)
     const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
+    const failures = this.pathProblems(r, needed)
+    if (failures.length || [...needed].some(id => content.modules[content.nodes[id]!.module]?.id === 'renat.prim.faust')) {
+      const plan = buildRtPlan(content, this.store.registry, r, false)
+      const reported = relevant([...(plan.problems ?? []), ...failures])
+      if (reported.length) {
+        // A blocked batch speaker loses both channels. Audition the independent voices using
+        // the existing realtime graph. Its incomplete mix must never be treated as a master.
+        const graph = new RtGraph(plan, 128)
+        const l = new Float32Array(n), r = new Float32Array(n)
+        graph.process([l, r], n)
+        return { left: Float64Array.from(l), right: Float64Array.from(r), rate,
+          revisionHash: hash ?? head.hash, problems: relevant([...reported, ...graph.problems]) }
+      }
+    }
     const left = new Float64Array(n), right = new Float64Array(n)
     for (const [id, node] of Object.entries(content.nodes)) {
       if (this.store.registry.get(node.module)?.manifest.module.id !== 'renat.prim.audio_out') continue
       const L = r.nodes[id]?.outputs['out_left'], R = r.nodes[id]?.outputs['out_right']
-      if (L instanceof Float64Array) for (let i = 0; i < Math.min(n, L.length); i++) left[i]! += L[i]!
-      if (R instanceof Float64Array) for (let i = 0; i < Math.min(n, R.length); i++) right[i]! += R[i]!
+      if (!(L instanceof Float64Array) || !(R instanceof Float64Array) || L.length !== n || R.length !== n) throw new Error('incomplete speaker ' + id)
+      for (let i = 0; i < n; i++) { left[i]! += L[i]!; right[i]! += R[i]! }
     }
-    return { left, right, rate, revisionHash: hash ?? head.hash }
+    return { left, right, rate, revisionHash: hash ?? head.hash, problems: [] }
+  }
+
+  /** Only a complete, finite speaker mix can be measured, compared, or exported. */
+  async completeAudio(hash?: string) {
+    const mix = await this.audio(hash)
+    if (mix.problems.length) throw new Error('incomplete mix: ' + mix.problems.map(p => p.node + ' ' + p.message).join(', '))
+    if (!mix.left.every(Number.isFinite) || !mix.right.every(Number.isFinite)) throw new Error('non-finite speaker mix')
+    return mix
   }
 
   /**
@@ -768,24 +806,24 @@ export class Session extends EventEmitter {
    * would bring it to `target` LUFS without its true peak going over -1 dBTP: a measure and a suggestion, nothing
    * is changed. Kept per revision.
    */
-  async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null }> {
+  async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null; problems: { node: string; message: string }[] }> {
     const { head, content } = this.store.current
     if (this.lastLoudness?.hash === head.hash) this.audioDependencies(content)
-    if (this.lastLoudness?.hash !== head.hash) { const a = await this.audio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate) } }
+    if (this.lastLoudness?.hash !== head.hash) { const a = await this.completeAudio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate), problems: a.problems } }
     const m = this.lastLoudness.m
     const g = m.integrated_lufs === null ? null : Math.min(target - m.integrated_lufs, m.true_peak_dbtp === null ? Infinity : -1 - m.true_peak_dbtp)
-    return { ...m, revisionHash: head.hash, target_lufs: target, suggested_gain_db: g === null ? null : +g.toFixed(2) }
+    return { ...m, revisionHash: head.hash, target_lufs: target, suggested_gain_db: g === null ? null : +g.toFixed(2), problems: this.lastLoudness.problems }
   }
-  private lastLoudness: { hash: string; m: ReturnType<typeof measure> } | null = null
+  private lastLoudness: { hash: string; m: ReturnType<typeof measure>; problems: { node: string; message: string }[] } | null = null
 
   /** A WAV of the speaker output, whole or [from_s, to_s), of the current or a given revision. */
-  async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string } | { ok: false; message: string }> {
+  async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string; problems: { node: string; message: string }[] } | { ok: false; message: string }> {
     try {
-      const a = await this.audio(o.hash)
+      const a = await this.completeAudio(o.hash)
       const from = Math.max(0, Math.round((o.from_s ?? 0) * a.rate)), to = Math.min(a.left.length, Math.round((o.to_s ?? Infinity) * a.rate))
       if (!(to > from)) return { ok: false, message: 'empty interval' }
       const w = encodeWav([a.left.subarray(from, to), a.right.subarray(from, to)], a.rate, o.bits ?? 32)
-      return { ok: true, bytes: w.bytes, clipped: w.clipped, seconds: (to - from) / a.rate, revisionHash: a.revisionHash }
+      return { ok: true, bytes: w.bytes, clipped: w.clipped, seconds: (to - from) / a.rate, revisionHash: a.revisionHash, problems: a.problems }
     } catch (e) { return { ok: false, message: (e as Error).message } }
   }
 
