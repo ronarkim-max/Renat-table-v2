@@ -63,7 +63,13 @@ export class StudioRenderer {
       this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture
       this.scene.environmentIntensity = 0.9
       this.pipeline = this.post(look.ao)
-    })
+      // SMAA decodes its two lookup textures from images, asynchronously: frames drawn before they arrive are not
+      // antialiased (PC GTX 1660, 2026-12-12: the first renderer's pictures had jagged silhouettes, 3 % of pixels;
+      // a film's first frames would too). Ready means they are in.
+      const n = this.smaaNode as { _areaTexture?: { image?: HTMLImageElement }; _searchTexture?: { image?: HTMLImageElement } } | null
+      const imgs = [n?._areaTexture?.image, n?._searchTexture?.image].filter((i): i is HTMLImageElement => !!i)
+      return Promise.all(imgs.map(i => i.complete && i.naturalWidth > 0 ? undefined : new Promise<void>(r => { i.addEventListener('load', () => r(), { once: true }); i.addEventListener('error', () => r(), { once: true }) })))
+    }).then(() => {})
     this.backend = this.ready.then(() => ((this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2'))
   }
 
@@ -71,16 +77,17 @@ export class StudioRenderer {
   private post(withAo: boolean): THREE.RenderPipeline {
     const p = new THREE.RenderPipeline(this.renderer)
     const scenePass = pass(this.scene, this.camera)
-    if (!withAo) { p.outputNode = smaa(scenePass); return p }
+    if (!withAo) { p.outputNode = this.smaaNode = smaa(scenePass); return p }
     scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
     const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
     const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
     const aoPass = ao(depth, nrm, this.camera)
     aoPass.resolutionScale = 1 // at half resolution its noise drew dotted lines in narrow gaps (between a coil's turns)
     const lit = vec4(colour.rgb.mul(aoPass.getTextureNode().x), colour.a)
-    p.outputNode = smaa(lit)
+    p.outputNode = this.smaaNode = smaa(lit)
     return p
   }
+  private smaaNode: unknown = null
 
   /** The form: vertices and triangles (rest pose, or as deformed this frame: `pos`/`nrm` are 4 floats per vertex). */
   setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array): void {
