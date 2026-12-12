@@ -39,6 +39,8 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
     Start-Sleep -Seconds 3
   }
   "seconds: $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1))"
+  # what the page says it did (its title: 'film done' or 'film failed: <reason>')
+  Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'film*' } | ForEach-Object { "page: $($_.MainWindowTitle)" }
   Get-CimInstance Win32_Process -Filter "Name like '%chrome%'" | Where-Object { $_.CommandLine -like "*renat-film-profile*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   if (-not $srv.HasExited) { $srv.Kill() }
   if ($film) {

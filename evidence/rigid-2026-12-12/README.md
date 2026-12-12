@@ -105,3 +105,13 @@ Still open:
 - Knocks are sparse, about two a second.
 - The dish's material is a fixed matte stone; the work does not set it.
 - The background is dark from this camera.
+
+## Bounced light (0.1.22 `gi`) on Pebble tray
+
+`evidence/rigid-2026-12-12/pebble-tray-gi-4488b66-vs-0f21aba.jpg`: on the left, 0f21aba (48 cells, ambient occlusion only); on the right, 4488b66 (64 cells, `gi = 8`).
+
+- Two PC films at 4488b66 give a byte-identical MP4 (`1430117e…`). SSGI without temporal filtering is deterministic per frame.
+- One film takes 102 s, against 66 s without `gi`.
+- The first `gi` film (27a9418) stood at the plain view and gave no film. The SSGI node is itself the result, and calling `getTextureNode` threw. The container's studio check (`scripts/verify-studio-ui.py`, WebGL2) caught it. That check is not part of `npm run check`, because it needs Chrome.
+- The page now titles itself `film failed: <reason>`, and `film.ps1` logs the page's title.
+- The rim's saw is a sharp edge sampled on the grid. The trial now rounds its edges by 2 cm.

@@ -1238,7 +1238,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     if (!done.ok) throw new Error(done.message)
     x.__filmMsg = `영상: ${done.frames} 프레임 · ${done.mp4 ? 'MP4' : '프레임과 소리(ffmpeg 없음)'}${done.mp4 && done.framesKept ? ' + 프레임' : ''} · ${done.dir}`; x.__filmId = done.id; x.__filmMp4 = done.mp4
     if (done.problems?.length) showSilent(done.problems)
-  } catch (e) { el.querySelector('.why')!.textContent = `영상 내보내기 실패: ${(e as Error).message}` }
+  } catch (e) { el.querySelector('.why')!.textContent = `영상 내보내기 실패: ${(e as Error).message}`; x.__filmError = (e as Error).message }
   finally {
     x.__film = null; t01 = keepT; fieldQuantum = 24; paintLane(el)
     // the result stays readable (the lane's own text comes back on its next paint)
@@ -3276,7 +3276,7 @@ void actLoad()
       const el = [...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)
       if (!el) { setTimeout(go, 500); return }
       // let the motion's kernel and the studio come up first
-      setTimeout(() => void filmLane(el, Number(fps), Number(w), Number(h), Math.max(1, Math.min(32, Number(bl ?? 1)))).then(() => { document.title = 'film done' }), 4000)
+      setTimeout(() => void filmLane(el, Number(fps), Number(w), Number(h), Math.max(1, Math.min(32, Number(bl ?? 1)))).then(() => { const er = (el as any).__filmError; document.title = er ? `film failed: ${er}` : 'film done' }), 4000)
     }
     go()
   }

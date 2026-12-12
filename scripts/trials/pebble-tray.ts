@@ -30,7 +30,9 @@ for (let i = 0; i < 12; i++) {
 const qx = '(cos(s1) * p.x - sin(s1) * (p.z - 0.012 * s3))', qz1 = '(sin(s1) * p.x + cos(s1) * (p.z - 0.012 * s3))'
 const qy = `(cos(s2) * p.y - sin(s2) * ${qz1})`, qz = `(sin(s2) * p.y + cos(s2) * ${qz1})`
 // (a round dish 1.5 m across and 12 cm thick at its middle: the bowl cut to that circle, above a flat base)
-const DISH = `max(max(${qz} + 0.4 - 0.4 * (${qx} * ${qx} + ${qy} * ${qy}), length(vec3(${qx}, ${qy}, 0)) - 0.75), -0.52 - ${qz})`
+// edges rounded (2 cm): a sharp edge sampled on the grid comes out as a saw
+const rmax = (a: string, b: string, r = 0.02) => `(min(max(${a}, ${b}), 0.0) + length(vec3(max(${a} + ${r}, 0.0), max(${b} + ${r}, 0.0), 0.0)) - ${r})`
+const DISH = rmax(rmax(`${qz} + 0.4 - 0.4 * (${qx} * ${qx} + ${qy} * ${qy})`, `length(vec3(${qx}, ${qy}, 0)) - 0.75`), `-0.52 - ${qz}`)
 const join = (xs: string[]): string => xs.length === 1 ? xs[0]! : `min(${join(xs.slice(0, xs.length >> 1))}, ${join(xs.slice(xs.length >> 1))})`
 
 // a knock of stone on stone: short, bright, its pitch by the pebble struck (a pentatonic over two octaves)
