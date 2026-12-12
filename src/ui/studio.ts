@@ -72,6 +72,9 @@ export class StudioRenderer {
         // the scene's shaders compiled before the first frame (PC: the first studio frame during playback took
         // 240-590 ms while they compiled; now that happens while the studio comes up)
         .then(() => (this.renderer as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<void> }).compileAsync?.(this.scene, this.camera))
+        // and the post passes (occlusion, antialiasing), which compile on their first render: one frame drawn now,
+        // before anything is shown (PC: compiling the scene alone left a 518 ms first frame with occlusion on)
+        .then(() => { this.drawNow(0.6, 0.5) })
     }).then(() => {})
     this.backend = this.ready.then(() => ((this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2'))
   }
