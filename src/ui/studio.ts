@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, blendColor, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -116,12 +116,14 @@ export class StudioRenderer {
     if (reflect) {
       // reflections (mesh_view 0.1.25 `reflect`): Three.js SSR, the single mirror ray softened by roughness (not the
       // stochastic kind, which needs a temporal denoiser: each frame stays the same however often it is drawn); metal
-      // only (with dielectrics too, the whole PC frame came out darker, the floor and sky included)
+      // only
       const depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
       const r = ssr(image, depth, nrm, { metalnessNode: scenePass.getTextureNode('metalness').r, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: false, camera: this.camera } as any) as any
       r.maxDistance.value = Math.max(1, this.restRadius * 3); r.thickness.value = Math.max(0.02, this.restRadius * 0.05); r.quality.value = 0.6
-      image = blendColor(image, vec4(r.rgb, r.a.mul(this.reflectU)))
+      // mixed into the colour by the reflection's own strength (blendColor also weighed the scene by its alpha, which is
+      // not 1 everywhere: the whole PC frame came out darker)
+      image = vec4(mix(image.rgb, r.rgb, r.a.mul(this.reflectU)), image.a)
     }
     // the lens (mesh_view 0.1.19): depth of field from the scene's own depth, before antialiasing
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
