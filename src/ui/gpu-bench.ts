@@ -642,7 +642,10 @@ async function studioCheck(dev: any): Promise<unknown> {
     // the same last frame through each stage of the post chain (which stage makes the shared device differ)
     const stages: Record<string, string> = {}
     for (const m of ['none', 'smaa', 'full'] as const) { sr.setPost(m); stages[m] = await sr.capture(0.6, 0.5, undefined, 1, 640, 400) }
-    return { compat: sr.compatibilityMode, stages, shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
+    // which adapter each device came from (Chrome may give Three.js's compatibility-level request another backend)
+    const info = (d: any) => { const i = d?.adapterInfo ?? d?.__info ?? {}; return { vendor: i.vendor, architecture: i.architecture, description: i.description, device: i.device, maxStorageBuffersPerShaderStage: d?.limits?.maxStorageBuffersPerShaderStage, maxColorAttachments: d?.limits?.maxColorAttachments } }
+    const adapters = { renat: info(st.gpuDevice), studio: info((sr as any).renderer?.backend?.device) }
+    return { adapters, compat: sr.compatibilityMode, stages, shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
   }
   const zc = await run(true), rb = await run(false)
   // which part makes a difference: the shared device (read back, drawn on RENAT's device), or the zero-copy

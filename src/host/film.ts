@@ -10,7 +10,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Session } from './session.ts'
 
-type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string }
+type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string; camera: { yaw: number; pitch: number } | null }
 const films = new Map<string, Film>()
 const PNG = [0x89, 0x50, 0x4e, 0x47], JPEG = [0xff, 0xd8, 0xff]
 const MAX_FRAMES = 36000
@@ -21,7 +21,7 @@ function ffmpeg(): string | null {
   return r.status === 0 ? bin : null
 }
 
-export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; width?: unknown; height?: unknown; revision?: unknown; hash?: unknown }):
+export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; width?: unknown; height?: unknown; revision?: unknown; hash?: unknown; camera?: unknown }):
   { ok: true; id: string; frames: number; dir: string } | { ok: false; message: string } {
   const head = session.store.current.head, content = session.store.current.content
   if (o.revision !== head.revision || o.hash !== head.hash) return { ok: false, message: 'stale: the work changed; open it again' }
@@ -31,11 +31,14 @@ export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; 
   if (![width, height].every(v => Number.isInteger(v) && v >= 16 && v <= 4096 && v % 2 === 0)) return { ok: false, message: 'width and height: even whole numbers 16..4096' }
   const frames = Math.ceil(content.clock.duration_s * fps - 1e-9)
   if (frames > MAX_FRAMES) return { ok: false, message: `too many frames (${frames} > ${MAX_FRAMES})` }
+  // the viewing angle the workspace filmed from (a view setting, not part of the work): kept so the film can be made again
+  const c = o.camera as { yaw?: unknown; pitch?: unknown } | undefined
+  const camera = c && Number.isFinite(Number(c.yaw)) && Number.isFinite(Number(c.pitch)) ? { yaw: Number(c.yaw), pitch: Number(c.pitch) } : null
   const id = Math.random().toString(36).slice(2, 10)
   const name = (content.title || 'work').normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').trim() || 'work'
   const dir = join(session.store.dir, 'films', `${name}-${head.hash.slice(0, 8)}-${node}-${id}`)
   mkdirSync(dir, { recursive: true })
-  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString() })
+  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString(), camera })
   return { ok: true, id, frames, dir }
 }
 
@@ -79,7 +82,7 @@ export async function finishFilm(session: Session, id: string):
     if (!mp4) problems.push({ node: '-', message: encoder })
   }
   writeFileSync(join(f.dir, 'film.json'), JSON.stringify({
-    work: session.store.current.content.title, revision: f.revision, hash: f.hash, node: f.node, fps: f.fps, width: f.width, height: f.height,
+    work: session.store.current.content.title, revision: f.revision, hash: f.hash, node: f.node, fps: f.fps, width: f.width, height: f.height, camera: f.camera,
     frames: f.frames, seconds, frame_files: `frame-%05d.${f.ext}`, sound: wav.ok ? 'sound.wav' : null, mp4: mp4 ? 'film.mp4' : null, encoder: encoder ?? null,
     started: f.at, finished: new Date().toISOString(), problems
   }, null, 1))

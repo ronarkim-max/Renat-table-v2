@@ -32,7 +32,7 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
     const s = work(dir), head = s.store.current.head
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision - 1, hash: head.hash }).ok, false, 'an old revision is refused')
     assert.equal(startFilm(s, { node: 'show', fps: 10, width: 15, height: 16, revision: head.revision, hash: head.hash }).ok, false, 'odd sizes are refused (H.264)')
-    const f = startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash })
+    const f = startFilm(s, { node: 'show', fps: 10, width: 16, height: 16, revision: head.revision, hash: head.hash, camera: { yaw: 0.25, pitch: 0.4 } })
     assert.ok(f.ok); if (!f.ok) return
     assert.equal(f.frames, 5)
     assert.equal(filmFrame(f.id, 1, frame(10)).ok, false, 'a frame out of order is an error, not a gap')
@@ -49,6 +49,7 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
     assert.ok(files.includes('sound.wav') && files.includes('film.json'))
     const meta = JSON.parse(readFileSync(join(done.dir, 'film.json'), 'utf8'))
     assert.equal(meta.hash, head.hash); assert.equal(meta.frames, 5); assert.equal(meta.fps, 10)
+    assert.deepEqual(meta.camera, { yaw: 0.25, pitch: 0.4 }, 'the angle it was filmed from, to make it again')
     const ff = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0
     assert.equal(done.mp4, ff, 'an MP4 exactly when ffmpeg is installed')
     if (ff) {

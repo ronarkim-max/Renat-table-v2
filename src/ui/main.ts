@@ -1048,7 +1048,9 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
   const head = view.head
   try {
     if (!el.classList.contains('studio')) { el.dataset.studioView = 'on'; paintLane(el) }
-    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash })
+    // the camera this lane is seen from (dragged by hand, not part of the work): recorded with the film so it can be made again
+    const cam = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
+    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash, camera: { yaw: cam.yaw, pitch: cam.pitch } })
     if (!start.ok) throw new Error(start.message)
     const n = start.frames as number
     const frame = (resolve: () => void) => requestAnimationFrame(() => resolve())
