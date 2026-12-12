@@ -13,6 +13,8 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
 $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 & {
   git -C $repo fetch --quiet origin $branch 2>&1; git -C $repo checkout --quiet -B $branch FETCH_HEAD 2>&1
+  # the run must measure the commit it fetched (2026-12-12: a changed lock file blocked checkout and an old commit was measured)
+  if ((git -C $repo rev-parse HEAD) -ne (git -C $repo rev-parse FETCH_HEAD)) { 'CHECKOUT FAILED: this run would measure an old commit; stopping'; git -C $repo status --short; return }
   'commit:'; git -C $repo rev-parse --short HEAD
   'browser:'; $chrome; (Get-Item $chrome).VersionInfo.ProductVersion
   'display:'; Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution) @ $($_.CurrentRefreshRate) Hz" }
@@ -20,7 +22,7 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
   'nvidia-smi:'; $smi
   if ($smi) { & $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader }
   Set-Location $repo
-  if (-not (Test-Path node_modules)) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
+  if (-not (Test-Path node_modules) -or (Get-Item package-lock.json).LastWriteTime -gt (Get-Item node_modules/.package-lock.json -ErrorAction SilentlyContinue).LastWriteTime) { npm ci --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
   node scripts/build-ui.ts 2>&1
   $out = Join-Path $dir 'gpu-bench-window.json'
   $samples = Join-Path $dir 'gpu-bench-samples.csv'
