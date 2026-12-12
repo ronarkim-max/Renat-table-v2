@@ -78,3 +78,30 @@ Still open:
 - The ceiling is not drawn, so the chimes hang from nothing visible.
 - The tubes can swing wide.
 - A person's judgement of the sound.
+
+## Pebble tray (a moving solid; the field language on libm)
+
+`scripts/trials/pebble-tray.ts` uses twelve pebbles in a round dish. Two swells tip the dish and also tune a low
+drone. A knock now and then lifts the dish 1.2 cm. Each pebble knocks at its own pitch (`struck`).
+
+The dish is one shape that turns. The engine follows its pose each step by fitting the start surface to the
+solid's distance. The studio draws the dish at that pose.
+
+| What | Result |
+|---|---|
+| 31a97b5, Windows against Linux | The same work hash, but different hits: Windows `31 0 0 2 1 4 3 1 …`, Linux `31 2 0 3 1 1 1 3 …`. glibc and MSVC `sinf` differ in the last place, and the rigid run magnifies the difference |
+| 7f12c74: field language sin, cos, tan, exp, log and pow from libm | Windows and Linux give the same hits, `34 2 1 7 1 0 2 2 2 3 2 5 0 1 1 1`. Two PC films give a byte-identical MP4 (`939cff7d…`) and WAV (`5e1a9b7c…`); 480 frames, about 66 s |
+| Render cost | First 12 s for the 16 s piece. The cost was the hulls of round pieces, with hundreds of faces, meeting a moving surface. With hulls of at most 96 corners it takes 3.1–4.8 s |
+
+![tray](pebble-tray-pc-0f21aba-sheet.jpg)
+
+Frames at 0.5, 3, 5.5, 8, 11 and 15 s. The dish tips under the pebbles.
+
+The rim is jagged: the solid's surface was 48 cells across a 5 m cube. From 661dc8f it is 64 cells across about
+2 m. The earlier open dish ran to the edge of the cube (`pebble-tray-pc-31a97b5-open-dish.jpg`).
+
+Still open:
+
+- Knocks are sparse, about two a second.
+- The dish's material is a fixed matte stone; the work does not set it.
+- The background is dark from this camera.
