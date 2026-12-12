@@ -423,7 +423,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -518,7 +518,10 @@ const DEFS: Def[] = [
       // 0.1.23: the work's camera, added to the angle a person drags (degrees): orbit around the vertical, tilt up or
       // down. With time ranges the camera moves through the piece (a film follows it)
       { id: 'orbit', type: 'number', default: 0, range: [-3600, 3600], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
-      { id: 'tilt', type: 'number', default: 0, range: [-80, 80], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'tilt', type: 'number', default: 0, range: [-80, 80], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.25: reflections (studio, 0..1): the scene seen in its own metal and clear coat — screen-space reflections
+      // (Three.js SSR, one mirror ray softened by roughness), deterministic per frame
+      { id: 'reflect', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

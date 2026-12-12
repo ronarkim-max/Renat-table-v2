@@ -139,7 +139,8 @@ test('mesh_view 0.1.1 adds shape and s1..s4 (0.1.2 colour): an old pin (0.1.0, b
   const v10 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.0')!
   assert.ok(v10 && !v10.realtime, '0.1.0 archived as a batch Instance')
   const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.mesh_view')!.manifest
-  assert.equal(cur.module.version, '0.1.24')
+  assert.equal(cur.module.version, '0.1.25')
+  assert.ok(cur.parameters.some(p => p.id === 'reflect' && p.default === 0), '0.1.25: no reflections unless the work asks')
   assert.ok(cur.parameters.some(p => p.id === 'hinge_axis' && p.default === 'y'), '0.1.24: hinges about an axis')
   assert.ok(cur.parameters.some(p => p.id === 'orbit' && p.default === 0), '0.1.23: the camera a person drags unless the work turns it')
   assert.ok(cur.parameters.some(p => p.id === 'gi' && p.default === 0), '0.1.22: no bounced light unless the work asks')

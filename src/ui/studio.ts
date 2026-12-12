@@ -8,9 +8,10 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, blendColor, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
+import { ssr } from 'three/addons/tsl/display/SSRNode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -89,11 +90,14 @@ export class StudioRenderer {
     const p = new THREE.RenderPipeline(this.renderer)
     const scenePass = pass(this.scene, this.camera)
     let image: any = scenePass
+    // what the passes after the scene read: its normals always (with occlusion), its diffuse colour for bounced
+    // light, its metalness and roughness for reflections
+    const reflect = withAo && this.reflectOn
+    if (withAo) scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), ...(this.giOn ? { diffuseColor } : {}), ...(reflect ? { metalness, roughness } : {}) }))
     if (withAo && this.giOn) {
       // light that bounces (mesh_view 0.1.22 `gi`): Three.js SSGI (screen-space indirect light and occlusion, after
       // SSRT3), its occlusion in place of GTAO's; no temporal filtering, so each frame is the same however often it
       // is drawn (a film stays byte for byte); the surfaces' own diffuse colour takes the bounced light
-      scenePass.setMRT(mrt({ output, diffuseColor, normal: packNormalToRGB(normalView) }))
       const colour = scenePass.getTextureNode('output'), diffuse = scenePass.getTextureNode('diffuseColor'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
       const gi = ssgi(colour, depth, nrm, this.camera) as any
@@ -103,17 +107,34 @@ export class StudioRenderer {
       const g = gi // the node itself is the result (rgb: bounced light, a: occlusion)
       image = vec4(colour.rgb.mul(g.a).add(diffuse.rgb.mul(g.rgb)), colour.a)
     } else if (withAo) {
-      scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
       const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
       const aoPass = ao(depth, nrm, this.camera)
       aoPass.resolutionScale = 1 // at half resolution its noise drew dotted lines in narrow gaps (between a coil's turns)
       image = vec4(colour.rgb.mul(aoPass.getTextureNode().x), colour.a)
     }
+    if (reflect) {
+      // reflections (mesh_view 0.1.25 `reflect`): Three.js SSR, the single mirror ray softened by roughness (not the
+      // stochastic kind, which needs a temporal denoiser: each frame stays the same however often it is drawn); metal
+      // reflects, and so does a clear-coated dielectric when the work asks for more than half
+      const depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
+      const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
+      const r = ssr(image, depth, nrm, { metalnessNode: scenePass.getTextureNode('metalness').r, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: true, camera: this.camera } as any) as any
+      r.maxDistance.value = Math.max(1, this.restRadius * 3); r.thickness.value = Math.max(0.02, this.restRadius * 0.05); r.quality.value = 0.6
+      image = blendColor(image, vec4(r.rgb, r.a.mul(this.reflectU)))
+    }
     // the lens (mesh_view 0.1.19): depth of field from the scene's own depth, before antialiasing
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
     p.outputNode = this.smaaNode = smaa(image)
     return p
+  }
+  private reflectOn = false
+  private reflectU = uniform(0)
+  /** Reflections (mesh_view 0.1.25 `reflect`, 0..1 how much): the chain is rebuilt only when they turn on or off. */
+  setReflect(k: number): void {
+    this.reflectU.value = Math.max(0, Math.min(1, k))
+    const want = k > 0
+    if (want !== this.reflectOn) { this.reflectOn = want; if (this.pipeline) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.() } }
   }
   private aoOn = true
   private giOn = false

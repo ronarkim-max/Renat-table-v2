@@ -43,7 +43,7 @@ export class OpError extends Error {
 
 const isHuman = (o: Origin) => o === 'human'
 /** mesh_view parameters that may change over the timeline (time ranges) */
-export const VIEW_CONTROLS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'gi', 'orbit', 'tilt'] // the studio material (0.1.14), grain (0.1.15), sun (0.1.16), air (0.1.17), lens (0.1.19), bounced light (0.1.22) and the work's camera (0.1.23) too
+export const VIEW_CONTROLS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'gi', 'orbit', 'tilt', 'reflect'] // the studio material (0.1.14), grain (0.1.15), sun (0.1.16), air (0.1.17), lens (0.1.19), bounced light (0.1.22) and the work's camera (0.1.23) too
 
 /** Apply ops to a copy. Throws OpError on the first invalid op; the input is never mutated. */
 export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin: Origin): { next: WorkContent; changed: Set<string> } {
