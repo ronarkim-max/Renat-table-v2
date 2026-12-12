@@ -100,7 +100,7 @@ export class StudioRenderer {
       gi.useTemporalFiltering = false
       gi.sliceCount.value = 3; gi.stepCount.value = 8
       gi.giIntensity = this.giU
-      const g = gi.getTextureNode()
+      const g = gi // the node itself is the result (rgb: bounced light, a: occlusion)
       image = vec4(colour.rgb.mul(g.a).add(diffuse.rgb.mul(g.rgb)), colour.a)
     } else if (withAo) {
       scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))
