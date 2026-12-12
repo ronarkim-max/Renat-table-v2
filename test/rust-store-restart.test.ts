@@ -12,6 +12,21 @@ import { RustWorkStore } from '../src/host/rust-store.ts'
 import type { Op } from '../src/core/types.ts'
 import { tmp } from './helpers.ts'
 
+test('closing a store twice leaves its successor alone and never restarts a worker',
+  { skip: RustEngine.locate() === null && 'renat-engine not built' }, t => {
+    const dir = tmp(t)
+    const first = RustWorkStore.create(dir, 'w', 'W')
+    const head = first.current.head
+    first.close()
+    const next = RustWorkStore.open(dir)
+    t.after(() => next.close())
+    first.close()
+    assert.throws(() => first.history(), /closed/)
+    assert.equal(first.restarts, 0)
+    assert.deepEqual(next.current.head, head)
+    assert.equal(next.restarts, 0)
+  })
+
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 test('Rust store: the engine stops, a new one takes over on the same files', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
