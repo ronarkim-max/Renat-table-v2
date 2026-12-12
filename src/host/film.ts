@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join } from 'node:path'
 import type { Session } from './session.ts'
 
-type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string; camera: { yaw: number; pitch: number } | null; blur: number; keepFrames: boolean }
+type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string; t0: number; times: number[]; camera: { yaw: number; pitch: number } | null; blur: number; keepFrames: boolean }
 const films = new Map<string, Film>()
 const PNG = [0x89, 0x50, 0x4e, 0x47], JPEG = [0xff, 0xd8, 0xff]
 const MAX_FRAMES = 36000
@@ -41,8 +41,19 @@ export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; 
   const name = (content.title || 'work').normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').trim() || 'work'
   const dir = join(session.store.dir, 'films', `${name}-${head.hash.slice(0, 8)}-${node}-${id}`)
   mkdirSync(dir, { recursive: true })
-  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString(), camera, blur, keepFrames: o.keepFrames === true })
+  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString(), t0: Date.now(), times: [], camera, blur, keepFrames: o.keepFrames === true })
   return { ok: true, id, frames, dir }
+}
+
+/**
+ * How the frames came (not part of the film: it differs from run to run): seconds to the first frame, the time
+ * between frames (median, 90th percentile, longest) and the frames that took longest, so a slow film can be read.
+ */
+function paceOf(times: number[]): { first_s: number; between_ms: { median: number; p90: number; max: number }; slowest: number[] } | null {
+  if (!times.length) return null
+  const d = times.slice(1).map((t, i) => t - times[i]!), s = [...d].sort((a, b) => a - b), q = (x: number) => s.length ? s[Math.min(s.length - 1, Math.floor(x * s.length))]! : 0
+  const slowest = d.map((v, i) => [v, i + 1] as const).sort((a, b) => b[0] - a[0]).slice(0, 5).map(x => x[1])
+  return { first_s: Math.round(times[0]! / 100) / 10, between_ms: { median: q(0.5), p90: q(0.9), max: s.length ? s[s.length - 1]! : 0 }, slowest }
 }
 
 /** Frames arrive in order (a missing or repeated frame is an error, not a silent gap). */
@@ -56,6 +67,7 @@ export function filmFrame(id: string, index: number, bytes: Uint8Array): { ok: t
   if (f.ext && f.ext !== ext) return { ok: false, message: 'all frames must have the same format' }
   f.ext = ext
   writeFileSync(join(f.dir, `frame-${String(index).padStart(5, '0')}.${ext}`), bytes)
+  f.times.push(Date.now() - f.t0)
   f.next++
   return { ok: true, next: f.next }
 }
@@ -97,7 +109,7 @@ export async function finishFilm(session: Session, id: string):
   writeFileSync(join(f.dir, 'film.json'), JSON.stringify({
     work: session.store.current.content.title, revision: f.revision, hash: f.hash, node: f.node, fps: f.fps, width: f.width, height: f.height, camera: f.camera, blur: f.blur, shutter: f.blur > 1 ? '180 degrees' : null,
     frames: f.frames, seconds, frame_files: framesKept ? `frame-%05d.${f.ext}` : null, sound: wav.ok ? 'sound.wav' : null, mp4: mp4 ? 'film.mp4' : null, encoder: encoder ?? null,
-    started: f.at, finished: new Date().toISOString(), problems
+    started: f.at, finished: new Date().toISOString(), pace: paceOf(f.times), problems
   }, null, 1))
   return { ok: true, id: basename(f.dir), dir: f.dir, frames: f.frames, mp4, seconds, framesKept, problems, ...(encoder ? { encoder } : {}) }
 }
