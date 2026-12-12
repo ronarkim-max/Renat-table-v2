@@ -36,7 +36,7 @@ export interface NodeSurface {
   provenance: { author: string; license: string; provenance: string; capabilities: string[] }
 }
 
-export interface PortView { id: string; type: string; unit: string; domain: string; optional: boolean }
+export interface PortView { id: string; type: string; unit: string; domain: string; optional: boolean; /** a name the port goes by in this node (a Faust program's control on k1..k4) */ label?: string }
 
 /** "base_hz" with unit Hz → "Base" (the unit is shown separately, never twice). */
 const label = (id: string, unit?: string) => {

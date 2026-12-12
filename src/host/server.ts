@@ -184,7 +184,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (typeof claimed === 'string' && /^(ai|tool):[\w().:@ -]{1,80}$/.test(claimed)) return claimed
         throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
       }
-      if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
+      if (req.method === 'GET' && p === '/api/work') { await faustReady(session.store.current.content); return json(200, session.view()) }
       if (req.method === 'GET' && p === '/api/about') return json(200, session.about())
       if (req.method === 'GET' && p === '/api/loudness') {
         // how loud the speaker output is, and the gain toward a target (default -16 LUFS); changes nothing

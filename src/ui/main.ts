@@ -1210,6 +1210,9 @@ async function loadPlan() {
   if (!plan.outputs.length && !live.taps.length) toast('Audio out 노드를 연결하면 소리가 납니다')
 }
 
+/** the picture/player last opened in the inspector's "보기 · 듣기" block, and for which node */
+let senseBox: HTMLDivElement | null = null, senseOf: string | null = null
+
 /** what will not sound and why (the realtime graph's problems): once per distinct list, never hidden as silence */
 let lastSilent = ''
 function showSilent(list: { node: string; message: string }[]) {
@@ -1809,9 +1812,11 @@ async function drawInspector() {
     const box = document.createElement('div'); box.className = 'edges'
     const h3 = document.createElement('h3'); h3.textContent = '연결'; box.append(h3)
     const lab = (id: string) => view!.content.nodes[id]?.label ?? id
+    // an input by the name it goes by (a Faust program's control on k1..k4), as Act writes it
+    const inName = (node: string, port: string) => view!.surfaces[node]?.inputs.find(q => q.id === port)?.label ?? port
     for (const x of touching) {
       const b = document.createElement('button'); b.className = 'edge-pick'; b.dataset.edge = x.id
-      b.textContent = (x.to.node === selected ? `${x.to.port} ← ${lab(x.from.node)}.${x.from.port}` : `${x.from.port} → ${lab(x.to.node)}.${x.to.port}`) + (x.delay ? ` · 지연 ${x.delay}` : '')
+      b.textContent = (x.to.node === selected ? `${inName(x.to.node, x.to.port)} ← ${lab(x.from.node)}.${x.from.port}` : `${x.from.port} → ${lab(x.to.node)}.${inName(x.to.node, x.to.port)}`) + (x.delay ? ` · 지연 ${x.delay}` : '')
       b.onclick = () => { selectedEdge = x.id; selected = null; drawGraph(); drawInspector() }
       box.append(b)
     }
@@ -1863,11 +1868,53 @@ async function drawInspector() {
   ul.className = 'ports'
   for (const p of [...s.inputs.map(x => ({ ...x, d: '입력' })), ...s.outputs.map(x => ({ ...x, d: '출력' }))]) {
     const li = document.createElement('li')
-    li.textContent = `${p.d} ${p.id}: ${p.type} [${p.unit}] ${p.domain}${p.optional ? ' (선택)' : ''}`
+    li.textContent = `${p.d} ${p.id}${p.label ? ` (${p.label})` : ''}: ${p.type} [${p.unit}] ${p.domain}${p.optional ? ' (선택)' : ''}`
     ul.append(li)
   }
   ports.append(ul)
   root.append(ports)
+  // the sense itself (the same pictures and samples an agent gets): look at / listen to an output, or the motion
+  // the outputs that carry the work (connected, or sound); all of them when none is
+  const wired = s.outputs.filter(p => p.type === 'signal' && (p.domain === 'audio' || Object.values(view!.content.edges).some(e => e.from.node === nd.id && e.from.port === p.id)))
+  const sigOuts = wired.length ? wired : s.outputs.filter(p => p.type === 'signal')
+  const isMotion = ['renat.prim.points_motion', 'renat.prim.mesh_view'].includes(view?.content.modules[nd.module]?.id ?? '') && String(nd.params['motion'] ?? '').trim() !== ''
+  if (sigOuts.length || isMotion) {
+    const sense = document.createElement('div')
+    sense.className = 'block sense'
+    sense.innerHTML = '<h3>보기 · 듣기</h3>'
+    const row = document.createElement('div'); row.className = 'sense-row'
+    // what is shown survives the inspector's redraws (a render, a status update): the same element, re-attached
+    if (senseOf !== nd.id) { senseBox = document.createElement('div'); senseBox.className = 'sense-shown'; senseOf = nd.id }
+    const shown = senseBox!
+    const range = () => { const d = view?.content.clock.duration_s ?? 1, at = t01 * d; return around.checked ? `&from=${Math.max(0, at - 1).toFixed(3)}&to=${Math.min(d, at + 1).toFixed(3)}` : '' }
+    const around = document.createElement('input'); around.type = 'checkbox'; around.id = 'sense-around'
+    const al = document.createElement('label'); al.htmlFor = 'sense-around'; al.textContent = '재생 위치 ±1초'
+    const show = (url: string, audio: string | null, label: string) => {
+      shown.replaceChildren()
+      const img = document.createElement('img'); img.src = url; img.alt = label; img.className = 'sense-img'
+      img.onerror = () => { shown.textContent = `${label}: 그림을 만들지 못했습니다(노드가 실패했거나 신호가 없습니다)` }
+      // full size in its own tab (the inspector is narrow)
+      const big = document.createElement('a'); big.href = url; big.target = '_blank'; big.rel = 'noopener'; big.title = '원래 크기로 보기'; big.append(img)
+      shown.append(big)
+      if (audio) { const au = document.createElement('audio'); au.controls = true; au.src = audio; shown.append(au) }
+    }
+    for (const p of sigOuts) {
+      const b = document.createElement('button'); b.textContent = `${p.id} 보기`
+      b.title = '이 출력의 파형과 스펙트로그램(소리면 듣기도). 작품은 바뀌지 않습니다'
+      const q = () => `node=${encodeURIComponent(nd.id)}&port=${encodeURIComponent(p.id)}${range()}`
+      b.onclick = () => show(`/api/look?${q()}`, p.domain === 'audio' ? `/api/listen?${q()}` : null, `${nd.label}.${p.id}`)
+      row.append(b)
+    }
+    if (isMotion) {
+      const b = document.createElement('button'); b.textContent = '움직임 보기'
+      b.title = '점들을 몇 시점에서 앞·위에서 본 그림(속도로 색칠)'
+      b.onclick = () => show(`/api/look?node=${encodeURIComponent(nd.id)}&view=motion&frames=6${range()}`, null, `${nd.label} 움직임`)
+      row.append(b)
+    }
+    row.append(around, al)
+    sense.append(row, shown)
+    root.append(sense)
+  }
 
   const prov = document.createElement('div')
   prov.className = 'block'
@@ -1972,7 +2019,7 @@ function drawGraph() {
       if (end) l.setAttribute('text-anchor', 'end')
       l.textContent = id.slice(0, 7); g.append(l)
     }
-    s?.inputs.forEach((p, i) => { if (nameIns) portName(9, i, p.id, false); g.append(portDot(ns, 0, portY(i), 'in', n.id, p)) })
+    s?.inputs.forEach((p, i) => { if (nameIns) portName(9, i, p.label ?? p.id, false); g.append(portDot(ns, 0, portY(i), 'in', n.id, p)) })
     s?.outputs.forEach((p, i) => { if (nameOuts) portName(NW - 9, i, p.id, true); g.append(portDot(ns, NW, portY(i), 'out', n.id, p)) })
     // drag to move (layout is part of the work: an undoable, coalesced command)
     g.addEventListener('pointerdown', ev => {

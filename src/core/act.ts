@@ -50,6 +50,12 @@ export function faustControlPort(code: string, name: string): string | null | { 
   if (i >= 4) return { error: `${name} is control ${i + 1} in address order; only the first four (${names.slice(0, 4).join(', ')}) can be wired` }
   return `k${i + 1}`
 }
+/** a Faust program's control names on its k ports, when it is compiled (for editors: `k1` shows as `density`) */
+export function faustPortNames(code: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const k of ['k1', 'k2', 'k3', 'k4']) { const n = faustControlName(code, k); if (n) out[k] = n }
+  return out
+}
 /** a Faust node's k<n> port by its control's name, when the program is compiled */
 function faustControlName(code: string, port: string): string | null {
   const m = /^k([1-4])$/.exec(port), f = m && FAUST.get(faustKey(code))

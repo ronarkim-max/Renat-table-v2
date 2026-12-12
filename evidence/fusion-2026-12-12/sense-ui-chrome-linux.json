@@ -1,0 +1,51 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the body's inputs go by its program's control names (as Act writes them)",
+   "passed": true,
+   "detail": [
+    "freq ← pitch.out",
+    "density ← pile.hits",
+    "vel ← hard.out",
+    "out1 → at.in"
+   ]
+  },
+  {
+   "step": "only the outputs that carry the work get a button",
+   "passed": true,
+   "detail": [
+    "out1 보기",
+    "out2 보기"
+   ]
+  },
+  {
+   "step": "the body's picture loads (waveform + spectrogram)",
+   "passed": true,
+   "detail": 800
+  },
+  {
+   "step": "a player for the same range",
+   "passed": true
+  },
+  {
+   "step": "the pile's motion filmstrip loads",
+   "passed": true
+  },
+  {
+   "step": "the pile shows buttons only for its wired outputs (not s1_now..s4_now)",
+   "passed": true,
+   "detail": [
+    "hits 보기",
+    "impact 보기",
+    "centre_x 보기",
+    "centre_z 보기",
+    "움직임 보기"
+   ]
+  },
+  {
+   "step": "the picture opens full size",
+   "passed": true
+  }
+ ]
+}

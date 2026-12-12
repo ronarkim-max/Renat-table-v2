@@ -4,6 +4,7 @@ import { meshFeatures, meshPreview, partials, preview, signalFeatures, type Mesh
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { motionPicture, sensePicture } from './sense-picture.ts'
+import { faustPortNames } from '../core/act.ts'
 import { measure, measure as measureLoudness } from '../core/loudness.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -311,6 +312,11 @@ export class Session extends EventEmitter {
     for (const n of Object.values(content.nodes)) {
       const e = this.store.registry.get(n.module)
       if (e) surfaces[n.id] = nodeSurface(e.manifest, n)
+      // a Faust program's controls by name on its k ports (as Act reads them), once the program is compiled
+      if (e?.manifest.module.id === 'renat.prim.faust') {
+        const names = faustPortNames(String(n.params['code'] ?? paramSpec(e.manifest, 'code')?.default ?? ''))
+        for (const p of surfaces[n.id]!.inputs) if (names[p.id]) p.label = names[p.id]
+      }
     }
     const palette = this.store.registry.list().filter(e => !e.archived).map(e => ({
       hash: e.manifest.module.hash, id: e.manifest.module.id, version: e.manifest.module.version,
