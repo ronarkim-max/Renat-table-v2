@@ -30,7 +30,9 @@ function Step($name, [scriptblock]$b) {
   Step 'wasm32 build (DSP core)' { cargo build --release --quiet --target wasm32-unknown-unknown -p renat-dsp --lib; Get-ChildItem target\wasm32-unknown-unknown\release\*.rlib | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1KB)) KB" } }
   Step 'native player build' { cargo build --release --quiet --features play -p renat-dsp --bin renat-play }
   Set-Location $repo
-  if (-not (Test-Path node_modules)) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
+  # the test clone's own packages: installed when missing or when package-lock.json changed (2026-12-12: @grame/faustwasm, approved)
+  $lockStamp = Get-Item node_modules/.package-lock.json -ErrorAction SilentlyContinue
+  if (-not (Test-Path node_modules) -or -not $lockStamp -or (Get-Item package-lock.json).LastWriteTime -gt $lockStamp.LastWriteTime) { npm install --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
   $plan = Join-Path $env:TEMP 'renat-native-plan.json'
   $play = Join-Path $repo 'rust\target\release\renat-play.exe'
   $rate = if (Test-Path $play) { (& $play --device-rate) } else { 48000 }
