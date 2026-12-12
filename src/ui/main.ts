@@ -1024,7 +1024,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
         if (d) sr.setDeformed(d.pos, d.nrm, d.col, d.lit)
         x.__studioPath = d ? 'readback' : 'rest'
       }
-      await sr.draw(yaw, pitch, tint, scale)
+      // while filming, the frame is drawn once, at the film's size, by the capture (no second render, no resize back and forth)
+      if (!x.__film) await sr.draw(yaw, pitch, tint, scale)
     } catch (e) { el.querySelector('.why')!.textContent = `스튜디오 그리기 실패: ${(e as Error).message}` }
     finally { x.__studioBusy = false; x.__studioDone = seq; if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
   })()

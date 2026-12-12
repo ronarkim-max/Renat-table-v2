@@ -615,7 +615,7 @@ async function studioCheck(dev: any): Promise<unknown> {
   const cf = await rust({ cmd: 'field', src: 'vec3(0.55 + 0.45 * sin(p.z * 6.0), 0.35, 0.75 - 0.3 * sin(p.z * 6.0))', type: 'v3', name: 'colour' })
   const out: any = { points: verts.length }
   // shareDevice: the studio on RENAT's device; zeroCopy: drawing its buffers as they are (else read back and uploaded)
-  const run = async (zeroCopy: boolean, shareDevice = zeroCopy) => {
+  const run = async (zeroCopy: boolean, shareDevice = zeroCopy, oneSize = false) => {
     const st = (await MeshRenderer.create(mk(320, 200)))!
     // errors the device reports without throwing (a pass that silently does nothing shows up here)
     const errs: string[] = []
@@ -632,7 +632,7 @@ async function studioCheck(dev: any): Promise<unknown> {
       const t0 = performance.now()
       if (zeroCopy && shared) { const g = st.deformInPlace(field); if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col) }
       else { const d = await st.deformed(field); if (d) sr.setDeformed(d.pos, d.nrm, d.col) }
-      await sr.draw(0.6, 0.5)
+      if (oneSize) await sr.capture(0.6, 0.5, undefined, 1, 640, 400); else await sr.draw(0.6, 0.5)
       await dev.queue.onSubmittedWorkDone()
       times.push(performance.now() - t0)
       // read in the same task as drawn (a shown WebGPU canvas can be empty)
@@ -651,6 +651,8 @@ async function studioCheck(dev: any): Promise<unknown> {
   // which part makes a difference: the shared device (read back, drawn on RENAT's device), or the zero-copy
   // binding (the same again, done last, so the order is not the cause)
   const rbShared = await run(false, true), zcLast = await run(true)
+  // the renderer resized between its view size and the capture size every frame (draw, then capture): is that it?
+  const zcOneSize = await run(true, true, true), rbOneSize = await run(false, false, true)
   // the same picture both ways (decoded and compared pixel by pixel)
   const px = async (u: string) => { const im = new Image(); im.src = u; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height).data }
   const a = await px(zc.picture), b = await px(rb.picture)
@@ -668,13 +670,13 @@ async function studioCheck(dev: any): Promise<unknown> {
   }
   dg.putImageData(di, 0, 0)
   out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit, differing_centre: differ ? [Math.round(sumDiffX / differ), Math.round(sumDiffY / differ)] : null }
-  const differs = async (u: string) => { const x = await px(u); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - b[i]!), Math.abs(x[i + 1]! - b[i + 1]!), Math.abs(x[i + 2]! - b[i + 2]!)) > 2) n++; return n }
-  out.isolate = { readback_on_shared_device: await differs(rbShared.picture), zero_copy_again_last: await differs(zcLast.picture), zero_copy_vs_itself: await (async () => { const x = await px(zc.picture), y = await px(zcLast.picture); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n })() }
   const pairDiff = async (u: string, v: string) => { const x = await px(u), y = await px(v); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n }
+  const differs = async (u: string) => { const x = await px(u); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - b[i]!), Math.abs(x[i + 1]! - b[i + 1]!), Math.abs(x[i + 2]! - b[i + 2]!)) > 2) n++; return n }
+  out.isolate = { zero_copy_one_size_vs_separate_one_size: await pairDiff(zcOneSize.picture, rbOneSize.picture), separate_one_size_vs_separate: await differs(rbOneSize.picture), readback_on_shared_device: await differs(rbShared.picture), zero_copy_again_last: await differs(zcLast.picture), zero_copy_vs_itself: await (async () => { const x = await px(zc.picture), y = await px(zcLast.picture); let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i]! - y[i]!), Math.abs(x[i + 1]! - y[i + 1]!), Math.abs(x[i + 2]! - y[i + 2]!)) > 2) n++; return n })() }
   out.stages = { compat_shared: zc.compat, compat_separate: rb.compat } as Record<string, unknown>
   for (const m of ['none', 'smaa', 'full']) (out.stages as any)[`shared_vs_separate_${m}`] = await pairDiff((zc.stages as any)[m], (rb.stages as any)[m])
   out.picture_stage_none_shared = (zc.stages as any).none; out.picture_stage_none_separate = (rb.stages as any).none
-  zc.stages = rb.stages = rbShared.stages = zcLast.stages = undefined as any
+  zc.stages = rb.stages = rbShared.stages = zcLast.stages = zcOneSize.stages = rbOneSize.stages = undefined as any
   out.picture_readback_shared = rbShared.picture
   out.picture_zero_copy = zc.picture
   out.picture_readback = rb.picture
