@@ -413,6 +413,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
+    // 0.1.14: render plain | studio and the studio's material (manifest only; the kernel is the same)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -456,7 +457,15 @@ const DEFS: Def[] = [
       // and the solid's gradient is multiplied by 1 / 2h (the GPU matched the CPU only then)
       // 0.1.13: the crowd's sums in fixed point (any order gives the same bits): the GPU walks the cells without
       // merging them into the all-pairs order, which was three quarters of a large crowd's step (GTX 1660)
-      { id: 'spacing', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'spacing', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.14: how the form is rendered (V2-IMPL-27): 'plain' (one light term, as before) or 'studio' (Three.js:
+      // physical material, environment light, soft shadows, ambient occlusion, AgX). The material's values are
+      // the work's (time ranges and Act edit them like any value): roughness, metalness, clearcoat, exposure
+      ENUM('render', 'plain', ['plain', 'studio']),
+      { id: 'roughness', type: 'number', default: 0.38, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'metalness', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'clearcoat', type: 'number', default: 0.35, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'exposure', type: 'number', default: 1, range: [0.05, 8], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

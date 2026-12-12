@@ -484,7 +484,8 @@ function drawStage() {
       const b = document.createElement('button'); b.className = 'studio-toggle'; b.textContent = '스튜디오'
       b.title = '물리 기반 재질·환경광·부드러운 그림자·차폐(Three.js)로 그립니다. 작품은 바뀌지 않습니다'
       b.setAttribute('aria-pressed', 'false')
-      b.onclick = ev => { ev.stopPropagation(); const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on)); el.classList.toggle('studio', on); paintLane(el) }
+      // the work's render value (mesh_view 0.1.14) decides; this button overrides it for this lane's view only
+      b.onclick = ev => { ev.stopPropagation(); const on = !el.classList.contains('studio'); el.dataset.studioView = on ? 'on' : 'off'; paintLane(el) }
       el.querySelector('header')!.append(b)
     }
     el.classList.toggle('failed', w.status.status === 'failed' || w.status.status === 'blocked')
@@ -980,6 +981,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     void (x.__studio as StudioRenderer).backend.then(b => { x.__studioBackend = b; paintLane(el) })
   }
   const sr = x.__studio as StudioRenderer
+  const wd = (el as any).__data
+  if (wd && isMeshView(wd.node)) sr.setLook(studioLookOf(wd.node))
   // over the plain canvas, at its size (the plain one keeps taking the drags)
   const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement
   sc.style.top = `${plain.offsetTop}px`; sc.style.left = `${plain.offsetLeft}px`; sc.style.width = `${plain.clientWidth}px`; sc.style.height = `${plain.clientHeight}px`
@@ -996,8 +999,27 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   })()
 }
 
+/** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number } {
+  const n = view?.content.nodes[node], surf = view?.surfaces[node]
+  const val = (k: string, d: number) => {
+    const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
+    const regs = n?.regions?.[k]
+    return regs?.length ? regionValueAt(regs as any, base, viewTime(), view?.content.clock.rate_hz ?? 100) : base
+  }
+  const r = surf?.controls.find(x => x.id === 'render')?.value
+  return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1) }
+}
+
 function paintLane(el: HTMLElement) {
   const w = (el as any).__data
+  if (w?.out?.kind === 'mesh') {
+    // studio when the work says so (mesh_view render = studio), unless this lane's view was switched by hand
+    const work = isMeshView(w.node) && studioLookOf(w.node).studio, o = el.dataset.studioView
+    const on = o === 'on' ? true : o === 'off' ? false : work
+    el.classList.toggle('studio', on)
+    const b = el.querySelector('.studio-toggle'); if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = work ? '스튜디오 (작품)' : '스튜디오' }
+  }
   const cv = el.querySelector('canvas')!
   const out = w?.out
   if (!out) return
@@ -1013,7 +1035,8 @@ function paintLane(el: HTMLElement) {
     if (!st && el.classList.contains('studio')) {
       // no WebGPU here: the studio view (Three.js on WebGL 2) still draws the form at rest
       const v = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
-      paintStudio(el, null, out as MeshOut, v.yaw, v.pitch)
+      const c = isMeshView(w.node) ? viewControls(w.node) : null
+      paintStudio(el, null, out as MeshOut, v.yaw + (c ? c.turn * 2 * Math.PI : 0), v.pitch, c ? hueTint(c.hue) : undefined, c?.scale ?? 1)
       el.querySelector('.v')!.textContent = `${(out as MeshOut).vertices.length} 정점 · 스튜디오(${(el as any).__studioBackend ?? '준비 중'}) · 움직임·모양 식은 WebGPU에서`
       return
     }

@@ -13,8 +13,8 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 
-export interface StudioLook { roughness: number; metalness: number; clearcoat: number; ao: boolean }
-export const STUDIO_DEFAULT: StudioLook = { roughness: 0.38, metalness: 0.0, clearcoat: 0.35, ao: true }
+export interface StudioLook { roughness: number; metalness: number; clearcoat: number; exposure: number; ao: boolean }
+export const STUDIO_DEFAULT: StudioLook = { roughness: 0.38, metalness: 0.0, clearcoat: 0.35, exposure: 1, ao: true }
 
 export class StudioRenderer {
   private renderer: THREE.WebGPURenderer
@@ -73,7 +73,7 @@ export class StudioRenderer {
     const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
     const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
     const aoPass = ao(depth, nrm, this.camera)
-    aoPass.resolutionScale = 0.5
+    aoPass.resolutionScale = 1 // at half resolution its noise drew dotted lines in narrow gaps (between a coil's turns)
     const lit = vec4(colour.rgb.mul(aoPass.getTextureNode().x), colour.a)
     p.outputNode = smaa(lit)
     return p
@@ -121,6 +121,8 @@ export class StudioRenderer {
     const cam = this.key.shadow.camera as THREE.OrthographicCamera
     cam.left = -r * 3; cam.right = r * 3; cam.top = r * 3; cam.bottom = -r * 3; cam.near = 0.01; cam.far = r * 14
     cam.updateProjectionMatrix()
+    // self-shadowing acne showed as a dotted line along a tube: offset the shadow lookup along the normal
+    this.key.shadow.normalBias = r * 0.02
     this.camera.near = r * 0.01; this.camera.far = r * 400; this.camera.up.set(0, 0, 1)
   }
 
@@ -137,6 +139,14 @@ export class StudioRenderer {
     this.mesh.scale.setScalar(scale)
     this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
     if (this.pipeline) this.pipeline.render(); else this.renderer.render(this.scene, this.camera)
+  }
+
+  /** The work's material values (mesh_view 0.1.14 roughness, metalness, clearcoat, exposure) for the next frame. */
+  setLook(l: Partial<StudioLook>): void {
+    if (l.roughness !== undefined) this.mat.roughness = l.roughness
+    if (l.metalness !== undefined) this.mat.metalness = l.metalness
+    if (l.clearcoat !== undefined) this.mat.clearcoat = l.clearcoat
+    if (l.exposure !== undefined) this.renderer.toneMappingExposure = l.exposure
   }
 
   dispose(): void { this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() }

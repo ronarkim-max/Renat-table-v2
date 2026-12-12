@@ -29,10 +29,16 @@ try:
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(launch); pg.wait_for_selector(".lane.mesh", timeout=60000)
         before = head()
-        lane = pg.locator(".lane.mesh").first
-        time.sleep(2); lane.screenshot(path=plain_png)
-        lane.locator(".studio-toggle").click()
-        pg.wait_for_function("document.querySelector('.lane.mesh .v').textContent.includes('스튜디오(Web')", timeout=120000)
+        # the work's own view (a mesh_view whose render is studio) comes up in studio by itself; else toggle by hand
+        work_studio = "--work-studio" in sys.argv
+        lane = pg.locator(".lane.mesh", has=pg.locator(".studio-toggle", has_text="작품")).first if work_studio else pg.locator(".lane.mesh").first
+        time.sleep(2)
+        if work_studio:
+            pg.wait_for_selector(".lane.mesh .studio-toggle:has-text('작품')", timeout=60000)
+            check("the work's studio view opens in studio by itself", "studio" in (lane.get_attribute("class") or ""))
+        else:
+            lane.screenshot(path=plain_png); lane.locator(".studio-toggle").click()
+        pg.wait_for_function("[...document.querySelectorAll('.lane.mesh.studio .v')].some(v => v.textContent.includes('스튜디오(Web'))", timeout=120000)
         time.sleep(6)
         lane.screenshot(path=studio_png)
         v = lane.locator(".v").text_content()
@@ -46,7 +52,8 @@ try:
         check("no page errors", not errors, errors[:3])
         check("the work did not change (a view setting)", head() == before)
         lane.locator(".studio-toggle").click(); time.sleep(1)
-        check("off again: the plain view", "studio" not in (lane.get_attribute("class") or ""))
+        check("switched by hand for this view: the plain view", "studio" not in (lane.get_attribute("class") or ""))
+        if work_studio: lane.screenshot(path=plain_png)
         b.close()
 finally:
     srv.terminate()

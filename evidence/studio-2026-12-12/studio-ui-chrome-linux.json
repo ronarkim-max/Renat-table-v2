@@ -9,7 +9,7 @@
   {
    "step": "the form is shaded (many tones)",
    "passed": true,
-   "detail": 126
+   "detail": 121
   },
   {
    "step": "no page errors",
@@ -21,7 +21,7 @@
    "passed": true
   },
   {
-   "step": "off again: the plain view",
+   "step": "switched by hand for this view: the plain view",
    "passed": true
   }
  ]
