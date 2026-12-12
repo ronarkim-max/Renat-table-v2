@@ -47,7 +47,9 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
   Start-Sleep -Seconds 3 # idle baseline samples
   $p = Start-Process node -ArgumentList @('scripts/gpu-bench.ts', '--out', $out) -PassThru -WindowStyle Hidden
   Start-Sleep -Seconds 2
-  $flags = @('--window-size=1000,600', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', 'http://127.0.0.1:4891/')
+  # a mode for this run (e.g. ?studio): written by the agent next to this script as gpu-bench.query, else the full run
+  $qf = Join-Path $dir 'gpu-bench.query'; $query = if (Test-Path $qf) { (Get-Content $qf -Raw).Trim() } else { '' }; "query: $query"
+  $flags = @('--window-size=1000,600', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', ('http://127.0.0.1:4891/' + $query))
   $c = Start-Process $chrome -ArgumentList $flags -PassThru
   $p.WaitForExit(200000) | Out-Null
   Start-Sleep -Seconds 2

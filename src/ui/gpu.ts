@@ -362,7 +362,8 @@ export class MeshRenderer {
     sets.forEach((x, i) => { const u = [...new Set(x)].sort((p, q) => p - q); for (const v of u) flat.push(v); nOff[i + 1] = flat.length })
     this.nbOff?.destroy(); this.nbr?.destroy()
     this.nbOff = mk(nOff, GPU.STORAGE); this.nbr = mk(flat.length ? Uint32Array.from(flat) : new Uint32Array(1), GPU.STORAGE)
-    this.pout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE }); this.nout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE })
+    // VERTEX: the studio renderer (Three.js, same device) draws from them; COPY_SRC: read back where it cannot
+    this.pout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE | GPU.VERTEX | GPU.COPY_SRC }); this.nout = this.device.createBuffer({ size: Math.max(16, nv * 16), usage: GPU.STORAGE | GPU.VERTEX | GPU.COPY_SRC })
     const st = new Float32Array((pos.length / 3) * 8)
     for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }
     this.st?.destroy(); this.startState = st; this.st = mk(st, GPU.STORAGE | GPU.COPY_SRC)
@@ -423,6 +424,22 @@ export class MeshRenderer {
     for (let y = 0; y < h; y++) out.set(src.subarray(y * row, y * row + w * 4), y * w * 4)
     rd.unmap(); rd.destroy(); tex.destroy(); dep.destroy()
     return out
+  }
+
+  /** the device this renderer computes on (a studio renderer shares it: no copies between devices) */
+  get gpuDevice(): any { return this.device }
+  /**
+   * Run this frame's deformation (shape field and/or motion, then normals) into this renderer's buffers without
+   * drawing: for a renderer on the same device that draws from them (studio.ts). Null when nothing deforms the form.
+   */
+  deformInPlace(field?: FieldDraw): { pos: any; nrm: any; count: number } | null {
+    const pp = this.pipeline(this.format, field?.wgsl || null, field?.colour || null, !!field?.motion, field?.light || null)
+    if (!pp.deform || !this.pout || !this.nout) return null
+    this.uniforms(1, 1, 0, 0, [1, 1, 1], 1, 0, field)
+    const enc = this.device.createCommandEncoder()
+    this.encodeDeform(enc, pp)
+    this.device.queue.submit([enc.finish()])
+    return { pos: this.pout, nrm: this.nout, count: this.startState.length / 8 }
   }
 
   /**

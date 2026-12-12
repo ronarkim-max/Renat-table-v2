@@ -31,11 +31,14 @@ export class StudioRenderer {
   private radius = 1
   private count = 0
   readonly backend: Promise<string>
+  /** resolves when the renderer has its device (WebGPU) or context (WebGL 2) */
+  whenReady(): Promise<void> { return this.ready }
 
   private canvas: HTMLCanvasElement
-  constructor(canvas: HTMLCanvasElement, look: StudioLook = STUDIO_DEFAULT) {
+  /** device: the GPU device RENAT's compute runs on (gpu.ts) — shared, so the deformed form never leaves the GPU */
+  constructor(canvas: HTMLCanvasElement, look: StudioLook = STUDIO_DEFAULT, device?: unknown) {
     this.canvas = canvas
-    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, alpha: false })
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, alpha: false, ...(device ? { device } : {}) } as any)
     this.renderer.toneMapping = THREE.AgXToneMapping
     this.renderer.toneMappingExposure = 1.0
     this.renderer.shadowMap.enabled = true
@@ -84,6 +87,7 @@ export class StudioRenderer {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as ArrayLike<number>[]).flatMap(v => [v[0]!, v[1]!, v[2]!]))
     const idx = faces instanceof Uint32Array ? faces : Uint32Array.from((faces as ArrayLike<number>[]).flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }))
     this.geo.dispose()
+    this.boundPos = this.boundNrm = null; this.mesh.frustumCulled = true
     this.geo = new THREE.BufferGeometry()
     this.geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3))
     this.geo.setIndex(new THREE.BufferAttribute(idx, 1))
@@ -95,6 +99,33 @@ export class StudioRenderer {
     this.center.copy(s.center); this.radius = Math.max(1e-6, s.radius)
     this.frameLights()
   }
+
+  /** true when this renderer draws on the given device (WebGPU), so it can take RENAT's buffers as they are */
+  sharesDevice(device: unknown): boolean { return (this.renderer.backend as any).device === device }
+
+  /**
+   * Draw the form from RENAT's own GPU buffers (gpu.ts deformInPlace: 4 floats per vertex, positions and normals),
+   * written by its compute each frame on the same device: no copy to the CPU and back. The buffers are handed to
+   * Three.js as the backing store of two interleaved attributes (stride 16, xyz at 0).
+   */
+  bindGpuForm(pos: unknown, nrm: unknown, count: number): void {
+    if (this.boundPos === pos && this.boundNrm === nrm) return
+    const index = this.geo.getIndex()
+    const g = new THREE.BufferGeometry()
+    const ip = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4), inr = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4)
+    const ap = new THREE.InterleavedBufferAttribute(ip, 3, 0), an = new THREE.InterleavedBufferAttribute(inr, 3, 0)
+    g.setAttribute('position', ap); g.setAttribute('normal', an)
+    if (index) g.setIndex(index)
+    // Three.js keeps each attribute's GPU buffer in its backend record; one set beforehand is used as it is
+    const be = this.renderer.backend as any
+    be.get(ip).buffer = pos; be.get(inr).buffer = nrm
+    ;(be.get(ip) as any).version = ip.version; (be.get(inr) as any).version = inr.version
+    this.geo = g; this.mesh.geometry = g
+    this.mesh.frustumCulled = false // the GPU moves it: the CPU bounds would be stale
+    this.boundPos = pos; this.boundNrm = nrm
+  }
+  private boundPos: unknown = null
+  private boundNrm: unknown = null
 
   /** This frame's deformed positions and normals (from gpu.ts: 4 floats per vertex). */
   setDeformed(pos4: Float32Array, nrm4: Float32Array): void {

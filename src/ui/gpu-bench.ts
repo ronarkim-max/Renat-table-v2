@@ -152,6 +152,12 @@ async function run() {
   const info = dev?.__info
   r.adapter = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description } : null
   let mr: MeshRenderer | null = null
+  // ?studio: the studio renderer (Three.js) drawing RENAT's deformed form from the compute's own buffers on the
+  // same device, against the read-back path: the same picture? how long a frame takes each way?
+  if (dev && qs.has('studio')) {
+    try { r.studio = await studioCheck(dev) } catch (e) { r.studio = { error: String((e as Error)?.stack ?? e) } }
+    await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return
+  }
   if (dev && !only) {
     await mark('gpu-compute')
     const N = 1 << 20
@@ -594,3 +600,48 @@ async function run() {
   document.body.append(JSON.stringify(r))
 }
 run().catch(e => { R.error = String(e?.stack ?? e); return fetch('/result', { method: 'POST', body: JSON.stringify(R) }) })
+
+/** ?studio (see run): zero-copy (shared device) against read-back, the same deformed tube, the same camera. */
+async function studioCheck(dev: any): Promise<unknown> {
+  const { StudioRenderer } = await import('./studio.ts')
+  const rust = async (q: any) => { const x = await fetch('rust', { method: 'POST', body: JSON.stringify(q) }); if (!x.ok) throw new Error(await x.text()); return x.json() }
+  const mk = (w: number, h: number) => { const c = document.createElement('canvas'); c.style.width = `${w}px`; c.style.height = `${h}px`; c.width = w; c.height = h; document.body.append(c); return c }
+  // a tube of 160 × 32 (5120 points) bent by a moving shape field
+  const seg = 160, sides = 32, verts: number[][] = [], faces: number[][] = []
+  for (let i = 0; i < seg; i++) { const u = i / (seg - 1), th = 2 * Math.PI * 2.5 * u, c = [Math.cos(th), Math.sin(th), 1.4 * u]; for (let j = 0; j < sides; j++) { const a = (2 * Math.PI * j) / sides, n = [Math.cos(th) * Math.cos(a), Math.sin(th) * Math.cos(a), Math.sin(a)]; verts.push([c[0]! + 0.22 * n[0]!, c[1]! + 0.22 * n[1]!, c[2]! + 0.22 * n[2]!]) } }
+  for (let i = 0; i < seg - 1; i++) for (let j = 0; j < sides; j++) { const a0 = i * sides + j, a1 = i * sides + ((j + 1) % sides); faces.push([a0, a0 + sides, a1], [a1, a0 + sides, a1 + sides]) }
+  const f = await rust({ cmd: 'field', src: 'p + n * 0.08 * sin(p.z * 9.0 + t * 4.0)', type: 'v3' })
+  const out: any = { points: verts.length }
+  const run = async (zeroCopy: boolean) => {
+    const st = (await MeshRenderer.create(mk(320, 200)))!
+    st.setMesh(verts, faces)
+    const sr = new StudioRenderer(mk(640, 400), undefined, zeroCopy ? st.gpuDevice : undefined)
+    sr.setMesh(verts, faces)
+    await sr.whenReady()
+    const shared = sr.sharesDevice(st.gpuDevice)
+    const times: number[] = []
+    let pic = ''
+    for (let k = 0; k < 40; k++) {
+      const field = { wgsl: f.wgsl, t: k / 60, s: [0, 0, 0, 0] }
+      const t0 = performance.now()
+      if (zeroCopy && shared) { const g = st.deformInPlace(field); if (g) sr.bindGpuForm(g.pos, g.nrm, g.count) }
+      else { const d = await st.deformed(field); if (d) sr.setDeformed(d.pos, d.nrm) }
+      await sr.draw(0.6, 0.5)
+      await dev.queue.onSubmittedWorkDone()
+      times.push(performance.now() - t0)
+      if (k === 39) pic = (document.querySelectorAll('canvas')[document.querySelectorAll('canvas').length - 1] as HTMLCanvasElement).toDataURL('image/png')
+    }
+    times.sort((a, b) => a - b)
+    return { shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic }
+  }
+  const zc = await run(true), rb = await run(false)
+  // the same picture both ways (decoded and compared pixel by pixel)
+  const px = async (u: string) => { const im = new Image(); im.src = u; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height).data }
+  const a = await px(zc.picture), b = await px(rb.picture)
+  let worst = 0, differ = 0, lit = 0
+  for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i]! - b[i]!), Math.abs(a[i + 1]! - b[i + 1]!), Math.abs(a[i + 2]! - b[i + 2]!)); worst = Math.max(worst, d); if (d > 2) differ++; if (a[i]! + a[i + 1]! + a[i + 2]! > 120) lit++ }
+  out.zero_copy = { ...zc, picture: undefined }; out.readback = { ...rb, picture: undefined }
+  out.compare = { pixels: a.length / 4, worst_channel_diff: worst, pixels_differing_over_2: differ, lit_pixels: lit }
+  out.picture_zero_copy = zc.picture
+  return out
+}

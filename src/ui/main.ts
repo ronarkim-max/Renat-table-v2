@@ -977,7 +977,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   if (!x.__studio) {
     const cv = document.createElement('canvas'); cv.className = 'studio-canvas'
     el.querySelector('canvas')!.after(cv)
-    x.__studio = new StudioRenderer(cv)
+    // on RENAT's GPU device when there is one: its compute's buffers are drawn as they are
+    x.__studio = new StudioRenderer(cv, undefined, st?.gpuDevice)
     void (x.__studio as StudioRenderer).backend.then(b => { x.__studioBackend = b; paintLane(el) })
   }
   const sr = x.__studio as StudioRenderer
@@ -991,8 +992,18 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   x.__studioBusy = true
   void (async () => {
     try {
-      const d = field && st ? await st.deformed(field) : null
-      if (d) sr.setDeformed(d.pos, d.nrm)
+      await sr.whenReady()
+      if (field && st && sr.sharesDevice(st.gpuDevice)) {
+        // one device: the compute writes the deformed form into its buffers, Three.js draws them (no round trip)
+        const g = st.deformInPlace(field)
+        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count)
+        x.__studioPath = g ? 'GPU' : 'rest'
+      } else {
+        // WebGL 2 (no shared device): the deformed form read back once a frame
+        const d = field && st ? await st.deformed(field) : null
+        if (d) sr.setDeformed(d.pos, d.nrm)
+        x.__studioPath = d ? 'readback' : 'rest'
+      }
       await sr.draw(yaw, pitch, tint, scale)
     } catch (e) { el.querySelector('.why')!.textContent = `스튜디오 그리기 실패: ${(e as Error).message}` }
     finally { x.__studioBusy = false; if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
