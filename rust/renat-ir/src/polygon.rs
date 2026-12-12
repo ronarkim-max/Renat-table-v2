@@ -105,6 +105,29 @@ pub fn polygonize_at(e: &Expr, half: f32, res: usize, s: [f32; 4], t: f32) -> (V
     (verts, faces)
 }
 
+/// Each vertex moved onto the surface itself (two Newton steps along the field's gradient, measured `h` each way;
+/// no step longer than `h`): a surface sampled on a grid and cut linearly lies off a curved or sharp surface by up
+/// to a cell's size, which shows as rings and fluting where light grazes. For drawing.
+pub fn refine(e: &Expr, verts: &mut [f32], s: [f32; 4], t: f32, h: f32) {
+    let f = |p: [f32; 3]| e.eval(&Inputs { p, n: [0.0; 3], t, s, r: p, l: [0.0; 3] }).as_f();
+    for v in verts.chunks_exact_mut(3) {
+        let mut p = [v[0], v[1], v[2]];
+        for _ in 0..2 {
+            let d = f(p);
+            if !d.is_finite() { break }
+            let g = [0, 1, 2].map(|c| { let (mut a, mut b) = (p, p); a[c] += h * 0.25; b[c] -= h * 0.25; (f(a) - f(b)) / (h * 0.5) });
+            let g2 = g[0] * g[0] + g[1] * g[1] + g[2] * g[2];
+            if !(g2 > 1e-12) || !g2.is_finite() { break }
+            let k = d / g2;
+            let step = [g[0] * k, g[1] * k, g[2] * k];
+            let len = (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
+            let sc = if len > h { h / len } else { 1.0 };
+            for c in 0..3 { p[c] -= step[c] * sc }
+        }
+        v.copy_from_slice(&p);
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn polygonize_dense(e: &Expr, half: f32, res: usize, s: [f32; 4], t: f32) -> (Vec<f32>, Vec<u32>) {
     let n = res + 1;
@@ -164,6 +187,19 @@ pub(crate) fn polygonize_dense(e: &Expr, half: f32, res: usize, s: [f32; 4], t: 
         }
     } } }
     (verts, faces)
+}
+
+#[cfg(test)]
+mod refine_tests {
+    #[test]
+    fn refined_vertices_lie_on_the_surface() {
+        let e = crate::compile("length(p) - 1", crate::Ty::F).unwrap();
+        let (mut v, _) = super::polygonize(&e, 1.5, 12);
+        let off = |v: &[f32]| v.chunks_exact(3).map(|p| ((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 1.0).abs()).fold(0f32, f32::max);
+        let before = off(&v);
+        super::refine(&e, &mut v, [0.0; 4], 0.0, 3.0 / 12.0);
+        assert!(before > 1e-3 && off(&v) < 1e-4, "on the ball: {before} -> {}", off(&v));
+    }
 }
 
 #[cfg(test)]

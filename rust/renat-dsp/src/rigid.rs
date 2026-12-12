@@ -249,7 +249,7 @@ impl Rigid {
                     pose = next;
                 }
                 let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                solid_mesh = Some(renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev)); // drawn finer than it collides
+                solid_mesh = Some({ let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev); renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / DRAW_CELLS as f32); (dv, df) }); // drawn finer than it collides, on the surface itself
                 let kb = bodies.insert(RigidBodyBuilder::kinematic_position_based().build());
                 colliders.insert_with_parent(ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build(), kb, &mut bodies);
                 mover = Some(Mover::Shape { kb, se: se.clone(), pts, pose: Pose::IDENTITY });
@@ -262,7 +262,7 @@ impl Rigid {
                 if !f.is_empty() {
                     let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                     let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                    solid_mesh = Some(renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev)); // drawn finer than it collides
+                    solid_mesh = Some({ let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev); renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / DRAW_CELLS as f32); (dv, df) }); // drawn finer than it collides, on the surface itself
                     let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
                     colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
                 }
