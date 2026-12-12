@@ -48,9 +48,23 @@ pub struct Rigid {
     pub origin: Vec<[f32; 3]>,
     rest: Vec<f32>,
     touching: BTreeSet<(u32, u32)>,
+    /// a moving solid: its kinematic body, its normal at the start, its expression
+    mover: Option<(RigidBodyHandle, Vector, Expr)>,
     /// the next step
     pub at: u32,
     dt: f32,
+}
+
+/// The plane a distance describes at time t with signals s, if it is one: (outward unit normal, offset), the plane
+/// being n·p + offset = 0 (the distance changes evenly in p: read at the origin, one step along each axis and four
+/// probes up to 4 m away).
+fn plane_of(se: &Expr, t: f32, s: [f32; 4]) -> Option<(Vector, f32)> {
+    let sd = |p: Vector| se.eval(&Inputs { p: [p.x, p.y, p.z], n: [0.0; 3], t, s, r: [p.x, p.y, p.z], l: [0.0; 3] }).as_f();
+    let c0 = sd(Vector::ZERO);
+    let g = Vector::new(sd(Vector::X) - c0, sd(Vector::Y) - c0, sd(Vector::Z) - c0);
+    let probes = [Vector::new(2.3, -1.7, 0.9), Vector::new(-3.1, 2.2, -2.6), Vector::new(0.4, 3.3, 2.8), Vector::new(-1.2, -2.9, 3.4)];
+    let even = g.length() > 1e-6 && c0.is_finite() && probes.iter().all(|p| (sd(*p) - (c0 + g.dot(*p))).abs() <= 1e-4 * (1.0 + p.length()));
+    even.then(|| (g / g.length(), c0 / g.length()))
 }
 
 /// The pieces of a form: vertices joined by faces (union-find; each piece numbered by its first vertex).
@@ -124,27 +138,37 @@ impl Rigid {
             handles.push(h);
             origin.push(o);
         }
+        // the solid. A still plane (a distance that changes evenly: "p.z + 1", "1 - p.z", any tilt) is a half-space
+        // without edges, so a piece thrown far still lands; a moving solid (one that reads t or s1..s4) must be a plane
+        // at every moment and is a half-space carried by a kinematic body (it pushes, lifts and tips what rests on it,
+        // with its own speed); any other still solid is its surface inside a cube around the form (2.5 times its
+        // reach, 2..20 m half), 48 cells a side
+        let mut mover: Option<(RigidBodyHandle, Vector, Expr)> = None;
+        let mut ground_body: Option<RigidBodyHandle> = None;
+        let groups = InteractionGroups::new(Group::GROUP_1, Group::ALL, InteractionTestMode::And);
         if let Some(se) = solid {
-            if se.uses_time { return Err("a solid that bodies land on stays still: it must not read t".into()) }
-            // a plane (a distance that changes evenly: "p.z + 1", "1 - p.z", any tilt) is a half-space without edges, so a
-            // piece thrown far still lands; any other solid is its surface inside a cube around the form (2.5 times its
-            // reach, 2..20 m half), 48 cells a side
-            let sd = |p: Vector| se.eval(&Inputs { p: [p.x, p.y, p.z], n: [0.0; 3], t: 0.0, s: prev, r: [p.x, p.y, p.z], l: [0.0; 3] }).as_f();
-            let c0 = sd(Vector::ZERO);
-            let g = Vector::new(sd(Vector::X) - c0, sd(Vector::Y) - c0, sd(Vector::Z) - c0);
-            let probes = [Vector::new(2.3, -1.7, 0.9), Vector::new(-3.1, 2.2, -2.6), Vector::new(0.4, 3.3, 2.8), Vector::new(-1.2, -2.9, 3.4)];
-            let plane = g.length() > 1e-6 && c0.is_finite() && probes.iter().all(|p| (sd(*p) - (c0 + g.dot(*p))).abs() <= 1e-4 * (1.0 + p.length()));
-            let half = (extent * 2.5).clamp(2.0, 20.0);
-            let (v, f) = if plane { (Vec::new(), Vec::new()) } else { renat_ir::polygon::polygonize_with(se, half, 48, prev) };
-            if plane {
-                let n = g / g.length();
-                let floor = ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * (c0 / g.length()));
-                colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(InteractionGroups::new(Group::GROUP_1, Group::ALL, InteractionTestMode::And)).build());
-            } else if !f.is_empty() {
-                let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
-                let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
-                colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(InteractionGroups::new(Group::GROUP_1, Group::ALL, InteractionTestMode::And)).build());
+            let moving = se.uses_time || !se.signals.is_empty();
+            let here = plane_of(se, 0.0, prev);
+            if moving {
+                let checks = [(1.7, [0.3, -0.8, 1.1, 0.5]), (4.2, [1.0; 4]), (9.1, [-1.0, 0.5, 0.0, 2.0])];
+                let Some((n0, d0)) = here.filter(|_| checks.iter().all(|(t, s)| plane_of(se, *t, *s).is_some())) else {
+                    return Err("a moving solid that pieces land on must be a plane (its distance must change evenly in p)".into())
+                };
+                let kb = bodies.insert(RigidBodyBuilder::kinematic_position_based().translation(-n0 * d0).build());
+                colliders.insert_with_parent(ColliderBuilder::new(SharedShape::halfspace(n0)).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build(), kb, &mut bodies);
+                mover = Some((kb, n0, se.clone()));
+                ground_body = Some(kb);
+            } else if let Some((n, d)) = here {
+                colliders.insert(ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * d).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
+            } else {
+                let half = (extent * 2.5).clamp(2.0, 20.0);
+                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 48, prev);
+                if !f.is_empty() {
+                    let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
+                    let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+                    let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
+                    colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
+                }
             }
         }
         let mut ij = ImpulseJointSet::new();
@@ -182,7 +206,9 @@ impl Rigid {
             // that comes nearest (vertices within a quarter of the reach of the nearest: a flat top is held at its
             // centre, not at a corner, so a tube hangs on its axis as on a string)
             if let Some(se) = solid {
-                let ground = bodies.insert(RigidBodyBuilder::fixed().build());
+                // held by a moving solid: carried by it; a still one: by the world
+                let ground = ground_body.unwrap_or_else(|| bodies.insert(RigidBodyBuilder::fixed().build()));
+                let g0 = bodies[ground].translation();
                 let dist: Vec<f32> = (0..n).map(|i| { let p = at(i as u32); se.eval(&Inputs { p: [p.x, p.y, p.z], n: [0.0; 3], t: 0.0, s: prev, r: [p.x, p.y, p.z], l: [0.0; 3] }).as_f().abs() }).collect();
                 let mut nearest = vec![f32::MAX; count];
                 for i in 0..n { let b = owner[i] as usize; nearest[b] = nearest[b].min(dist[i]) }
@@ -191,7 +217,7 @@ impl Rigid {
                 for (b, (acc, k)) in sum.iter().enumerate() {
                     if *k == 0 { continue }
                     let p = *acc / *k as f32;
-                    ij.insert(ground, handles[b], make(p, p - ov(b)), true);
+                    ij.insert(ground, handles[b], make(p - g0, p - ov(b)), true);
                     // a piece hung from the solid no longer touches it (a chime does not rub its ceiling)
                     let cs: Vec<ColliderHandle> = bodies[handles[b]].colliders().to_vec();
                     for c in cs { colliders[c].set_collision_groups(InteractionGroups::new(Group::GROUP_2, Group::ALL ^ Group::GROUP_1, InteractionTestMode::And)) }
@@ -201,7 +227,7 @@ impl Rigid {
         let params = IntegrationParameters { dt, ..Default::default() };
         Ok(Rigid { bodies, colliders, pipeline: PhysicsPipeline::new(), islands: IslandManager::new(), broad: DefaultBroadPhase::new(), narrow: NarrowPhase::new(),
             ij, mj: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), params, handles, owner, origin,
-            rest: rest.to_vec(), touching: BTreeSet::new(), at: 0, dt })
+            rest: rest.to_vec(), touching: BTreeSet::new(), mover, at: 0, dt })
     }
 
     /// The number of pieces.
@@ -251,6 +277,12 @@ impl Rigid {
                     let (v, r) = (body.velocity_at_point(p), rc + q.inverse() * d);
                     let a = force.eval(&Inputs { p: [p.x, p.y, p.z], n: [v.x, v.y, v.z], t, s: *s, r: [r.x, r.y, r.z], l: [0.0; 3] }).as_v3();
                     if a.iter().all(|x| x.is_finite()) { body.add_force_at_point(Vector::new(a[0], a[1], a[2]) * (mass / 6.0), p, true) }
+                }
+            }
+            // a moving solid where it is at the end of this step (its speed is the change)
+            if let Some((kb, n0, se)) = &self.mover {
+                if let Some((n, d)) = plane_of(se, (self.at + 1) as f32 * self.dt, *s) {
+                    self.bodies[*kb].set_next_kinematic_position(Pose::from_parts(-n * d, Rotation::from_rotation_arc(*n0, n)));
                 }
             }
             // each piece's motion before the step: the speed of a new contact is the one it came in with
@@ -426,6 +458,28 @@ mod tests {
         r.step(&renat_ir::compile_motion("vec3(step(t, 0.5) * 120.0, 0, -9.8)").unwrap(), &vec![[0.0; 4]; 600], Some(&mut p));
         let e = &p[p.len() - 7..];
         assert!(e[0] > 20.0 && (e[2] + 0.9).abs() < 0.05, "far away, on the floor: {e:?}");
+    }
+    #[test]
+    fn a_moving_plane_lifts_and_tips_what_rests_on_it() {
+        let (mut v, mut f) = (Vec::new(), Vec::new());
+        cube([0.0, 0.0, -0.4], 0.1, &mut v, &mut f);
+        let g = renat_ir::compile_motion("vec3(0, 0, -9.8)").unwrap();
+        // a floor rising 0.5 m/s from z = −0.5: the cube rides it up
+        let lift = renat_ir::compile("p.z + 0.5 - 0.5 * t", renat_ir::Ty::F).unwrap();
+        let mut r = Rigid::new(&v, &f, Some(&lift), [0.0; 4], 0.0, 0.5, 0.0, 1.0 / 120.0).unwrap();
+        let mut p = Vec::new();
+        r.step(&g, &vec![[0.0; 4]; 240], Some(&mut p));
+        assert!((p[p.len() - 5] - 0.6).abs() < 0.03, "lifted to 0.5 + 0.1: {}", p[p.len() - 5]);
+        // a tray tipped by s1 (0 → 0.8): the cube slides down its slope (toward −x)
+        let tray = renat_ir::compile("p.z + 0.5 - s1 * p.x", renat_ir::Ty::F).unwrap();
+        let mut r = Rigid::new(&v, &f, Some(&tray), [0.0; 4], 0.0, 0.1, 0.0, 1.0 / 120.0).unwrap();
+        let sig: Vec<[f32; 4]> = (0..360).map(|k| [(k as f32 / 120.0).min(0.8), 0.0, 0.0, 0.0]).collect();
+        let mut p = Vec::new();
+        r.step(&g, &sig, Some(&mut p));
+        assert!(p[p.len() - 7] < -0.3, "slid down the tipped tray: x {}", p[p.len() - 7]);
+        // a moving solid that is not a plane is refused with a reason
+        let wave = renat_ir::compile("p.z + 0.5 - 0.2 * sin(p.x * 3 + t)", renat_ir::Ty::F).unwrap();
+        assert!(Rigid::new(&v, &f, Some(&wave), [0.0; 4], 0.0, 0.1, 0.0, 1.0 / 120.0).err().unwrap().contains("plane"));
     }
     #[test]
     fn pieces_are_the_connected_parts() {
