@@ -155,12 +155,13 @@ function sampler(g: string, seed: number) {
     return { k: 'alt', v: alts }
   }
   const parsed = new Map([...rules].map(([k, v]) => [k, parse(v)]))
+  let depth = 0 // deep in recursive rules: the first (shortest) choice, the fewest repeats
   const gen = (n: N): string => {
     switch (n.k) {
       case 'lit': return n.v
-      case 'ref': return gen(parsed.get(n.v)!)
-      case 'alt': return n.v[rnd(n.v.length)]!.map(gen).join('')
-      case 'rep': { let o = ''; const k = n.lo + rnd(n.hi - n.lo + 1); for (let j = 0; j < k; j++) o += gen(n.n); return o }
+      case 'ref': { depth++; const o = gen(parsed.get(n.v)!); depth--; return o }
+      case 'alt': return n.v[depth > 12 ? 0 : rnd(n.v.length)]!.map(gen).join('')
+      case 'rep': { let o = ''; const k = depth > 12 ? n.lo : n.lo + rnd(n.hi - n.lo + 1); for (let j = 0; j < k; j++) o += gen(n.n); return o }
       case 'cls': {
         if (n.neg) { for (;;) { const c = 32 + rnd(95); if (!n.set.some(([a, b]) => c >= a && c <= b)) return String.fromCharCode(c) } }
         const [a, b] = n.set[rnd(n.set.length)]!; return String.fromCharCode(a + rnd(b - a + 1))
@@ -267,4 +268,24 @@ mixer.out -> spk.left, spk.right   # {not substituted in a comment}`
   assert.ok(!one.ok && one.errors[0]!.line === 1 && /not closed/.test(one.errors[0]!.message), JSON.stringify(one))
   const big = lowerAct(s.store.current.content, s.store.registry, 'for i in 1..100000: q{i} = oscillator()')
   assert.ok(!big.ok && /more than 4096/.test(big.errors[0]!.message))
+})
+
+test('the Act grammar has one-line loops; a loop over a module the grammar names expands and applies', async t => {
+  const s = Session.create(tmp(t), 'act10'); t.after(() => s.close())
+  const g = actGbnf(s.store.registry)
+  assert.match(g, /^loop ::= "for " \(name " in " int/m)
+  assert.match(g, /^ladd ::= lname ws "=" ws \("audio_out\(" \(larg-audio-out/m)
+  // a sentence of the loop rule, with the loop name used where the grammar allows {…}
+  const line = 'for i, f in [110, 220, 330]: v{i} = oscillator(freq={f}, amp={1 / i})'
+  const r = lowerAct(s.store.current.content, s.store.registry, line)
+  assert.ok(r.ok, JSON.stringify(r))
+  let ok = 0
+  for (let k = 1; k <= 300; k++) {
+    const x = sampler(g, k)('loop')
+    const rr = lowerAct(s.store.current.content, s.store.registry, x)
+    if (rr.ok) { ok++; continue }
+    // a loop line can still name what does not exist or use a name no loop gives (scope is the applier's)
+    for (const e of rr.errors) assert.match(e.message, /outside \[|no loop name|no node|not an Act statement|no value|has no|which|already exists|not a finite|whole numbers|more than 4096|no (input|output)|no free/, `${x}\n${e.message}`)
+  }
+  void ok // random loop lines mostly name nodes that do not exist or repeat a name; what matters is the kind of error
 })

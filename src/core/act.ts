@@ -141,7 +141,7 @@ function arith(s: string, env: Record<string, number>, line: number): number {
     ws()
     if (s[i] === '(') { i++; const v = sum(); ws(); if (s[i++] !== ')') fail("missing ')'"); return v }
     if (s[i] === '-') { i++; return -prim() }
-    const n = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i)); if (n) { i += n[0].length; return Number(n[0]) }
+    const n = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?/.exec(s.slice(i)); if (n) { i += n[0].length; return Number(n[0]) }
     const id = /^[A-Za-z_]\w*/.exec(s.slice(i)); if (id) { i += id[0].length; if (!(id[0] in env)) fail(`no loop name ${id[0]}`); return env[id[0]]! }
     return fail('expected a number')
   }
@@ -634,14 +634,29 @@ const ruleName = (s: string) => s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/
  * A GBNF grammar (llama.cpp's format) of Act for this registry: a model decoding under it writes only
  * statements whose module names, value names and value kinds exist (`oscillator(` is followed only by
  * oscillator's values, an enum value only by its choices). Names of nodes and ports are free words here
- * (they depend on earlier lines), so those are still checked when the text is applied.
+ * (they depend on earlier lines), so those are still checked when the text is applied; so are the loop names
+ * a `{…}` uses (a loop line's one statement may hold {arithmetic} in its names and numbers).
  */
 export function actGbnf(reg: Registry): string {
   const mods = new Map<string, Manifest>()
   for (const e of reg.list()) if (!e.archived) { const n = shortName(e.manifest.module.id); if (!mods.has(n)) mods.set(n, e.manifest) }
   const lines: string[] = [
     'root ::= (stmt "\\n")+',
-    'stmt ::= add | set | link | del | prot | title | clock',
+    'stmt ::= add | set | link | del | prot | title | clock | loop',
+    // a loop line repeats one statement whose names and numbers may hold {arithmetic} over the loop names
+    'loop ::= "for " (name " in " int ".." int | name (", " name)? " in " "[" num ("," ws num){0,63} "]") ":" ws (ladd | lset | llink)',
+    'brace ::= "{" bexpr "}"',
+    'bexpr ::= bterm (ws [-+] ws bterm){0,4}',
+    'bterm ::= bfac (ws [*/%] ws bfac){0,4}',
+    'bfac ::= "-"? ([0-9]{1,6} ("." [0-9]{1,4})? | name | "(" bexpr ")")',
+    'lname ::= [a-zA-Z] ([a-zA-Z0-9_] | brace){0,31}',
+    'lnum ::= num | brace',
+    'lint ::= int | brace',
+    'lnode ::= lname | "[" name "]"',
+    'lend ::= lnode ("." lname)?',
+    'lval ::= lnum | str | "true" | "false" | lname',
+    'lset ::= lnode "." name ws "=" ws lval',
+    'llink ::= lend ws "->" ws lend (ws "," ws lend){0,7}',
     'ws ::= " "?',
     'name ::= [a-zA-Z] [a-zA-Z0-9_]{0,31}',
     'node ::= name | "\\"" [^"\\n]{1,40} "\\"" | "[" name "]"',
@@ -658,18 +673,21 @@ export function actGbnf(reg: Registry): string {
     'clock ::= "clock" (" " ("rate" | "duration" | "audio" | "frame") "=" num){1,4}',
     'node-args ::= ("seed=" [0-9]{1,9} | "label=" str)',
   ]
-  const adds: string[] = []
-  for (const [n, m] of [...mods].sort(([a], [b]) => a.localeCompare(b))) {
-    const r = ruleName(n)
-    const args = m.parameters.map(p => {
-      const v = p.type === 'enum' ? `(${(p.choices ?? []).map(x => gq(String(x))).join(' | ')})` : p.type === 'boolean' ? '("true" | "false")' : p.type === 'string' ? 'str' : p.type === 'integer' ? 'int' : 'num'
-      return `${gq(p.id + '=')} ${v}`
-    })
-    args.push('node-args')
-    lines.push(`arg-${r} ::= ${args.length > 1 ? `(${args.join(' | ')})` : args[0]}`)
-    const dom = m.capabilities.includes(POLYMORPHIC) ? ' (" @audio" | " @control")?' : ''
-    adds.push(`${gq(n + '(')} (arg-${r} ("," ws arg-${r}){0,15})? ")"${dom}`)
+  // the node-making statement twice: plain, and inside a loop (numbers may be {…})
+  for (const [pre, num, int, name] of [['', 'num', 'int', 'name'], ['l', 'lnum', 'lint', 'lname']] as const) {
+    const adds: string[] = []
+    for (const [n, m] of [...mods].sort(([a], [b]) => a.localeCompare(b))) {
+      const r = ruleName(n)
+      const args = m.parameters.map(p => {
+        const v = p.type === 'enum' ? `(${(p.choices ?? []).map(x => gq(String(x))).join(' | ')})` : p.type === 'boolean' ? '("true" | "false")' : p.type === 'string' ? 'str' : p.type === 'integer' ? int : num
+        return `${gq(p.id + '=')} ${v}`
+      })
+      args.push('node-args')
+      lines.push(`${pre}arg-${r} ::= ${args.length > 1 ? `(${args.join(' | ')})` : args[0]}`)
+      const dom = m.capabilities.includes(POLYMORPHIC) ? ' (" @audio" | " @control")?' : ''
+      adds.push(`${gq(n + '(')} (${pre}arg-${r} ("," ws ${pre}arg-${r}){0,15})? ")"${dom}`)
+    }
+    lines.push(`${pre}add ::= ${name} ws "=" ws (${adds.join(' | ')})`)
   }
-  lines.push(`add ::= name ws "=" ws (${adds.join(' | ')})`)
   return lines.join('\n') + '\n'
 }
