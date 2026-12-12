@@ -179,6 +179,13 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (typeof claimed === 'string' && /^(ai|tool):[\w().:@ -]{1,80}$/.test(claimed)) return claimed
         throw Object.assign(new Error('agents must send origin "ai:<name>" or "tool:<name>"'), { status: 403 })
       }
+      // Tie compact observations to the revision actually rendered. Snapshot
+      // before any await. Headers preserve the existing text/JSON bodies.
+      if (req.method === 'GET' && (p === '/api/act' || p === '/api/probe' || p === '/api/render')) {
+        const { head } = session.store.current
+        res.setHeader('X-Renat-Revision', String(head.revision))
+        res.setHeader('X-Renat-Hash', head.hash)
+      }
       if (req.method === 'GET' && p === '/api/work') return json(200, session.view())
       if (req.method === 'GET' && p === '/api/about') return json(200, session.about())
       if (req.method === 'GET' && p === '/api/loudness') {

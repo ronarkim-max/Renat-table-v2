@@ -214,6 +214,13 @@ test('the host: an agent reads the work as Act, writes Act (one revision, digest
   const bad = await post({ text: 'lp.freq = 1200\nlp.nope = 3' })
   assert.equal(bad.status, 422); assert.equal(bad.body.errors[0].line, 2)
   assert.deepEqual(head(), before)
+  for (const path of ['/api/act?around=lp&depth=0', '/api/probe?node=lp&port=out', '/api/render']) {
+    const response = await fetch(base + path, { headers: H })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('x-renat-revision'), String(head().revision))
+    assert.equal(response.headers.get('x-renat-hash'), head().hash)
+    await response.arrayBuffer()
+  }
   const view = await (await fetch(`${base}/api/act?around=lp&depth=0`, { headers: H })).text()
   assert.equal(view, 'lp = filter(freq=900) @control\n# 1 more connection(s) to nodes outside this view\n'.replace(' @control', s.store.current.content.nodes.lp!.domain ? ` @${s.store.current.content.nodes.lp!.domain}` : ''))
   const g = await (await fetch(`${base}/api/act/grammar`, { headers: H })).text()
