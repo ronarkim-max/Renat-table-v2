@@ -487,10 +487,28 @@ function drawStage() {
       // the work's render value (mesh_view 0.1.14) decides; this button overrides it for this lane's view only
       b.onclick = ev => { ev.stopPropagation(); const on = !el.classList.contains('studio'); el.dataset.studioView = on ? 'on' : 'off'; paintLane(el) }
       el.querySelector('header')!.append(b)
+      // a film of this view: size, frames per second and motion blur chosen here; a second press while filming stops it
       const fb = document.createElement('button'); fb.className = 'film-button'; fb.textContent = '영상'
-      fb.title = '스튜디오 보기를 프레임마다 그려 영상으로 내보냅니다(1920×1080, 30 fps, 작품의 소리 포함). 다시 누르면 멈춥니다'
-      fb.onclick = ev => { ev.stopPropagation(); void filmLane(el, 30, 1920, 1080) }
-      el.querySelector('header')!.append(fb)
+      fb.title = '스튜디오 보기를 프레임마다 그려 영상으로 내보냅니다(작품의 소리 포함). 찍는 중에 누르면 멈춥니다'
+      const form = document.createElement('span'); form.className = 'film-form'; form.hidden = true
+      const pick = (name: string, opts: [string, string][], def: string) => {
+        const sel = document.createElement('select'); sel.name = name; sel.title = name
+        for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; if (v === def) o.selected = true; sel.append(o) }
+        sel.onclick = ev => ev.stopPropagation()
+        return sel
+      }
+      const size = pick('크기', [['640x360', '360p 초안'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['3840x2160', '4K']], '1920x1080')
+      const rate = pick('fps', [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], '30')
+      const blur = pick('흐림', [['1', '흐림 없음'], ['8', '흐림 8'], ['16', '흐림 16']], '1')
+      const go = document.createElement('button'); go.className = 'film-go'; go.textContent = '찍기'
+      go.onclick = ev => {
+        ev.stopPropagation(); form.hidden = true
+        const [fw, fh] = size.value.split('x').map(Number)
+        void filmLane(el, Number(rate.value), fw!, fh!, Number(blur.value))
+      }
+      form.append(size, rate, blur, go)
+      fb.onclick = ev => { ev.stopPropagation(); if ((el as any).__film) { void filmLane(el, 0, 0, 0) } else form.hidden = !form.hidden }
+      el.querySelector('header')!.append(fb, form)
     }
     el.classList.toggle('failed', w.status.status === 'failed' || w.status.status === 'blocked')
     el.querySelector('.why')!.textContent = w.status.error ? `${w.status.status === 'blocked' ? '대기' : '실패'}: ${w.status.error}${w.status.stale ? ' (이전 결과 표시 중)' : ''}` : ''

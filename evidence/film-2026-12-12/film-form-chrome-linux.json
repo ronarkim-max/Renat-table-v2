@@ -1,0 +1,117 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the film form opens",
+   "passed": true
+  },
+  {
+   "step": "the film finished",
+   "passed": true,
+   "detail": "영상: 24 프레임 · MP4 · /tmp/filmwork/films/Film turn-47177770-show-k553damn 영상 보기"
+  },
+  {
+   "step": "a film folder with its record",
+   "passed": true,
+   "detail": [
+    "/tmp/filmwork/films/Film turn-47177770-show-k553damn/film.json"
+   ]
+  },
+  {
+   "step": "every frame, in order",
+   "passed": true,
+   "detail": 24
+  },
+  {
+   "step": "frames at the film's size",
+   "passed": true,
+   "detail": [
+    640,
+    360
+   ]
+  },
+  {
+   "step": "the film's record has the chosen rate and blur",
+   "passed": true,
+   "detail": {
+    "fps": 24,
+    "blur": 1
+   }
+  },
+  {
+   "step": "no empty frame (each has a lit form)",
+   "passed": true,
+   "detail": {
+    "min_lit": 451,
+    "max_lit": 578
+   }
+  },
+  {
+   "step": "the picture changes over time as the work does (turn ramp)",
+   "passed": true,
+   "detail": [
+    6.37,
+    6.35,
+    6.33,
+    7.56,
+    6.32,
+    6.48,
+    6.55,
+    6.61,
+    6.13,
+    5.97,
+    5.96,
+    7.32,
+    6.16,
+    5.71,
+    5.76,
+    5.99,
+    5.99,
+    5.87,
+    6.18,
+    6.75,
+    5.88,
+    6.07,
+    6.22
+   ]
+  },
+  {
+   "step": "the sound is written",
+   "passed": true
+  },
+  {
+   "step": "the MP4 has every frame and the sound",
+   "passed": true,
+   "detail": [
+    {
+     "codec_type": "video",
+     "width": 640,
+     "height": 360,
+     "nb_frames": "24"
+    },
+    {
+     "codec_type": "audio",
+     "nb_frames": "48"
+    }
+   ]
+  },
+  {
+   "step": "time",
+   "passed": null,
+   "detail": {
+    "seconds": 14.8,
+    "frames": 24,
+    "ms_per_frame": 617
+   }
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "the work did not change",
+   "passed": true
+  }
+ ]
+}

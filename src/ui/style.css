@@ -218,6 +218,9 @@ a.button:hover { border-color: var(--dim); }
 .lane.studio .studio-canvas { display: block; }
 .lane.studio > canvas:not(.studio-canvas) { opacity: 0; }
 .lane .studio-toggle { margin-left: auto; font-size: 11px; padding: 1px 8px; }
+.lane .film-form { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
+.lane .film-form[hidden] { display: none; }
+.lane .film-form select, .lane .film-form button { font-size: 11px; padding: 1px 4px; }
 .lane .studio-toggle[aria-pressed="true"] { background: var(--accent, #8cc); color: #111; }
 
 /* Keep horizontal navigation local to the graph. The SVG's intrinsic size must

@@ -2,7 +2,7 @@
 with the work's sound and an MP4 where ffmpeg is installed). Checks: the frames are there, in order, not empty,
 they change over time as the work does, the MP4 has the frames and the sound, and the work did not change.
 
-    python scripts/verify-film-ui.py <work-dir> [--node show] [--fps 12] [--blur 1] [--size 640x360] [--chrome PATH] [--out e.json]
+    python scripts/verify-film-ui.py <work-dir> [--node show] [--fps 12] [--blur 1] [--via-form] [--size 640x360] [--chrome PATH] [--out e.json]
 """
 import json, re, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -34,7 +34,17 @@ try:
         t0 = time.time()
         node = arg("--node", "show")
         blur = int(arg("--blur", "1"))
-        pg.evaluate(f"window.__renatFilm({json.dumps(node)}, {fps}, {w}, {h}, {blur})")
+        if "--via-form" in sys.argv:
+            # as a person: the lane's film button, then size, rate and blur in its form, then 찍기
+            lane = pg.locator(".lane.mesh.studio").first
+            lane.locator(".film-button").click()
+            check("the film form opens", lane.locator(".film-form").is_visible())
+            lane.locator(".film-form select[name='크기']").select_option(f"{w}x{h}")
+            lane.locator(".film-form select[name='fps']").select_option(str(fps))
+            lane.locator(".film-form select[name='흐림']").select_option(str(blur))
+            lane.locator(".film-go").click()
+        else:
+            pg.evaluate(f"window.__renatFilm({json.dumps(node)}, {fps}, {w}, {h}, {blur})")
         pg.wait_for_function("[...document.querySelectorAll('.lane.mesh .why')].some(v => /영상:|실패/.test(v.textContent))", timeout=900000)
         secs = time.time() - t0
         msg = " ".join(t for t in pg.locator(".lane.mesh .why").all_text_contents() if t)
@@ -47,6 +57,7 @@ try:
             check("every frame, in order", len(frames) == meta["frames"] and [f.name for f in frames] == [f"frame-{i:05d}.png" for i in range(meta["frames"])], len(frames))
             ims = [Image.open(f).convert("RGB") for f in frames]
             check("frames at the film's size", all(im.size == (w, h) for im in ims), ims[0].size if ims else None)
+            check("the film's record has the chosen rate and blur", meta["fps"] == fps and meta.get("blur", 1) == blur, {"fps": meta["fps"], "blur": meta.get("blur")})
             lit = [sum(1 for px in im.resize((64, 36)).getdata() if sum(px) > 60) for im in ims]
             check("no empty frame (each has a lit form)", min(lit) > 40, {"min_lit": min(lit), "max_lit": max(lit)})
             diffs = [ImageStat.Stat(ImageChops.difference(ims[i], ims[i + 1])).mean[0] for i in range(len(ims) - 1)]
