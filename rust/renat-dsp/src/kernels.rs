@@ -799,13 +799,33 @@ pub fn faust_register(key: &str, v: &Value) {
 }
 
 const FAUST_SUB: u64 = 32;
+/// The WebAssembly runtime the Faust kernel uses: wasmi (an interpreter, small, everywhere) or, with the `jit`
+/// feature, wasmtime (Cranelift compiles the program; the same bytes and math module, the same floats).
+#[cfg(not(feature = "jit"))] use wasmi as wrt;
+#[cfg(feature = "jit")] use wasmtime as wrt;
+#[cfg(feature = "jit")]
+fn wrt_engine() -> &'static wrt::Engine { static E: std::sync::OnceLock<wrt::Engine> = std::sync::OnceLock::new(); E.get_or_init(wrt::Engine::default) }
+#[cfg(not(feature = "jit"))]
+fn wrt_engine() -> wrt::Engine { wrt::Engine::default() }
+/// compiled modules by program key (Cranelift compiles once per program, not per node)
+#[cfg(feature = "jit")]
+fn wrt_module(engine: &wrt::Engine, key: &str, bytes: &[u8]) -> Result<wrt::Module, String> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, wrt::Module>>> = std::sync::OnceLock::new();
+    let map = M.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Some(m) = map.lock().unwrap().get(key) { return Ok(m.clone()) }
+    let m = wrt::Module::new(engine, bytes).map_err(|e| e.to_string())?;
+    map.lock().unwrap().insert(key.to_string(), m.clone());
+    Ok(m)
+}
+#[cfg(not(feature = "jit"))]
+fn wrt_module(engine: &wrt::Engine, _key: &str, bytes: &[u8]) -> Result<wrt::Module, String> { wrt::Module::new(engine, bytes).map_err(|e| e.to_string()) }
 /// rust/renat-fmath built for wasm32 (Rust libm); src/core/fmath-wasm.ts holds the same bytes for the TS host.
 static FMATH: &[u8] = include_bytes!("../../renat-fmath/fmath.wasm");
 const FMATH_NAMES: [&str; 20] = ["_acosf", "_acoshf", "_asinf", "_asinhf", "_atan2f", "_atanf", "_atanhf", "_cosf", "_coshf", "_expf",
     "_fmodf", "_log10f", "_logf", "_powf", "_remainderf", "_roundf", "_sinf", "_sinhf", "_tanf", "_tanhf"];
 pub struct Faust {
-    store: Option<wasmi::Store<()>>, mem: Option<wasmi::Memory>,
-    compute: Option<wasmi::TypedFunc<(i32, i32, i32, i32), ()>>, set_param: Option<wasmi::TypedFunc<(i32, i32, f32), ()>>,
+    store: Option<wrt::Store<()>>, mem: Option<wrt::Memory>,
+    compute: Option<wrt::TypedFunc<(i32, i32, i32, i32), ()>>, set_param: Option<wrt::TypedFunc<(i32, i32, f32), ()>>,
     c: Option<std::sync::Arc<FaustCompiled>>, ptrs: usize, bufs: Vec<usize>, t: u64, ar: f64, cr: f64, c_base: [f64; 4], c_last: [f64; 4],
     err: Option<String>,
 }
@@ -814,16 +834,33 @@ impl Faust {
         let mut k = Faust { store: None, mem: None, compute: None, set_param: None, c: None, ptrs: 0, bufs: vec![], t: 0, ar: rate, cr: in_rate.unwrap_or(100.0), c_base: [0.0; 4], c_last: [0.0; 4], err: None };
         let code = p.get("code").and_then(|v| v.as_str()).unwrap_or("");
         let Some(c) = faust_map().lock().unwrap().get(&faust_key(code)).cloned() else { k.err = Some("its Faust program is not compiled".into()); return k };
-        let engine = wasmi::Engine::default();
-        let module = match wasmi::Module::new(&engine, &c.bytes[..]) { Ok(m) => m, Err(e) => { k.err = Some(format!("its Faust program is not valid WebAssembly: {e}")); return k } };
-        let mut store = wasmi::Store::new(&engine, ());
+        let engine = wrt_engine();
+        #[allow(clippy::needless_borrow)]
+        let engine = &engine;
+        let module = match wrt_module(engine, &faust_key(code), &c.bytes[..]) { Ok(m) => m, Err(e) => { k.err = Some(format!("its Faust program is not valid WebAssembly: {e}")); return k } };
+        let mut store = wrt::Store::new(engine, ());
         // the math the program imports (sinf, powf, …): the same wasm module the TS host links (rust/renat-fmath)
-        let Ok(fm) = wasmi::Module::new(&engine, FMATH) else { k.err = Some("the math module does not load".into()); return k };
-        let Ok(fi) = wasmi::Linker::<()>::new(&engine).instantiate_and_start(&mut store, &fm) else { k.err = Some("the math module does not start".into()); return k };
-        let mut linker = wasmi::Linker::<()>::new(&engine);
-        for name in FMATH_NAMES { if let Some(f) = fi.get_func(&store, name) { let _ = linker.define("env", name, f); } }
-        let inst = match linker.instantiate_and_start(&mut store, &module) { Ok(i) => i, Err(e) => { k.err = Some(format!("its Faust program does not start: {e}")); return k } };
-        let (Some(mem), Ok(init), Ok(compute), Ok(set_param)) = (inst.get_memory(&store, "memory"), inst.get_typed_func::<(i32, i32), ()>(&store, "init"), inst.get_typed_func::<(i32, i32, i32, i32), ()>(&store, "compute"), inst.get_typed_func::<(i32, i32, f32), ()>(&store, "setParamValue")) else { k.err = Some("its Faust program lacks memory/init/compute/setParamValue".into()); return k };
+        let Ok(fm) = wrt_module(engine, "\u{0}fmath", FMATH) else { k.err = Some("the math module does not load".into()); return k };
+        #[cfg(not(feature = "jit"))]
+        let fi = wrt::Linker::<()>::new(engine).instantiate_and_start(&mut store, &fm);
+        #[cfg(feature = "jit")]
+        let fi = wrt::Linker::<()>::new(engine).instantiate(&mut store, &fm);
+        let Ok(fi) = fi else { k.err = Some("the math module does not start".into()); return k };
+        let mut linker = wrt::Linker::<()>::new(engine);
+        for name in FMATH_NAMES {
+            if let Some(f) = fi.get_func(&mut store, name) {
+                #[cfg(not(feature = "jit"))]
+                let _ = linker.define("env", name, f);
+                #[cfg(feature = "jit")]
+                let _ = linker.define(&store, "env", name, f);
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        let inst = linker.instantiate_and_start(&mut store, &module);
+        #[cfg(feature = "jit")]
+        let inst = linker.instantiate(&mut store, &module);
+        let inst = match inst { Ok(i) => i, Err(e) => { k.err = Some(format!("its Faust program does not start: {e}")); return k } };
+        let (Some(mem), Ok(init), Ok(compute), Ok(set_param)) = (inst.get_memory(&mut store, "memory"), inst.get_typed_func::<(i32, i32), ()>(&mut store, "init"), inst.get_typed_func::<(i32, i32, i32, i32), ()>(&mut store, "compute"), inst.get_typed_func::<(i32, i32, f32), ()>(&mut store, "setParamValue")) else { k.err = Some("its Faust program lacks memory/init/compute/setParamValue".into()); return k };
         let chans = c.inputs + c.outputs;
         let base = (c.size + 15) & !15;
         let need = base + 8 * chans + 4 * FAUST_SUB as usize * chans + 16;
@@ -844,7 +881,8 @@ impl Kernel for Faust {
     fn error(&self) -> Option<String> { self.err.clone() }
     fn set(&mut self, _id: &str, _v: &Value) {}
     fn process(&mut self, ins: &Ins, in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
-        let (Some(store), Some(mem), Some(compute), Some(set_param), Some(c)) = (self.store.as_mut(), self.mem, self.compute, self.set_param, self.c.clone()) else { for o in outs.iter_mut() { o[..n].fill(0.0) } return };
+        #[allow(clippy::clone_on_copy)] // wasmi's handles are Copy, wasmtime's are Clone
+        let (Some(store), Some(mem), Some(compute), Some(set_param), Some(c)) = (self.store.as_mut(), self.mem, self.compute.clone(), self.set_param.clone(), self.c.clone()) else { for o in outs.iter_mut() { o[..n].fill(0.0) } return };
         let mut i = 0;
         while i < n {
             let m = (n - i).min((FAUST_SUB - self.t % FAUST_SUB) as usize);

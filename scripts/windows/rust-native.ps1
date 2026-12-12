@@ -31,6 +31,9 @@ function Step($name, [scriptblock]$b) {
   # the math module Faust programs link (renat-fmath, outside the workspace): built here because the container has no
   # wasm32 standard library; the bytes are copied next to this script and compared with the committed copy
   Step 'faust math module (renat-fmath, wasm32)' { Push-Location renat-fmath; cargo build --release --quiet --target wasm32-unknown-unknown; Pop-Location; $w = 'renat-fmath\target\wasm32-unknown-unknown\release\renat_fmath.wasm'; Copy-Item $w (Join-Path $dir 'fmath.wasm') -Force; $h = (Get-FileHash $w -Algorithm SHA256).Hash.ToLower(); "built $((Get-Item $w).Length) bytes sha256 $h"; if (Test-Path renat-fmath\fmath.wasm) { "committed sha256 $((Get-FileHash renat-fmath\fmath.wasm -Algorithm SHA256).Hash.ToLower())" } }
+  # Faust compiled by Cranelift (wasmtime, feature jit; the player has it): its own target folder, then the TS = Rust
+  # Faust tests against that engine (the same samples as the interpreter's)
+  Step 'faust jit engine build (wasmtime)' { cargo build --release --quiet -p renat-dsp --features jit --bin renat-engine --target-dir target\jit; "$([math]::Round((Get-Item target\jit\release\renat-engine.exe).Length / 1MB, 1)) MB" }
   Step 'native player build' { cargo build --release --quiet --features play -p renat-dsp --bin renat-play }
   Set-Location $repo
   # the test clone's own packages: installed when missing or when package-lock.json changed (2026-12-12: @grame/faustwasm, approved)
@@ -46,6 +49,7 @@ function Step($name, [scriptblock]$b) {
   Remove-Item $plan -ErrorAction SilentlyContinue
   Step 'far jump: from the start vs from a checkpoint (64 voices, 120 s piece, to 100 s)' { node scripts/seek-engine-bench.ts 64 120 100 }
   Step 'crowd collision step (trial 17 pile, 2880 points)' { Push-Location (Join-Path $repo 'rust'); cargo test --release --quiet -p renat-ir pile_speed -- --ignored --nocapture 2>&1 | Select-String -Pattern 'pile:' | ForEach-Object { $_.Line }; Pop-Location }
+  Step 'faust TS = Rust with the jit engine' { $env:RENAT_ENGINE = (Resolve-Path rust\target\jit\release\renat-engine.exe).Path; node --test test/faust.test.ts test/silent-failures.test.ts 2>&1 | Select-String -Pattern '^# (pass|fail|skipped)|^not ok'; Remove-Item Env:RENAT_ENGINE }
   Step 'parity TS = Rust (npm run check:rust)' { node scripts/rust-check.ts 2>&1 | Select-Object -Last 40 }
   # the whole test output beside the log (TAP: the failures by name), a summary here
   $tl = Join-Path $dir 'rust-native-tests.log'

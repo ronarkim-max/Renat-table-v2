@@ -342,3 +342,11 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - RENAT 고유로 남기는 것: 형상·움직임·법선 계산, 시간·되먹임·편집. 렌더러는 그 결과를 그린다. 자체 셰이더를 키우지 않는다.
 - 후보 비교: Filament(최고 품질 PBR, wasm 크기·통합 비용), Babylon.js(대안 엔진), Bevy(Rust 네이티브, 웹 통합 비용). 현재 웹 작업 화면과 WebGPU 공유 장치에 가장 가까운 것이 Three.js라서 골랐다. 최종 렌더와 네이티브는 별도로 비교한다.
 - 근거 자료: [evidence/studio-2026-12-12](../evidence/studio-2026-12-12/README.md). 아직: GPU 버퍼 직접 공유, 작품 값으로서의 재질·빛, PC 측정.
+
+## V2-IMPL-28 Faust 네이티브 실행에 wasmtime(Cranelift)을 흡수한다 (2026-12-12)
+
+- 근거: wasmi 인터프리터가 병목이었다. marimba 기준 V8보다 약 13배 느렸고, 블록 크기와 컴파일 옵션으로는 줄지 않았다. 외부 사례로는 Audio Anywhere와 mimium(Rust 호스트 + wasmtime)이 있다. 사용자 지시(14:46)와 main 정책 표를 따랐다.
+- 결정: `wasmtime =51.0.1`을 `renat-dsp` 선택 기능 `jit`으로 넣는다. `play`(네이티브 플레이어)가 켠다. 커널 하나가 두 런타임을 쓴다(`wrt` 별칭). 같은 바이트와 fmath 모듈을 쓰고, 프로그램별 모듈 캐시를 둔다.
+- 결과: marimba 87 → 22 ms, zita 49 → 13 ms(1 오디오초당). TS와 비트 단위로 같다.
+- 지키는 것: 기본 빌드와 wasm32는 wasmi다. 콜백 안에서 컴파일하지 않는다. PC에서 JIT 엔진으로 같은 시험을 돌린다.
+- 근거 자료: [evidence/fusion-2026-12-12/faust-native-performance.md](../evidence/fusion-2026-12-12/faust-native-performance.md).

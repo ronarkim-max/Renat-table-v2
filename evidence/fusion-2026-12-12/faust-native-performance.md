@@ -33,3 +33,20 @@ TS는 V8의 wasm, Rust는 wasmi 2.0.6과 renat-engine IPC다. 측정 스크립�
 **권고:** 네이티브 플레이어(`renat-play`)와 Rust 렌더에서 wasmi 자리에 wasmtime(Cranelift)을 선택 기능으로 둔다. 같은 wasm 바이트와 같은 fmath 모듈을 쓰고, 시험은 TS = wasmi = wasmtime 비트 동일로 한다. wasmi는 작은 빌드와 wasm32용으로 남긴다. 새 의존성 설치이므로 사용자 승인이 필요하다(faustwasm과 같은 경계). 승인 전에는 측정하지 않았다.
 
 출처: wasmi-labs/wasmi-benchmarks(런타임 비교 모음), wasmi 이슈 #759("보통 wasm3는 wasmtime보다 5~20배 느리다"), Audio Anywhere 논문(UWE), mimium-lang `runtime/wasm.rs`(wasmtime), nih-faust-jit, cyfaust, faustdoc 옵션 페이지.
+
+## 흡수 결과: wasmtime (2026-12-12 15:4x)
+
+사용자 지시(14:46)와 main 정책 표(Faust 네이티브 비용 → Wasmtime)에 따라 흡수했다. `wasmtime =51.0.1`(Apache-2.0 WITH LLVM-exception)을 `renat-dsp`의 선택 기능 `jit`으로 넣었다. 네이티브 플레이어(`play`)는 이 기능을 켠다. 같은 Faust 바이트, 같은 fmath 모듈을 쓰고, 프로그램 컴파일은 프로그램마다 한 번(모듈 캐시)이며 그래프를 만들 때 한다. 오디오 콜백 안에서는 하지 않는다.
+
+| 1 오디오초(ms, Rust 엔진, IPC·첫 컴파일 포함) | wasmi | wasmtime |
+|---|---|---|
+| 빈 프로그램 | 7.8 | 13.3 (컴파일 비용) |
+| ks | 13.8 | 7.9 |
+| 모달 4 | 11.9 | 9.3 |
+| marimba | 87.2 | **21.8** |
+| zita 리버브 | 49.4 | **13.0** |
+
+- 빈 프로그램 기준(약 8 ms)을 빼면 marimba는 79 → 14 ms(약 5.6배), zita는 41 → 5 ms(약 8배)다.
+- **TS = wasmtime 비트 동일:** `test/faust.test.ts`(marimba + 필터 + 압축기 + 리버브 포함)와 `test/silent-failures.test.ts`를 `RENAT_ENGINE`로 JIT 엔진에 돌려 12/12다.
+- 비용: 엔진 바이너리 4.1 → 14.8 MB, 의존 crate 154 → 215. 그래서 기본 빌드(CI, wasm32)는 wasmi로 두고, 속도가 필요한 네이티브 플레이어와 선택적 호스트 엔진만 JIT를 쓴다.
+- PC 단계: `rust-native.ps1`이 JIT 엔진을 `target\jit`에 빌드하고, 그 엔진으로 Faust 시험을 돌린다.
