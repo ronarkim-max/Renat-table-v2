@@ -1,5 +1,8 @@
 # 통합 아키텍처 — 초기 가설
 
+## 2026-12-12 — 단일 창작 체계로의 구조적 융합 (사용자 재강조)
+[기술 흡수 계획 §4](UNREAL_TECHNOLOGY_ABSORPTION.md#4-단일-제품으로의-구조적-융합--필수-수용-조건)를 기존 3-Primitive Core에 적용한다. 외부 엔진의 scene/state는 기존 작품 정본에 귀속된 파생 실행 상태, 별도 프로젝트가 아니다. 공통 타입/단위/좌표/clock/revision/권한/handle 수명 및 UI/AI/CLI 명령/Undo/저장/복구를 공유한다. 외부 구현의 전문 실행 의미·격리 유지와 중복 변환·캐시·스케줄러 제거를 함께 추구. 실시간/최종/관측 품질 모드는 동일 작품의 실행 정책이지 별개 작품/편집기 아님. 직접 매체 간 영향 및 상태ful feedback 검증. 모든 전문 커널을 단일 프로세스/언어에 넣거나 기존 코어를 새로 쓰지 않는다. 외부 기술 포장만으로 채택 성공으로 세지 않는다.
+
 ## 2026-12-12 — 표현·컨텍스트·실행 초경량화
 [Sculta 및 다매체 공개 연구 조사](TECHNOLOGY_PORTFOLIO.md#2026-12-12--ai-native-표현실행-초경량화-sculta-및-다매체-기술-흡수). 기존 3-Primitive Core 위의 간결한 typed action/DSL/semantic selector 후보는 현재 Op/graph로 lowering하고 별도 정본/스케줄러/런타임을 만들지 않는다. 부분 그래프·반환 타입·검증된 delta/digest·상세 핸들로 AI의 정보 처리 비용 절감, 인간 raw/UI와 round trip·pin/Override/undo·불확실 참조의 pending 보존. 목표 기반 실행/cache 및 작은 전문 커널은 실제 병목과 시간/상태/품질 보존 조건에 따라 흡수. 실시간 callback과 AI/컴파일/외부 I/O 분리 유지. 문서 설계, 구현/효과 미검증.
 
