@@ -15,6 +15,8 @@ use std::collections::BTreeSet;
 
 /// at most this many pieces (each piece a body; a form of more pieces is refused, not cut short)
 pub const BODIES_MAX: usize = 512;
+/// the most vertices a piece's hull is made of
+const HULL_POINTS: usize = 96;
 /// a piece's smallest moment of inertia is at least this share of its largest
 const INERTIA_RATIO: f32 = 0.1;
 /// the slowest meeting (m/s) that counts as a strike
@@ -67,33 +69,35 @@ enum Mover {
     Shape { kb: RigidBodyHandle, se: Expr, pts: Vec<Vector>, pose: Pose },
 }
 /// points of a moving shape's surface its pose is fitted on
-const FIT_POINTS: usize = 48;
+const FIT_POINTS: usize = 32;
 /// how far (m, root mean square) a moving shape may be from its start shape and still be followed
 const FIT_TOLERANCE: f32 = 0.01;
 
 /// The pose that carries the start surface (`pts`) onto the solid's surface at time t with signals s: Gauss–Newton
 /// from `from` (each point's distance to zero; its change by moving and turning about the pose's origin), `iters`
-/// steps, damped (a motion the shape does not show — a ball turning on itself — is left as it was). Deterministic:
-/// f64 sums in a fixed order, turns built with libm. Returns the pose and the points' remaining distance (rms).
+/// passes, damped (a motion the shape does not show — a ball turning on itself — is left as it was). Deterministic:
+/// f64 sums in a fixed order, turns built with libm. Returns the pose and how far the last pass's starting pose was (rms).
 fn fit_pose(se: &Expr, t: f32, s: [f32; 4], pts: &[Vector], from: Pose, iters: usize) -> (Pose, f32) {
     let sd = |p: Vector| se.eval(&Inputs { p: [p.x, p.y, p.z], n: [0.0; 3], t, s, r: [p.x, p.y, p.z], l: [0.0; 3] }).as_f();
     let mut pose = from;
     let mut rms = 0f32;
-    for it in 0..=iters {
+    // each pass measures how far the pose it starts from is (rms) and improves it; the last pass's measure is returned
+    // (of the pose before its own improvement: a step's fit costs one pass)
+    for it in 0..iters.max(1) {
         let (mut a, mut b, mut ss) = ([[0f64; 6]; 6], [0f64; 6], 0f64);
         for p in pts {
             let q = pose.transform_point(*p);
             let r = sd(q);
             ss += (r as f64) * (r as f64);
-            if it == iters { continue }
             const H: f32 = 1e-3;
-            let g = Vector::new(sd(q + Vector::X * H) - sd(q - Vector::X * H), sd(q + Vector::Y * H) - sd(q - Vector::Y * H), sd(q + Vector::Z * H) - sd(q - Vector::Z * H)) / (2.0 * H);
+            let g = Vector::new(sd(q + Vector::X * H) - r, sd(q + Vector::Y * H) - r, sd(q + Vector::Z * H) - r) / H;
             let m = (q - pose.translation).cross(g);
             let j = [g.x, g.y, g.z, m.x, m.y, m.z].map(|x| x as f64);
             for u in 0..6 { b[u] += j[u] * r as f64; for v in 0..6 { a[u][v] += j[u] * j[v] } }
         }
         rms = ((ss / pts.len().max(1) as f64).sqrt()) as f32;
-        if it == iters || rms < 1e-6 { break }
+        let _ = it;
+        if rms < 1e-6 { break }
         // damped: (A + λ·(diag A + ε)) δ = −b
         let scale = (0..6).map(|u| a[u][u]).fold(0f64, f64::max).max(1e-12);
         for u in 0..6 { a[u][u] += 1e-3 * a[u][u] + 1e-2 * scale; b[u] = -b[u] }
@@ -182,7 +186,12 @@ impl Rigid {
             for p in &local { extent = extent.max((p + ov).abs().max_element()) }
             let h = bodies.insert(RigidBodyBuilder::dynamic().translation(ov).linear_damping(damping).angular_damping(damping).ccd_enabled(true).build());
             // the piece's convex hull; a flat or single-point piece: its box (at least 1 cm thick)
-            let shape = ColliderBuilder::convex_hull(&local).filter(|_| local.len() >= 4).unwrap_or_else(|| {
+            // the hull of at most HULL_POINTS of its vertices (spread evenly over them): a round piece's hull of every
+            // vertex has hundreds of faces, and its contacts with a moving surface cost most of a step
+            // (the full hull's own corners, spread evenly when there are more: a box keeps its eight)
+            let corners: Vec<Vector> = ColliderBuilder::convex_hull(&local).and_then(|c| c.shape.as_convex_polyhedron().map(|h| h.points().to_vec())).unwrap_or_else(|| local.clone());
+            let hull_pts: Vec<Vector> = corners.iter().step_by(corners.len().div_ceil(HULL_POINTS).max(1)).copied().collect();
+            let shape = ColliderBuilder::convex_hull(&hull_pts).filter(|_| local.len() >= 4).unwrap_or_else(|| {
                 let (mut lo, mut hi) = (Vector::splat(f32::MAX), Vector::splat(f32::MIN));
                 for p in &local { lo = lo.min(*p); hi = hi.max(*p) }
                 let half = ((hi - lo) * 0.5).max(Vector::splat(0.005));
@@ -375,7 +384,7 @@ impl Rigid {
                 }
                 Some(Mover::Shape { kb, se, pts, pose }) => {
                     // from where it was: a few steps of the fit (a shape that stops being followed stays where it was)
-                    let (next, rms) = fit_pose(se, (self.at + 1) as f32 * self.dt, *s, pts, *pose, 2);
+                    let (next, rms) = fit_pose(se, (self.at + 1) as f32 * self.dt, *s, pts, *pose, 1);
                     if rms <= FIT_TOLERANCE * 4.0 { *pose = next }
                     self.bodies[*kb].set_next_kinematic_position(*pose);
                     if poses.is_some() { let (t, q) = (pose.translation, pose.rotation); self.solid_poses.extend_from_slice(&[t.x, t.y, t.z, q.x, q.y, q.z, q.w]) }
