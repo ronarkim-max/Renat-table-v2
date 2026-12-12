@@ -1112,10 +1112,16 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     const pv = (el as any).__sunPreview as { el: number; az: number } | null
     if (pv) { look.sun_elevation = pv.el; look.sun_azimuth = pv.az }
     sr.setLook(look)
-    void sr.whenReady().then(() => { sr.setLens(look.aperture, look.focus, look.tone); sr.setGi(look.gi); sr.setReflect(look.reflect) })
     // the work's light: the room, or a sky whose one sun lights, reflects and stands behind the form (0.1.16)
     // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)
-    void sr.whenReady().then(() => sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1, look.clouds, look.haze))
+    // These are set once the renderer is ready, after this paint has drawn: when they change, the view is painted once
+    // more (a still view showed the look from before them — in the container, the default room and colour)
+    const lookKey = JSON.stringify([look.aperture, look.focus, look.tone, look.gi, look.reflect, look.environment, look.clouds, look.haze])
+    void sr.whenReady().then(() => {
+      sr.setLens(look.aperture, look.focus, look.tone); sr.setGi(look.gi); sr.setReflect(look.reflect)
+      sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1, look.clouds, look.haze)
+      if (x.__lookKey !== lookKey) { x.__lookKey = lookKey; paintLane(el) }
+    })
     // a still plane the motion stands on (solid "p.z + c" or "p.z - c") is the floor drawn: one floor, not two
     const pl = /^\s*p\.z\s*([+-])\s*(\d+(?:\.\d+)?)\s*$/.exec(motionOf(wd.node)?.solid ?? '')
     // (grains are centred on their points: the floor drawn one grain lower, so they rest on it instead of sinking in)

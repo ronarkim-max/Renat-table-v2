@@ -119,11 +119,17 @@ export class StudioRenderer {
       // only
       const depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
-      const r = ssr(image, depth, nrm, { metalnessNode: scenePass.getTextureNode('metalness').r, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: false, camera: this.camera } as any) as any
+      const metal = scenePass.getTextureNode('metalness').r
+      // what it reflects: the scene's own colour image (SSR samples it at the hit; the occlusion-shaded colour is an
+      // expression, not an image, and with it the SSR shader failed to build, "colorNode.sample is not a function",
+      // so it drew nothing at all)
+      const r = ssr(scenePass.getTextureNode('output'), depth, nrm, { metalnessNode: metal, roughnessNode: scenePass.getTextureNode('roughness').r, reflectNonMetals: false, camera: this.camera } as any) as any
       r.maxDistance.value = Math.max(1, this.restRadius * 3); r.thickness.value = Math.max(0.02, this.restRadius * 0.05); r.quality.value = 0.6
-      // mixed into the colour by the reflection's own strength (blendColor also weighed the scene by its alpha, which is
-      // not 1 everywhere: the whole PC frame came out darker)
-      image = vec4(mix(image.rgb, r.rgb, r.a.mul(this.reflectU)), image.a)
+      // added to the colour, on metal only. SSR's rgb is already the reflection weighed by its fall-off and Fresnel,
+      // and its alpha is the hit's distance (for its blur), not a strength: mixing by it, as before, mixed the frame
+      // toward black wherever SSR wrote nothing, since its target is cleared to (0, 0, 0, 1) behind an opaque canvas
+      // (read back: every pixel of Wind chimes; PC and container mean 168 → 131). A miss adds nothing now.
+      image = vec4(image.rgb.add(r.rgb.mul(this.reflectU).mul(saturate(metal))), image.a)
     }
     // the lens (mesh_view 0.1.19): depth of field from the scene's own depth, before antialiasing
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
@@ -478,7 +484,16 @@ export class StudioRenderer {
   /** Draw with the same orbit as the plain view (yaw about z, pitch above the x–y plane), tint, scale. */
   async draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1): Promise<void> {
     await this.ready
+    // a new light or material needs new shaders. The WebGL 2 backend compiles them in parallel and draws nothing
+    // until they are done, and a still view is not drawn again, so the picture stayed the one from before (container,
+    // Wind chimes: the default teal in the room although the work is brass under a sky). Compiled first, then drawn.
+    const key = this.shaderKey()
+    if (key !== this.compiledKey) { this.compiledKey = key; await this.renderer.compileAsync(this.scene, this.camera) }
     this.drawNow(yaw, pitch, tint, scale)
+  }
+  private compiledKey = ''
+  private shaderKey(): string {
+    return [this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
   }
   /**
    * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its
