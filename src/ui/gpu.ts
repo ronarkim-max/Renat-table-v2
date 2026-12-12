@@ -78,7 +78,7 @@ const poseWgsl = /* wgsl */ `struct U { n: u32, hz: f32 }
 @group(0) @binding(3) var<storage, read> owner: array<u32>;
 @group(0) @binding(4) var<storage, read> pose: array<vec4f>; // per piece: t, q, origin, t before, q before
 fn rot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
-@compute @workgroup_size(64) fn pose(@builtin(global_invocation_id) id: vec3u) {
+@compute @workgroup_size(64) fn place(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= u.n) { return; }
   let b = owner[i] * 5u;
@@ -393,7 +393,7 @@ export class MeshRenderer {
     this.poseU ??= dev.createBuffer({ size: 16, usage: GPU.UNIFORM | GPU.COPY_DST })
     const head = new ArrayBuffer(16); new Uint32Array(head)[0] = n; new Float32Array(head)[1] = hz
     dev.queue.writeBuffer(this.poseU, 0, head)
-    this.posePipe ??= dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: poseWgsl }), entryPoint: 'pose' } })
+    this.posePipe ??= dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: poseWgsl }), entryPoint: 'place' } })
     const bg = dev.createBindGroup({ layout: this.posePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.poseU } }, { binding: 1, resource: { buffer: this.st } }, { binding: 2, resource: { buffer: this.vbuf } }, { binding: 3, resource: { buffer: this.ownerBuf } }, { binding: 4, resource: { buffer: this.poseBuf } }] })
     const enc = dev.createCommandEncoder(), pass = enc.beginComputePass()
     pass.setPipeline(this.posePipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
