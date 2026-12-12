@@ -5,6 +5,7 @@ pub mod guard;
 pub mod live;
 pub mod kernels;
 pub mod plan;
+pub mod rigid;
 pub use graph::Graph;
 pub use guard::OutputGuard;
 pub use live::LiveGraph;

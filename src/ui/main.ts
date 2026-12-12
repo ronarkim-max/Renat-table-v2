@@ -842,13 +842,13 @@ function lightOf(node: string): string | null {
   return v || null
 }
 /** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
-function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number; moving: boolean; friction: number; spacing: number; rev: number } | null {
+function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number; moving: boolean; friction: number; spacing: number; rev: number; pieces: boolean } | null {
   const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
   const v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
   const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0 } : null
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0, pieces: ctl('bodies') === 'pieces' } : null
 }
 /** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
 function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
@@ -892,6 +892,44 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
   st.stepMotion(kernel, from, sig, Math.fround(1 / m.hz), Math.fround(Math.exp(-m.damping / m.hz)), prev)
     .then(() => { if (ms.key === key && ms.mesh === meshRef) ms.step = from + n }, () => {})
     .finally(() => { ms.busy = false; paintLane(el) })
+}
+/** a view's rigid pieces per step (/api/motion-poses), per render */
+interface RigidPoses { hz: number; bodies: number; steps: number; owner: Uint32Array; origin: Float32Array; poses: Float32Array; still: Float32Array }
+const rigidPosesBy = new Map<string, RigidPoses | 'pending' | 'none'>()
+function rigidPoses(node: string): RigidPoses | null {
+  if (!render) return null
+  const key = `${render.hash}\n${node}`, have = rigidPosesBy.get(key)
+  if (have === 'pending' || have === 'none') return null
+  if (have) return have
+  rigidPosesBy.set(key, 'pending')
+  if (rigidPosesBy.size > 8) rigidPosesBy.delete(rigidPosesBy.keys().next().value!)
+  fetch(`/api/motion-poses?node=${encodeURIComponent(node)}`).then(async r => {
+    if (!r.ok) { rigidPosesBy.set(key, 'none'); return }
+    const hb = Number(r.headers.get('x-head-bytes')), buf = await r.arrayBuffer()
+    const h = JSON.parse(new TextDecoder().decode(buf.slice(0, hb))) as { hz: number; bodies: number; steps: number; owner: number[]; origin: number[] }
+    // the pose at rest (step 0): each piece at its origin, not turned
+    const still = new Float32Array(h.bodies * 7)
+    for (let b = 0; b < h.bodies; b++) { still.set(h.origin.slice(b * 3, b * 3 + 3), b * 7); still[b * 7 + 6] = 1 }
+    rigidPosesBy.set(key, { hz: h.hz, bodies: h.bodies, steps: h.steps, owner: Uint32Array.from(h.owner), origin: Float32Array.from(h.origin), poses: new Float32Array(buf.slice(hb)), still })
+    paintMeshViews()
+  }, () => rigidPosesBy.delete(key))
+  return null
+}
+/**
+ * Rigid pieces (bodies: pieces) at the playhead: the pose of each piece at this step from the host's run (the
+ * same run, with the same signals, as the sound's collisions), written into the motion state on the GPU. No
+ * stepping here: any step is one look-up, so a jump costs nothing and a film frame is exact.
+ */
+function poseLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, hz: number, meshRef: unknown) {
+  const ms = ((el as any).__motion ??= { key: '', mesh: null, step: 0, busy: false, exact: null }) as { key: string; mesh: unknown; step: number; busy: boolean; exact: Float32Array | null; poses?: RigidPoses }
+  const want = Math.floor(viewTime() * hz + 1e-9), P = rigidPoses(node)
+  // until the poses come the form waits at rest (a film frame waits too: the step is not yet the frame's)
+  if (!P) { if (ms.key !== 'pieces-pending') { st.resetMotion(); ms.key = 'pieces-pending'; ms.mesh = meshRef } ms.step = -1; return }
+  if (ms.key === 'pieces' && ms.poses === P && ms.mesh === meshRef && ms.step === want) return
+  const k = Math.min(P.steps, want), B = P.bodies * 7
+  if (k === 0) st.resetMotion()
+  else st.poseMotion(P.owner, P.origin, P.poses.subarray((k - 1) * B, k * B), k >= 2 ? P.poses.subarray((k - 2) * B, (k - 1) * B) : P.still, P.hz)
+  ms.key = 'pieces'; ms.poses = P; ms.mesh = meshRef; ms.step = want
 }
 /** field_mesh forms by time (/api/field-mesh), per render; fields that do not read t are remembered as still */
 const timedMeshes = new Map<string, MeshOut | 'pending'>(), stillFields = new Set<string>()
@@ -1267,7 +1305,7 @@ function paintLane(el: HTMLElement) {
         const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
         // a crowd's size bound (rust/renat-ir motion.rs CROWD_MAX): larger forms do not move
         const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
-        if (mo && mw && !tooMany) stepLaneMotion(el, st, w.node, mw, mo, m)
+        if (mo && mw && !tooMany) { if (mo.pieces) poseLaneMotion(el, st, w.node, mo.hz, m); else stepLaneMotion(el, st, w.node, mw, mo, m) }
         const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, field)
         else st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)

@@ -70,6 +70,25 @@ ${lt ?? ''}
 }`
 }
 
+/** Rigid pieces: each vertex at its piece's pose (rotation · (rest − origin) + translation), speed from the step before. */
+const poseWgsl = /* wgsl */ `struct U { n: u32, hz: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> st: array<vec4f>;
+@group(0) @binding(2) var<storage, read> rest: array<f32>;
+@group(0) @binding(3) var<storage, read> owner: array<u32>;
+@group(0) @binding(4) var<storage, read> pose: array<vec4f>; // per piece: t, q, origin, t before, q before
+fn rot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+@compute @workgroup_size(64) fn pose(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= u.n) { return; }
+  let b = owner[i] * 5u;
+  let r = vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u]) - pose[b + 2u].xyz;
+  let p = rot(pose[b + 1u], r) + pose[b].xyz;
+  let q = rot(pose[b + 4u], r) + pose[b + 3u].xyz;
+  st[2u * i] = vec4f(p, 1.0);
+  st[2u * i + 1u] = vec4f((p - q) * u.hz, 0.0);
+}`
+
 /** Each vertex's deformed position: the shape field of (its motion position or rest, its original normal). */
 const deformWgsl = (field: string | null, motion: boolean, colour: string | null = null) => /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
@@ -340,6 +359,47 @@ export class MeshRenderer {
   private nbOff: any = null
   private nbr: any = null
 
+  // ---- rigid pieces (mesh_view ≥ 0.1.20, bodies: pieces): the host's Rapier run gives each piece's pose per
+  // step; one small upload per frame (8 vec4 per piece at most) and a pass that writes the motion state from
+  // them, so everything that draws from the state (the surface, its shape and colour, the studio's grains) is
+  // unchanged. Velocity: from the step before (what the force read, and a grain's colour).
+  private ownerBuf: any = null
+  private ownerOf: Uint32Array | null = null
+  private poseBuf: any = null
+  private poseU: any = null
+  private posePipe: any = null
+  /**
+   * The state at one step: `now`/`before` 7 floats per piece (x, y, z, qx, qy, qz, qw) at this step and the one
+   * before, `origin` 3 per piece (where each piece's vertices are measured from at rest), `owner` the piece of each
+   * vertex (kept on the GPU while the same array comes again), hz the steps per second.
+   */
+  poseMotion(owner: Uint32Array, origin: Float32Array, now: Float32Array, before: Float32Array, hz: number): void {
+    if (this.disposed || !this.st) return
+    const dev = this.device, n = this.startState.length / 8, b = origin.length / 3
+    if (owner.length !== n) return
+    if (this.ownerOf !== owner || !this.ownerBuf) {
+      this.ownerBuf?.destroy(); this.ownerBuf = dev.createBuffer({ size: Math.max(16, owner.byteLength), usage: GPU.STORAGE | GPU.COPY_DST })
+      dev.queue.writeBuffer(this.ownerBuf, 0, owner); this.ownerOf = owner
+    }
+    const data = new Float32Array(b * 20)
+    for (let k = 0; k < b; k++) {
+      const o = k * 20
+      data.set(now.subarray(k * 7, k * 7 + 3), o); data.set(now.subarray(k * 7 + 3, k * 7 + 7), o + 4)
+      data.set(origin.subarray(k * 3, k * 3 + 3), o + 8)
+      data.set(before.subarray(k * 7, k * 7 + 3), o + 12); data.set(before.subarray(k * 7 + 3, k * 7 + 7), o + 16)
+    }
+    if (!this.poseBuf || this.poseBuf.size < data.byteLength) { this.poseBuf?.destroy(); this.poseBuf = dev.createBuffer({ size: Math.max(80, data.byteLength), usage: GPU.STORAGE | GPU.COPY_DST }) }
+    dev.queue.writeBuffer(this.poseBuf, 0, data)
+    this.poseU ??= dev.createBuffer({ size: 16, usage: GPU.UNIFORM | GPU.COPY_DST })
+    const head = new ArrayBuffer(16); new Uint32Array(head)[0] = n; new Float32Array(head)[1] = hz
+    dev.queue.writeBuffer(this.poseU, 0, head)
+    this.posePipe ??= dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: poseWgsl }), entryPoint: 'pose' } })
+    const bg = dev.createBindGroup({ layout: this.posePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.poseU } }, { binding: 1, resource: { buffer: this.st } }, { binding: 2, resource: { buffer: this.vbuf } }, { binding: 3, resource: { buffer: this.ownerBuf } }, { binding: 4, resource: { buffer: this.poseBuf } }] })
+    const enc = dev.createCommandEncoder(), pass = enc.beginComputePass()
+    pass.setPipeline(this.posePipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
+    dev.queue.submit([enc.finish()])
+  }
+
   /** the motion state read back (8 floats per point): for checking against the CPU reference */
   async motionState(): Promise<Float32Array> {
     if (this.disposed) return new Float32Array(0)
@@ -405,6 +465,7 @@ export class MeshRenderer {
     const st = new Float32Array((pos.length / 3) * 8)
     for (let i = 0; i < pos.length / 3; i++) { st[i * 8] = pos[i * 3]!; st[i * 8 + 1] = pos[i * 3 + 1]!; st[i * 8 + 2] = pos[i * 3 + 2]!; st[i * 8 + 3] = 1 }
     this.st?.destroy(); this.startState = st; this.st = mk(st, GPU.STORAGE | GPU.COPY_SRC)
+    this.ownerBuf?.destroy(); this.ownerBuf = null; this.ownerOf = null
     this.count = idx.length
   }
 

@@ -266,6 +266,15 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash })
         return res.end(Buffer.from(sig.buffer, sig.byteOffset, sig.byteLength))
       }
+      if (req.method === 'GET' && p === '/api/motion-poses') {
+        // a view's rigid pieces per motion step (bodies: pieces): JSON head (hz, bodies, steps, owner, origin), then
+        // after a newline the poses as f32 LE (7 per piece per step: x, y, z, qx, qy, qz, qw)
+        const r = await session.motionPoses(url.searchParams.get('node') ?? '')
+        if (!r) return json(404, { error: 'no rigid pieces in this view' })
+        const head = Buffer.from(JSON.stringify({ hz: r.hz, bodies: r.bodies, steps: r.steps, owner: r.owner, origin: r.origin }) + '\n')
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash, 'x-head-bytes': String(head.length) })
+        return res.end(Buffer.concat([head, Buffer.from(r.poses.buffer, r.poses.byteOffset, r.poses.byteLength)]))
+      }
       if (req.method === 'GET' && p === '/api/lane') {
         // one signal output in detail over a window of the piece (fractions from..to), for a zoomed lane
         const q = url.searchParams, r = await session.render()

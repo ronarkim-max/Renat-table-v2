@@ -420,7 +420,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -469,6 +469,11 @@ const DEFS: Def[] = [
       // 0.1.13: the crowd's sums in fixed point (any order gives the same bits): the GPU walks the cells without
       // merging them into the all-pairs order, which was three quarters of a large crowd's step (GTX 1660)
       { id: 'spacing', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.20: what moves (V2-IMPL-32): 'points' (each vertex on its own, as before) or 'pieces' (each connected
+      // part of the form is one rigid body: it turns, rests, stacks and strikes the others; Rapier's deterministic
+      // build in the Rust engine). The same motion force (read at points of each piece, so it can turn it), the same
+      // solid (still), bounce, friction and damping, and the same answers (hits, impact, centre)
+      ENUM('bodies', 'points', ['points', 'pieces']),
       // 0.1.14: how the form is rendered (V2-IMPL-27): 'plain' (one light term, as before) or 'studio' (Three.js:
       // physical material, environment light, soft shadows, ambient occlusion, AgX). The material's values are
       // the work's (time ranges and Act edit them like any value): roughness, metalness, clearcoat, exposure

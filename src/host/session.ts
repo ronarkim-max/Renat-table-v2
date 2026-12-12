@@ -532,6 +532,34 @@ export class Session extends EventEmitter {
     return { hits: a.hits, impact: a.impact, centre: a.centre, at: run.at, hz: run.hz }
   }
   private liveRuns = new Map<string, { key: string; id: number; at: number; hz: number }>()
+  /**
+   * A view's rigid pieces (mesh_view ≥ 0.1.20, bodies: pieces) over the whole piece, as the engine's collisions
+   * stepped them (the same signals per step): each step's pose of every piece (x, y, z, qx, qy, qz, qw), the
+   * piece of each vertex and each piece's origin at rest. The workspace draws the form from these (one small
+   * upload per frame); a film's frames are these poses. Per render; null when the view has no pieces.
+   */
+  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array } | null> {
+    const rust = this.rustEngine()
+    if (!rust) return null
+    const r = await this.render(), { content } = this.store.current
+    const key = `${r.hash}\u0000${nodeId}`, have = this.posesMemo.get(key)
+    if (have) return have
+    const node = content.nodes[nodeId], e = node ? this.store.registry.get(node.module) : undefined
+    if (!node || !e || !e.manifest.capabilities.includes('motion.collisions')) return null
+    const man = effectiveManifest(e.manifest, node)
+    const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
+    const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
+    const req = motionRequest(man, node, mesh)
+    if (!req || !req['rigid']) return null
+    const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
+    const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
+    const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
+    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]) }
+    this.posesMemo.set(key, out)
+    while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
+    return out
+  }
+  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
   /**
@@ -697,11 +725,14 @@ export class Session extends EventEmitter {
     for (const goal of at) {
       const piece = Array.from(sig.subarray(k * 4, goal * 4))
       const prev = k > 0 ? Array.from(sig.subarray((k - 1) * 4, k * 4)) : undefined
+      // rigid pieces (bodies: pieces) run from rest each time (the engine keeps no body state between calls)
+      if (base['rigid']) { state = Float32Array.from((await rust.request({ cmd: 'motion_run', ...base, from: 0, sig: Array.from(sig.subarray(0, goal * 4)) })).state as number[]); k = goal }
       const rq: Record<string, unknown> = { cmd: 'motion_run', ...base, from: k, sig: piece.length ? piece : [0, 0, 0, 0].slice(0, 0), ...(prev ? { prev } : {}) }
-      if (state) { delete rq['positions']; rq['state'] = Array.from(state); rq['rest'] = Array.from(rest) }
-      if (piece.length || !state) state = Float32Array.from((await rust.request(rq)).state as number[])
+      if (base['rigid']) { /* state set above */ } else if (state) { delete rq['positions']; rq['state'] = Array.from(state); rq['rest'] = Array.from(rest) }
+      if (!base['rigid'] && (piece.length || !state)) state = Float32Array.from((await rust.request(rq)).state as number[])
       k = goal
       const pos = new Float32Array(np * 3), speed = new Float32Array(np)
+      if (!state) continue
       for (let i = 0; i < np; i++) { for (let j = 0; j < 3; j++) pos[i * 3 + j] = state[i * 8 + j]!; speed[i] = Math.hypot(state[i * 8 + 4]!, state[i * 8 + 5]!, state[i * 8 + 6]!) }
       out.push({ t: goal / hz, pos, speed })
     }

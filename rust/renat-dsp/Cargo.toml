@@ -14,6 +14,7 @@ wasmi = { version = "=2.0.6", default-features = false, features = ["std", "vali
 wasmtime = { version = "=51.0.1", optional = true, default-features = false, features = ["cranelift", "runtime", "std"] }
 renat-ir = { path = "../renat-ir" }
 cpal = { version = "0.15", optional = true }
+rapier3d = { version = "=0.36.1", default-features = false, features = ["std", "dim3", "f32", "enhanced-determinism"] }   # rigid pieces of a view's motion (Apache-2.0; the cross-platform deterministic build)
 
 [features]
 # native playback on this computer's sound device (renat-play); off by default (the container has no device)
