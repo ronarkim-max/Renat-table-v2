@@ -20,7 +20,7 @@ import { tableConformance, type ConformanceReport } from '../core/conformance.ts
 import { Engine, motionRequest, motionSignals, type RenderResult } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
-import { appendLine, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
+import { appendLine, atomicWrite, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { RustWorkStore } from './rust-store.ts'
 import { VERSIONS } from '../core/versions.ts'
 
@@ -34,9 +34,9 @@ import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.t
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
-import type { RtPlan } from '../core/rtgraph.ts'
+import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
-import { applyOps } from '../core/document.ts'
+import { applyOps, OpError, validate } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
 import { resolveParams } from '../core/contract.ts'
 import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
@@ -78,9 +78,19 @@ const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
 export interface Capture { id: string; label: string; revision: number; hash: string; from_s: number; to_s: number; by: string; at: string; sound: 'recomputed from the revision' }
 
 /** A node and everything it depends on (delayed connections included): all a measurement of its output needs rendered. */
-function upstreamOf(c: { edges: Record<string, EdgeDoc> }, id: string): Set<string> {
-  const need = new Set([id]), stack = [id]
-  while (stack.length) { const x = stack.pop()!; for (const e of Object.values(c.edges)) if (e.to.node === x && !need.has(e.from.node)) { need.add(e.from.node); stack.push(e.from.node) } }
+function upstreamOf(c: { edges: Record<string, EdgeDoc> }, ...ids: string[]): Set<string> {
+  const need = new Set(ids), stack = [...ids]
+  const inputs = new Map<string, string[]>()
+  for (const e of Object.values(c.edges)) {
+    let list = inputs.get(e.to.node)
+    if (!list) { list = []; inputs.set(e.to.node, list) }
+    list.push(e.from.node)
+  }
+  while (stack.length) {
+    for (const source of inputs.get(stack.pop()!) ?? []) {
+      if (!need.has(source)) { need.add(source); stack.push(source) }
+    }
+  }
   return need
 }
 
@@ -104,6 +114,7 @@ export class Session extends EventEmitter {
   readonly engine: Engine
   readonly proposals = new Map<string, Proposal>()
   readonly tools = new Map<string, Tool>()
+  private assetGeneration = 0
   private lastRender: { hash: string; result: RenderResult } | null = null
   private rendering: Promise<RenderResult> | null = null
 
@@ -118,19 +129,38 @@ export class Session extends EventEmitter {
   }
 
   // ------------------------------------------------- recorded takes (sensors)
-  /** Keep a recorded take (f32 little-endian samples) beside the work; its name is its sha256. Never overwrites. */
+  /** Keep a recorded take (f32 little-endian samples) beside the work; its name is its sha256. Preserve damaged copies on repair. */
   saveAsset(bytes: Buffer): { hash: string; samples: number } {
     if (bytes.length === 0 || bytes.length % 4 !== 0) throw Object.assign(new Error('a take is f32 samples: the length must be a non-zero multiple of 4'), { status: 400 })
     const f = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
     for (const x of f) if (!Number.isFinite(x)) throw Object.assign(new Error('a take holds a non-finite sample'), { status: 400 })
     const hash = createHash('sha256').update(bytes).digest('hex'), dir = this.engine.assetDir!, file = join(dir, `${hash}.f32`)
-    if (!existsSync(file)) { mkdirSync(dir, { recursive: true }); writeFileSync(file + '.tmp', bytes); renameSync(file + '.tmp', file) }
+    mkdirSync(dir, { recursive: true })
+    if (existsSync(file)) {
+      const previous = readFileSync(file)
+      if (previous.equals(bytes)) return { hash, samples: f.length }
+      // A re-import of the original is also an explicit repair. Keep the bad bytes for diagnosis.
+      atomicWrite(file + '.damaged-' + randomUUID(), previous)
+    }
+    atomicWrite(file, bytes)
+    // A missing or damaged recording may have left a failed render cached
+    // under this exact revision. Reimporting it does not change the graph.
+    this.assetGeneration++
+    this.lastRender = null
+    this.lastLoudness = null
+    this.engine.invalidate()
+    this.sweepEngine?.invalidate()
     return { hash, samples: f.length }
   }
   asset(hash: string): Buffer | null {
     if (!/^[0-9a-f]{64}$/.test(hash)) return null
     const file = join(this.engine.assetDir!, `${hash}.f32`)
-    return existsSync(file) ? readFileSync(file) : null
+    if (!existsSync(file)) return null
+    const bytes = readFileSync(file)
+    if (createHash('sha256').update(bytes).digest('hex') !== hash) {
+      throw new Error(`asset ${hash.slice(0, 12)} is corrupt`)
+    }
+    return bytes
   }
 
   // ------------------------------------------------- fragments (cut out, keep in the library, put into a work)
@@ -290,8 +320,8 @@ export class Session extends EventEmitter {
 
   private probeSync: RustSync | null = null
   /** An engine for this work: its recorded takes (assets) and a view's collisions (the Rust engine's CPU steps, synchronously). */
-  private makeEngine(): Engine {
-    const e = new Engine(this.store.registry)
+  private makeEngine(registry = this.store.registry): Engine {
+    const e = new Engine(registry)
     e.assetDir = join(this.store.dir, 'assets')
     if (RustEngine.locate()) e.motionProbe = req => (this.probeSync ??= new RustSync(RustEngine.locate()!)).call(req)
     return e
@@ -594,12 +624,11 @@ export class Session extends EventEmitter {
     const outs = man?.ports.filter(p => p.direction === 'out' && p.type === 'signal') ?? []
     const op = port ? outs.find(p => p.id === port) : outs.length === 1 ? outs[0] : undefined
     if (!op) return { ok: false, code: 'unknown-port', message: port ? `${node} has no signal output ${port}` : `${node}: which output? ${outs.map(p => p.id).join(', ')}` }
-    this.sweepEngine ??= this.makeEngine()
     let r: RenderResult
-    try { r = await this.sweepEngine.render(c, { only: upstreamOf(c, node) }) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
+    try { r = await this.measuredRender(c, node) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
     const v = r.nodes[node]?.outputs[op.id]
     if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: r.nodes[node]?.error ?? `${node}.${op.id} gives no signal` }
-    return { ok: true, v, port: op.id, domain: String(op.time_domain), rate: v.length / c.clock.duration_s, duration_s: c.clock.duration_s }
+    return { ok: true, v, port: op.id, domain: String(op.time_domain), rate: domainRate(c.clock, String(op.time_domain)), duration_s: c.clock.duration_s }
   }
 
   /**
@@ -607,14 +636,33 @@ export class Session extends EventEmitter {
    * seconds and Hz marked) and the samples as a WAV — the sense itself, for a person or a multimodal critic, where
    * the probe line is only a summary. Nothing changes.
    */
-  async sense(node: string, port: string | undefined, from_s = 0, to_s?: number, content?: WorkContent): Promise<{ ok: true; png: Uint8Array; wav: Uint8Array; port: string; from_s: number; to_s: number; rate: number; lo_hz: number; hi_hz: number; peak: number } | { ok: false; code: string; message: string }> {
-    const o = await this.outputOf(node, port, content)
+  async sense(node: string, port: string | undefined, from_s = 0, to_s?: number, content?: WorkContent, gainDb = 0): Promise<{ ok: true; png: Uint8Array; wav: Uint8Array; port: string; from_s: number; to_s: number; rate: number; lo_hz: number; hi_hz: number; peak: number } | { ok: false; code: string; message: string }> {
+    const c = content ?? this.store.current.content
+    const end = to_s ?? c.clock.duration_s
+    const bad = { ok: false as const, code: 'invalid-range', message: 'select a nonempty interval inside the work' }
+    if (!Number.isFinite(from_s) || !Number.isFinite(end) || from_s < 0 || end > c.clock.duration_s || from_s >= end) return bad
+    if (!Number.isFinite(gainDb) || gainDb < -60 || gainDb > 120)
+      return { ok: false, code: 'invalid-gain', message: 'display gain must be in [-60,120] dB' }
+    const o = await this.outputOf(node, port, c)
     if (!o.ok) return o
-    const a = Math.max(0, Math.min(o.v.length - 1, Math.round(from_s * o.rate))), b = Math.max(a + 1, Math.min(o.v.length, Math.round((to_s ?? o.duration_s) * o.rate)))
-    const pic = sensePicture(o.v, o.rate, a, b - a, o.domain === 'audio')
-    const wav = encodeWav([o.v.subarray(a, b)], Math.round(o.rate), 32).bytes
-    let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(o.v[i]!))
-    return { ok: true, png: pic.png, wav, port: o.port, from_s: a / o.rate, to_s: b / o.rate, rate: o.rate, lo_hz: pic.lo_hz, hi_hz: pic.hi_hz, peak }
+    if (!Number.isSafeInteger(o.rate) || o.rate <= 0)
+      return { ok: false, code: 'noninteger-rate', message: 'WAV requires an integer sample rate' }
+    // Half-open, using sample instants. Avoid skipping a boundary due to an ulp.
+    const at = (t: number) => Math.min(o.v.length, Math.ceil(t * o.rate * (1 - Number.EPSILON)))
+    const a = at(from_s), b = at(end)
+    if (a >= b) return bad
+    const audio = o.domain === 'audio'
+    let peak = 0
+    for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(o.v[i]!))
+    if (!Number.isFinite(Math.fround(peak))) return { ok: false, code: 'invalid-signal', message: 'non-finite float samples' }
+    // A listen request need not render an 800-column spectrogram. A look
+    // request need not allocate a second copy of a potentially long recording.
+    let png: Uint8Array | undefined, wav: Uint8Array | undefined
+    return { ok: true, port: o.port, from_s: a / o.rate, to_s: b / o.rate, rate: o.rate,
+      lo_hz: audio ? 30 : 0, hi_hz: audio ? o.rate / 2 : 0, peak,
+      get png() { return png ??= sensePicture(o.v, o.rate, a, b - a, audio, gainDb).png },
+      get wav() { return wav ??= encodeWav([o.v.subarray(a, b)], o.rate, 32).bytes },
+    }
   }
 
   /**
@@ -731,6 +779,73 @@ export class Session extends EventEmitter {
     return Float32Array.from(r.vertices)
   }
 
+  /** Verify only the observed path, including delayed edges. Asset files can change
+   * without changing the revision, so even a cache hit requires a file check. */
+  private audioDependencies(content: WorkContent, reg = this.store.registry): Set<string> {
+    const speakers = Object.values(content.nodes).filter(n =>
+      reg.get(n.module)?.manifest.module.id === 'renat.prim.audio_out').map(n => n.id)
+    return this.observedDependencies(content, speakers, reg)
+  }
+
+  private observedDependencies(content: WorkContent, outputs: string[], reg = this.store.registry): Set<string> {
+    const needed = upstreamOf(content, ...outputs)
+    const verified = new Set<string>()
+    for (const id of needed) {
+      const node = content.nodes[id]
+      const entry = node && reg.get(node.module)
+      if (!node || !entry) throw new Error('missing output dependency: ' + id)
+      if (!entry.manifest.capabilities.includes('signal.asset')) continue
+      const hash = String(resolveParams(entry.manifest, node.params)['asset'] ?? '')
+      if (!hash || verified.has(hash)) continue // an unassigned take is intentionally silent
+      if (!this.asset(hash)) throw new Error('missing recording at ' + id + ': ' + hash.slice(0, 12))
+      verified.add(hash)
+    }
+    return needed
+  }
+
+  private pathProblems(r: RenderResult, needed: Set<string>, partial = false) {
+    const problems: { node: string; message: string }[] = []
+    for (const id of needed) {
+      const result = r.nodes[id]
+      if (!result && partial) continue // native nodes will run in the realtime plan
+      if (!result || result.stale || !['ok', 'cached'].includes(result.status)) {
+        problems.push({ node: id, message: result?.error ?? 'unavailable or stale' })
+      }
+    }
+    return problems
+  }
+
+  /** Verify external inputs at acquisition even on a warm render. A batch
+   * opened earlier remains a snapshot, not evidence of present disk health. */
+  async observeBatch(outputs: string[]): Promise<RenderResult> {
+    const { head, content } = this.store.current
+    const result = await this.render()
+    const now = this.store.current.head
+    if (head.revision !== now.revision || head.hash !== now.hash || result.hash !== head.hash)
+      throw new Error('stale observation')
+    this.observedDependencies(content, outputs)
+    for (const id of Object.keys(content.nodes)) {
+      const r = result.nodes[id]
+      if (!r || r.stale || (r.status !== 'ok' && r.status !== 'cached')) throw new Error('incomplete render at ' + id)
+    }
+    return result
+  }
+
+  private checkMeasuredRender(r: RenderResult, needed: Set<string>): void {
+    const issue = this.pathProblems(r, needed)[0]
+    if (issue) throw new Error('output dependency ' + issue.node + ' failed: ' + issue.message)
+  }
+
+  /** The interactive renderer may keep a last-good audition while code is incomplete.
+   * A probe or comparison must never attribute that audition to the new code. */
+  private async measuredRender(content: WorkContent, output: string): Promise<RenderResult> {
+    const needed = this.observedDependencies(content, [output])
+    this.sweepEngine ??= this.makeEngine()
+    const result = await this.sweepEngine.render(content, { only: needed })
+    this.checkMeasuredRender(result, needed)
+    return result
+  }
+
   /**
    * The speaker output, with `problems`: what is silent in it and why (a part that failed, a Faust program that
    * does not start). A failure is reported, never passed off as quiet (2026-12-12 audit).
@@ -738,6 +853,12 @@ export class Session extends EventEmitter {
   async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string; problems: { node: string; message: string }[] }> {
     const head = this.store.current.head
     const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content
+    const needed = this.audioDependencies(content)
+    // Report a failed speaker dependency once, even if it is diagnosed by both the plan and a kernel.
+    const relevant = (list: { node: string; message: string }[]) => {
+      const seen = new Set<string>()
+      return list.filter(p => needed.has(p.node) && !seen.has(p.node) && seen.add(p.node))
+    }
     // Rust first: the realtime plan (batch only for what the audio thread cannot run) rendered natively.
     // Same speaker output as the TypeScript path (scripts/rust-golden.ts, test/rust-engine.test.ts).
     const rust = this.rustEngine()
@@ -747,25 +868,46 @@ export class Session extends EventEmitter {
         const plan = buildRtPlan(content, this.store.registry, partial, true)
         const n = Math.round(plan.audio_hz * content.clock.duration_s)
         const r = await rust.render(plan, n, 128)
+        if (r.left.length !== n || r.right.length !== n) throw new Error('incomplete Rust render')
+        const problems = relevant([...r.problems, ...(plan.problems ?? []), ...this.pathProblems(partial, needed, true)])
         this.lastAudioEngine = { engine: 'rust' }
-        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash, problems: r.problems }
+        return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash, problems }
       } catch (e) { this.lastAudioEngine = { engine: 'ts', reason: (e as Error).message } }
     } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : RustEngine.whyNot ?? 'no Rust engine') }
-    const r = hash && hash !== head.hash ? await this.engine.render(content) : await this.render()
+    // An edit may have arrived while the Rust path was awaiting a response.
+    // Keep the requested revision even when falling back to the batch renderer.
+    const r = (hash ?? head.hash) !== this.store.current.head.hash ? await this.engine.render(content) : await this.render()
     const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
+    const failures = this.pathProblems(r, needed)
+    if (failures.length || [...needed].some(id => content.modules[content.nodes[id]!.module]?.id === 'renat.prim.faust')) {
+      const plan = buildRtPlan(content, this.store.registry, r, false)
+      const reported = relevant([...(plan.problems ?? []), ...failures])
+      if (reported.length) {
+        // A blocked batch speaker loses both channels. Audition the independent voices using
+        // the existing realtime graph. Its incomplete mix must never be treated as a master.
+        const graph = new RtGraph(plan, 128)
+        const l = new Float32Array(n), r = new Float32Array(n)
+        graph.process([l, r], n)
+        return { left: Float64Array.from(l), right: Float64Array.from(r), rate,
+          revisionHash: hash ?? head.hash, problems: relevant([...reported, ...graph.problems]) }
+      }
+    }
     const left = new Float64Array(n), right = new Float64Array(n)
     for (const [id, node] of Object.entries(content.nodes)) {
       if (this.store.registry.get(node.module)?.manifest.module.id !== 'renat.prim.audio_out') continue
       const L = r.nodes[id]?.outputs['out_left'], R = r.nodes[id]?.outputs['out_right']
-      if (L instanceof Float64Array) for (let i = 0; i < Math.min(n, L.length); i++) left[i]! += L[i]!
-      if (R instanceof Float64Array) for (let i = 0; i < Math.min(n, R.length); i++) right[i]! += R[i]!
+      if (!(L instanceof Float64Array) || !(R instanceof Float64Array) || L.length !== n || R.length !== n) throw new Error('incomplete speaker ' + id)
+      for (let i = 0; i < n; i++) { left[i]! += L[i]!; right[i]! += R[i]! }
     }
-    // what the mix is missing: every failed or blocked part upstream of a speaker
-    const problems: { node: string; message: string }[] = []
-    const up = new Set<string>()
-    for (const [id, node] of Object.entries(content.nodes)) if (this.store.registry.get(node.module)?.manifest.module.id === 'renat.prim.audio_out') for (const u of upstreamOf(content, id)) up.add(u)
-    for (const id of up) { const x = r.nodes[id]; if (x && (x.status === 'failed' || x.status === 'blocked')) problems.push({ node: id, message: x.status === 'failed' ? `failed: ${String(x.error ?? '').split('\n')[0]}` : String(x.error ?? 'blocked') }) }
-    return { left, right, rate, revisionHash: hash ?? head.hash, problems }
+    return { left, right, rate, revisionHash: hash ?? head.hash, problems: [] }
+  }
+
+  /** Only a complete, finite speaker mix can be measured, compared, or exported. */
+  async completeAudio(hash?: string) {
+    const mix = await this.audio(hash)
+    if (mix.problems.length) throw new Error('incomplete mix: ' + mix.problems.map(p => p.node + ' ' + p.message).join(', '))
+    if (!mix.left.every(Number.isFinite) || !mix.right.every(Number.isFinite)) throw new Error('non-finite speaker mix')
+    return mix
   }
 
   /**
@@ -774,8 +916,9 @@ export class Session extends EventEmitter {
    * is changed. Kept per revision.
    */
   async loudness(target = -16): Promise<ReturnType<typeof measure> & { revisionHash: string; target_lufs: number; suggested_gain_db: number | null; problems: { node: string; message: string }[] }> {
-    const head = this.store.current.head
-    if (this.lastLoudness?.hash !== head.hash) { const a = await this.audio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate), problems: a.problems } }
+    const { head, content } = this.store.current
+    if (this.lastLoudness?.hash === head.hash) this.audioDependencies(content)
+    if (this.lastLoudness?.hash !== head.hash) { const a = await this.completeAudio(); this.lastLoudness = { hash: head.hash, m: measure(a.left, a.right, a.rate), problems: a.problems } }
     const m = this.lastLoudness.m
     const g = m.integrated_lufs === null ? null : Math.min(target - m.integrated_lufs, m.true_peak_dbtp === null ? Infinity : -1 - m.true_peak_dbtp)
     return { ...m, revisionHash: head.hash, target_lufs: target, suggested_gain_db: g === null ? null : +g.toFixed(2), problems: this.lastLoudness.problems }
@@ -785,7 +928,7 @@ export class Session extends EventEmitter {
   /** A WAV of the speaker output, whole or [from_s, to_s), of the current or a given revision. */
   async exportWav(o: { hash?: string; from_s?: number; to_s?: number; bits?: 16 | 32 } = {}): Promise<{ ok: true; bytes: Uint8Array; clipped: number; seconds: number; revisionHash: string; problems: { node: string; message: string }[] } | { ok: false; message: string }> {
     try {
-      const a = await this.audio(o.hash)
+      const a = await this.completeAudio(o.hash)
       const from = Math.max(0, Math.round((o.from_s ?? 0) * a.rate)), to = Math.min(a.left.length, Math.round((o.to_s ?? Infinity) * a.rate))
       if (!(to > from)) return { ok: false, message: 'empty interval' }
       const w = encodeWav([a.left.subarray(from, to), a.right.subarray(from, to)], a.rate, o.bits ?? 32)
@@ -840,7 +983,6 @@ export class Session extends EventEmitter {
       if (values2.length < 2 || values.length * values2.length > 36) return { ok: false, code: 'invalid-command', message: 'a grid takes 2+ values each and at most 36 pairs' }
     }
     const out = spec.output ?? { node: spec.node, port: '' }
-    this.sweepEngine ??= this.makeEngine()
     const d = content.clock.duration_s
     const from = Math.max(0, Math.min(d, spec.from_s ?? 0)), to = Math.max(from, Math.min(d, spec.to_s ?? d))
     const candidates: Sweep['candidates'] = []
@@ -850,7 +992,7 @@ export class Session extends EventEmitter {
       const tag = value2 !== null ? { value2 } : {}
       try {
         const { next } = applyOps(content, ops, this.store.registry, 'human')
-        const r: RenderResult = await this.sweepEngine.render(next, { only: upstreamOf(next, out.node) }) // only what the measured output depends on
+        const r: RenderResult = await this.measuredRender(next, out.node) // only what the measured output depends on
         const res: RenderResult["nodes"][string] | undefined = r.nodes[out.node]
         const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
         const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
@@ -868,6 +1010,7 @@ export class Session extends EventEmitter {
     }
     const sw: Sweep = { id: `s${head.revision}-${Date.now().toString(36)}`, base_revision: head.revision, base_hash: head.hash, node: spec.node, param: spec.param, current: n.params[spec.param] as number, values, ...(values2 ? { node2, param2: spec.param2!, values2, current2: content.nodes[node2]!.params[spec.param2!] as number } : {}), output: out, from_s: from, to_s: to, by, at: new Date().toISOString(), candidates }
     appendLine(this.sweepLog, sw)
+    if (candidates.every(x => x.error)) return { ok: false, code: 'render-failed', message: candidates[0]!.error! }
     return { ok: true, sweep: sw }
   }
   /**
@@ -881,11 +1024,10 @@ export class Session extends EventEmitter {
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${spec.node}` }
     const e = this.store.registry.get(n.module)!
     const man = effectiveManifest(e.manifest, n)
-    this.sweepEngine ??= this.makeEngine()
     const out = spec.output ?? { node: spec.node, port: '' }
     const d = content.clock.duration_s, from = Math.max(0, spec.from_s ?? 0), to = Math.min(d, spec.to_s ?? d)
     const measure = async (c: typeof content) => {
-      const r: RenderResult = await this.sweepEngine!.render(c, { only: upstreamOf(c, out.node) })
+      const r: RenderResult = await this.measuredRender(c, out.node)
       const res: RenderResult['nodes'][string] | undefined = r.nodes[out.node]
       const isMesh = (x: unknown): x is { vertices: number[][]; faces: number[][] } => !!x && typeof x === 'object' && Array.isArray((x as any).vertices) && Array.isArray((x as any).faces)
       const port = out.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array || isMesh(res!.outputs[k])) || ''
@@ -962,10 +1104,9 @@ export class Session extends EventEmitter {
     const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
     let next
     try { next = applyOps(content, [...unprotect, ...ops], this.store.registry, 'human').next } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
-    this.sweepEngine ??= this.makeEngine()
-    const d = content.clock.duration_s
     const feat = async (c2: typeof content) => {
-      const r: RenderResult = await this.sweepEngine!.render(c2, { only: upstreamOf(c2, out.node) })
+      const d = c2.clock.duration_s
+      const r: RenderResult = await this.measuredRender(c2, out.node)
       const v = r.nodes[out.node]?.outputs[out.port]
       if (!(v instanceof Float64Array)) throw new Error(r.nodes[out.node]?.error ?? `${out.node}.${out.port} gives no signal`)
       const f = signalFeatures(v, v.length / d, 0, v.length, true)
@@ -1001,13 +1142,15 @@ export class Session extends EventEmitter {
     if (this.lastRender?.hash === head.hash) return this.lastRender.result
     if (this.rendering) await this.rendering.catch(() => undefined)
     if (this.lastRender?.hash === head.hash) return this.lastRender.result
-    this.rendering = this.engine.render(content).then(r => ({ ...r, hash: head.hash }))
+    const generation = this.assetGeneration
+    const task = this.engine.render(content).then(r => ({ ...r, hash: head.hash }))
+    this.rendering = task
     try {
-      const result = await this.rendering
-      if (this.store.current.head.hash === head.hash) this.lastRender = { hash: head.hash, result }
+      const result = await task
+      if (generation === this.assetGeneration && this.store.current.head.hash === head.hash) this.lastRender = { hash: head.hash, result }
       return result
     } finally {
-      this.rendering = null
+      if (this.rendering === task) this.rendering = null
     }
   }
 
@@ -1078,12 +1221,14 @@ export class Session extends EventEmitter {
       p.manifest = man
       p.module = { id: man.module.id, version: man.module.version, hash: man.module.hash, runtime: man.source.runtime, trust: man.rights.trust, ...(man.module.title ? { title: man.module.title } : {}) }
       const rep = await tableConformance(dir)
+      if (p.status !== 'validating') return p // a decision made during validation wins
       p.evidence.conformance = rep
       p.evidence.isolation = [...new Set(rep.cases.map(c => c.isolation))].join(',')
       if (!rep.passed) throw new Error(`module failed its own fixture: ${rep.cases.flatMap(c => c.fails).slice(0, 3).join('; ') || rep.load_error}`)
       p.preview = nodeSurface(man, { id: 'preview', module: man.module.hash, label: man.module.title ?? man.module.id, params: {}, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } })
       p.status = 'validated'
     } catch (e) {
+      if (p.status !== 'validating') return p
       p.status = 'rejected'
       p.error = (e as Error).message
       rmSync(dir, { recursive: true, force: true })
@@ -1100,9 +1245,13 @@ export class Session extends EventEmitter {
     const content = this.store.current.content
     const s = p.suggest ?? {}
     const ops: Op[] = []
-    if (!content.modules[hash]) ops.push({ op: 'pinModule', pin: this.store.registry.pinOf(hash) })
+    if (!content.modules[hash]) {
+      const m = entry.manifest
+      ops.push({ op: 'pinModule', pin: { id: m.module.id, version: m.module.version, hash, runtime: m.source.runtime } })
+    }
     let nodeId: string
-    if (s.replace && content.nodes[s.replace]) {
+    if (s.replace !== undefined) {
+      if (!Object.hasOwn(content.nodes, s.replace)) throw new OpError('unknown-node', 'the replacement target is no longer in the work')
       nodeId = s.replace
       const keep = Object.fromEntries(Object.entries(content.nodes[nodeId]!.params).filter(([k]) => entry.manifest.parameters.some(x => x.id === k)))
       ops.push({ op: 'replaceModule', node: nodeId, to: hash, params: { ...keep, ...(s.node?.params ?? {}), ...(overrides.params ?? {}) } })
@@ -1144,8 +1293,25 @@ export class Session extends EventEmitter {
     const p = this.proposals.get(id)
     const head = this.store.current.head
     if (!p || p.status !== 'validated' || !p.manifest) return { ok: false, code: 'not-applicable', message: 'proposal is not validated', head }
-    const entry = this.store.registry.admit(this.stagingDir(id))
-    const { ops, nodeId } = this.proposalOps(p, entry, overrides)
+    if (head.revision !== expected.revision || head.hash !== expected.hash) {
+      return { ok: false, code: 'stale', message: 'work changed; re-read before approving', head }
+    }
+    // An approval must not install an unused module when the edit would be refused.
+    // The real store still validates and commits the ordinary typed transaction.
+    let ops: Op[], nodeId: string
+    try {
+      const dir = this.stagingDir(id), hash = p.manifest.module.hash
+      const { registry, entry } = this.store.registry.forProposal(dir, hash)
+      const plan = this.proposalOps(p, entry, overrides)
+      ops = plan.ops
+      nodeId = plan.nodeId
+      const preview = applyOps(this.store.current.content, ops, registry, p.origin)
+      const issue = validate(preview.next, registry).errors[0]
+      if (issue) return { ok: false, code: issue.code, message: issue.message, head }
+      this.store.registry.admit(dir, hash)
+    } catch (e) {
+      return { ok: false, code: e instanceof OpError ? e.code : 'invalid-module', message: (e as Error).message, head }
+    }
     // a human approval acting now: a conflict means the approver re-reads, not a new candidate
     const r = this.store.commit({
       commandId: `apply-${id}`, expectedRevision: expected.revision, expectedHash: expected.hash, origin: p.origin,
@@ -1157,9 +1323,30 @@ export class Session extends EventEmitter {
       p.appliedAt = { revision: r.head.revision, node: nodeId }
       this.saveProposal(p)
       this.emit('proposal', p)
-      rmSync(this.stagingDir(id), { recursive: true, force: true })
+      this.releaseStaging(p)
     }
     return { ...r, node: nodeId }
+  }
+
+  // An approval or rejection may arrive while several trials are reading.
+  // Keep those files only for the lifetime of the readers. No trial can pin them.
+  private trialReaders = new Map<string, number>()
+  private releaseStaging(p: Proposal): void {
+    if (!this.trialReaders.has(p.id) && (p.status === 'applied' || p.status === 'rejected')) {
+      rmSync(this.stagingDir(p.id), { recursive: true, force: true })
+    }
+  }
+  private beginTrial(p: Proposal) {
+    const { registry, entry } = this.store.registry.forProposal(this.stagingDir(p.id), p.manifest!.module.hash)
+    const engine = this.makeEngine(registry)
+    this.trialReaders.set(p.id, (this.trialReaders.get(p.id) ?? 0) + 1)
+    const done = () => {
+      engine.dispose()
+      const left = this.trialReaders.get(p.id)! - 1
+      if (left > 0) this.trialReaders.set(p.id, left)
+      else { this.trialReaders.delete(p.id); this.releaseStaging(p) }
+    }
+    return { registry, entry, engine, done }
   }
 
   /**
@@ -1170,16 +1357,22 @@ export class Session extends EventEmitter {
   async proposalRealtimePlan(id: string, params?: Record<string, ParamValue>): Promise<RtPlan | { error: string } | null> {
     const p = this.proposals.get(id)
     if (!p || p.status !== 'validated' || !p.manifest) return null
-    const reg = this.store.registry, st = reg.stage(this.stagingDir(id))
+    let finish: (() => void) | undefined
     try {
+      const { registry: reg, entry, engine, done } = this.beginTrial(p)
+      finish = done
       const { content } = this.store.current
-      const o = this.proposalOps(p, reg.get(st.hash)!, { params, surface: false })
+      const o = this.proposalOps(p, entry, { params, surface: false })
       const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
       const next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next
-      const render = await this.engine.render(next, { only: realtimeBatchNodes(next, reg), urgent: true })
+      const render = await engine.render(next, { only: realtimeBatchNodes(next, reg), urgent: true })
+      const proposed = render.nodes[o.nodeId]
+      if (proposed && (proposed.stale || proposed.status === 'failed' || proposed.status === 'blocked')) {
+        return { error: proposed.error ?? 'proposal output unavailable' }
+      }
       return buildRtPlan(next, reg, render, true)
     } catch (e) { return { error: (e as Error).message } }
-    finally { if (st.added) reg.unstage(st.hash) }
+    finally { finish?.() }
   }
 
   /**
@@ -1192,9 +1385,10 @@ export class Session extends EventEmitter {
   async trialProposal(id: string, opts: { params?: Record<string, ParamValue>; connect?: boolean } = {}) {
     const p = this.proposals.get(id)
     if (!p || p.status !== 'validated' || !p.manifest) return { ok: false as const, code: 'not-applicable', message: 'proposal is not validated' }
-    const reg = this.store.registry, st = reg.stage(this.stagingDir(id))
+    let finish: (() => void) | undefined
     try {
-      const entry = reg.get(st.hash)!
+      const { registry: reg, entry, engine, done } = this.beginTrial(p)
+      finish = done
       const { content } = this.store.current
       let next: WorkContent, nodeId: string
       try {
@@ -1204,7 +1398,6 @@ export class Session extends EventEmitter {
         const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
         next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next
       } catch (e) { return { ok: false as const, code: 'invalid-op', message: (e as Error).message } }
-      this.sweepEngine ??= this.makeEngine()
       const d = content.clock.duration_s
       const speaker = async (c: WorkContent, r: RenderResult) => {
         const rate = domainRate(c.clock, 'audio'), n = Math.round(rate * d), L = new Float64Array(n), R = new Float64Array(n)
@@ -1219,7 +1412,14 @@ export class Session extends EventEmitter {
         const f = signalFeatures(L, rate, 0, n, true)
         return { ...measureLoudness(L, R, rate), rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null, pitch_hz: f.pitch_hz, crossings_hz: f.crossings_hz }
       }
-      const rNow = await this.render(), rTry = await this.sweepEngine.render(next)
+      const rNow = await this.render(), rTry = await engine.render(next)
+      this.checkMeasuredRender(rNow, this.audioDependencies(content))
+      this.checkMeasuredRender(rTry, this.audioDependencies(next, reg))
+      this.checkMeasuredRender(rTry, this.observedDependencies(next, [nodeId], reg))
+      const proposed = rTry.nodes[nodeId]
+      if (!proposed || proposed.stale || !['ok', 'cached'].includes(proposed.status)) {
+        return { ok: false as const, code: 'render-failed', message: proposed?.error ?? 'proposal output unavailable' }
+      }
       const outs: Record<string, unknown> = {}
       for (const [port, v] of Object.entries(rTry.nodes[nodeId]?.outputs ?? {})) {
         if (v instanceof Float64Array) { const f = signalFeatures(v, v.length / d, 0, v.length, true); outs[port] = { ...f, rms_db: Number.isFinite(f.rms_db) ? f.rms_db : null } }
@@ -1227,7 +1427,7 @@ export class Session extends EventEmitter {
       }
       return { ok: true as const, node: nodeId, error: rTry.nodes[nodeId]?.error ?? null, outputs: outs, speaker: { now: await speaker(content, rNow), with_proposal: await speaker(next, rTry) } }
     } catch (e) { return { ok: false as const, code: 'render-failed', message: (e as Error).message } }
-    finally { if (st.added) reg.unstage(st.hash) }
+    finally { finish?.() }
   }
 
   reject(id: string): boolean {
@@ -1235,7 +1435,7 @@ export class Session extends EventEmitter {
     if (!p || p.status === 'applied') return false
     p.status = 'rejected'
     p.error = p.error ?? 'declined'
-    if (existsSync(this.stagingDir(id))) rmSync(this.stagingDir(id), { recursive: true, force: true })
+    this.releaseStaging(p)
     this.saveProposal(p)
     this.emit('proposal', p)
     return true

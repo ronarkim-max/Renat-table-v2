@@ -135,17 +135,17 @@ function refusal(r: any, fallback: string): string {
 let seq = 0
 const cid = () => `ui-${Date.now().toString(36)}-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 
-/** Commit ops at the current head; one automatic retry after a stale-revision refresh. */
-async function commit(label: string, ops: Op[], coalesceKey?: string): Promise<boolean> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (!view) return false
-    const r = await api('/api/commit', { commandId: cid(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label, ops, ...(coalesceKey ? { coalesceKey } : {}) })
-    if (r.ok) { view.head = r.head; scheduleRefresh(); return true }
-    if (r.code === 'stale' && attempt === 0) { await refresh(); continue }
-    toast(refusal(r, 'command rejected'), true)
-    await refresh()
-    return false
+/** Commands describe one view. Refresh on conflict, but leave the decision to reapply to the editor. */
+async function commit(label: string, ops: Op[], coalesceKey?: string, base = view?.head): Promise<boolean> {
+  if (!base) return false
+  const r = await api('/api/commit', { commandId: cid(), expectedRevision: base.revision, expectedHash: base.hash, origin: 'human', label, ops, ...(coalesceKey ? { coalesceKey } : {}) })
+  if (r.ok) {
+    if (view && view.head.revision < r.head.revision) view.head = r.head
+    scheduleRefresh()
+    return true
   }
+  toast(refusal(r, 'command rejected'), true)
+  await refresh()
   return false
 }
 
@@ -1407,19 +1407,59 @@ function usedValue(node: string, c: ControlSpec, base: unknown): unknown {
   return c.type === 'integer' ? Math.round(v) : v
 }
 
-function liveToAudio(node: string, c: ControlSpec, value: unknown): boolean {
-  if (!audio || !view || c.update !== 'live' || view.surfaces[node]?.module.runtime !== 'native') return false
-  audio.node.port.postMessage({ type: 'param', node, id: c.id, value: usedValue(node, c, value) })
-  return true
+function liveToAudio(node: string, c: ControlSpec, value: unknown) {
+  if (!audio || !view || hearingVersion || c.update !== 'live' || view.surfaces[node]?.module.runtime !== 'native') return
+  const v = usedValue(node, c, value)
+  audio.node.port.postMessage({ type: 'param', node, id: c.id, value: v })
+  // The worklet is now ahead of the durable work. An undo or a refusal must be compared with
+  // what we actually sent, even when the host ends up back at its original hash.
+  for (const plan of [lastPlan, playingPlan]) {
+    const n = plan?.nodes.find((x: any) => x.id === node)
+    if (n) n.params = { ...n.params, [c.id]: v }
+  }
+  planHead = ''
 }
 
-let throttle: { timer?: number; pending?: () => void } = {}
-function sendParam(node: string, c: ControlSpec, value: unknown) {
-  const live = liveToAudio(node, c, value)
-  throttle.pending = () => commit(`${view?.content.nodes[node]?.label ?? node}: ${c.label} = ${value}`, [{ op: 'setParam', node, param: c.id, value: value as number }], `param:${node}:${c.id}`).then(ok => { if (ok && live && view) planHead = view.head.hash })
-  if (!throttle.timer) {
-    throttle.timer = window.setTimeout(() => { const p = throttle.pending; throttle = {}; p?.() }, 70)
+type ControlEdits = {
+  base: WorkHead
+  changes: Map<string, { op: Extract<Op, { op: 'setParam' }>; label: string }>
+  timer: number
+}
+let controls: ControlEdits | undefined
+let savingControls: Promise<boolean> | undefined
+
+async function flushControls(): Promise<boolean> {
+  if (savingControls) {
+    const ok = await savingControls
+    return await flushControls() && ok
   }
+  if (!controls) return true
+  const { changes, base, timer } = controls
+  controls = undefined
+  clearTimeout(timer)
+  const list = [...changes.values()]
+  const key = list.length === 1 ? `param:${list[0]!.op.node}:${list[0]!.op.param}` : undefined
+  const task = commit(list.map(x => x.label).join(' · '), list.map(x => x.op), key, base)
+  savingControls = task
+  try {
+    const ok = await task
+    // A second window may start during the first write. Continue only from our own acknowledgement.
+    const queued = controls as ControlEdits | undefined
+    if (ok && queued && queued.base.revision === base.revision && view?.head.revision === base.revision + 1) queued.base = view.head
+    if (!ok) { planHead = ''; scheduleRefresh() }
+    return ok
+  } finally { savingControls = undefined }
+}
+
+function sendParam(node: string, c: ControlSpec, value: number) {
+  if (!view) return
+  if (controls && controls.base.revision !== view.head.revision) void flushControls()
+  liveToAudio(node, c, value)
+  controls ??= { base: view.head, changes: new Map(), timer: window.setTimeout(() => void flushControls(), 70) }
+  controls.changes.set(JSON.stringify([node, c.id]), {
+    op: { op: 'setParam', node, param: c.id, value },
+    label: `${view.content.nodes[node]?.label ?? node}: ${c.label} = ${value}`,
+  })
 }
 
 /**
@@ -2359,13 +2399,12 @@ async function connectWire(from: { node: string; port: string }, to: { node: str
     { op: 'connect', edge: { id: `e${Date.now().toString(36)}`, from, to, ...(delay ? { delay } : {}) } }]
   const label = `연결 ${from.node}.${from.port} → ${to.node}.${to.port}${delay ? ` (지연 ${delay})` : ''}`
   const r = await api('/api/commit', { commandId: cid(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label, ops })
-  if (r.ok) { view.head = r.head; scheduleRefresh(); return }
+  if (r.ok) { if (view.head.revision < r.head.revision) view.head = r.head; scheduleRefresh(); return }
   if (r.code === 'cycle' && !delay) {
     const d = defaultDelay(from)
     if (confirm(`이 연결은 되먹임 고리를 만듭니다. 지연 없이는 계산할 수 없습니다.\n지연 ${d.n} 표본(${(1000 * d.n / d.rate).toFixed(1)} ms)을 두고 연결할까요? 지연은 연결을 눌러 바꿀 수 있습니다.`)) return connectWire(from, to, d.n)
     return
   }
-  if (r.code === 'stale') { await refresh(); return connectWire(from, to, delay) }
   toast(refusal(r, '연결하지 못했습니다'), true)
   refresh()
 }
@@ -2700,9 +2739,14 @@ $('add').onclick = async () => {
   ops.push({ op: 'addNode', node: { id, module: hash, label: m.title, params: {}, seed: 0, protected: [], state: null, at: { x: 40 + (n % 5) * 200, y: 30 + Math.floor(n / 5) * 90 } } })
   if (await commit(`${m.title} 추가`, ops)) select(id)
 }
-$('undo').onclick = async () => { const r = await api('/api/undo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '되돌리지 못했습니다'), true); refresh() }
-$('redo').onclick = async () => { const r = await api('/api/redo', { origin: 'human' }); if (!r.ok) toast(refusal(r, '다시 실행하지 못했습니다'), true); refresh() }
-$('monitor-off').onclick = () => listenTo(null)
+async function historyMove(direction: 'undo' | 'redo') {
+  if (!await flushControls() || !view) return
+  const r = await api('/api/' + direction, { origin: 'human', expected: view.head })
+  if (!r.ok) toast(refusal(r, direction === 'undo' ? '되돌리지 못했습니다' : '다시 실행하지 못했습니다'), true)
+  await refresh()
+}
+$('undo').onclick = () => void historyMove('undo')
+$('redo').onclick = () => void historyMove('redo')
 // live input: while playing, the microphone in place of the takes marked live (take 0.1.2 `live`); the batch
 // render and export keep the recordings — record the performance to keep it
 let liveIn: { stream: MediaStream; src: MediaStreamAudioSourceNode } | null = null
@@ -2893,20 +2937,60 @@ $('loudness').onclick = async () => {
 // the same structure as the graph, in a few lines: read it (the selected node and its neighbours, or the
 // whole work), change it, apply it (one undo step). Nodes left out of the text go; what the text does not
 // show (protection, place, overrides, time ranges) stays.
-let actAround: string[] = []
+const actText = $<HTMLTextAreaElement>('act-text')
+const actLoadButton = $<HTMLButtonElement>('act-load'), actApplyButton = $<HTMLButtonElement>('act-apply')
+const actResult = $('act-result')
+let actDraft: { around: string[]; expected: Pick<WorkHead, 'revision' | 'hash'>; original: string } | null = null
+
+function actBusy(busy: boolean) {
+  actText.readOnly = busy || !actDraft
+  actLoadButton.disabled = busy
+  actApplyButton.disabled = busy || !actDraft
+}
+
 async function actLoad(keepResult = false) {
-  actAround = selected ? [selected] : []
-  const q = actAround.length ? `?around=${encodeURIComponent(actAround.join(','))}&depth=1` : ''
-  const r = await fetch(`/api/act${q}`)
-  ;($('act-text') as HTMLTextAreaElement).value = r.ok ? await r.text() : ''
-  $('act-scope').textContent = actAround.length ? `${actAround[0]}와 이웃` : '작품 전체'
-  if (!keepResult) $('act-result').textContent = ''
+  if (!keepResult && actDraft && actText.value !== actDraft.original && !confirm('편집한 글을 버리고 작품을 다시 읽을까요?')) return
+  const around = selected ? [selected] : []
+  const q = around.length ? `?around=${encodeURIComponent(around.join(','))}&depth=1` : ''
+  actBusy(true)
+  try {
+    const r = await fetch('/api/act' + q)
+    const rev = r.headers.get('X-Renat-Revision'), hash = r.headers.get('X-Renat-Hash')
+    if (!r.ok || !rev || !/^\d+$/.test(rev) || !Number.isSafeInteger(Number(rev)) || !hash || !/^[a-f0-9]{64}$/.test(hash)) throw new Error()
+    actText.value = await r.text()
+    actDraft = { around, expected: { revision: Number(rev), hash }, original: actText.value }
+    $('act-scope').textContent = (around.length ? around[0] + '와 이웃' : '작품 전체') + ' · r' + rev
+    if (!keepResult) actResult.textContent = ''
+  } catch {
+    actResult.textContent = (keepResult ? '적용했습니다. ' : '') + '작품을 읽지 못했습니다. 기존 글을 유지합니다.'
+  } finally { actBusy(false) }
 }
+
 async function actApply() {
-  if (!view) return
-  const r = await api('/api/act', { text: ($('act-text') as HTMLTextAreaElement).value, replace: true, ...(actAround.length ? { around: actAround, depth: 1 } : {}), expected: { revision: view.head.revision, hash: view.head.hash } })
-  if (r.ok) { await refresh(); await actLoad(true); $('act-result').textContent = r.digest ? `바뀜: ${r.digest}` : '바뀐 것 없음' }
-  else $('act-result').textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
+  if (!actDraft || actApplyButton.disabled) return
+  const { around, expected } = actDraft
+  const edit = { text: actText.value, replace: true, ...(around.length ? { around, depth: 1 } : {}), expected }
+  actBusy(true)
+  try {
+    let r = await api('/api/act', edit)
+    if (r.code === 'confirm-change') {
+      const risk = r.empty ? '범위 안의 노드를 모두 지웁니다.' : '보호하거나 따로 설정한 내용이 바뀔 수 있습니다.'
+      if (!confirm(risk + '\n' + r.affected.join(', ') + '\n이 글을 적용할까요?')) {
+        actResult.textContent = '적용하지 않았습니다. 편집한 글을 유지합니다.'
+        return
+      }
+      r = await api('/api/act', { ...edit, confirmChange: true })
+    }
+    if (r.ok) {
+      actResult.textContent = r.digest ? '바뀜: ' + r.digest : '바뀐 것 없음'
+      await refresh()
+      await actLoad(true)
+    } else if (r.code === 'stale') {
+      actResult.textContent = '그 사이 작품이 바뀌어 적용하지 않았습니다. 편집한 글은 남아 있습니다. 필요한 부분을 복사한 뒤 다시 읽어 주세요.'
+      await refresh()
+    } else actResult.textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
+  } finally { actBusy(false) }
 }
-$('act-load').onclick = () => void actLoad()
-$('act-apply').onclick = () => void actApply()
+actLoadButton.onclick = () => void actLoad()
+actApplyButton.onclick = () => void actApply()
+void actLoad()

@@ -163,7 +163,11 @@ function opTargets(op: Op): { nodes: string[]; edges: string[] } {
 
 /** Read an append-only JSON-lines file; a torn final line (never acknowledged) is cut off. */
 export function readJsonl<T>(path: string, each: (e: T) => void): void {
-  const raw = readFileSync(path, 'utf8')
+  const bytes = readFileSync(path)
+  // Reject invalid UTF-8, even in a label. An incomplete character can only be
+  // tolerated in an unfinished final record, never in a newline-terminated one.
+  let raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: true })
+  if (Buffer.byteLength(raw) < bytes.length) raw = raw.slice(0, raw.lastIndexOf('\n') + 1)
   const lines = raw.split('\n')
   let goodBytes = 0
   for (const [i, line] of lines.entries()) {
@@ -172,13 +176,13 @@ export function readJsonl<T>(path: string, each: (e: T) => void): void {
     try {
       e = JSON.parse(line)
     } catch (err) {
-      if (i === lines.length - 1 || (i === lines.length - 2 && lines[lines.length - 1] === '')) break
+      if (i === lines.length - 1) break
       throw err
     }
     each(e)
     goodBytes += Buffer.byteLength(line) + 1
   }
-  const size = Buffer.byteLength(raw)
+  const size = bytes.length
   if (goodBytes < size) {
     const fd = openSync(path, 'r+')
     try { ftruncateSync(fd, goodBytes); fsyncSync(fd) } finally { closeSync(fd) }
@@ -197,7 +201,7 @@ export function appendLine(path: string, obj: unknown): void {
     const size = fstatSync(fd).size
     let lead = ''
     if (size > 0) { const b = Buffer.alloc(1); readSync(fd, b, 0, 1, size - 1); if (b[0] !== 0x0a) lead = '\n' }
-    writeSync(fd, lead + JSON.stringify(obj) + '\n')
+    writeFileSync(fd, lead + JSON.stringify(obj) + '\n')
     fsyncSync(fd)
     if (size === 0) fsyncDir(dirname(path)) // a new log file: make its directory entry durable too
   } finally {
@@ -211,16 +215,24 @@ const OPEN = new Set<string>()
 /** `moved`: who last undid (on the redo stack) or redid (on the undo stack) this step, if anyone */
 interface Step { from: string; to: string; label: string; origin: string; coalesceKey?: string; lastSeq: number; firstSeq: number; moved?: string }
 
-function atomicWrite(path: string, data: string): void {
+export function atomicWrite(path: string, data: string | Uint8Array): void {
   const tmp = `${path}.tmp-${process.pid}`
   const fd = openSync(tmp, 'w')
   try {
-    writeSync(fd, data)
+    writeFileSync(fd, data)
     fsyncSync(fd)
   } finally {
     closeSync(fd)
   }
-  renameSync(tmp, path)
+  // On Windows another reader can briefly deny replacing work.json after a durable
+  // journal append. Retry only sharing errors, never delete the last good pointer.
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(tmp, path); break } catch (err) {
+      if (process.platform !== 'win32' || attempt >= 5 ||
+          !['EBUSY', 'EPERM', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4 * 2 ** attempt)
+    }
+  }
   // make the rename itself durable before anything (the journal) refers to the new file: after a power
   // loss a synced journal line could otherwise point at a snapshot whose directory entry was never written
   fsyncDir(dirname(path))
@@ -266,6 +278,7 @@ export class WorkStore {
   private cache = new Map<string, WorkContent>()
   private head!: WorkHead
   private lockPath: string
+  private closed = false
 
   readonly dir: string
 
@@ -282,12 +295,15 @@ export class WorkStore {
     mkdirSync(join(dir, 'modules'), { recursive: true })
     const s = new WorkStore(dir)
     s.lock()
-    const c = emptyWork(workId, title)
-    const h = s.writeSnapshot(c)
-    s.append({ seq: 0, kind: 'init', from: null, to: h, at: new Date().toISOString(), origin: 'tool:create', label: 'create work' })
-    s.head = { workId, branch: 'main', revision: 0, hash: h }
-    s.writeHead()
-    return s
+    try {
+      if (existsSync(join(dir, 'journal.jsonl'))) throw new Error('work already exists')
+      const c = emptyWork(workId, title)
+      const h = s.writeSnapshot(c)
+      s.append({ seq: 0, kind: 'init', from: null, to: h, at: new Date().toISOString(), origin: 'tool:create', label: 'create work' })
+      s.head = { workId, branch: 'main', revision: 0, hash: h }
+      s.writeHead()
+      return s
+    } catch (err) { s.close(); throw err }
   }
 
   /** Reopen: replay the journal, verify every snapshot hash and the module registry. */
@@ -307,13 +323,34 @@ export class WorkStore {
       // is missing or corrupt (disk damage), open at the last revision before it: the unreadable tail of the
       // journal is moved, not deleted, to journal.recovered-<time>.jsonl, and the person is told.
       let k = 0
-      for (; k < all.length; k++) { const e = all[k]!; if (e.delta && e.ops) s.deltaOf.set(e.to, e); try { s.load(e.to) } catch { break } }
+      for (; k < all.length; k++) {
+        const e = all[k]!
+        if (!e || e.seq !== k || typeof e.to !== 'string' || !/^[0-9a-f]{64}$/.test(e.to) ||
+            (k === 0 ? e.kind !== 'init' || e.from !== null :
+              e.from !== all[k - 1]!.to || !['commit', 'undo', 'redo'].includes(e.kind)) ||
+            (e.delta && (e.kind !== 'commit' || !Array.isArray(e.ops)))) {
+          throw new Error(`journal discontinuity at revision ${k}`)
+        }
+        const earlier = s.deltaOf.get(e.to)
+        if (e.delta) s.deltaOf.set(e.to, e)
+        try { s.load(e.to) } catch {
+          if (earlier) s.deltaOf.set(e.to, earlier)
+          else s.deltaOf.delete(e.to)
+          break
+        }
+        s.replay(e)
+      }
       if (k === 0) throw new Error(`snapshot of the first revision is corrupt or missing: no revision of this work can be read`)
       if (k < all.length) {
         if (!opts.recover) throw new Error(`snapshot ${all[k]!.to.slice(0, 12)}… of revision ${all[k]!.seq} is corrupt or missing; the work was not opened. Opening with recovery (host --recover) continues from revision ${all[k - 1]!.seq}: the ${all.length - k} unreadable journal record(s) are moved to a side file, not deleted.`)
+        // Keep the damaged bytes, but free this content address for the same edit after recovery.
+        const broken = join(dir, 'snapshots', `${all[k]!.to}.json`)
+        if (existsSync(broken)) {
+          renameSync(broken, `${broken}.damaged-${Date.now()}`)
+          fsyncDir(dirname(broken))
+        }
         s.recovered = { ...moveTail(jp, k), from_revision: all[k]!.seq, entries: all.length - k, versions: [] }
       }
-      for (const e of all.slice(0, k)) s.replay(e)
       const pp = join(dir, 'pending.jsonl')
       if (existsSync(pp)) readJsonl<PendingLine>(pp, e => s.replayPending(e))
       // a stop between an adoption's commit and its "resolve" record: the journal says it was adopted
@@ -354,8 +391,9 @@ export class WorkStore {
       writeFileSync(this.lockPath, String(process.pid), { flag: 'wx' })
     } catch {
       const pid = Number(readFileSync(this.lockPath, 'utf8'))
-      let alive = false
-      try { process.kill(pid, 0); alive = pid !== process.pid } catch { alive = false }
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('work lock is incomplete')
+      let alive = true
+      try { process.kill(pid, 0) } catch (err) { alive = (err as NodeJS.ErrnoException).code !== 'ESRCH' }
       if (alive) throw new Error(`work is open in process ${pid}`)
       writeFileSync(this.lockPath, String(process.pid))
     }
@@ -363,12 +401,15 @@ export class WorkStore {
   }
 
   close(): void {
+    if (this.closed) return
     try { this.settleHead() } catch { /* a close never fails on this: the journal can rebuild it */ }
+    this.closed = true
     OPEN.delete(resolve(this.dir))
     rmSync(this.lockPath, { force: true })
   }
 
   private writeSnapshot(c: WorkContent): string {
+    if (this.closed) throw new Error('work store is closed')
     const h = contentHash(c)
     const p = join(this.dir, 'snapshots', `${h}.json`)
     if (!existsSync(p)) atomicWrite(p, JSON.stringify(c))
@@ -381,14 +422,6 @@ export class WorkStore {
   private settleHead(): void {
     if (this.head && this.unwritten.has(this.head.hash)) this.writeSnapshot(this.load(this.head.hash))
   }
-  /** Rebuild a delta step's state from the state before it (cached; nothing written). */
-  private rebuild(e: JournalEntry): WorkContent {
-    const base = this.load(e.from!)
-    const { next } = applyOps(base, e.ops!, this.registry, e.origin)
-    if (contentHash(next) !== e.to) throw new Error(`revision ${e.seq} does not rebuild to its hash (delta step)`)
-    return next
-  }
-
   /** Snapshots kept in memory: the most recently used ones (a miss re-reads and re-verifies the file). */
   static CACHE_SIZE = 256
   private remember(h: string, c: WorkContent): void {
@@ -399,10 +432,28 @@ export class WorkStore {
   load(hash: string): WorkContent {
     const hit = this.cache.get(hash)
     if (hit) { this.remember(hash, hit); return hit }
-    const file = join(this.dir, 'snapshots', `${hash}.json`), d = this.deltaOf.get(hash)
-    if (d && !existsSync(file)) { const c = this.rebuild(d); this.remember(hash, c); return c }
-    const c: WorkContent = JSON.parse(readFileSync(file, 'utf8'))
-    if (contentHash(c) !== hash) throw new Error(`snapshot ${hash} is corrupt`)
+    // A drag can return to the same value. Follow decreasing revision numbers, never a
+    // hash-to-hash graph (A -> B -> A). Also works for pre-fix journals after eviction.
+    const path: JournalEntry[] = []
+    let key = hash, step = this.deltaOf.get(hash), c: WorkContent | undefined
+    for (;;) {
+      c = this.cache.get(key)
+      if (c) break
+      const file = join(this.dir, 'snapshots', `${key}.json`)
+      if (!step?.delta || existsSync(file)) {
+        const snapshot: WorkContent = JSON.parse(readFileSync(file, 'utf8'))
+        if (contentHash(snapshot) !== key) throw new Error(`snapshot ${key} is corrupt`)
+        c = snapshot
+        break
+      }
+      path.push(step)
+      key = step.from!
+      step = this.journal[step.seq - 1]
+    }
+    for (const e of path.reverse()) {
+      c = applyOps(c, e.ops!, this.registry, e.origin).next
+      if (contentHash(c) !== e.to) throw new Error(`revision ${e.seq} does not rebuild to its hash (delta step)`)
+    }
     this.remember(hash, c)
     return c
   }
@@ -411,15 +462,17 @@ export class WorkStore {
   get cachedSnapshots(): number { return this.cache.size }
 
   private append(e: JournalEntry): void {
+    if (this.closed) throw new Error('work store is closed')
     // anything but the next step of a continuous change ends it: its last state is written
     if (!e.delta && !this.inRun) this.settleHead()
     this.inRun = false
-    if (e.delta) { this.deltaOf.set(e.to, e); this.unwritten.add(e.to); this.runSteps++ }
     appendLine(join(this.dir, 'journal.jsonl'), e)
+    if (e.delta) { this.deltaOf.set(e.to, e); this.unwritten.add(e.to); this.runSteps++ }
     this.replay(e)
   }
 
   private appendPending(e: PendingLine): void {
+    if (this.closed) throw new Error('work store is closed')
     appendLine(join(this.dir, 'pending.jsonl'), e)
     this.replayPending(e)
   }
@@ -458,11 +511,11 @@ export class WorkStore {
       this.redoStack = []
     } else if (e.kind === 'undo') {
       const s = this.undoStack.pop()
-      if (!s || s.to !== e.from) throw new Error(`journal undo at ${e.seq} does not match history`)
+      if (!s || s.to !== e.from || s.from !== e.to) throw new Error(`journal undo at ${e.seq} does not match history`)
       this.redoStack.push({ ...s, moved: e.origin })
     } else if (e.kind === 'redo') {
       const s = this.redoStack.pop()
-      if (!s || s.from !== e.from) throw new Error(`journal redo at ${e.seq} does not match history`)
+      if (!s || s.from !== e.from || s.to !== e.to) throw new Error(`journal redo at ${e.seq} does not match history`)
       this.undoStack.push({ ...s, lastSeq: e.seq, moved: e.origin })
     }
   }
@@ -711,6 +764,7 @@ export class WorkStore {
    * later the version can be compared (re-rendered) or brought back in whole or in part.
    */
   saveVersion(label: string, origin: Origin): SavedVersion {
+    if (this.closed) throw new Error('work store is closed')
     this.settleHead() // a saved version stands on its own snapshot, not on the journal
     const { head } = this.current
     const v: SavedVersion = { id: `v${this.versionList.length + 1}-${head.hash.slice(0, 8)}`, label: String(label).slice(0, 120) || `r${head.revision}`, hash: head.hash, revision: head.revision, at: new Date().toISOString(), origin }

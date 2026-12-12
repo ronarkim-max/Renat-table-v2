@@ -44,7 +44,7 @@ button.primary { background: var(--ai); color: #1d1630; border-color: var(--ai);
   .side { grid-column: 3; grid-row: 1 / span 2; border-top: 0; }
 }
 @media (max-width: 860px) {
-  .table { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; height: auto; }
+  .table { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto; height: auto; }
   .inspector, .structure, .side { grid-column: 1; grid-row: auto; border-left: 0; display: block; }
   .structure .graph-scroll { height: 320px; }
 }
@@ -219,3 +219,25 @@ a.button:hover { border-color: var(--dim); }
 .lane.studio > canvas:not(.studio-canvas) { opacity: 0; }
 .lane .studio-toggle { margin-left: auto; font-size: 11px; padding: 1px 8px; }
 .lane .studio-toggle[aria-pressed="true"] { background: var(--accent, #8cc); color: #111; }
+
+/* Keep horizontal navigation local to the graph. The SVG's intrinsic size must
+   not expand the waveform, text editor and transport beyond the viewport. */
+@media (max-width: 860px) {
+  .lanes { grid-template-columns: minmax(0, 1fr); }
+  .table > *, .intent, .intent input { min-width: 0; }
+  .bar button, .head .rev { white-space: nowrap; }
+  .structure-tools select { max-width: min(280px, 100%); }
+  .graph-scroll { overscroll-behavior-x: contain; }
+  .structure-tools .quiet { overflow-wrap: anywhere; }
+}
+@media (max-width: 600px) {
+  .bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px; }
+  .head .rev { margin-left: auto; }
+  .stage { padding: 12px; }
+  .bar button, .transport button, .transport a.button, .structure-tools button,
+  .structure-tools select, .transport select, .side button { min-height: 44px; }
+  .bar button, .transport button, .structure-tools button { padding-inline: 10px; }
+  .transport { gap: 6px 8px; }
+  .transport input[type=range] { min-width: 120px; }
+  .intent input { font-size: 16px; text-overflow: ellipsis; }
+}

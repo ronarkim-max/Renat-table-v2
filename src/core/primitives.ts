@@ -131,7 +131,9 @@ class SweepTube implements Instance {
     for (let i = 0; i < seg - 1; i++) {
       for (let j = 0; j < sides; j++) {
         const a0 = i * sides + j, a1 = i * sides + (j + 1) % sides
-        faces.push([a0, a0 + sides, a1], [a1, a0 + sides, a1 + sides])
+        // With B = T × N, the ring tangent crossed with the path tangent
+        // points outwards. Positive normal displacement must expand the tube.
+        faces.push([a0, a1, a0 + sides], [a1, a1 + sides, a0 + sides])
       }
     }
     return { mesh: { vertices, faces } }

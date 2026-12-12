@@ -114,19 +114,31 @@ export function powerDb(v: Float64Array, st: number, N: number): Float64Array {
 
 /**
  * A spectrogram of samples [a, a + n): `cols` columns in time, `rows` rows on a log frequency axis from `lo` Hz to
- * the Nyquist frequency, values in dB (the strongest cell of each row band). For a picture a person or a
+ * the Nyquist frequency, values in dBFS (peak sinusoid, strongest bin per band). For a picture a person or a
  * multimodal critic can look at; the summary numbers (probe) do not replace it.
  */
 export function spectrogram(v: Float64Array, rate: number, a: number, n: number, cols: number, rows: number, lo = 30): { db: Float32Array; cols: number; rows: number; lo_hz: number; hi_hz: number } {
-  const N = rate >= 16000 ? 2048 : 256, H = N >> 1, hi = rate / 2, out = new Float32Array(cols * rows).fill(-120)
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(n) || a < 0 || n < 1 || a + n > v.length)
+    throw new RangeError('invalid spectrogram interval')
+  // The FFT may use padding but never context from outside the selected take.
+  const selected = v.subarray(a, a + n)
+  const N = rate >= 16000 ? 2048 : 256, H = N >> 1, hi = rate / 2, out = new Float32Array(cols * rows).fill(-240)
+  // powerDb uses a symmetric Hann. A bin-centred, unit-peak cosine has
+  // magnitude sum(window)/2 at its positive-frequency bin (excluding DC/Nyquist).
+  const reference = 20 * Math.log10((N - 1) / 4)
   const edge = (r: number) => lo * Math.pow(hi / lo, r / rows)
+  const bands = Array.from({ length: rows }, (_, r) => {
+    const k0 = Math.max(1, Math.floor((edge(r) / hi) * H))
+    return { k0, k1: Math.min(H - 1, Math.max(k0, Math.ceil((edge(r + 1) / hi) * H))) }
+  })
   for (let x = 0; x < cols; x++) {
-    const centre = a + Math.round(((x + 0.5) / cols) * n)
-    const db = powerDb(v, centre - (N >> 1), N)
+    const centre = Math.floor(((x + 0.5) / cols) * n)
+    const db = powerDb(selected, centre - (N >> 1), N)
     for (let r = 0; r < rows; r++) {
-      const k0 = Math.max(1, Math.floor((edge(r) / hi) * H)), k1 = Math.min(H - 1, Math.max(k0, Math.ceil((edge(r + 1) / hi) * H)))
-      let m = -120; for (let k = k0; k <= k1; k++) if (db[k]! > m) m = db[k]!
-      out[(rows - 1 - r) * cols + x] = m
+      const { k0, k1 } = bands[r]!
+      let m = -Infinity
+      for (let k = k0; k <= k1; k++) if (db[k]! > m) m = db[k]!
+      out[(rows - 1 - r) * cols + x] = Math.max(-240, m - reference)
     }
   }
   return { db: out, cols, rows, lo_hz: lo, hi_hz: hi }

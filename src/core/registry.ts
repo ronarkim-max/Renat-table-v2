@@ -73,8 +73,13 @@ export class Registry {
 
   readonly storeDir: string | null
 
-  constructor(storeDir: string | null) {
+  constructor(storeDir: string | null, snapshot?: Registry) {
     this.storeDir = storeDir
+    if (snapshot) {
+      if (storeDir) throw new Error('trial registries cannot own a module store')
+      this.entries = new Map(snapshot.entries)
+      return
+    }
     for (const p of [...primitives(), ...archivedPrimitives()]) {
       if (this.entries.has(p.manifest.module.hash)) continue // the current version wins a (never expected) tie
       this.entries.set(p.manifest.module.hash, { manifest: p.manifest, kind: 'native', create: p.create, source: p.source, kernelKey: p.kernelKey, ...(p.archived ? { archived: true } : {}) })
@@ -94,17 +99,16 @@ export class Registry {
     return this.entries.get(hash)
   }
 
-  /**
-   * A proposal's module, verified where it is staged, usable in memory for a trial (nothing copied into the
-   * work's store; `unstage` takes it out again). Returns its hash, and whether it was added (false: already here).
-   */
-  stage(dir: string): { hash: string; added: boolean } {
-    const man = verifyStored(dir)
-    if (this.entries.has(man.module.hash)) return { hash: man.module.hash, added: false }
-    this.entries.set(man.module.hash, { manifest: man, kind: 'stored', dir })
-    return { hash: man.module.hash, added: true }
+  /** Never put a temporary directory into the live registry, even during an
+   * asynchronous trial. Existing entries are shared, only the index is copied. */
+  forProposal(dir: string, expectedHash: string): { registry: Registry; entry: ModuleEntry } {
+    const manifest = verifyStored(dir)
+    if (manifest.module.hash !== expectedHash) throw new ContractError('hash', 'proposal differs from the validated module')
+    const registry = new Registry(null, this)
+    const entry = this.get(expectedHash) ?? { manifest, kind: 'stored' as const, dir }
+    registry.entries.set(expectedHash, entry)
+    return { registry, entry }
   }
-  unstage(hash: string): void { const e = this.entries.get(hash); if (e?.kind === 'stored' && this.storeDir && e.dir && !e.dir.startsWith(this.storeDir)) this.entries.delete(hash) }
 
   list(): ModuleEntry[] {
     return [...this.entries.values()]
@@ -128,11 +132,12 @@ export class Registry {
    * Admit a sealed module directory: shared-tool validation, then a verified copy into the store.
    * The copy is staged next to the store and renamed into place (no half-written entries).
    */
-  admit(srcDir: string): ModuleEntry {
+  admit(srcDir: string, expectedHash?: string): ModuleEntry {
     if (!this.storeDir) throw new Error('registry has no module store')
     const v = validateWithSharedTool(srcDir)
     if (!v.ok) throw new ContractError('invalid-module', v.error)
     const man = verifyStored(srcDir)
+    if (expectedHash !== undefined && man.module.hash !== expectedHash) throw new ContractError('hash', 'validated module changed')
     if (man.source.runtime !== 'python3') throw new ContractError('runtime', `runtime ${man.source.runtime} is not executable by this Table build yet`)
     const existing = this.get(man.module.hash)
     if (existing) return existing
@@ -146,7 +151,7 @@ export class Registry {
         cpSync(join(srcDir, f.path), join(tmp, f.path))
       }
       if (existsSync(join(srcDir, 'fixture.json'))) cpSync(join(srcDir, 'fixture.json'), join(tmp, 'fixture.json'))
-      verifyStored(tmp)
+      if (verifyStored(tmp).module.hash !== man.module.hash) throw new ContractError('hash', 'module changed during copy')
       const final = join(this.storeDir, man.module.hash)
       renameSync(tmp, final)
       const entry: ModuleEntry = { manifest: man, kind: 'stored', dir: final }

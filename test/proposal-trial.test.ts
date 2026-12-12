@@ -102,3 +102,88 @@ test('a proposal that is not validated cannot be tried', async t => {
   const r = await s.trialProposal('p-none')
   assert.equal(r.ok, false)
 })
+
+test('approval during overlapping trials produces a durable, reopenable module not a staging pin', async t => {
+  const work = tmp(t)
+  const s = Session.create(work, 'overlap')
+  t.after(() => s.close())
+  const bundle = files(foldModule(join(tmp(t), 'fold')), NAMES)
+  const p = await s.propose({ intent: 'listen', origin: 'ai:trial', files: bundle, suggest: { node: { id: 'fx' } } })
+  assert.equal(p.status, 'validated', p.error)
+  const hash = p.module!.hash
+  const h = s.store.current.head
+  const persistent = join(work, 'modules', hash, 'module.json')
+  const staged = join(work, 'staging', p.id, 'module.json')
+  const late = s.apply(p.id, 'human', { ...h, revision: 99 })
+  assert.ok(!late.ok && late.code === 'stale')
+  assert.ok(!existsSync(persistent), 'refusal does not install a module')
+  const measured = s.trialProposal(p.id)
+  const heard = s.proposalRealtimePlan(p.id)
+  assert.equal(s.store.registry.get(hash), undefined, 'a preview is not visible to ordinary commits')
+  const accepted = s.apply(p.id, 'human', h)
+  assert.ok(accepted.ok, JSON.stringify(accepted))
+  assert.ok(existsSync(persistent) && existsSync(staged), 'readers retain their staged copy')
+  const [result, plan] = await Promise.all([measured, heard])
+  assert.ok(result.ok && plan && !('error' in plan))
+  assert.ok(!existsSync(staged))
+  assert.equal(s.store.current.head.revision, h.revision + 1)
+  s.close()
+  const reopened = Session.open(work)
+  t.after(() => reopened.close())
+  assert.equal(reopened.store.current.head.hash, accepted.head.hash)
+  assert.equal((await reopened.render()).nodes.fx!.status, 'ok')
+  assert.ok(reopened.undo().ok)
+  assert.equal(reopened.store.current.head.hash, h.hash)
+  assert.ok(reopened.redo().ok)
+  assert.equal(reopened.store.current.head.hash, accepted.head.hash)
+})
+
+test('a vanished replacement target is not implicitly a request to add a new node', async t => {
+  const work = tmp(t)
+  const s = Session.create(work, 'missing')
+  t.after(() => s.close())
+  const p = await s.propose({ intent: 'replace', origin: 'ai:trial', files: files(foldModule(join(tmp(t), 'fold')), NAMES),
+    suggest: { replace: 'vanished', node: { id: 'fx' } } })
+  const h = s.store.current.head
+  const applied = s.apply(p.id, 'human', h)
+  assert.ok(!applied.ok && applied.code === 'unknown-node')
+  assert.deepEqual(s.store.current.head, h)
+  assert.equal(s.store.registry.get(p.module!.hash), undefined)
+  assert.ok(!existsSync(join(work, 'modules', p.module!.hash)))
+  assert.equal((await s.trialProposal(p.id)).ok, false)
+})
+
+test('a proposal cannot change a protected value via a human approval or publish its preview', async t => {
+  const work = tmp(t)
+  const s = Session.create(work, 'protect')
+  t.after(() => s.close())
+  const bundle = files(foldModule(join(tmp(t), 'fold')), NAMES)
+  const p = await s.propose({ intent: 'add', origin: 'ai:trial', files: bundle, suggest: { node: { id: 'fx', params: { drive: 2 } } } })
+  const first = s.apply(p.id, 'human', s.store.current.head)
+  assert.ok(first.ok)
+  assert.ok(s.commit({ commandId: 'guard', origin: 'human', expectedRevision: first.head.revision, expectedHash: first.head.hash,
+    label: 'protect drive', ops: [{ op: 'setProtected', node: 'fx', params: ['drive'] }] }).ok)
+  const q = await s.propose({ intent: 'replace', origin: 'ai:trial', files: bundle,
+    suggest: { replace: 'fx', node: { params: { drive: 9 } } } })
+  const h = s.store.current.head
+  const trial = await s.trialProposal(q.id)
+  assert.ok(trial.ok)
+  const applied = s.apply(q.id, 'human', h)
+  assert.ok(!applied.ok && applied.code === 'protected', JSON.stringify(applied))
+  assert.deepEqual(s.store.current.head, h)
+  assert.equal(s.store.current.content.nodes.fx!.params.drive, 2)
+  assert.deepEqual(s.store.current.content.nodes.fx!.protected, ['drive'])
+})
+
+test('declining while a proposal is being validated remains a decline', async t => {
+  const s = Session.create(tmp(t), 'decline')
+  t.after(() => s.close())
+  const promise = s.propose({ intent: 'try', origin: 'ai:trial', files: files(foldModule(join(tmp(t), 'fold')), NAMES) })
+  const id = [...s.proposals.keys()][0]!
+  assert.ok(s.reject(id))
+  const p = await promise
+  assert.equal(p.status, 'rejected')
+  assert.equal(p.error, 'declined')
+  assert.equal(s.apply(id, 'human', s.store.current.head).ok, false)
+  assert.equal(s.store.current.head.revision, 0)
+})

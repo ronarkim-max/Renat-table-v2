@@ -12,9 +12,7 @@
 //! or rejects it. An agent undoes or redoes only its own step, and never over a person's move.
 //! A store written by either implementation opens in the other (`test/rust-store.test.ts`).
 //!
-//! Not here yet: the module
-//! registry's admission (the caller passes the registry), the cross-process lock's liveness check
-//! outside Linux.
+//! The caller admits modules and passes the registry.
 
 use crate::document::{apply_ops, content_hash, validate, Registry};
 use serde_json::{json, Map, Value};
@@ -47,6 +45,7 @@ pub struct Store {
     unwritten: std::collections::HashSet<String>,
     run_steps: usize,
     in_run: bool,
+    closed: bool,
 }
 
 /// A continuous change writes a full snapshot at least every this many steps (store.ts CHECKPOINT_STEPS).
@@ -96,17 +95,27 @@ pub fn append_line(path: &Path, v: &Value) -> std::io::Result<()> {
 /// readJsonl: records in order; a torn final line is cut off (the file is repaired), a complete final
 /// record without its newline gets one. A bad line elsewhere is an error.
 pub fn read_jsonl(path: &Path) -> Result<Vec<Value>, String> {
-    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    // A crash can cut through a UTF-8 character on the unfinished line.
+    let raw = match std::str::from_utf8(&bytes) {
+        Ok(s) => s,
+        Err(e) if e.error_len().is_none() => {
+            let prefix = &bytes[..e.valid_up_to()];
+            let end = prefix.iter().rposition(|&v| v == b'\n').map_or(0, |i| i + 1);
+            std::str::from_utf8(&prefix[..end]).unwrap()
+        },
+        Err(e) => return Err(e.to_string()),
+    };
     let lines: Vec<&str> = raw.split('\n').collect();
     let (mut out, mut good) = (vec![], 0usize);
     for (i, line) in lines.iter().enumerate() {
         if line.trim().is_empty() { good += line.len() + if i < lines.len() - 1 { 1 } else { 0 }; continue }
         match serde_json::from_str::<Value>(line) {
             Ok(v) => { out.push(v); good += line.len() + 1 }
-            Err(e) => { if i == lines.len() - 1 || (i == lines.len() - 2 && lines[lines.len() - 1].is_empty()) { break } return Err(format!("{}: line {}: {e}", path.display(), i + 1)) }
+            Err(e) => { if i == lines.len() - 1 { break } return Err(format!("{}: line {}: {e}", path.display(), i + 1)) }
         }
     }
-    let size = raw.len();
+    let size = bytes.len();
     if good < size { let f = OpenOptions::new().write(true).open(path).map_err(|e| e.to_string())?; f.set_len(good as u64).map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?; }
     else if good > size { let mut f = OpenOptions::new().append(true).open(path).map_err(|e| e.to_string())?; f.write_all(b"\n").map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?; }
     Ok(out)
@@ -127,23 +136,33 @@ impl Store {
     fn new(dir: &Path, registry: Registry) -> Store {
         Store { dir: dir.to_path_buf(), registry, journal: vec![], undo: vec![], redo: vec![], by_command: HashMap::new(), pending: vec![], pending_by_command: HashMap::new(),
             pending_by_payload: HashMap::new(), versions: vec![], cache: HashMap::new(), head: Value::Null, recovered: Value::Null,
-            delta_of: HashMap::new(), unwritten: Default::default(), run_steps: 0, in_run: false }
+            delta_of: HashMap::new(), unwritten: Default::default(), run_steps: 0, in_run: false, closed: false }
     }
 
     fn lock(&self) -> Result<(), String> {
         let p = self.dir.join("work.lock");
         match OpenOptions::new().write(true).create_new(true).open(&p) {
-            Ok(mut f) => { let _ = write!(f, "{}", std::process::id()); Ok(()) }
+            Ok(mut f) => {
+                if let Err(e) = write!(f, "{}", std::process::id()) {
+                    drop(f);
+                    let _ = fs::remove_file(&p);
+                    return Err(e.to_string())
+                }
+                Ok(())
+            }
             Err(_) => {
                 let pid: u32 = fs::read_to_string(&p).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-                let alive = pid != std::process::id() && pid != 0 && pid_alive(pid);
+                if pid == 0 { return Err("work lock is incomplete".into()) }
+                let alive = pid_alive(pid);
                 if alive { return Err(format!("work is open in process {pid}")) }
                 fs::write(&p, std::process::id().to_string()).map_err(|e| e.to_string())
             }
         }
     }
     pub fn close(&mut self) {
+        if self.closed { return }
         let _ = self.settle_head(); // (the journal can rebuild it if this fails)
+        self.closed = true;
         let _ = fs::remove_file(self.dir.join("work.lock"));
     }
 
@@ -153,11 +172,16 @@ impl Store {
         fs::create_dir_all(dir.join("modules")).map_err(|e| e.to_string())?;
         let mut s = Store::new(dir, registry);
         s.lock()?;
-        let c = json!({ "schema": "renat.work/0.1", "workId": work_id, "title": title, "clock": { "rate_hz": 100, "duration_s": 8 }, "modules": {}, "nodes": {}, "edges": {}, "surfaces": {} });
-        let h = s.write_snapshot(c)?;
-        s.append(json!({ "seq": 0, "kind": "init", "from": null, "to": h, "at": iso_now(), "origin": "tool:create", "label": "create work" }))?;
-        s.head = json!({ "workId": work_id, "branch": "main", "revision": 0, "hash": h });
-        s.write_head()?;
+        let result: Result<(), String> = (|| {
+            if dir.join("journal.jsonl").exists() { return Err("work already exists".into()) }
+            let c = json!({ "schema": "renat.work/0.1", "workId": work_id, "title": title, "clock": { "rate_hz": 100, "duration_s": 8 }, "modules": {}, "nodes": {}, "edges": {}, "surfaces": {} });
+            let h = s.write_snapshot(c)?;
+            s.append(json!({ "seq": 0, "kind": "init", "from": null, "to": h, "at": iso_now(), "origin": "tool:create", "label": "create work" }))?;
+            s.head = json!({ "workId": work_id, "branch": "main", "revision": 0, "hash": h });
+            s.write_head()?;
+            Ok(())
+        })();
+        if let Err(e) = result { s.close(); return Err(e) }
         Ok(s)
     }
 
@@ -170,18 +194,43 @@ impl Store {
             let mut k = 0;
             while k < all.len() {
                 let e = &all[k];
-                if e.get("delta").is_some_and(truthy) && e.get("ops").is_some() { s.delta_of.insert(e["to"].as_str().unwrap_or("").to_string(), e.clone()); }
-                if s.load(e["to"].as_str().unwrap_or("")).is_err() { break }
+                let hash = e["to"].as_str().unwrap_or("");
+                let kind = e["kind"].as_str().unwrap_or("");
+                let delta = e.get("delta").is_some_and(truthy);
+                if e["seq"].as_u64() != Some(k as u64) || hash.len() != 64 ||
+                    !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) ||
+                    (k == 0 && (kind != "init" || e.get("from") != Some(&Value::Null))) ||
+                    (k > 0 && (e["from"] != all[k-1]["to"] || !matches!(kind, "commit" | "undo" | "redo"))) ||
+                    (delta && (kind != "commit" || !e["ops"].is_array())) {
+                    return Err(format!("journal discontinuity at revision {k}"))
+                }
+                let earlier = if delta { s.delta_of.insert(hash.into(), e.clone()) } else { None };
+                if s.load(hash).is_err() {
+                    if delta {
+                        s.delta_of.remove(hash);
+                        if let Some(prev) = earlier { s.delta_of.insert(hash.into(), prev); }
+                    }
+                    break
+                }
+                s.replay(e.clone())?;
                 k += 1
             }
             if k == 0 { return Err("snapshot of the first revision is corrupt or missing: no revision of this work can be read".into()) }
             if k < all.len() {
                 let short: String = all[k]["to"].as_str().unwrap_or("").chars().take(12).collect();
                 if !recover { return Err(format!("snapshot {short}… of revision {} is corrupt or missing; the work was not opened. Opening with recovery (host --recover) continues from revision {}: the {} unreadable journal record(s) are moved to a side file, not deleted.", all[k]["seq"], all[k - 1]["seq"], all.len() - k)) }
+                // Preserve the damaged file and free the address for a future identical edit.
+                let hash = all[k]["to"].as_str().unwrap();
+                let snapshots = dir.join("snapshots");
+                let broken = snapshots.join(format!("{hash}.json"));
+                if broken.exists() {
+                    let suffix = iso_now().replace([':', '.'], "-");
+                    fs::rename(&broken, snapshots.join(format!("{hash}.json.damaged-{suffix}"))).map_err(|e| e.to_string())?;
+                    fsync_dir(&snapshots);
+                }
                 let file = move_tail(&jp, k)?;
                 s.recovered = json!({ "file": file, "from_revision": all[k]["seq"], "entries": all.len() - k, "versions": [] });
             }
-            for e in &all[..k] { s.replay(e.clone())?; }
             let pp = dir.join("pending.jsonl");
             if pp.exists() { for e in read_jsonl(&pp)? { s.replay_pending(e)?; } }
             // a stop between an adoption's commit and its "resolve" record: the journal says it was adopted
@@ -221,11 +270,13 @@ impl Store {
     }
 
     fn write_snapshot(&mut self, c: Value) -> Result<String, String> {
+        if self.closed { return Err("work store is closed".into()) }
         let h = content_hash(&c);
         let p = self.dir.join("snapshots").join(format!("{h}.json"));
         if !p.exists() { atomic_write(&p, &serde_json::to_string(&c).unwrap()).map_err(|e| e.to_string())? }
         self.unwritten.remove(&h);
         self.run_steps = 0;
+        if self.cache.len() >= 256 { self.cache.clear() }
         self.cache.insert(h.clone(), std::rc::Rc::new(c));
         Ok(h)
     }
@@ -236,32 +287,35 @@ impl Store {
         let c = self.load(&h)?;
         self.write_snapshot((*c).clone()).map(|_| ())
     }
-    /// Rebuild a delta step's state from the state before it (nothing written).
-    fn rebuild(&mut self, e: &Value) -> Result<Value, String> {
-        let base = self.load(e["from"].as_str().unwrap_or(""))?;
-        let ops = e["ops"].as_array().cloned().unwrap_or_default();
-        let (next, _) = apply_ops(&base, &ops, &self.registry, &crate::document::js_str(e.get("origin"))).map_err(|x| x.message)?;
-        if content_hash(&next) != e["to"].as_str().unwrap_or("") { return Err(format!("revision {} does not rebuild to its hash (delta step)", e["seq"])) }
-        Ok(next)
-    }
-    /// A snapshot (shared: the store never changes one).
+    /// Follow revision order, not the hash graph: revisiting a value in a drag can form a cycle.
     pub fn load(&mut self, hash: &str) -> Result<std::rc::Rc<Value>, String> {
         if let Some(c) = self.cache.get(hash) { return Ok(c.clone()) }
-        let file = self.dir.join("snapshots").join(format!("{hash}.json"));
-        if !file.exists() {
-            if let Some(e) = self.delta_of.get(hash).cloned() {
-                let c = std::rc::Rc::new(self.rebuild(&e)?);
-                if self.cache.len() > 256 { self.cache.clear() }
-                self.cache.insert(hash.to_string(), c.clone());
-                return Ok(c)
+        let mut path = Vec::new();
+        let mut key = hash;
+        let mut step = self.delta_of.get(hash);
+        let mut c = loop {
+            if let Some(hit) = self.cache.get(key) { break hit.clone() }
+            let file = self.dir.join("snapshots").join(format!("{key}.json"));
+            if let Some(e) = step.filter(|v| v["delta"] == true && !file.exists()) {
+                path.push(e);
+                key = e["from"].as_str().ok_or("missing delta base")?;
+                let seq = e["seq"].as_u64().ok_or("missing delta sequence")? as usize;
+                step = seq.checked_sub(1).and_then(|i| self.journal.get(i));
+            } else {
+                let txt = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+                let v = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
+                if content_hash(&v) != key { return Err(format!("snapshot {key} is corrupt")) }
+                break std::rc::Rc::new(v)
             }
+        };
+        for e in path.into_iter().rev() {
+            let ops = e["ops"].as_array().ok_or("missing delta ops")?;
+            let (next, _) = apply_ops(&c, ops, &self.registry, &crate::document::js_str(e.get("origin"))).map_err(|x| x.message)?;
+            if content_hash(&next) != e["to"].as_str().unwrap_or("") { return Err(format!("revision {} does not rebuild to its hash (delta step)", e["seq"])) }
+            c = std::rc::Rc::new(next);
         }
-        let txt = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-        let c: Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
-        if content_hash(&c) != hash { return Err(format!("snapshot {hash} is corrupt")) }
-        if self.cache.len() > 256 { self.cache.clear() }
-        let c = std::rc::Rc::new(c);
-        self.cache.insert(hash.to_string(), c.clone());
+        if self.cache.len() >= 256 { self.cache.clear() }
+        self.cache.insert(hash.into(), c.clone());
         Ok(c)
     }
     fn write_head(&self) -> Result<(), String> {
@@ -271,15 +325,17 @@ impl Store {
         atomic_write(&self.dir.join("work.json"), &txt).map_err(|e| e.to_string())
     }
     fn append(&mut self, e: Value) -> Result<(), String> {
+        if self.closed { return Err("work store is closed".into()) }
         let delta = e.get("delta").is_some_and(truthy);
         // anything but the next step of a continuous change ends it: its last state is written
         if !delta && !self.in_run { self.settle_head()?; }
         self.in_run = false;
-        if delta { let t = e["to"].as_str().unwrap_or("").to_string(); self.delta_of.insert(t.clone(), e.clone()); self.unwritten.insert(t); self.run_steps += 1; }
         append_line(&self.dir.join("journal.jsonl"), &e).map_err(|x| x.to_string())?;
+        if delta { let t = e["to"].as_str().unwrap_or("").to_string(); self.delta_of.insert(t.clone(), e.clone()); self.unwritten.insert(t); self.run_steps += 1; }
         self.replay(e)
     }
     fn append_pending(&mut self, e: Value) -> Result<(), String> {
+        if self.closed { return Err("work store is closed".into()) }
         append_line(&self.dir.join("pending.jsonl"), &e).map_err(|x| x.to_string())?;
         self.replay_pending(e)
     }
@@ -302,11 +358,11 @@ impl Store {
                 self.redo.clear();
             }
             Some("undo") => {
-                let st = self.undo.pop().filter(|x| x.to == s("from")).ok_or(format!("journal undo at {seq} does not match history"))?;
+                let st = self.undo.pop().filter(|x| x.to == s("from") && x.from == s("to")).ok_or(format!("journal undo at {seq} does not match history"))?;
                 self.redo.push(Step { moved: Some(s("origin")), ..st });
             }
             Some("redo") => {
-                let st = self.redo.pop().filter(|x| x.from == s("from")).ok_or(format!("journal redo at {seq} does not match history"))?;
+                let st = self.redo.pop().filter(|x| x.from == s("from") && x.to == s("to")).ok_or(format!("journal redo at {seq} does not match history"))?;
                 self.undo.push(Step { last_seq: seq, moved: Some(s("origin")), ..st });
             }
             _ => {}
@@ -401,7 +457,7 @@ impl Store {
         self.in_run = continues;
         let to = if delta {
             let h = content_hash(&next);
-            if self.cache.len() > 256 { self.cache.clear() }
+            if self.cache.len() >= 256 { self.cache.clear() }
             self.cache.insert(h.clone(), std::rc::Rc::new(next));
             h
         } else { match self.write_snapshot(next) { Ok(h) => h, Err(e) => { self.in_run = false; return fail("io", e, &head) } } };
@@ -515,6 +571,7 @@ impl Store {
     }
 
     pub fn save_version(&mut self, label: &str, origin: &str) -> Result<Value, String> {
+        if self.closed { return Err("work store is closed".into()) }
         self.settle_head()?; // a saved version stands on its own snapshot, not on the journal
         let h = self.head.clone();
         let hash = h["hash"].as_str().unwrap_or("").to_string();
@@ -731,11 +788,15 @@ fn pid_alive(pid: u32) -> bool {
         // SAFETY: plain Win32 calls on a handle we open and close here
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() { return false }
+            // Access denied is not proof that the other writer went away.
+            if h.is_null() {
+                return std::io::Error::last_os_error().raw_os_error() !=
+                    Some(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER as i32)
+            }
             let mut code = 0u32;
             let ok = GetExitCodeProcess(h, &mut code) != 0;
             CloseHandle(h);
-            ok && code == STILL_ACTIVE as u32
+            !ok || code == STILL_ACTIVE as u32
         }
     }
     #[cfg(all(unix, not(target_os = "linux")))]

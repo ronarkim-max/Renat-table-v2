@@ -18,6 +18,6 @@ if (process.argv[2] === '--self-test') {
 }
 for (const dir of process.argv.slice(2)) {
   const s = Session.open(dir)
-  try { const a = await s.audio(); out[dir] = measure(a.left, a.right, a.rate) } catch (e) { out[dir] = { error: (e as Error).message } } finally { s.close() }
+  try { const a = await s.completeAudio(); out[dir] = measure(a.left, a.right, a.rate) } catch (e) { out[dir] = { error: (e as Error).message } } finally { s.close() }
 }
 console.log(JSON.stringify(out, null, 1))

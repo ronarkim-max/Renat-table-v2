@@ -481,12 +481,7 @@ export async function gpuMap(device: any, input: Float32Array, wgslBody: string)
 
 export { SH }
 
-/** Hue 0..1 (wraps) → soft RGB tint for mesh views. */
-export function hueTint(h: number): number[] {
-  const x = ((h % 1) + 1) % 1, s = 0.45, l = 0.66
-  const f = (n: number) => { const k = (n + x * 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)) }
-  return [f(0), f(8), f(4)]
-}
+export { hueTint } from '../core/meshref.ts'
 
 /** the crowd grid's pipelines (one module with the step) */
 interface CrowdBins { layout: any; empty: any; clear: any; count: any; scan: any; fill: any; sort: any }

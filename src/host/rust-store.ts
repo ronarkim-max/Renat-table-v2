@@ -38,6 +38,7 @@ export class RustWorkStore {
   readonly registry: Registry
   readonly dir: string
   recovered: { file: string; from_revision: number; entries: number; versions: string[]; versions_file?: string } | null = null
+  private closed = false
   private rs: RustSync
   private handle = 0
   private head!: WorkHead
@@ -65,6 +66,7 @@ export class RustWorkStore {
     if (s !== this.regSig) { this.call('setRegistry', {}, { registry: this.manifests() }); this.regSig = s }
   }
   private call(call: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): any {
+    if (this.closed) throw new Error('Rust store is closed')
     const ask = () => this.rs.call({ cmd: 'store', handle: this.handle, call, args, ...extra }).result
     // what a write needs to know afterwards whether the stopped engine applied it
     const before = { head: this.head, versions: call === 'saveVersion' ? this.versionCount() : 0 }
@@ -75,7 +77,6 @@ export class RustWorkStore {
       // no endless restarting: a fourth stop within a minute is an error
       if (!this.rs.stopped || this.recent.filter(t => Date.now() - t < this.restartWindowMs).length >= 3) throw e
       this.reopen()
-      if (call === 'close') return null
       if (READS.has(call) || call === 'setRegistry' || call === 'commit' || call === 'commitOrQuarantine' || call === 'offerVersion') return ask() // reads; writes the engine dedupes (command id)
       const moved = this.head.revision !== before.head?.revision || this.head.hash !== before.head?.hash
       if (call === 'undo' || call === 'redo' || call === 'revert' || call === 'adopt') {
@@ -148,7 +149,16 @@ export class RustWorkStore {
     return s
   }
 
-  close(): void { try { this.call('close') } catch { /* engine gone */ } this.rs.close() }
+  close(): void {
+    // Disposal is final. Never restart an engine to close it or send another
+    // request to a terminated worker (e.g. explicit close plus test cleanup).
+    if (this.closed) return
+    this.closed = true
+    try {
+      this.rs.call({ cmd: 'store', handle: this.handle, call: 'close', args: {} })
+    } catch { /* engine gone */ }
+    finally { this.rs.close() }
+  }
 
   /** the last content loaded: the base the engine sends the next one against (a patch, not the whole work) */
   private last: { hash: string; content: WorkContent } | null = null
@@ -169,8 +179,15 @@ export class RustWorkStore {
   pending(all = false): PendingCandidate[] { return this.call('pending', { all }) }
   versions(): SavedVersion[] { return this.call('versions') }
 
-  /** a write: every answer but reject's carries the head as it is after it */
-  private write<T>(call: string, args: Record<string, unknown>): T { this.syncRegistry(); const r = this.call(call, args); if (r?.head?.hash) this.head = { ...r.head }; else this.refreshHead(); return r }
+  private write<T>(call: string, args: Record<string, unknown>): T {
+    this.syncRegistry()
+    const r = this.call(call, args)
+    // An idempotent retry returns its original receipt, possibly several revisions
+    // behind the live work. Do not publish that receipt as the current state.
+    if (r?.head?.hash && !r.reused) this.head = { ...r.head }
+    else this.refreshHead()
+    return r
+  }
   commit(cmd: Command): CommitResult { return this.write('commit', { cmd }) }
   commitOrQuarantine(cmd: Command): QuarantineResult { return this.write('commitOrQuarantine', { cmd }) }
   undo(origin = 'human'): CommitResult { return this.write('undo', { origin }) }
