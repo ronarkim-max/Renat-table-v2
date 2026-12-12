@@ -25,6 +25,17 @@ export function kWeight(x: Float64Array, fs: number): Float64Array {
   return stage(stage(x, shelf.b, shelf.a), hp.b, hp.a)
 }
 
+// Three fractional offsets for a 4x read. Independent of rate, channel,
+// level and position. Keep the window separate to avoid re-association.
+const TAPS = 48
+const sinc = Array.from({ length: 3 }, () => new Float64Array(TAPS))
+const taper = Array.from({ length: 3 }, () => new Float64Array(TAPS))
+for (let p = 0; p < 3; p++) for (let k = 0; k < TAPS; k++) {
+  const t = k - TAPS / 2 + 1 - (p + 1) / 4
+  sinc[p]![k] = Math.sin(Math.PI * t) / (Math.PI * t)
+  taper[p]![k] = 0.5 + 0.5 * Math.cos((Math.PI * t) / (TAPS / 2))
+}
+
 export function measure(L: Float64Array, R: Float64Array, fs: number) {
   const kl = kWeight(L, fs), kr = kWeight(R, fs)
   // 400 ms blocks, 75 % overlap; absolute gate -70 LUFS, relative gate -10 LU
@@ -41,11 +52,15 @@ export function measure(L: Float64Array, R: Float64Array, fs: number) {
   }
   // true peak: 4× oversampling with a windowed sinc (48 taps per phase)
   let tp = peak
-  const taps = 48, ph = 4
-  for (const x of [L, R]) for (let i = taps; i < x.length - taps; i++) for (let p = 1; p < ph; p++) {
-    let v = 0; const f = p / ph
-    for (let k = -taps / 2 + 1; k <= taps / 2; k++) { const t = k - f, w = 0.5 + 0.5 * Math.cos((Math.PI * t) / (taps / 2)); v += x[i + k]! * (t === 0 ? 1 : Math.sin(Math.PI * t) / (Math.PI * t)) * w }
-    if (Math.abs(v) > tp) tp = Math.abs(v)
+  for (const x of [L, R]) for (let i = TAPS; i < x.length - TAPS; i++) {
+    const base = i - TAPS / 2 + 1
+    for (let p = 0; p < 3; p++) {
+      const u = sinc[p]!, w = taper[p]!
+      let v = 0
+      // Preserve the two successive multiplications and the original tap order.
+      for (let k = 0; k < TAPS; k++) v += x[base + k]! * u[k]! * w[k]!
+      if (Math.abs(v) > tp) tp = Math.abs(v)
+    }
   }
   const db = (v: number) => (v > 0 ? +(20 * Math.log10(v)).toFixed(2) : null)
   return {
@@ -57,4 +72,3 @@ export function measure(L: Float64Array, R: Float64Array, fs: number) {
     lr_correlation: sl > 0 && sr > 0 ? +(slr / Math.sqrt(sl * sr)).toFixed(3) : null,
   }
 }
-
