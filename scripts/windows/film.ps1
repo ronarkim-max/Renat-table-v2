@@ -24,7 +24,7 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   $srv = [System.Diagnostics.Process]::Start($si)
   $line = $srv.StandardOutput.ReadLine()
   $launch = [regex]::Match($line, 'http://\S+/\?k=[\w-]+').Value
-  "host: $($launch -replace 'k=[\w-]+', 'k=…')"
+  "host: $($launch -replace 'k=[\w-]+', 'k=(hidden)')"
   $url = $launch + "#film=$($q[1]),$($q[2]),$($q[3])"
   $t0 = Get-Date
   $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru

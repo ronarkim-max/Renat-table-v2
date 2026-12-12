@@ -1,4 +1,4 @@
-# Renat Table V2 — GPU (WebGPU) + realtime audio measurements in this PC's Chrome, with a throwaway profile.
+# Renat Table V2 - GPU (WebGPU) + realtime audio measurements in this PC's Chrome, with a throwaway profile.
 # Uses only a temporary Chrome profile (%TEMP%\renat-gpu-bench-profile), deleted at the end; the user's own
 # profile, sign-ins and settings are not touched. Audio goes to the default device through a zero-gain node
 # (real device path, silent). GPU memory/utilisation is sampled outside the browser with nvidia-smi

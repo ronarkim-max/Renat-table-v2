@@ -1,4 +1,4 @@
-# Renat Table V2 — real isolation test on this Windows PC (WSL2 path). Writes results next to this script.
+# Renat Table V2 - real isolation test on this Windows PC (WSL2 path). Writes results next to this script.
 $ErrorActionPreference = 'Continue'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $log = Join-Path $dir 'wsl-isolation-test.log'

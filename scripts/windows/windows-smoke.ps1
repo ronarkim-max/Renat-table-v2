@@ -1,4 +1,4 @@
-# Renat Table V2 — product-path smoke on this PC (WSL2 isolation). Results next to this script.
+# Renat Table V2 - product-path smoke on this PC (WSL2 isolation). Results next to this script.
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = if ($env:RENAT_TABLE_TEST_CLONE) { $env:RENAT_TABLE_TEST_CLONE } else { Join-Path $env:USERPROFILE 'Documents\Codex\renat-table-v2-wsltest' }
 $env:WSL_UTF8 = '1'

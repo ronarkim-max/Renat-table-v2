@@ -1,4 +1,4 @@
-# Renat Table V2 — the Rust build on this PC and native playback (user approval 2026-12-10).
+# Renat Table V2 - the Rust build on this PC and native playback (user approval 2026-12-10).
 # In the test clone only (not the user's other work folders): fetch the branch, build the Rust workspace in
 # release, run its tests, add the official wasm32 target (rustup) and build the DSP core for it, build the
 # native player (cpal, WASAPI), play a short realtime plan on the default output at a quiet level (gain 0.1,
