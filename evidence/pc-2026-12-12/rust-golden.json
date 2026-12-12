@@ -1,0 +1,34 @@
+{
+  "cases": 669,
+  "seconds": 1.1005533,
+  "tolerance_node_rel": 1e-9,
+  "tolerance_device_abs": 0.00001,
+  "kinds": {
+    "device": {
+      "cases": 116,
+      "bit_identical": 116,
+      "worst": 0.0,
+      "worst_case": ""
+    },
+    "live": {
+      "cases": 42,
+      "bit_identical": 42,
+      "worst": 0.0,
+      "worst_case": ""
+    },
+    "node": {
+      "cases": 448,
+      "bit_identical": 215,
+      "worst": 3.286433625238061e-14,
+      "worst_case": "filter {\"type\":\"bandpass\",\"freq\":30,\"q\":3} audio 50/44100 block 128"
+    },
+    "state": {
+      "cases": 63,
+      "bit_identical": 63,
+      "worst": 0.0,
+      "worst_case": ""
+    }
+  },
+  "failures": [],
+  "failed": 0
+}
