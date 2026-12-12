@@ -1,0 +1,94 @@
+{
+ "passed": true,
+ "steps": [
+  {
+   "step": "the film finished",
+   "passed": true,
+   "detail": "영상: 12 프레임 · MP4 · /tmp/filmwork/films/Film turn-47177770-show-epauuypv"
+  },
+  {
+   "step": "a film folder with its record",
+   "passed": true,
+   "detail": [
+    "/tmp/filmwork/films/Film turn-47177770-show-epauuypv/film.json",
+    "/tmp/filmwork/films/Film turn-47177770-show-q626mc3g/film.json"
+   ]
+  },
+  {
+   "step": "every frame, in order",
+   "passed": true,
+   "detail": 12
+  },
+  {
+   "step": "frames at the film's size",
+   "passed": true,
+   "detail": [
+    640,
+    360
+   ]
+  },
+  {
+   "step": "no empty frame (each has a lit form)",
+   "passed": true,
+   "detail": {
+    "min_lit": 459,
+    "max_lit": 578
+   }
+  },
+  {
+   "step": "the picture changes over time as the work does (turn ramp)",
+   "passed": true,
+   "detail": [
+    10.68,
+    11.39,
+    10.78,
+    10.71,
+    9.99,
+    10.44,
+    9.51,
+    9.31,
+    9.53,
+    9.86,
+    9.79
+   ]
+  },
+  {
+   "step": "the sound is written",
+   "passed": true
+  },
+  {
+   "step": "the MP4 has every frame and the sound",
+   "passed": true,
+   "detail": [
+    {
+     "codec_type": "video",
+     "width": 640,
+     "height": 360,
+     "nb_frames": "12"
+    },
+    {
+     "codec_type": "audio",
+     "nb_frames": "48"
+    }
+   ]
+  },
+  {
+   "step": "time",
+   "passed": null,
+   "detail": {
+    "seconds": 15.7,
+    "frames": 12,
+    "ms_per_frame": 1306
+   }
+  },
+  {
+   "step": "no page errors",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "the work did not change",
+   "passed": true
+  }
+ ]
+}

@@ -1,0 +1,93 @@
+/**
+ * Films of a work: the workspace draws each frame (its studio view, on its GPU) and sends it here; the host keeps
+ * the frames in order, adds the work's sound (the same deterministic render as the WAV export) and, where ffmpeg
+ * is installed, encodes an MP4. Everything goes into the work's folder under films/, named by the revision.
+ * A film is tied to one revision: if the work changes before it is finished, finishing is refused (stale), so
+ * a film never mixes two versions of a work.
+ */
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Session } from './session.ts'
+
+type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string }
+const films = new Map<string, Film>()
+const PNG = [0x89, 0x50, 0x4e, 0x47], JPEG = [0xff, 0xd8, 0xff]
+const MAX_FRAMES = 36000
+
+function ffmpeg(): string | null {
+  const bin = process.env.RENAT_FFMPEG || 'ffmpeg'
+  const r = spawnSync(bin, ['-version'], { stdio: 'ignore' })
+  return r.status === 0 ? bin : null
+}
+
+export function startFilm(session: Session, o: { node?: unknown; fps?: unknown; width?: unknown; height?: unknown; revision?: unknown; hash?: unknown }):
+  { ok: true; id: string; frames: number; dir: string } | { ok: false; message: string } {
+  const head = session.store.current.head, content = session.store.current.content
+  if (o.revision !== head.revision || o.hash !== head.hash) return { ok: false, message: 'stale: the work changed; open it again' }
+  const node = String(o.node ?? ''), fps = Number(o.fps), width = Number(o.width), height = Number(o.height)
+  if (!content.nodes[node]) return { ok: false, message: `no node ${node}` }
+  if (!Number.isInteger(fps) || fps < 1 || fps > 120) return { ok: false, message: 'fps: a whole number 1..120' }
+  if (![width, height].every(v => Number.isInteger(v) && v >= 16 && v <= 4096 && v % 2 === 0)) return { ok: false, message: 'width and height: even whole numbers 16..4096' }
+  const frames = Math.ceil(content.clock.duration_s * fps - 1e-9)
+  if (frames > MAX_FRAMES) return { ok: false, message: `too many frames (${frames} > ${MAX_FRAMES})` }
+  const id = Math.random().toString(36).slice(2, 10)
+  const name = (content.title || 'work').normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').trim() || 'work'
+  const dir = join(session.store.dir, 'films', `${name}-${head.hash.slice(0, 8)}-${node}-${id}`)
+  mkdirSync(dir, { recursive: true })
+  films.set(id, { id, dir, node, fps, width, height, frames, next: 0, revision: head.revision, hash: head.hash, ext: '', at: new Date().toISOString() })
+  return { ok: true, id, frames, dir }
+}
+
+/** Frames arrive in order (a missing or repeated frame is an error, not a silent gap). */
+export function filmFrame(id: string, index: number, bytes: Uint8Array): { ok: true; next: number } | { ok: false; message: string } {
+  const f = films.get(id)
+  if (!f) return { ok: false, message: 'unknown film' }
+  if (index !== f.next) return { ok: false, message: `expected frame ${f.next}, got ${index}` }
+  const isPng = PNG.every((b, i) => bytes[i] === b), isJpeg = JPEG.every((b, i) => bytes[i] === b)
+  if (!isPng && !isJpeg) return { ok: false, message: 'a frame must be a PNG or JPEG image' }
+  const ext = isPng ? 'png' : 'jpg'
+  if (f.ext && f.ext !== ext) return { ok: false, message: 'all frames must have the same format' }
+  f.ext = ext
+  writeFileSync(join(f.dir, `frame-${String(index).padStart(5, '0')}.${ext}`), bytes)
+  f.next++
+  return { ok: true, next: f.next }
+}
+
+export async function finishFilm(session: Session, id: string):
+  Promise<{ ok: true; dir: string; frames: number; mp4: boolean; seconds: number; problems: { node: string; message: string }[]; encoder?: string } | { ok: false; message: string }> {
+  const f = films.get(id)
+  if (!f) return { ok: false, message: 'unknown film' }
+  const head = session.store.current.head
+  if (head.revision !== f.revision || head.hash !== f.hash) { films.delete(id); return { ok: false, message: 'stale: the work changed while filming; the frames are kept but not finished' } }
+  if (f.next !== f.frames) return { ok: false, message: `${f.frames - f.next} frames missing` }
+  films.delete(id)
+  const wav = await session.exportWav({ hash: f.hash, bits: 32 })
+  const problems = wav.ok ? wav.problems : [{ node: '-', message: `no sound: ${wav.message}` }]
+  if (wav.ok) writeFileSync(join(f.dir, 'sound.wav'), wav.bytes)
+  const seconds = f.frames / f.fps
+  const bin = ffmpeg()
+  let mp4 = false, encoder: string | undefined
+  if (bin) {
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', String(f.fps), '-i', join(f.dir, `frame-%05d.${f.ext}`),
+      ...(wav.ok ? ['-i', join(f.dir, 'sound.wav')] : []),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+      ...(wav.ok ? ['-c:a', 'aac', '-b:a', '320k', '-t', String(seconds)] : []), join(f.dir, 'film.mp4')]
+    const r = spawnSync(bin, args, { encoding: 'utf8' })
+    mp4 = r.status === 0
+    encoder = mp4 ? 'ffmpeg libx264 crf 16 + aac 320k' : `ffmpeg failed: ${(r.stderr || '').slice(0, 400)}`
+    if (!mp4) problems.push({ node: '-', message: encoder })
+  }
+  writeFileSync(join(f.dir, 'film.json'), JSON.stringify({
+    work: session.store.current.content.title, revision: f.revision, hash: f.hash, node: f.node, fps: f.fps, width: f.width, height: f.height,
+    frames: f.frames, seconds, frame_files: `frame-%05d.${f.ext}`, sound: wav.ok ? 'sound.wav' : null, mp4: mp4 ? 'film.mp4' : null, encoder: encoder ?? null,
+    started: f.at, finished: new Date().toISOString(), problems
+  }, null, 1))
+  return { ok: true, dir: f.dir, frames: f.frames, mp4, seconds, problems, ...(encoder ? { encoder } : {}) }
+}
+
+export function cancelFilm(id: string): { ok: true } {
+  const f = films.get(id)
+  if (f) { films.delete(id); rmSync(f.dir, { recursive: true, force: true }) }
+  return { ok: true }
+}

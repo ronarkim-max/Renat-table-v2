@@ -214,7 +214,19 @@ export class StudioRenderer {
   /** Draw with the same orbit as the plain view (yaw about z, pitch above the x–y plane), tint, scale. */
   async draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1): Promise<void> {
     await this.ready
-    const dpr = devicePixelRatio || 1, w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight)
+    this.drawNow(yaw, pitch, tint, scale)
+  }
+  /**
+   * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its
+   * picture only until it is shown, so reading it later can give an empty image.
+   */
+  async capture(yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number, type = 'image/png'): Promise<string> {
+    await this.ready
+    this.drawNow(yaw, pitch, tint, scale, width, height)
+    return this.canvas.toDataURL(type)
+  }
+  private drawNow(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, width?: number, height?: number): void {
+    const dpr = width ? 1 : devicePixelRatio || 1, w = width ?? Math.max(1, this.canvas.clientWidth), h = height ?? Math.max(1, this.canvas.clientHeight)
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     const d = (this.radius * scale) / Math.sin((this.camera.fov * Math.PI) / 360) * 1.15
@@ -222,6 +234,7 @@ export class StudioRenderer {
     this.camera.lookAt(this.center)
     this.camera.updateProjectionMatrix()
     this.mesh.scale.setScalar(scale)
+    this.grains?.scale.setScalar(scale)
     ;(this.grainTint.value as THREE.Color).setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)
     // with the work's colour per vertex the material is white (the colour replaces the tint, as in the plain view)
     if (this.vertexColours) this.mat.color.setRGB(1, 1, 1); else this.mat.color.setRGB(tint[0]!, tint[1]!, tint[2]!, THREE.SRGBColorSpace)

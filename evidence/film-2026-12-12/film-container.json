@@ -1,0 +1,18 @@
+{
+ "work": "Film turn",
+ "revision": 1,
+ "hash": "47177770dcf746d79dc3a10f846303dfa6bef98de63fb026f8ed64e4548912c9",
+ "node": "show",
+ "fps": 12,
+ "width": 640,
+ "height": 360,
+ "frames": 12,
+ "seconds": 1,
+ "frame_files": "frame-%05d.png",
+ "sound": "sound.wav",
+ "mp4": "film.mp4",
+ "encoder": "ffmpeg libx264 crf 16 + aac 320k",
+ "started": "2026-12-12T07:43:56.336Z",
+ "finished": "2026-12-12T07:44:12.047Z",
+ "problems": []
+}

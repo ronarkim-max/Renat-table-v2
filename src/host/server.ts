@@ -24,6 +24,7 @@ async function faustReady(c: { nodes: Record<string, { module: string; params: R
   await Promise.all(Object.values(c.nodes).filter(n => c.modules[n.module]?.id === 'renat.prim.faust' && typeof n.params.code === 'string').map(n => ensureFaust(n.params.code as string)))
 }
 import { compileFaust } from './faust.ts'
+import { cancelFilm, filmFrame, finishFilm, startFilm } from './film.ts'
 import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -198,6 +199,21 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const t = Number(url.searchParams.get('target') ?? -16)
         try { return json(200, await session.loudness(Number.isFinite(t) ? Math.max(-60, Math.min(0, t)) : -16)) }
         catch (e) { return json(409, { ok: false, code: 'render-failed', error: (e as Error).message }) }
+      }
+      // films: the workspace sends frames it drew (its studio view); the host writes them, the sound and an MP4
+      // (where ffmpeg is installed) into the work folder's films/. Only the person at the workspace films.
+      if (req.method === 'POST' && p.startsWith('/api/film')) {
+        if (principal !== 'human') return json(403, { error: 'only the person at the workspace films' })
+        if (p === '/api/film') { const r = startFilm(session, await body(req)); return json(r.ok ? 200 : 409, r) }
+        const fm = p.match(/^\/api\/film\/(\w+)\/(frame\/(\d+)|finish|cancel)$/)
+        if (!fm) return json(404, { error: 'unknown film route' })
+        if (fm[2] === 'finish') { const r = await finishFilm(session, fm[1]!); return json(r.ok ? 200 : 409, r) }
+        if (fm[2] === 'cancel') return json(200, cancelFilm(fm[1]!))
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const c of req) { size += (c as Buffer).length; if (size > 64_000_000) return json(413, { ok: false, message: 'frame too large (64 MB)' }); chunks.push(c as Buffer) }
+        const r = filmFrame(fm[1]!, Number(fm[3]), new Uint8Array(Buffer.concat(chunks)))
+        return json(r.ok ? 200 : 409, r)
       }
       if (req.method === 'POST' && p === '/api/assets') {
         // a recorded take from a sensor (raw f32 LE). Only the person at the workspace records.

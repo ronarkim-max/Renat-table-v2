@@ -487,6 +487,10 @@ function drawStage() {
       // the work's render value (mesh_view 0.1.14) decides; this button overrides it for this lane's view only
       b.onclick = ev => { ev.stopPropagation(); const on = !el.classList.contains('studio'); el.dataset.studioView = on ? 'on' : 'off'; paintLane(el) }
       el.querySelector('header')!.append(b)
+      const fb = document.createElement('button'); fb.className = 'film-button'; fb.textContent = '영상'
+      fb.title = '스튜디오 보기를 프레임마다 그려 영상으로 내보냅니다(1920×1080, 30 fps, 작품의 소리 포함). 다시 누르면 멈춥니다'
+      fb.onclick = ev => { ev.stopPropagation(); void filmLane(el, 30, 1920, 1080) }
+      el.querySelector('header')!.append(fb)
     }
     el.classList.toggle('failed', w.status.status === 'failed' || w.status.status === 'blocked')
     el.querySelector('.why')!.textContent = w.status.error ? `${w.status.status === 'blocked' ? '대기' : '실패'}: ${w.status.error}${w.status.stale ? ' (이전 결과 표시 중)' : ''}` : ''
@@ -990,6 +994,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   if (x.__studioMesh !== m) { sr.setMesh(m.vertices, m.faces); x.__studioMesh = m }
   if (x.__studioBusy) { x.__studioAgain = true; return }
   x.__studioBusy = true
+  const seq = x.__studioSeq = (x.__studioSeq ?? 0) + 1
+  x.__studioArgs = [yaw, pitch, tint, scale]
   void (async () => {
     try {
       await sr.whenReady()
@@ -1013,8 +1019,66 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
       }
       await sr.draw(yaw, pitch, tint, scale)
     } catch (e) { el.querySelector('.why')!.textContent = `스튜디오 그리기 실패: ${(e as Error).message}` }
-    finally { x.__studioBusy = false; if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
+    finally { x.__studioBusy = false; x.__studioDone = seq; if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
   })()
+}
+
+/**
+ * A film of a mesh lane in its studio view: the playhead stepped frame by frame (the motion stepped to each frame
+ * from rest, as in playback), each frame drawn at the film's size and sent to the host, which writes the frames,
+ * the work's sound and, where ffmpeg is installed, an MP4 (src/host/film.ts). Deterministic: the same revision
+ * gives the same frames. A second press stops it.
+ */
+// for browser checks: film the n-th mesh lane at another rate or size than the button's
+;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number) =>
+  filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height)
+async function filmLane(el: HTMLElement, fps: number, width: number, height: number): Promise<void> {
+  const x = el as any, w = x.__data
+  if (!view || !w || w.out?.kind !== 'mesh') return
+  if (x.__film) { x.__film.stop = true; return }
+  const film = x.__film = { stop: false }
+  const info = el.querySelector('.v')!, keepT = t01, dur = view.content.clock.duration_s
+  const head = view.head
+  try {
+    if (!el.classList.contains('studio')) { el.dataset.studioView = 'on'; paintLane(el) }
+    const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash })
+    if (!start.ok) throw new Error(start.message)
+    const n = start.frames as number
+    const frame = (resolve: () => void) => requestAnimationFrame(() => resolve())
+    const settle = async () => {
+      // the motion at this frame's step, then one studio paint begun after it
+      for (let k = 0; k < 6000; k++) {
+        const ms = x.__motion, mo = isMeshView(w.node) ? motionOf(w.node) : null
+        const moving = mo && ms && ms.key && (ms.busy || ms.step !== Math.floor(viewTime() * mo.hz + 1e-9))
+        if (!moving && !x.__studioBusy) break
+        await new Promise<void>(frame)
+      }
+      const need = (x.__studioSeq ?? 0) + 1
+      paintLane(el)
+      for (let k = 0; k < 6000 && (x.__studioDone ?? 0) < need; k++) await new Promise<void>(frame)
+    }
+    for (let i = 0; i < n; i++) {
+      if (film.stop) { await api(`/api/film/${start.id}/cancel`, {}); info.textContent = '영상 내보내기를 멈췄습니다'; return }
+      t01 = Math.min(1, (i / fps) / dur)
+      paintLane(el)
+      await settle()
+      const [yaw, pitch, tint, scale] = x.__studioArgs
+      const url = await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
+      const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0))
+      const r = await fetch(`/api/film/${start.id}/frame/${i}`, { method: 'POST', headers: { 'content-type': 'image/png', 'x-renat-human': '1' }, body: bytes })
+      if (!r.ok) throw new Error((await r.json()).message)
+      info.textContent = `영상 ${i + 1}/${n} 프레임`
+    }
+    const done = await api(`/api/film/${start.id}/finish`, {})
+    if (!done.ok) throw new Error(done.message)
+    x.__filmMsg = `영상: ${done.frames} 프레임 · ${done.mp4 ? 'MP4' : '프레임과 소리(ffmpeg 없음)'} · ${done.dir}`
+    if (done.problems?.length) showSilent(done.problems)
+  } catch (e) { el.querySelector('.why')!.textContent = `영상 내보내기 실패: ${(e as Error).message}` }
+  finally {
+    x.__film = null; t01 = keepT; paintLane(el)
+    // the result stays readable (the lane's own text comes back on its next paint)
+    if (x.__filmMsg) { el.querySelector('.why')!.textContent = x.__filmMsg; x.__filmMsg = null }
+  }
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
