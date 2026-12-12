@@ -76,9 +76,19 @@ const SAFE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
 export interface Capture { id: string; label: string; revision: number; hash: string; from_s: number; to_s: number; by: string; at: string; sound: 'recomputed from the revision' }
 
 /** A node and everything it depends on (delayed connections included): all a measurement of its output needs rendered. */
-function upstreamOf(c: { edges: Record<string, EdgeDoc> }, id: string): Set<string> {
-  const need = new Set([id]), stack = [id]
-  while (stack.length) { const x = stack.pop()!; for (const e of Object.values(c.edges)) if (e.to.node === x && !need.has(e.from.node)) { need.add(e.from.node); stack.push(e.from.node) } }
+function upstreamOf(c: { edges: Record<string, EdgeDoc> }, ...ids: string[]): Set<string> {
+  const need = new Set(ids), stack = [...ids]
+  const inputs = new Map<string, string[]>()
+  for (const e of Object.values(c.edges)) {
+    let list = inputs.get(e.to.node)
+    if (!list) { list = []; inputs.set(e.to.node, list) }
+    list.push(e.from.node)
+  }
+  while (stack.length) {
+    for (const source of inputs.get(stack.pop()!) ?? []) {
+      if (!need.has(source)) { need.add(source); stack.push(source) }
+    }
+  }
   return need
 }
 
@@ -102,6 +112,7 @@ export class Session extends EventEmitter {
   readonly engine: Engine
   readonly proposals = new Map<string, Proposal>()
   readonly tools = new Map<string, Tool>()
+  private assetGeneration = 0
   private lastRender: { hash: string; result: RenderResult } | null = null
   private rendering: Promise<RenderResult> | null = null
 
@@ -130,6 +141,13 @@ export class Session extends EventEmitter {
       atomicWrite(file + '.damaged-' + randomUUID(), previous)
     }
     atomicWrite(file, bytes)
+    // A missing or damaged recording may have left a failed render cached
+    // under this exact revision. Reimporting it does not change the graph.
+    this.assetGeneration++
+    this.lastRender = null
+    this.lastLoudness = null
+    this.engine.invalidate()
+    this.sweepEngine?.invalidate()
     return { hash, samples: f.length }
   }
   asset(hash: string): Buffer | null {
@@ -666,15 +684,49 @@ export class Session extends EventEmitter {
     return Float32Array.from(r.vertices)
   }
 
+  /** An offline bounce must not silently substitute silence or stale previews.
+   * Check only the speaker dependencies, including delayed edges. Recheck the
+   * referenced files even on a cache hit: they live outside the revision. */
+  private audioDependencies(content: WorkContent): Set<string> {
+    const reg = this.store.registry
+    const speakers = Object.values(content.nodes).filter(n =>
+      reg.get(n.module)?.manifest.module.id === 'renat.prim.audio_out').map(n => n.id)
+    const needed = upstreamOf(content, ...speakers)
+    const verified = new Set<string>()
+    for (const id of needed) {
+      const node = content.nodes[id]!
+      const entry = reg.get(node.module)
+      if (!entry) throw new Error('missing audio dependency: ' + id)
+      if (!entry.manifest.capabilities.includes('signal.asset')) continue
+      const hash = String(resolveParams(entry.manifest, node.params)['asset'] ?? '')
+      if (!hash || verified.has(hash)) continue // an unassigned take is intentionally silent
+      if (!this.asset(hash)) throw new Error('missing recording at ' + id + ': ' + hash.slice(0, 12))
+      verified.add(hash)
+    }
+    return needed
+  }
+
+  private checkAudioRender(r: RenderResult, needed: Set<string>, partial = false): void {
+    for (const id of needed) {
+      const result = r.nodes[id]
+      if (!result && partial) continue // native nodes will run in the realtime plan
+      if (!result || result.stale || !['ok', 'cached'].includes(result.status)) {
+        throw new Error('audio dependency ' + id + ' failed: ' + (result?.error ?? 'unavailable or stale'))
+      }
+    }
+  }
+
   async audio(hash?: string): Promise<{ left: Float64Array; right: Float64Array; rate: number; revisionHash: string }> {
     const head = this.store.current.head
     const content = hash && hash !== head.hash ? this.store.load(hash) : this.store.current.content
+    const needed = this.audioDependencies(content)
     // Rust first: the realtime plan (batch only for what the audio thread cannot run) rendered natively.
     // Same speaker output as the TypeScript path (scripts/rust-golden.ts, test/rust-engine.test.ts).
     const rust = this.rustEngine()
     if (rust) {
       try {
         const partial = hash && hash !== head.hash ? await this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry) }) : await this.renderForRealtime()
+        this.checkAudioRender(partial, needed, true)
         const plan = buildRtPlan(content, this.store.registry, partial, true)
         const n = Math.round(plan.audio_hz * content.clock.duration_s)
         const r = await rust.render(plan, n, 128)
@@ -682,7 +734,10 @@ export class Session extends EventEmitter {
         return { left: Float64Array.from(r.left), right: Float64Array.from(r.right), rate: plan.audio_hz, revisionHash: hash ?? head.hash }
       } catch (e) { this.lastAudioEngine = { engine: 'ts', reason: (e as Error).message } }
     } else this.lastAudioEngine = { engine: 'ts', reason: this.rustFailed ?? (process.env.RENAT_RUST === '0' ? 'RENAT_RUST=0' : RustEngine.whyNot ?? 'no Rust engine') }
-    const r = hash && hash !== head.hash ? await this.engine.render(content) : await this.render()
+    // An edit may have arrived while the Rust path was awaiting a response.
+    // Keep the requested revision even when falling back to the batch renderer.
+    const r = (hash ?? head.hash) !== this.store.current.head.hash ? await this.engine.render(content) : await this.render()
+    this.checkAudioRender(r, needed)
     const rate = domainRate(content.clock, 'audio'), n = Math.round(rate * content.clock.duration_s)
     const left = new Float64Array(n), right = new Float64Array(n)
     for (const [id, node] of Object.entries(content.nodes)) {
@@ -927,13 +982,15 @@ export class Session extends EventEmitter {
     if (this.lastRender?.hash === head.hash) return this.lastRender.result
     if (this.rendering) await this.rendering.catch(() => undefined)
     if (this.lastRender?.hash === head.hash) return this.lastRender.result
-    this.rendering = this.engine.render(content).then(r => ({ ...r, hash: head.hash }))
+    const generation = this.assetGeneration
+    const task = this.engine.render(content).then(r => ({ ...r, hash: head.hash }))
+    this.rendering = task
     try {
-      const result = await this.rendering
-      if (this.store.current.head.hash === head.hash) this.lastRender = { hash: head.hash, result }
+      const result = await task
+      if (generation === this.assetGeneration && this.store.current.head.hash === head.hash) this.lastRender = { hash: head.hash, result }
       return result
     } finally {
-      this.rendering = null
+      if (this.rendering === task) this.rendering = null
     }
   }
 
