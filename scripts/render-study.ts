@@ -11,11 +11,10 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { lowerAct, lowerActReady } from '../src/core/act.ts'
 import { measure } from '../src/core/loudness.ts'
-import { rasterize, unitNormals } from '../src/core/meshref.ts'
+import { referenceView } from '../src/host/reference-view.ts'
 import { encodeWav } from '../src/core/wav.ts'
 import type { Op } from '../src/core/types.ts'
 import { Session } from '../src/host/session.ts'
-import { hueTint } from '../src/ui/gpu.ts'
 
 const digest = (x: string | Uint8Array) => createHash('sha256').update(x).digest('hex')
 const origin = 'tool:study'
@@ -36,60 +35,25 @@ async function apply(s: Session, text: string, label: string): Promise<Op[]> {
   return r.ops
 }
 
-/** Prepare the actual displayed mesh and fields once, for a study or an independent replay. */
-export function studyView(s: Session, rendered: Awaited<ReturnType<Session['render']>>, view: string) {
+/** One observation path for the editor's native fields, probes and study media. */
+export async function studyView(s: Session, view: string) {
   const { content, head } = s.store.current
-  assert.equal(rendered.hash, head.hash)
-  const { rate_hz: cr, duration_s: seconds, frame_hz: fps } = content.clock
-  if (!fps || !Number.isSafeInteger(fps) || !Number.isSafeInteger(seconds*fps)) throw new Error('expected a complete frame clock')
-  const frames = seconds * fps
-  const moduleOf = (id: string) => content.modules[content.nodes[id]!.module]!.id
-  assert.ok(content.nodes[view] && moduleOf(view) === 'renat.prim.mesh_view', 'expected a mesh view')
-  const params = content.nodes[view]!.params
-  if (params.motion) throw new Error('motion fields require motion state at the displayed step')
-  const out = rendered.nodes[view]!.outputs
-  const mesh = out.shown as { vertices: number[][]; faces: number[][] }
-  assert.ok(mesh?.vertices?.length && mesh?.faces?.length, 'missing geometry')
-  const pos = Float32Array.from(mesh.vertices.flat()), idx = Uint32Array.from(mesh.faces.flat())
-  const normals = unitNormals(pos, idx)
-  const read = (name: string, tick: number) => {
-    const a = out[name + '_now']
-    if (!(a instanceof Float64Array) || !Number.isFinite(a[tick])) throw new Error('absent view channel ' + name)
-    return a[tick]!
-  }
-  const draw = async (i: number) => {
-    if (!Number.isInteger(i) || i < 0 || i >= frames) throw new Error('invalid study frame')
-    const t = i / fps, k = Math.floor(i * cr / fps)
-    const signals = ['s1', 's2', 's3', 's4'].map(x => read(x, k))
-    const field = async (src: string, p: Float32Array = pos, n: Float32Array = normals) => {
-      const value = await s.evalField(src, p, n, t, signals)
-      if (value.length !== pos.length || !value.every(Number.isFinite)) throw new Error('failed vertex field at frame ' + i)
-      return value
-    }
-    const shape = String(params.shape ?? 'p'), colour = String(params.colour ?? '')
-    // Match the view shader: shape and albedo use the original object space.
-    // Light sees the moved surface and its recomputed unit normal, before swell.
-    const moved = shape === 'p' ? undefined : await field(shape)
-    const lights = params.light ? await field(String(params.light), moved ?? pos,
-      moved ? unitNormals(moved, idx) : normals) : undefined
-    return {
-      yaw: .6 + 2 * Math.PI * read('turn', k), pitch: .5, tint: hueTint(read('hue', k)),
-      scale: read('scale', k), swell: read('swell', k),
-      moved, lights, colours: colour ? await field(colour) : undefined,
-    }
-  }
-  return { pos, idx, frames, fps, draw }
+  const fps = content.clock.frame_hz
+  if (!fps || !Number.isSafeInteger(fps) || !Number.isSafeInteger(content.clock.duration_s * fps))
+    throw new Error('expected a complete frame clock')
+  const batch = await referenceView(s, view, head)
+  return { ...batch, fps, frames: content.clock.duration_s * fps }
 }
 
 /** Stream one frame at a time. Rendering a previous project does not compile its Act against new primitives. */
-export async function observeScreen(scene: ReturnType<typeof studyView>, width: number, height: number, sink?: (rgb: Uint8Array) => void) {
-  const { pos, idx, frames } = scene
+export async function observeScreen(scene: Awaited<ReturnType<typeof studyView>>, width: number, height: number, sink?: (rgb: Uint8Array) => void) {
+  const { frames, fps } = scene
   if (![width, height].every(n => Number.isSafeInteger(n) && n >= 32 && n <= 1920) ||
       frames * width * height > 500_000_000) throw new Error('invalid size or study exceeds offline frame budget')
   const pixels = createHash('sha256'), rgb = new Uint8Array(width * height * 3)
   let visibleFrames = 0
   for (let i = 0; i < frames; i++) {
-    const rgba = rasterize(pos, idx, width, height, await scene.draw(i))
+    const { rgba } = await scene.frame(i / fps, { width, height })
     for (let j = 0, b = 0; j < rgba.length; j += 4) {
       rgb[b++] = rgba[j]!; rgb[b++] = rgba[j + 1]!; rgb[b++] = rgba[j + 2]!
     }
@@ -115,34 +79,25 @@ export async function renderStudy(dir: string, score: string, edit: string | nul
     const change = edit === null ? [] : await apply(s, edit, 'candidate')
     const { head, content } = s.store.current
     if (change.length) assert.notEqual(head.hash, base.hash, 'candidate did not change the work')
-    const rendered = await s.render()
-    assert.equal(rendered.hash, head.hash)
-    for (const id of Object.keys(content.nodes)) {
-      const node = rendered.nodes[id]
-      if (!node || !['ok', 'cached'].includes(node.status) || node.stale) throw new Error(id + ': ' + (node?.error ?? 'missing/stale output'))
-    }
-    const moduleOf = (id: string) => content.modules[content.nodes[id]!.module]!.id
-    const speakers = Object.keys(content.nodes).filter(k => moduleOf(k) === 'renat.prim.audio_out')
-    assert.ok(speakers.length, 'no speaker')
     const { rate_hz: cr, duration_s: seconds, frame_hz: fps } = content.clock
     assert.ok(fps && Number.isSafeInteger(fps) && Number.isSafeInteger(seconds * fps) && Number.isSafeInteger(cr / fps), 'use full frames and integral control ticks per frame')
     const frames = seconds * fps
     if (frames * width * height > 500_000_000) throw new Error('study exceeds offline frame budget')
-    const scene = studyView(s, rendered, view)
+    const scene = await studyView(s, view)
     const art = await s.completeAudio()
     assert.equal(art.revisionHash, head.hash)
     const sr = art.rate
     const wave = encodeWav([art.left, art.right], sr, 16)
     const levels = measure(art.left, art.right, sr)
     let batchPeakError = 0
-    for (const [channel, samples] of [['out_left', art.left], ['out_right', art.right]] as const) {
-      assert.equal(samples.length, seconds * sr)
-      const sources = speakers.map(id => rendered.nodes[id]!.outputs[channel])
-      for (const x of sources) assert.ok(x instanceof Float64Array && x.length === samples.length)
-      for (let i = 0; i < samples.length; i++) {
-        let v = 0
-        for (const x of sources) v += (x as Float64Array)[i]!
-        batchPeakError = Math.max(batchPeakError, Math.abs(samples[i]! - v))
+    assert.equal(art.left.length, scene.stamp.samples)
+    assert.equal(art.right.length, scene.stamp.samples)
+    assert.equal(sr, scene.stamp.audioRate)
+    for (let start = 0; start < art.left.length; start += 65536) {
+      const { left, right } = scene.stereo(start, Math.min(start + 65536, art.left.length))
+      for (let i = 0; i < left.length; i++) {
+        batchPeakError = Math.max(batchPeakError, Math.abs(left[i]! - art.left[start+i]!),
+          Math.abs(right[i]! - art.right[start+i]!))
       }
     }
     assert.ok(Number.isFinite(batchPeakError), 'non-finite speaker output')

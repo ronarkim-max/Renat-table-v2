@@ -34,7 +34,7 @@ export async function verifyStudy(dir: string) {
     if (!wav.ok) throw new Error(wav.message)
     assert.equal(wav.revisionHash, head.hash)
     assert.equal(hash(wav.bytes), rec.media.wav, 'replayed WAV')
-    const scene = studyView(s, await s.render(), rec.screen.view)
+    const scene = await studyView(s, rec.screen.view)
     assert.equal(scene.frames, rec.screen.frames)
     assert.equal(scene.fps, rec.screen.fps)
     const out = await observeScreen(scene, rec.screen.width, rec.screen.height)

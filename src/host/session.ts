@@ -766,6 +766,22 @@ export class Session extends EventEmitter {
     return problems
   }
 
+  /** Verify external inputs at acquisition even on a warm render. A batch
+   * opened earlier remains a snapshot, not evidence of present disk health. */
+  async observeBatch(outputs: string[]): Promise<RenderResult> {
+    const { head, content } = this.store.current
+    const result = await this.render()
+    const now = this.store.current.head
+    if (head.revision !== now.revision || head.hash !== now.hash || result.hash !== head.hash)
+      throw new Error('stale observation')
+    this.observedDependencies(content, outputs)
+    for (const id of Object.keys(content.nodes)) {
+      const r = result.nodes[id]
+      if (!r || r.stale || (r.status !== 'ok' && r.status !== 'cached')) throw new Error('incomplete render at ' + id)
+    }
+    return result
+  }
+
   private checkMeasuredRender(r: RenderResult, needed: Set<string>): void {
     const issue = this.pathProblems(r, needed)[0]
     if (issue) throw new Error('output dependency ' + issue.node + ' failed: ' + issue.message)

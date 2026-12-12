@@ -48,25 +48,40 @@ export async function referenceView(session: Session, view: string, expected: Ve
   if (!man || man.module.id !== 'renat.prim.mesh_view') throw new Error('expected mesh_view')
   const params = nodeParams(man, content.nodes[view]!)
   const src = (key: string) => String(params[key] ?? '').trim()
-  // The batch carries the initial mesh for these. Never label it as the
-  // positions at a later playhead. Animated view fields on fixed meshes work.
   if (src('motion')) throw new Error('stepped motion requires a motion replay')
   const input = Object.values(content.edges).find(e => e.to.node === view && e.to.port === 'mesh')
-  if (!input || manifest(input.from.node)?.module.id !== 'renat.prim.sweep_tube') {
-    throw new Error('reference view requires a fixed sweep mesh')
-  }
-
-  const render = await session.render()
-  current()
-  if (render.hash !== hash) throw new Error('wrong render revision')
-  for (const id of Object.keys(content.nodes)) {
-    const r = render.nodes[id]
-    if (!r || r.stale || (r.status !== 'ok' && r.status !== 'cached')) throw new Error('incomplete render at ' + id)
-  }
-  const out = render.nodes[view]!.outputs
-  const { pos, idx } = surface(out.shown)
-  const normals = unitNormals(pos, idx)
+  const source = input && manifest(input.from.node)?.module
+  if (!input || !source || !['renat.prim.sweep_tube', 'renat.prim.field_mesh'].includes(source.id))
+    throw new Error('unsupported reference mesh source')
+  const sourceId = input.from.node
+  const [major, minor, patch] = source.version.split('.').map(Number)
+  // As in the editor, pins before field_mesh@0.1.2 stay at their authored form.
+  let timed = source.id === 'renat.prim.field_mesh' &&
+    (major! > 0 || minor! > 1 || (minor === 1 && patch! >= 2))
   const speakers = Object.keys(content.nodes).filter(id => manifest(id)?.module.id === 'renat.prim.audio_out')
+  const render = await session.observeBatch([view, ...speakers])
+  current()
+  const out = render.nodes[view]!.outputs
+  const rest = surface(out.shown)
+  const restNormals = unitNormals(rest.pos, rest.idx)
+  async function meshAt(at: number) {
+    if (timed) {
+      const sample = await session.fieldMeshAt(sourceId, at)
+      current()
+      if (!sample.ok) throw new Error(sample.error)
+      if (sample.uses_time) {
+        const { vertices: v, faces: f } = sample
+        const pos = Float32Array.from(v)
+        if (pos.length % 3 || f.length % 3 || !pos.every(Number.isFinite) ||
+            !f.every(i => Number.isInteger(i) && i >= 0 && i < pos.length / 3))
+          throw new Error('invalid timed geometry')
+        const idx = Uint32Array.from(f)
+        return { pos, idx, normals: unitNormals(pos, idx) }
+      }
+      timed = false
+    }
+    return { ...rest, normals: restNormals }
+  }
   const stamp = Object.freeze({ revision, hash, view, duration, rate, audioRate, samples })
   function stereo(start = 0, end = samples) {
     current()
@@ -88,7 +103,7 @@ export async function referenceView(session: Session, view: string, expected: Ve
     return { stamp, start, end, left, right }
   }
 
-  async function frame(at: number, { width, height, yaw = 0.6, pitch = 0.5 }: Camera) {
+  async function sample(at: number, { width, height, yaw = 0.6, pitch = 0.5 }: Camera) {
     current()
     if (!Number.isFinite(at) || at < 0 || at >= duration) throw new RangeError('time outside work')
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
@@ -107,17 +122,32 @@ export async function referenceView(session: Session, view: string, expected: Ve
       if (v.length !== p.length || !v.every(Number.isFinite)) throw new Error('invalid view field')
       return v
     }
+    const { pos, idx, normals } = await meshAt(at)
+    current()
     const moved = src('shape') && src('shape') !== 'p' ? await field(src('shape'), pos, normals) : undefined
     // As in the workspace vertex shader, colour sees the surface at rest.
     // Light sees the deformed surface and its recomputed normals.
     const colours = src('colour') ? await field(src('colour'), pos, normals) : undefined
     const lights = src('light') ? await field(src('light'), moved ?? pos, moved ? unitNormals(moved, idx) : normals) : undefined
     current()
-    const rgba = rasterize(pos, idx, width, height, {
+    const draw = {
       yaw: yaw + control('turn') * 2 * Math.PI, pitch, tint: hueTint(control('hue')),
       scale: control('scale'), swell: control('swell'), moved, colours, lights
-    })
+    }
+    return { stamp, at, tick, width, height, yaw, pitch, pos, idx, draw }
+  }
+  async function frame(at: number, camera: Camera) {
+    const { tick, width, height, yaw, pitch, pos, idx, draw } = await sample(at, camera)
+    current()
+    const rgba = rasterize(pos, idx, width, height, draw)
     return { stamp, at, tick, width, height, yaw, pitch, rgba }
   }
-  return { stamp, stereo, frame }
+  // The offline material comparison may take an isolated copy at the same
+  // instant. Never let a consumer mutate the cached rest geometry.
+  async function geometry(at: number, camera: Camera) {
+    const result = await sample(at, camera)
+    current()
+    return { ...result, pos: result.pos.slice(), idx: result.idx.slice() }
+  }
+  return { stamp, stereo, frame, geometry }
 }
