@@ -78,7 +78,7 @@ async function realtime(voices: number, secs: number, during?: (stop: () => bool
  * Measures frame pacing, how many frames saw new audio data, and how far the drawn audio time is ahead
  * of what the speaker is playing (tap time − getOutputTimestamp().contextTime).
  */
-async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio = false) {
+async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number, studio: false | 'full' | 'no-ao' | 'no-ao-no-shadow' | true = false) {
   const p = await (await fetch(`/plan?voices=${voices}&view=1`)).json()
   if (!p.mesh) return { error: 'no mesh in plan' }
   const isolated = (globalThis as any).crossOriginIsolated === true
@@ -96,6 +96,8 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number,
     sr = new StudioRenderer(c2, undefined, mr.gpuDevice)
     sr.setMesh(new Float32Array(p.mesh.vertices), new Uint32Array(p.mesh.faces))
     await sr.whenReady()
+    if (studio === 'no-ao' || studio === 'no-ao-no-shadow') sr.setPost('smaa')
+    if (studio === 'no-ao-no-shadow') sr.setShadows(false)
   }
   const upload_ms = performance.now() - t0
   const triangles = p.mesh.faces.length / 3
@@ -142,7 +144,7 @@ async function liveView(canvas: HTMLCanvasElement, voices: number, secs: number,
   await timed(ctx.close(), 5000, 'close').catch(() => undefined)
   const f = frames.slice(1)
   return {
-    renderer: studio ? 'studio (Three.js, shared device)' : 'plain', voices, triangles, upload_ms: +upload_ms.toFixed(1), taps: taps.length, frames: f.length, frames_withheld: withheld,
+    renderer: studio ? `studio ${studio === true ? 'full' : studio} (Three.js, shared device)` : 'plain', voices, triangles, upload_ms: +upload_ms.toFixed(1), taps: taps.length, frames: f.length, frames_withheld: withheld,
     frame_interval_ms_median: +med(f).toFixed(2), frame_interval_ms_p95: +pct(f, 0.95).toFixed(2), frame_interval_ms_max: +Math.max(...f).toFixed(2),
     frames_with_new_audio_data_pct: +((fresh / f.length) * 100).toFixed(1), draw_ms_median: +med(draw).toFixed(2), draw_ms_p95: +pct(draw, 0.95).toFixed(2),
     newest_block_lead_over_output_ms_median: lead.length ? +med(lead).toFixed(1) : null, newest_block_lead_over_output_ms_p95: lead.length ? +pct(lead, 0.95).toFixed(1) : null,
@@ -164,6 +166,15 @@ async function run() {
   let mr: MeshRenderer | null = null
   // ?studio: the studio renderer (Three.js) drawing RENAT's deformed form from the compute's own buffers on the
   // same device, against the read-back path: the same picture? how long a frame takes each way?
+  // ?studio-live: where the studio's frame time goes while 64 voices play (the full chain, without occlusion, without
+  // occlusion and shadows, and the plain view)
+  if (dev && qs.has('studio-live')) {
+    for (const v of ['full', 'no-ao', 'no-ao-no-shadow', false] as const) {
+      const k = `live_${v === false ? 'plain' : v}`
+      try { r[k] = await liveView(document.getElementById('cv') as HTMLCanvasElement, 64, 10, v) } catch (e) { r[k] = { error: String(e) } }
+    }
+    await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return
+  }
   if (dev && qs.has('studio')) {
     try { r.studio = await studioCheck(dev) } catch (e) { r.studio = { error: String((e as Error)?.stack ?? e) } }
     // and the studio while 64 voices play (frames, draw time, A/V sync), beside the plain view's same measurement

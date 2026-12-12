@@ -100,6 +100,8 @@ export class StudioRenderer {
     this.pipeline = mode === 'none' ? null : this.post(mode === 'full')
     old?.dispose?.()
   }
+  /** for checks: the key light's shadow on or off */
+  setShadows(on: boolean): void { this.key.castShadow = on; this.mesh.castShadow = on; this.renderer.shadowMap.enabled = on }
   get compatibilityMode(): boolean | null { return (this.renderer.backend as { compatibilityMode?: boolean }).compatibilityMode ?? null }
 
   /** The form: vertices and triangles (rest pose, or as deformed this frame: `pos`/`nrm` are 4 floats per vertex). */
