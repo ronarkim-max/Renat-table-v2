@@ -24,7 +24,7 @@ async function faustReady(c: { nodes: Record<string, { module: string; params: R
   await Promise.all(Object.values(c.nodes).filter(n => c.modules[n.module]?.id === 'renat.prim.faust' && typeof n.params.code === 'string').map(n => ensureFaust(n.params.code as string)))
 }
 import { compileFaust } from './faust.ts'
-import { cancelFilm, filmFrame, finishFilm, startFilm } from './film.ts'
+import { cancelFilm, filmFile, filmFrame, finishFilm, listFilms, startFilm } from './film.ts'
 import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
 import type { RtPlan } from '../core/rtgraph.ts'
@@ -199,6 +199,15 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const t = Number(url.searchParams.get('target') ?? -16)
         try { return json(200, await session.loudness(Number.isFinite(t) ? Math.max(-60, Math.min(0, t)) : -16)) }
         catch (e) { return json(409, { ok: false, code: 'render-failed', error: (e as Error).message }) }
+      }
+      // the films of this work (read by anyone with the session: the person and agents)
+      if (req.method === 'GET' && p === '/api/films') return json(200, listFilms(session))
+      const ff = req.method === 'GET' ? p.match(/^\/api\/films\/([^/]+)\/([^/]+)$/) : null
+      if (ff) {
+        const f = filmFile(session, decodeURIComponent(ff[1]!), ff[2]!)
+        if (!f) return json(404, { error: 'no such film file' })
+        res.writeHead(200, { 'content-type': f.type, 'cache-control': 'private, no-store', 'content-length': String(f.bytes.length) })
+        return res.end(f.bytes)
       }
       // films: the workspace sends frames it drew (its studio view); the host writes them, the sound and an MP4
       // (where ffmpeg is installed) into the work folder's films/. Only the person at the workspace films.

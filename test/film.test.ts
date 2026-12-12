@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Session } from '../src/host/session.ts'
-import { cancelFilm, filmFrame, finishFilm, startFilm } from '../src/host/film.ts'
+import { cancelFilm, filmFile, filmFrame, finishFilm, listFilms, startFilm } from '../src/host/film.ts'
 import { encodePng } from '../src/host/png.ts'
 import type { Op } from '../src/core/types.ts'
 
@@ -50,6 +50,13 @@ test('film: frames in order, the work\'s sound, an MP4 where ffmpeg is; tied to 
     const meta = JSON.parse(readFileSync(join(done.dir, 'film.json'), 'utf8'))
     assert.equal(meta.hash, head.hash); assert.equal(meta.frames, 5); assert.equal(meta.fps, 10)
     assert.deepEqual(meta.camera, { yaw: 0.25, pitch: 0.4 }, 'the angle it was filmed from, to make it again')
+    // listed with its revision, the current one; its files served, nothing outside its folder
+    const list = listFilms(s)
+    assert.equal(list.length, 1); assert.equal(list[0]!.id, done.id); assert.equal(list[0]!.current, true); assert.equal(list[0]!.frames, 5)
+    assert.equal(filmFile(s, done.id, 'sound.wav')?.type, 'audio/wav')
+    assert.equal(filmFile(s, done.id, '../film.json'), null)
+    assert.equal(filmFile(s, '..', 'film.json'), null)
+    assert.equal(filmFile(s, done.id, 'secret.txt'), null)
     const ff = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0
     assert.equal(done.mp4, ff, 'an MP4 exactly when ffmpeg is installed')
     if (ff) {

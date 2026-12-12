@@ -6,8 +6,8 @@
  * a film never mixes two versions of a work.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { Session } from './session.ts'
 
 type Film = { id: string; dir: string; node: string; fps: number; width: number; height: number; frames: number; next: number; revision: number; hash: string; ext: string; at: string; camera: { yaw: number; pitch: number } | null }
@@ -58,7 +58,7 @@ export function filmFrame(id: string, index: number, bytes: Uint8Array): { ok: t
 }
 
 export async function finishFilm(session: Session, id: string):
-  Promise<{ ok: true; dir: string; frames: number; mp4: boolean; seconds: number; problems: { node: string; message: string }[]; encoder?: string } | { ok: false; message: string }> {
+  Promise<{ ok: true; id: string; dir: string; frames: number; mp4: boolean; seconds: number; problems: { node: string; message: string }[]; encoder?: string } | { ok: false; message: string }> {
   const f = films.get(id)
   if (!f) return { ok: false, message: 'unknown film' }
   const head = session.store.current.head
@@ -86,11 +86,37 @@ export async function finishFilm(session: Session, id: string):
     frames: f.frames, seconds, frame_files: `frame-%05d.${f.ext}`, sound: wav.ok ? 'sound.wav' : null, mp4: mp4 ? 'film.mp4' : null, encoder: encoder ?? null,
     started: f.at, finished: new Date().toISOString(), problems
   }, null, 1))
-  return { ok: true, dir: f.dir, frames: f.frames, mp4, seconds, problems, ...(encoder ? { encoder } : {}) }
+  return { ok: true, id: basename(f.dir), dir: f.dir, frames: f.frames, mp4, seconds, problems, ...(encoder ? { encoder } : {}) }
 }
 
 export function cancelFilm(id: string): { ok: true } {
   const f = films.get(id)
   if (f) { films.delete(id); rmSync(f.dir, { recursive: true, force: true }) }
   return { ok: true }
+}
+
+/** The films in the work's folder (newest first), as their records say; a film without a record is unfinished. */
+export function listFilms(session: Session): { id: string; work: string; revision: number; hash: string; node: string; fps: number; width: number; height: number; frames: number; seconds: number; mp4: boolean; finished: string; current: boolean }[] {
+  const root = join(session.store.dir, 'films')
+  if (!existsSync(root)) return []
+  const head = session.store.current.head
+  const out = []
+  for (const d of readdirSync(root)) {
+    const f = join(root, d, 'film.json')
+    if (!existsSync(f)) continue
+    try {
+      const m = JSON.parse(readFileSync(f, 'utf8'))
+      out.push({ id: d, work: m.work, revision: m.revision, hash: m.hash, node: m.node, fps: m.fps, width: m.width, height: m.height, frames: m.frames, seconds: m.seconds, mp4: !!m.mp4, finished: m.finished, current: m.hash === head.hash })
+    } catch { /* a damaged record: not listed */ }
+  }
+  return out.sort((a, b) => (a.finished < b.finished ? 1 : -1))
+}
+
+/** One file of a film (its MP4, sound or a frame), by the film's folder name; nothing outside that folder. */
+export function filmFile(session: Session, id: string, name: string): { bytes: Uint8Array; type: string } | null {
+  if (!/^[^/\\]+$/.test(id) || id === '.' || id === '..' || !/^(film\.mp4|sound\.wav|film\.json|frame-\d{5}\.(png|jpg))$/.test(name)) return null
+  const p = join(session.store.dir, 'films', id, name)
+  if (!existsSync(p)) return null
+  const type = name.endsWith('.mp4') ? 'video/mp4' : name.endsWith('.wav') ? 'audio/wav' : name.endsWith('.json') ? 'application/json' : name.endsWith('.png') ? 'image/png' : 'image/jpeg'
+  return { bytes: new Uint8Array(readFileSync(p)), type }
 }

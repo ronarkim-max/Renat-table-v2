@@ -1081,13 +1081,19 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
     }
     const done = await api(`/api/film/${start.id}/finish`, {})
     if (!done.ok) throw new Error(done.message)
-    x.__filmMsg = `영상: ${done.frames} 프레임 · ${done.mp4 ? 'MP4' : '프레임과 소리(ffmpeg 없음)'} · ${done.dir}`
+    x.__filmMsg = `영상: ${done.frames} 프레임 · ${done.mp4 ? 'MP4' : '프레임과 소리(ffmpeg 없음)'} · ${done.dir}`; x.__filmId = done.id; x.__filmMp4 = done.mp4
     if (done.problems?.length) showSilent(done.problems)
   } catch (e) { el.querySelector('.why')!.textContent = `영상 내보내기 실패: ${(e as Error).message}` }
   finally {
     x.__film = null; t01 = keepT; paintLane(el)
     // the result stays readable (the lane's own text comes back on its next paint)
-    if (x.__filmMsg) { el.querySelector('.why')!.textContent = x.__filmMsg; x.__filmMsg = null }
+    if (x.__filmMsg) {
+      const why = el.querySelector('.why')!
+      why.textContent = x.__filmMsg
+      // the film itself, to watch (the host serves it from the work's folder)
+      if (x.__filmId && x.__filmMp4) { const a = document.createElement('a'); a.href = `/api/films/${encodeURIComponent(x.__filmId)}/film.mp4`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = ' 영상 보기'; why.append(a) }
+      x.__filmMsg = null
+    }
   }
 }
 
