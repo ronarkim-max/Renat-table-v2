@@ -350,3 +350,11 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
 - 결과: marimba 87 → 22 ms, zita 49 → 13 ms(1 오디오초당). TS와 비트 단위로 같다.
 - 지키는 것: 기본 빌드와 wasm32는 wasmi다. 콜백 안에서 컴파일하지 않는다. PC에서 JIT 엔진으로 같은 시험을 돌린다.
 - 근거 자료: [evidence/fusion-2026-12-12/faust-native-performance.md](../evidence/fusion-2026-12-12/faust-native-performance.md).
+
+## V2-IMPL-29 시뮬레이션과 렌더는 한 장치의 같은 버퍼를 쓴다: 복사 없는 스튜디오, 알갱이 (2026-12-12)
+
+- 근거: 사용자 지시(16:07) "처음부터 하나였던 것처럼", "불필요한 GPU·CPU 데이터 왕복 최소화". 스튜디오(V2-IMPL-27)는 매 프레임 변형 결과를 CPU로 읽어 다시 올렸고, 움직이는 무리는 늘어진 관 삼각형으로 보였다.
+- 결정: Three.js에 RENAT의 GPUDevice를 준다. 변형 패스(위치·법선·색 한 번에)의 버퍼와 움직임 상태 버퍼를 Three.js가 그대로 그린다. 무리는 `mesh_view` 0.1.15 `grain`으로 점마다 인스턴스 알갱이(Niagara식: 시뮬레이션 데이터를 직접 그림). 장치가 다르면 한 번 읽어 온다.
+- 지키는 것: 움직임 계산은 RENAT 하나뿐이다(렌더러 쪽 두 번째 시뮬레이션 없음). 새 의존성 없음. `grain` 기본 0이라 옛 작품은 그대로다(0.1.14 보관).
+- 근거 자료: [evidence/grains-2026-12-12](../evidence/grains-2026-12-12/README.md). 아직: PC WebGPU에서 두 경로 그림 비교와 프레임 시간.
+
