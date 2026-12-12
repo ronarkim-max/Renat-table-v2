@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderStudy } from '../scripts/render-study.ts'
+import { verifyStudy } from '../scripts/replay-study.ts'
 import { Session } from '../src/host/session.ts'
 import { tmp } from './helpers.ts'
 
@@ -56,4 +57,19 @@ test('absent output, unsupported view simulation and a no-op never get a complet
     await assert.rejects(renderStudy(dir, text, edit, view, 64, 64))
     assert.equal(existsSync(join(dir, 'observation.json')), false, id)
   }
+})
+
+test('replay checks rendered pixels and undo in a private working copy', async t => {
+  const dir = join(tmp(t), 'project')
+  const receipt = await renderStudy(dir, SCORE, 'show.scale = 0.74', 'show', 64, 64)
+  const journal = () => readFileSync(join(dir, 'work', 'journal.jsonl'))
+  const before = journal()
+  const report = await verifyStudy(dir)
+  assert.equal(report.undoRedo, true)
+  assert.equal(report.rgb, receipt.media.rgb)
+  assert.deepEqual(journal(), before)
+  receipt.media.rgb = '0'.repeat(64)
+  writeFileSync(join(dir, 'observation.json'), JSON.stringify(receipt))
+  await assert.rejects(verifyStudy(dir), /replayed pixels/)
+  assert.deepEqual(journal(), before)
 })
