@@ -1,5 +1,8 @@
 # AQB-001 — Artistic Quality Benchmark
 
+## 2026-12-12 — 실제 작품의 감각·비평·변혁적 표현 (implementation guidance)
+[공동 창작 품질 워크플로](ARTISTIC_QUALITY_WORKFLOW.md)를 참고하여 실제 작품의 렌더→감각 관측→비평→revision 후보→독립 감상 비교를 기존 AQB에 연결한다. 기술/형식/감각·정서/개념/독창성/표현 공간 확장을 맥락별로 분리하며 고정 단일 미학 점수 금지. AI가 실제로 보거나 듣지 않은 경우 표시하고 의도된 왜곡/불연속과 결함을 구분. 기존 잠금 기준/전문 비교/하드 게이트 변경 없음. Q5는 기존 표현 체계의 실질적 확장·대안의 어려움/재사용 증거가 필요하며 세계 최초 단정 금지. 실제 융합 시험은 개발 증거이지 정식 AQB 전문 품질 인증이 아니다. 현재 정식 AQB 보정/전문 품질 비교 미검증.
+
 ## VEP and initial vertical paths (2026-12-06)
 The shared [development order](ROADMAP.md) supersedes earlier scheduling, not locked test criteria. A (real-time audio/visual) must first run/edit/save/reopen without AI; P2 ACS/LCE evaluated in real creation, P3 professional quality. B (procedural geometry, physics, optics, materials, light, final render) at P4 must reuse the same graph/time/ABI/edit contract, record exceptions and reuse evidence. No hardcoded demos. Test sample accuracy, anti-aliasing/oversampling, routing/mix/PDC/spatial sound, scene-linear color/HDR/tone mapping/compositing, geometry/material/light/optics/solver stability, non-destructive localized overrides and preservation on regeneration. ACES/OCIO, Cycles, libpd/Faust, GPU/solver libraries are candidates, not selected dependencies. Fixed-time matched same-creator/counterbalanced comparisons and quality ceiling are separate; blinded independent assessment of craft, expression, novelty and technical quality separately; expertise/familiarity confounds reported. VEP does not permanently restrict depth to A/B, and Q5 novelty cannot compensate for lower professional quality. No measured parity claimed.
 
