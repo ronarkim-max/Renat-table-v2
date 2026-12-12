@@ -1,6 +1,6 @@
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
-import { meshFeatures, meshPreview, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
+import { meshFeatures, meshPreview, partials, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { measure, measure as measureLoudness } from '../core/loudness.ts'
@@ -641,10 +641,13 @@ export class Session extends EventEmitter {
     }
     const ps = seg.map(x => x.pitch_hz).filter((x): x is number => x !== null).sort((x, y) => x - y)
     f.pitch_hz = ps.length * 2 > seg.length ? ps[ps.length >> 1]! : null // one stretch can land on a change of note
+    // the strongest partials of the loudest stretch (audio): more than one pitch says what an inharmonic body is
+    let loud = 0; seg.forEach((x, i) => { if (x.rms_db > seg[loud]!.rms_db) loud = i })
+    const parts = audio && Number.isFinite(seg[loud]?.rms_db) && seg[loud]!.rms_db > -60 ? partials(v, rate, loud * len, len, 3) : []
     const r1 = (x: number | null) => (x === null || !Number.isFinite(x) ? '-' : String(Math.round(x)))
-    const line = `${node}.${op.id} ${op.time_domain} ${Math.round(rate)}/s ${d}s | rms ${r1(f.rms_db)}dB peak ${f.peak.toFixed(2)} pitch ${f.pitch_hz ? Math.round(f.pitch_hz) + 'Hz' : '-'} zc ${Math.round(f.crossings_hz)}Hz | rms/${k}: ${seg.map(x => r1(x.rms_db)).join(' ')}${audio ? ` | pitch/${k}: ${seg.map(x => (x.pitch_hz ? Math.round(x.pitch_hz) : '-')).join(' ')}` : ''} | onsets ${onsets.length}${onsets.length ? ` (${onsets.slice(0, 16).join(' ')}${onsets.length > 16 ? ' …' : ''})` : ''}`
+    const line = `${node}.${op.id} ${op.time_domain} ${Math.round(rate)}/s ${d}s | rms ${r1(f.rms_db)}dB peak ${f.peak.toFixed(2)} pitch ${f.pitch_hz ? Math.round(f.pitch_hz) + 'Hz' : '-'} zc ${Math.round(f.crossings_hz)}Hz | rms/${k}: ${seg.map(x => r1(x.rms_db)).join(' ')}${audio ? ` | pitch/${k}: ${seg.map(x => (x.pitch_hz ? Math.round(x.pitch_hz) : '-')).join(' ')}` : ''}${parts.length ? ` | partials ${parts.map(Math.round).join(' ')}Hz @${loud + 1}` : ''} | onsets ${onsets.length}${onsets.length ? ` (${onsets.slice(0, 16).join(' ')}${onsets.length > 16 ? ' …' : ''})` : ''}`
     const json = (x: typeof f) => ({ ...x, rms_db: Number.isFinite(x.rms_db) ? x.rms_db : null })
-    return { ok: true, line, data: { node, port: op.id, domain: op.time_domain, rate, duration_s: d, ...json(f), segments: seg.map(json), onsets } }
+    return { ok: true, line, data: { node, port: op.id, domain: op.time_domain, rate, duration_s: d, ...json(f), segments: seg.map(json), partials: parts, partials_stretch: parts.length ? loud : null, onsets } }
   }
 
   /** The expression language as a typed GBNF grammar (renat-ir grammar.rs): kind shape (vec3), number, motion. */

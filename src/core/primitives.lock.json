@@ -84,8 +84,8 @@
   "sha256": "746ec4d074085c5144884548964aff802fb0ef275f0e0b79bbf36e38a4fb6618"
  },
  "faust": {
-  "version": "0.1.0",
-  "sha256": "737862f7e2104949ea7b469ab55ac7b70aabf2f4b6fc4b04b1cefd480910dc91"
+  "version": "0.1.1",
+  "sha256": "ac02dbffc6418d594809fdc9a1b3758d4711f43f88ec84d733ad03695002b140"
  },
  "steps": {
   "version": "0.1.1",

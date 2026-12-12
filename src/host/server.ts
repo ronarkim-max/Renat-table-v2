@@ -17,7 +17,12 @@ import { motionSignals, type RenderResult } from '../core/engine.ts'
 import { motionFlagsOfPin } from '../core/contract.ts'
 import { buildRtPlan } from '../core/rtplan.ts'
 import type { ParamValue } from '../core/types.ts'
-import { actDigest, actGbnf, actScope, actSpec, lowerAct, reconcileAct, renderAct } from '../core/act.ts'
+import { actDigest, actGbnf, actScope, actSpec, lowerAct, lowerActReady, reconcileAct, renderAct } from '../core/act.ts'
+import { ensureFaust } from '../core/kernels.ts'
+/** the work's Faust programs compiled, so Act reads their controls by name */
+async function faustReady(c: { nodes: Record<string, { module: string; params: Record<string, unknown> }>; modules: Record<string, { id: string }> }): Promise<void> {
+  await Promise.all(Object.values(c.nodes).filter(n => c.modules[n.module]?.id === 'renat.prim.faust' && typeof n.params.code === 'string').map(n => ensureFaust(n.params.code as string)))
+}
 import { compileFaust } from './faust.ts'
 import { applyOps } from '../core/document.ts'
 import { planSignature } from './plansig.ts'
@@ -352,7 +357,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       // the expression language as a typed grammar (GBNF) for constrained decoding: an AI writes only expressions
       // Table compiles (?kind=shape|number|motion). Read-only; agents may.
       // the work (or the part around some nodes) as Act text, and the lazy help
-      if (req.method === 'GET' && p === '/api/act') { const q = url.searchParams; return text(200, renderAct(session.store.current.content, session.store.registry, { ...(q.get('around') ? { around: q.get('around')!.split(',') } : {}), ...(q.has('depth') ? { depth: Math.max(0, Math.min(8, Number(q.get('depth')))) } : {}) })) }
+      if (req.method === 'GET' && p === '/api/act') { const q = url.searchParams, snapshot = session.store.current.content; await faustReady(snapshot); return text(200, renderAct(snapshot, session.store.registry, { ...(q.get('around') ? { around: q.get('around')!.split(',') } : {}), ...(q.has('depth') ? { depth: Math.max(0, Math.min(8, Number(q.get('depth')))) } : {}) })) }
       if (req.method === 'GET' && p === '/api/probe') {
         const q = url.searchParams, r = await session.probe(q.get('node') ?? '', q.get('port') ?? undefined, Number(q.get('segs') ?? 8))
         return q.get('format') === 'json' ? json(r.ok ? 200 : 409, r) : text(r.ok ? 200 : 409, r.ok ? r.line + '\n' : `${r.code}: ${r.message}\n`)
@@ -422,12 +427,12 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const { content: before, head } = session.store.current
         const scope = b.replace && Array.isArray(b.around) && b.around.length
           ? actScope(before, b.around.map(String), Math.max(0, Math.min(8, Number(b.depth ?? 1)))) : undefined
-        const low = b.replace ? reconcileAct(before, session.store.registry, b.text, scope) : lowerAct(before, session.store.registry, b.text)
+        const low = await lowerActReady(() => b.replace ? reconcileAct(before, session.store.registry, b.text, scope) : lowerAct(before, session.store.registry, b.text))
         if (!low.ok) return json(422, { ok: false, code: 'act-error', errors: low.errors })
-        const stale = base.hash !== head.hash || base.revision !== head.revision
+        const stale = base.hash !== head.hash || base.revision !== head.revision || head.revision !== session.store.current.head.revision
         // A no-op must not acknowledge someone else's edit and silently advance the caller's base.
         if (!low.ops.length) return stale
-          ? json(409, { ok: false, code: 'stale', message: 'the work changed since the text was read', head })
+          ? json(409, { ok: false, code: 'stale', message: 'the work changed since the text was read', head: session.store.current.head })
           : json(200, { ok: true, head, digest: '' })
         const attempt = { expectedRevision: base.revision, expectedHash: base.hash, origin, ops: low.ops }
         const pv = b.dry ? session.store.preview({ ...attempt, commandId: 'act-dry', label: 'act preview' }) : null

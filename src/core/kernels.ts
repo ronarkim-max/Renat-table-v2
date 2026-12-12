@@ -1,12 +1,13 @@
 /**
- * Native signal kernels — Table's own DSP / control primitives. Pure TypeScript with no imports, so the
- * very same code runs in the host (batch/offline render) and in the AudioWorklet (realtime), giving
+ * Native signal kernels — Table's own DSP / control primitives. Pure TypeScript (its one import is the math
+ * module Faust programs link, itself plain data), so the very same code runs in the host (batch/offline render) and in the AudioWorklet (realtime), giving
  * one implementation and directly comparable output.
  *
  * Realtime contract: all memory is allocated in init(); process() and set() never allocate, block,
  * do I/O or call out. A kernel works at whatever rate its node runs (control or audio); `rate` is given
  * at init. Rate converters (to_audio / to_control) see both rates.
  */
+import { fmathEnv } from './fmath.ts'
 export interface RtKernel {
   /** allocate state for blocks of up to maxBlock output samples */
   init(params: Record<string, any>, seed: number, rate: number, maxBlock: number, inRate?: number): void
@@ -738,7 +739,7 @@ export class Faust implements RtKernel {
     const key = faustKey(String(p.code ?? '')), c = FAUST.get(key)
     if (!c) { this.err = FAUST_ERRORS.get(key) ?? 'Faust program not compiled yet'; return }
     c.module ??= new WebAssembly.Module(c.bytes as BufferSource)
-    const inst = new WebAssembly.Instance(c.module, {})
+    const inst = new WebAssembly.Instance(c.module, { env: fmathEnv() })
     this.ex = inst.exports; this.meta = c.meta
     this.nIn = c.meta.inputs; this.nOut = c.meta.outputs
     // after the DSP: the channel pointer arrays, then one FAUST_SUB-sample buffer per channel
