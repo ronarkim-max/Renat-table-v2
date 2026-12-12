@@ -1059,6 +1059,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
   const head = view.head
   try {
     if (!el.classList.contains('studio')) { el.dataset.studioView = 'on'; paintLane(el) }
+    ;(x.__studio as StudioRenderer | undefined)?.invalidateSky()
     // the camera this lane is seen from (dragged by hand, not part of the work): recorded with the film so it can be made again
     const cam = meshView.get(w.key) ?? { yaw: 0.6, pitch: 0.5 }
     const start = await api('/api/film', { node: w.node, fps, width, height, revision: head.revision, hash: head.hash, camera: { yaw: cam.yaw, pitch: cam.pitch }, blur })

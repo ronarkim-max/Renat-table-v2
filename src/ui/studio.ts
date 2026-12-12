@@ -154,6 +154,8 @@ export class StudioRenderer {
     this.key.intensity = 3.0 * Math.max(0, Math.min(1, Math.sin(e) * 3))
     this.frameLights()
   }
+  /** the next setEnvironment builds the sky anew (a film starts from no earlier sky: the same frames however one got there) */
+  invalidateSky(): void { this.sunEl = NaN; this.sunAz = NaN }
   private pmrem: THREE.PMREMGenerator | null = null
   private roomEnv: THREE.Texture | null = null
   private skyEnv: THREE.Texture | null = null
