@@ -1015,13 +1015,13 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
         sr.hideGrains()
         // one device: the compute writes the deformed form into its buffers, Three.js draws them (no round trip)
         const g = st.deformInPlace(field)
-        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col)
+        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col, g.lit)
         x.__studioPath = g ? 'GPU' : 'rest'
       } else {
         sr.hideGrains()
         // WebGL 2 (no shared device): the deformed form read back once a frame
         const d = field && st ? await st.deformed(field) : null
-        if (d) sr.setDeformed(d.pos, d.nrm, d.col)
+        if (d) sr.setDeformed(d.pos, d.nrm, d.col, d.lit)
         x.__studioPath = d ? 'readback' : 'rest'
       }
       await sr.draw(yaw, pitch, tint, scale)

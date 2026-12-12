@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform } from 'three/tsl'
+import { pass, mrt, output, normalView, vec4, vec3, packNormalToRGB, unpackRGBToNormal, sample, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -107,7 +107,8 @@ export class StudioRenderer {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as ArrayLike<number>[]).flatMap(v => [v[0]!, v[1]!, v[2]!]))
     const idx = faces instanceof Uint32Array ? faces : Uint32Array.from((faces as ArrayLike<number>[]).flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }))
     this.geo.dispose()
-    this.boundPos = this.boundNrm = this.boundCol = null; this.mesh.frustumCulled = true
+    this.boundPos = this.boundNrm = this.boundCol = this.boundLit = null; this.mesh.frustumCulled = true
+    this.useWorkLight(false)
     this.geo = new THREE.BufferGeometry()
     this.geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3))
     this.geo.setIndex(new THREE.BufferAttribute(idx, 1))
@@ -128,9 +129,10 @@ export class StudioRenderer {
    * written by its compute each frame on the same device: no copy to the CPU and back. The buffers are handed to
    * Three.js as the backing store of two interleaved attributes (stride 16, xyz at 0).
    */
-  bindGpuForm(pos: unknown, nrm: unknown, count: number, col: unknown | null = null): void {
+  bindGpuForm(pos: unknown, nrm: unknown, count: number, col: unknown | null = null, lit: unknown | null = null): void {
     this.useVertexColours(col !== null)
-    if (this.boundPos === pos && this.boundNrm === nrm && this.boundCol === col) return
+    this.useWorkLight(lit !== null)
+    if (this.boundPos === pos && this.boundNrm === nrm && this.boundCol === col && this.boundLit === lit) return
     const index = this.geo.getIndex()
     const g = new THREE.BufferGeometry()
     const ip = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4), inr = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4)
@@ -141,10 +143,23 @@ export class StudioRenderer {
     const be = this.renderer.backend as any
     be.get(ip).buffer = pos; be.get(inr).buffer = nrm
     if (col) { const ic = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('color', new THREE.InterleavedBufferAttribute(ic, 3, 0)); be.get(ic).buffer = col }
+    if (lit) { const il = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('lightf', new THREE.InterleavedBufferAttribute(il, 1, 0)); be.get(il).buffer = lit }
     ;(be.get(ip) as any).version = ip.version; (be.get(inr) as any).version = inr.version
     this.geo = g; this.mesh.geometry = g
     this.mesh.frustumCulled = false // the GPU moves it: the CPU bounds would be stale
-    this.boundPos = pos; this.boundNrm = nrm; this.boundCol = col
+    this.boundPos = pos; this.boundNrm = nrm; this.boundCol = col; this.boundLit = lit
+  }
+  private boundLit: unknown = null
+  private workLight = false
+  /**
+   * The work's light expression (gpu.ts light pass: the plain view's 0.25 + 0.75·|n·l| per vertex) multiplies the
+   * base colour; the environment, shadows and occlusion stay physical. Off: the material's colour as it is.
+   */
+  private useWorkLight(on: boolean): void {
+    if (this.workLight === on) return
+    this.workLight = on
+    this.mat.colorNode = on ? vec4(materialColor.mul(attribute('lightf', 'float')), 1.0) : null
+    this.mat.needsUpdate = true
   }
   private boundPos: unknown = null
   private boundNrm: unknown = null
@@ -195,9 +210,16 @@ export class StudioRenderer {
   private grainVmax = uniform(3)
 
   /** This frame's deformed positions and normals (from gpu.ts: 4 floats per vertex). */
-  setDeformed(pos4: Float32Array, nrm4: Float32Array, col4: Float32Array | null = null): void {
+  setDeformed(pos4: Float32Array, nrm4: Float32Array, col4: Float32Array | null = null, lit4: Float32Array | null = null): void {
     const n = Math.min(this.count, pos4.length / 4)
     this.useVertexColours(col4 !== null)
+    if (lit4) {
+      let l = this.geo.getAttribute('lightf') as THREE.BufferAttribute | undefined
+      if (!l || l.count !== this.count) { l = new THREE.BufferAttribute(new Float32Array(this.count), 1); this.geo.setAttribute('lightf', l) }
+      for (let i = 0; i < n; i++) l.setX(i, lit4[i * 4]!)
+      l.needsUpdate = true
+    }
+    this.useWorkLight(lit4 !== null)
     if (col4) {
       let c = this.geo.getAttribute('color') as THREE.BufferAttribute | undefined
       if (!c || c.count !== this.count) { c = new THREE.BufferAttribute(new Float32Array(this.count * 3), 3); this.geo.setAttribute('color', c) }

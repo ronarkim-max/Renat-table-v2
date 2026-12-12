@@ -679,6 +679,31 @@ async function studioCheck(dev: any): Promise<unknown> {
   out.picture_zero_copy = zc.picture
   out.picture_readback = rb.picture
   out.picture_difference = dc.toDataURL('image/png')
+  // the work's light expression in the studio (a light from above): the values drawn in place equal the read-back
+  // ones, and faces turned away from it (sideways) are darker than faces along it (|n·l|, as in the plain view)
+  try {
+    const lf = await rust({ cmd: 'field', src: 'vec3(0.0, 0.0, 1.0)', type: 'v3', name: 'light' })
+    const st = (await MeshRenderer.create(mk(320, 200)))!
+    st.setMesh(verts, faces)
+    const field = { wgsl: '', light: lf.wgsl, t: 0, s: [0, 0, 0, 0] }
+    const g = st.deformInPlace(field)!
+    const rb2 = dev.createBuffer({ size: g.count * 16, usage: 1 | 8 }) // MAP_READ | COPY_DST
+    const enc = st.gpuDevice.createCommandEncoder(); enc.copyBufferToBuffer(g.lit, 0, rb2, 0, g.count * 16); st.gpuDevice.queue.submit([enc.finish()])
+    await rb2.mapAsync(1); const inPlace = new Float32Array(rb2.getMappedRange().slice(0)); rb2.unmap()
+    const d = (await st.deformed(field))!
+    let same = 0, top = 0, nt = 0, bottom = 0, nb = 0, side = 0, ns = 0
+    for (let i = 0; i < g.count; i++) {
+      if (inPlace[i * 4] === d.lit![i * 4]) same++
+      const nz = d.nrm[i * 4 + 2]! / (Math.hypot(d.nrm[i * 4]!, d.nrm[i * 4 + 1]!, d.nrm[i * 4 + 2]!) || 1)
+      if (nz > 0.7) { top += d.lit![i * 4]!; nt++ } else if (nz < -0.7) { bottom += d.lit![i * 4]!; nb++ } else if (Math.abs(nz) < 0.2) { side += d.lit![i * 4]!; ns++ }
+    }
+    const sr = new StudioRenderer(mk(640, 400), undefined, st.gpuDevice)
+    sr.setMesh(verts, faces); await sr.whenReady()
+    sr.bindGpuForm(g.pos, g.nrm, g.count, g.col, g.lit)
+    const pic = await sr.capture(0.6, 0.5, undefined, 1, 640, 400)
+    out.light = { vertices: g.count, in_place_equals_read_back: same, facing_up_mean: +(top / nt).toFixed(3), facing_down_mean: +(bottom / nb).toFixed(3), sideways_mean: +(side / ns).toFixed(3), expected: 'up and down near 1 (|n·l| lights both faces, as the plain view), sideways near 0.25-0.4' }
+    out.picture_light = pic
+  } catch (e) { out.light = { error: String((e as Error)?.stack ?? e) } }
   // grains: a crowd falls on a floor (motion rev 2, as mesh_view 0.1.13+); the grains drawn from the GPU state
   // buffer as it is, against grains placed from the read-back state — the same picture?
   const hz = 240, dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-0.5 / hz))
