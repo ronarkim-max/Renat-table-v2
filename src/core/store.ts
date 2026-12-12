@@ -163,7 +163,11 @@ function opTargets(op: Op): { nodes: string[]; edges: string[] } {
 
 /** Read an append-only JSON-lines file; a torn final line (never acknowledged) is cut off. */
 export function readJsonl<T>(path: string, each: (e: T) => void): void {
-  const raw = readFileSync(path, 'utf8')
+  const bytes = readFileSync(path)
+  // Reject invalid UTF-8, even in a label. An incomplete character can only be
+  // tolerated in an unfinished final record, never in a newline-terminated one.
+  let raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: true })
+  if (Buffer.byteLength(raw) < bytes.length) raw = raw.slice(0, raw.lastIndexOf('\n') + 1)
   const lines = raw.split('\n')
   let goodBytes = 0
   for (const [i, line] of lines.entries()) {
@@ -178,7 +182,7 @@ export function readJsonl<T>(path: string, each: (e: T) => void): void {
     each(e)
     goodBytes += Buffer.byteLength(line) + 1
   }
-  const size = Buffer.byteLength(raw)
+  const size = bytes.length
   if (goodBytes < size) {
     const fd = openSync(path, 'r+')
     try { ftruncateSync(fd, goodBytes); fsyncSync(fd) } finally { closeSync(fd) }

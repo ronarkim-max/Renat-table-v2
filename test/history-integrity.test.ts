@@ -85,6 +85,40 @@ for (const Store of [WorkStore, RustWorkStore]) {
     assert.equal(again.current.head.revision, 2)
   })
 
+  test(name + ': a late retry returns the old receipt without rewinding the current work', options, t => {
+    const d = tmp(t), s = Store.create(d, 'history')
+    t.after(() => s.close())
+    const initial = s.current.head
+    const first = { commandId: 'first', origin: 'human', expectedRevision: initial.revision,
+      expectedHash: initial.hash, label: 'edit', ops: [{ op: 'setClock', rate_hz: 100, duration_s: 9 }] } as const
+    const one = { ...first, ops: [...first.ops] }
+    assert.ok(s.commit(one).ok)
+    const latest = change(s, 11)
+    const receipt = s.commit(one)
+    assert.ok(receipt.ok && receipt.reused && receipt.head.revision === 1)
+    assert.equal(s.current.head.hash, latest)
+    assert.equal(s.current.content.clock.duration_s, 11)
+    const third = change(s, 12)
+    s.close()
+    const re = Store.open(d)
+    t.after(() => re.close())
+    assert.equal(re.current.head.revision, 3)
+    assert.equal(re.current.head.hash, third)
+  })
+
+  test(name + ': committed invalid UTF-8 is rejected with no journal changes', options, t => {
+    const d = tmp(t), s = Store.create(d, 'history')
+    change(s, 9)
+    s.close()
+    const path = join(d, 'journal.jsonl'), bytes = readFileSync(path)
+    const i = bytes.indexOf('edit')
+    assert.ok(i > 0)
+    bytes[i] = 255
+    writeFileSync(path, bytes)
+    assert.throws(() => Store.open(d).close())
+    assert.deepEqual(readFileSync(path), bytes)
+  })
+
   test(name + ': disposal is final, repeated close cannot unlock a later session', options, t => {
     const d = tmp(t), s = Store.create(d, 'history')
     s.close()

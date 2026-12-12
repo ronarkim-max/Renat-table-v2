@@ -12,9 +12,7 @@
 //! or rejects it. An agent undoes or redoes only its own step, and never over a person's move.
 //! A store written by either implementation opens in the other (`test/rust-store.test.ts`).
 //!
-//! Not here yet: the module
-//! registry's admission (the caller passes the registry), the cross-process lock's liveness check
-//! outside Linux.
+//! The caller admits modules and passes the registry.
 
 use crate::document::{apply_ops, content_hash, validate, Registry};
 use serde_json::{json, Map, Value};
@@ -47,6 +45,7 @@ pub struct Store {
     unwritten: std::collections::HashSet<String>,
     run_steps: usize,
     in_run: bool,
+    closed: bool,
 }
 
 /// A continuous change writes a full snapshot at least every this many steps (store.ts CHECKPOINT_STEPS).
@@ -100,7 +99,11 @@ pub fn read_jsonl(path: &Path) -> Result<Vec<Value>, String> {
     // A crash can cut through a UTF-8 character on the unfinished line.
     let raw = match std::str::from_utf8(&bytes) {
         Ok(s) => s,
-        Err(e) if e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap(),
+        Err(e) if e.error_len().is_none() => {
+            let prefix = &bytes[..e.valid_up_to()];
+            let end = prefix.iter().rposition(|&v| v == b'\n').map_or(0, |i| i + 1);
+            std::str::from_utf8(&prefix[..end]).unwrap()
+        },
         Err(e) => return Err(e.to_string()),
     };
     let lines: Vec<&str> = raw.split('\n').collect();
@@ -133,13 +136,20 @@ impl Store {
     fn new(dir: &Path, registry: Registry) -> Store {
         Store { dir: dir.to_path_buf(), registry, journal: vec![], undo: vec![], redo: vec![], by_command: HashMap::new(), pending: vec![], pending_by_command: HashMap::new(),
             pending_by_payload: HashMap::new(), versions: vec![], cache: HashMap::new(), head: Value::Null, recovered: Value::Null,
-            delta_of: HashMap::new(), unwritten: Default::default(), run_steps: 0, in_run: false }
+            delta_of: HashMap::new(), unwritten: Default::default(), run_steps: 0, in_run: false, closed: false }
     }
 
     fn lock(&self) -> Result<(), String> {
         let p = self.dir.join("work.lock");
         match OpenOptions::new().write(true).create_new(true).open(&p) {
-            Ok(mut f) => { let _ = write!(f, "{}", std::process::id()); Ok(()) }
+            Ok(mut f) => {
+                if let Err(e) = write!(f, "{}", std::process::id()) {
+                    drop(f);
+                    let _ = fs::remove_file(&p);
+                    return Err(e.to_string())
+                }
+                Ok(())
+            }
             Err(_) => {
                 let pid: u32 = fs::read_to_string(&p).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
                 if pid == 0 { return Err("work lock is incomplete".into()) }
@@ -150,7 +160,9 @@ impl Store {
         }
     }
     pub fn close(&mut self) {
+        if self.closed { return }
         let _ = self.settle_head(); // (the journal can rebuild it if this fails)
+        self.closed = true;
         let _ = fs::remove_file(self.dir.join("work.lock"));
     }
 
@@ -160,11 +172,16 @@ impl Store {
         fs::create_dir_all(dir.join("modules")).map_err(|e| e.to_string())?;
         let mut s = Store::new(dir, registry);
         s.lock()?;
-        let c = json!({ "schema": "renat.work/0.1", "workId": work_id, "title": title, "clock": { "rate_hz": 100, "duration_s": 8 }, "modules": {}, "nodes": {}, "edges": {}, "surfaces": {} });
-        let h = s.write_snapshot(c)?;
-        s.append(json!({ "seq": 0, "kind": "init", "from": null, "to": h, "at": iso_now(), "origin": "tool:create", "label": "create work" }))?;
-        s.head = json!({ "workId": work_id, "branch": "main", "revision": 0, "hash": h });
-        s.write_head()?;
+        let result: Result<(), String> = (|| {
+            if dir.join("journal.jsonl").exists() { return Err("work already exists".into()) }
+            let c = json!({ "schema": "renat.work/0.1", "workId": work_id, "title": title, "clock": { "rate_hz": 100, "duration_s": 8 }, "modules": {}, "nodes": {}, "edges": {}, "surfaces": {} });
+            let h = s.write_snapshot(c)?;
+            s.append(json!({ "seq": 0, "kind": "init", "from": null, "to": h, "at": iso_now(), "origin": "tool:create", "label": "create work" }))?;
+            s.head = json!({ "workId": work_id, "branch": "main", "revision": 0, "hash": h });
+            s.write_head()?;
+            Ok(())
+        })();
+        if let Err(e) = result { s.close(); return Err(e) }
         Ok(s)
     }
 
@@ -253,6 +270,7 @@ impl Store {
     }
 
     fn write_snapshot(&mut self, c: Value) -> Result<String, String> {
+        if self.closed { return Err("work store is closed".into()) }
         let h = content_hash(&c);
         let p = self.dir.join("snapshots").join(format!("{h}.json"));
         if !p.exists() { atomic_write(&p, &serde_json::to_string(&c).unwrap()).map_err(|e| e.to_string())? }
@@ -307,6 +325,7 @@ impl Store {
         atomic_write(&self.dir.join("work.json"), &txt).map_err(|e| e.to_string())
     }
     fn append(&mut self, e: Value) -> Result<(), String> {
+        if self.closed { return Err("work store is closed".into()) }
         let delta = e.get("delta").is_some_and(truthy);
         // anything but the next step of a continuous change ends it: its last state is written
         if !delta && !self.in_run { self.settle_head()?; }
@@ -316,6 +335,7 @@ impl Store {
         self.replay(e)
     }
     fn append_pending(&mut self, e: Value) -> Result<(), String> {
+        if self.closed { return Err("work store is closed".into()) }
         append_line(&self.dir.join("pending.jsonl"), &e).map_err(|x| x.to_string())?;
         self.replay_pending(e)
     }
@@ -551,6 +571,7 @@ impl Store {
     }
 
     pub fn save_version(&mut self, label: &str, origin: &str) -> Result<Value, String> {
+        if self.closed { return Err("work store is closed".into()) }
         self.settle_head()?; // a saved version stands on its own snapshot, not on the journal
         let h = self.head.clone();
         let hash = h["hash"].as_str().unwrap_or("").to_string();
@@ -767,11 +788,15 @@ fn pid_alive(pid: u32) -> bool {
         // SAFETY: plain Win32 calls on a handle we open and close here
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() { return false }
+            // Access denied is not proof that the other writer went away.
+            if h.is_null() {
+                return std::io::Error::last_os_error().raw_os_error() !=
+                    Some(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER as i32)
+            }
             let mut code = 0u32;
             let ok = GetExitCodeProcess(h, &mut code) != 0;
             CloseHandle(h);
-            ok && code == STILL_ACTIVE as u32
+            !ok || code == STILL_ACTIVE as u32
         }
     }
     #[cfg(all(unix, not(target_os = "linux")))]

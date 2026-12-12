@@ -179,8 +179,15 @@ export class RustWorkStore {
   pending(all = false): PendingCandidate[] { return this.call('pending', { all }) }
   versions(): SavedVersion[] { return this.call('versions') }
 
-  /** a write: every answer but reject's carries the head as it is after it */
-  private write<T>(call: string, args: Record<string, unknown>): T { this.syncRegistry(); const r = this.call(call, args); if (r?.head?.hash) this.head = { ...r.head }; else this.refreshHead(); return r }
+  private write<T>(call: string, args: Record<string, unknown>): T {
+    this.syncRegistry()
+    const r = this.call(call, args)
+    // An idempotent retry returns its original receipt, possibly several revisions
+    // behind the live work. Do not publish that receipt as the current state.
+    if (r?.head?.hash && !r.reused) this.head = { ...r.head }
+    else this.refreshHead()
+    return r
+  }
   commit(cmd: Command): CommitResult { return this.write('commit', { cmd }) }
   commitOrQuarantine(cmd: Command): QuarantineResult { return this.write('commitOrQuarantine', { cmd }) }
   undo(origin = 'human'): CommitResult { return this.write('undo', { origin }) }
