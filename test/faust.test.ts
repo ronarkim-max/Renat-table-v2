@@ -94,3 +94,23 @@ test('the Rust graph runs the same program bytes (wasmi) with the same samples a
   assert.ok(sum > 100, 'Rust side sounds')
   assert.equal(worst, 0, `TS vs Rust: ${worst}`)
 })
+
+test('a checkpoint the Rust engine takes mid-piece continues in the TypeScript graph with the same samples', async t => {
+  const { RustEngine } = await import('../src/host/rust-engine.ts')
+  if (!RustEngine.locate()) return t.skip('renat-engine not built')
+  const s = await piece(t)
+  const plan = JSON.parse(JSON.stringify(buildRtPlan(s.store.current.content, s.store.registry, await s.render(), false)))
+  const eng = new RustEngine(RustEngine.locate()!); t.after(() => eng.close())
+  const at = 0.7, k = Math.round(at * 48000)
+  const r = await eng.request({ cmd: 'seek', plan, at_s: at })
+  const ref = new RtGraph(plan, 128), cont = new RtGraph(plan, 128)
+  assert.ok(cont.importState(r.state), 'the state fits')
+  const L = new Float32Array(128), R = new Float32Array(128), L2 = new Float32Array(128), R2 = new Float32Array(128)
+  for (let i = 0; i < k; i += 128) ref.process([L, R], Math.min(128, k - i))
+  const ts = ref.exportState()
+  const diffs: string[] = []
+  for (const kk of ts.kernels) { const rk = (r.state.kernels as any[]).find(x => x.id === kk.id); for (const f in kk.v) { const a = kk.v[f] as any, b = rk?.v[f]; const sa = JSON.stringify(a instanceof Uint8Array ? Array.from(a) : a), sb = JSON.stringify(b); if (sa !== sb) diffs.push(`${kk.id}.${f}: ${sa.slice(0, 60)} vs ${sb?.slice(0, 60)}`) } }
+  let worst = 0, first = -1
+  for (let i = 0; i < 48000; i += 128) { ref.process([L, R], 128); cont.process([L2, R2], 128); for (let j = 0; j < 128; j++) { const d = Math.abs(L[j]! - L2[j]!); if (d > 0 && first < 0) first = i + j; worst = Math.max(worst, d) } }
+  assert.equal(worst, 0, `first difference ${first}; faust in plan: ${Object.keys(plan.faust ?? {})}; rust kernels: ${(r.state.kernels as any[]).map(x => x.id)}; state differences: ${diffs.join(' | ')}`)
+})

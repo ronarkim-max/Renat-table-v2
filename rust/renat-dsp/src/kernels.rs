@@ -864,13 +864,27 @@ impl Kernel for Faust {
         }
         for k in 0..4 { if let Some(x) = ins.get(2 + k).copied().flatten() { let xn = in_n.get(2 + k).copied().unwrap_or(0); if xn > 0 { self.c_last[k] = x[xn - 1]; self.c_base[k] += xn as f64 } } }
     }
+    fn fields(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("t".into(), json!(self.t as f64)); m.insert("cBase".into(), json!(self.c_base.to_vec())); m.insert("cLast".into(), json!(self.c_last.to_vec()));
+        m.insert("dsp".into(), match (self.store.as_ref(), self.mem, self.c.as_ref()) { (Some(st), Some(mem), Some(c)) => json!(mem.data(st)[..c.size].to_vec()), _ => Value::Null });
+        m
+    }
+    fn set_fields(&mut self, f: &Map<String, Value>) { self.restore(&Value::Object(f.clone())) }
+    fn copy_state(&mut self, from: &dyn Kernel) {
+        let Some(o) = from.as_any().downcast_ref::<Faust>() else { return };
+        self.t = o.t; self.c_base = o.c_base; self.c_last = o.c_last;
+        // the same program (same size): its memory into ours (allocation-free)
+        if let (Some(st), Some(mem), Some(c), Some(ost), Some(omem), Some(oc)) = (self.store.as_mut(), self.mem, self.c.as_ref(), o.store.as_ref(), o.mem, o.c.as_ref()) {
+            if c.size == oc.size { let n = c.size; mem.data_mut(st)[..n].copy_from_slice(&omem.data(ost)[..n]) }
+        }
+    }
     fn restore(&mut self, s: &Value) {
         self.t = s["t"].as_f64().unwrap_or(0.0) as u64;
         if let Some(a) = s["cBase"].as_array() { for k in 0..4 { self.c_base[k] = a.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) } }
         if let Some(a) = s["cLast"].as_array() { for k in 0..4 { self.c_last[k] = a.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) } }
-        if let (Some(store), Some(mem), Some(dsp)) = (self.store.as_mut(), self.mem, s["dsp"].as_array()) {
-            let d = mem.data_mut(store);
-            for (j, v) in dsp.iter().enumerate() { if j < d.len() { d[j] = v.as_u64().unwrap_or(0) as u8 } }
+        if let (Some(store), Some(mem), Some(dsp), Some(c)) = (self.store.as_mut(), self.mem, s["dsp"].as_array(), self.c.as_ref()) {
+            if dsp.len() == c.size { let d = mem.data_mut(store); for (j, v) in dsp.iter().enumerate() { d[j] = v.as_u64().unwrap_or(0) as u8 } }
         }
     }
     fn as_any(&self) -> &dyn Any { self }

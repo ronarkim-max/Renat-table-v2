@@ -139,7 +139,7 @@ const LIVE_EXT = 4096
 export const STATE_FIELDS: Record<string, string[]> = {
   Oscillator: ['phase'], Noise: ['t', 'k'], Integrator: ['y'], Biquad: ['x1', 'x2', 'y1', 'y2'], Delay: ['w', 'buf'],
   Adsr: ['v', 'stage', 'gate'], Slew: ['y'], ToAudio: ['ai', 'cBase', 'last', 'before'], ToControl: ['k', 'ai', 'acc', 'peak', 'cnt', 'held'],
-  Steps: ['idx', 'prev', 'prevR'], Chance: ['k', 'since', 'left', 'prev', 'val'], Place: ['w', 'buf', 'dh', 'qh', 'sx', 'sy', 'sz', 'ux', 'uy', 'uz', 'primed', 'hl', 'hr', 'pn', 'fb', 'fw'],
+  Steps: ['idx', 'prev', 'prevR'], Faust: ['t', 'cBase', 'cLast', 'dsp'], Chance: ['k', 'since', 'left', 'prev', 'val'], Place: ['w', 'buf', 'dh', 'qh', 'sx', 'sy', 'sz', 'ux', 'uy', 'uz', 'primed', 'hl', 'hr', 'pn', 'fb', 'fw'],
 }
 
 /**
@@ -465,6 +465,8 @@ export class RtGraph {
         const pair = c.pairs?.find(x => x[0] === f)
         if (pair && c.from[pair[1]]?.length !== c.to[pair[1]]?.length) continue // its buffer changed size: keep our own position
         if (v instanceof Float64Array) { const d = c.to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v) }
+        // a program's memory (faust): bytes into the new kernel's own memory, same size = same program
+        else if (v instanceof Uint8Array) { const d = c.to[f]; if (d instanceof Uint8Array && d.length === v.length) d.set(v) }
         // a plain array (place's head filters, tail positions): copied into the new kernel's own, never shared
         // (shared, the old graph and the new one would write the same memory); no allocation on the audio thread
         else if (Array.isArray(v)) { const d = c.to[f]; if (Array.isArray(d) && d.length === v.length) for (let k = 0; k < v.length; k++) d[k] = v[k] }
@@ -497,7 +499,7 @@ export class RtGraph {
       const fields = STATE_FIELDS[node.plan.kernel] ?? STATE_FIELDS[node.plan.kernel.split('@')[0]!]
       if (fields) {
         const v: Record<string, unknown> = {}
-        for (const f of fields) { const x = (node.k as any)[f]; v[f] = x instanceof Float64Array ? x.slice() : Array.isArray(x) ? x.slice() : x }
+        for (const f of fields) { const x = (node.k as any)[f]; v[f] = x instanceof Float64Array || x instanceof Uint8Array ? x.slice() : Array.isArray(x) ? x.slice() : x }
         kernels.push({ node: i, id: node.plan.id, v })
       }
       node.feeds.forEach((f, k) => { if (f.ring) rings.push({ node: i, feed: k, buf: f.ring.buf.slice(), w: f.ring.w }) })
@@ -513,7 +515,7 @@ export class RtGraph {
     if (this.splits.length) this.rewindSplits()
     for (const k of s.kernels) {
       const to = this.n[k.node]!.k as any
-      for (const f in k.v) { const v = k.v[f]; if (v instanceof Float64Array) { const d = to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v); else to[f] = v.slice() } else to[f] = Array.isArray(v) ? v.slice() : v }
+      for (const f in k.v) { const v = k.v[f]; if (to[f] instanceof Uint8Array) { const d = to[f] as Uint8Array; if ((v instanceof Uint8Array || Array.isArray(v)) && d.length === v.length) d.set(v as ArrayLike<number>); continue } if (v instanceof Float64Array) { const d = to[f]; if (d instanceof Float64Array && d.length === v.length) d.set(v); else to[f] = v.slice() } else to[f] = Array.isArray(v) ? v.slice() : v }
     }
     for (const r of s.rings) { const ring = this.n[r.node]!.feeds[r.feed]!.ring!; ring.buf.set(r.buf); ring.w = r.w }
     // the tap header is left alone: the graph still playing writes the live view until the takeover (resumeTaps)

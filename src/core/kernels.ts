@@ -728,9 +728,11 @@ const FAUST_SUB = 32 // controls are read on a fixed grid of 32 samples counted 
 export class Faust implements RtKernel {
   private ex: any = null; private mem: Uint8Array | null = null; private f32: Float32Array | null = null
   private meta: FaustCompiled['meta'] | null = null; private ptrs = 0; private bufs: number[] = []; private nIn = 0; private nOut = 0
-  private t = 0; private err = ''; private ar = 48000; private cr = 100
+  t = 0; private err = ''; private ar = 48000; private cr = 100
   // control inputs arrive at their own rate in pieces: how many each has given, and its last value
-  private cBase = [0, 0, 0, 0]; private cLast = [0, 0, 0, 0]
+  cBase = [0, 0, 0, 0]; cLast = [0, 0, 0, 0]
+  /** the program's memory below its size: its whole DSP state (a view: copying into it sets the state) */
+  dsp: Uint8Array | null = null
   init(p: Record<string, any>, _seed: number, rate: number, _mb: number, inRate?: number): void {
     this.ar = rate; this.cr = inRate ?? 100; this.cBase = [0, 0, 0, 0]; this.cLast = [0, 0, 0, 0]
     const key = faustKey(String(p.code ?? '')), c = FAUST.get(key)
@@ -744,6 +746,7 @@ export class Faust implements RtKernel {
     const memory = this.ex.memory as WebAssembly.Memory
     if (memory.buffer.byteLength < need) memory.grow(Math.ceil((need - memory.buffer.byteLength) / 65536))
     this.mem = new Uint8Array(memory.buffer); this.f32 = new Float32Array(memory.buffer)
+    this.dsp = this.mem.subarray(0, c.meta.size)
     this.ptrs = base
     const dv = new DataView(memory.buffer)
     this.bufs = []
@@ -773,10 +776,10 @@ export class Faust implements RtKernel {
     }
     for (let k = 0; k < 4; k++) { const x = ins[2 + k], xn = _inN[2 + k] ?? 0; if (x && xn > 0) { this.cLast[k] = x[xn - 1]!; this.cBase[k]! += xn } }
   }
-  snapshot(): Record<string, unknown> { return { t: this.t, cBase: [...this.cBase], cLast: [...this.cLast], ...(this.mem ? { dsp: Array.from(this.mem.subarray(0, this.meta!.size)) } : {}) } }
+  snapshot(): Record<string, unknown> { return { t: this.t, cBase: [...this.cBase], cLast: [...this.cLast], dsp: this.dsp ? Array.from(this.dsp) : null } }
   restore(s: any): void {
     this.t = Number(s?.t ?? 0); if (Array.isArray(s?.cBase)) this.cBase = s.cBase.map(Number); if (Array.isArray(s?.cLast)) this.cLast = s.cLast.map(Number)
-    if (this.mem && Array.isArray(s?.dsp)) this.mem.set(s.dsp, 0)
+    if (this.dsp && (Array.isArray(s?.dsp) || s?.dsp instanceof Uint8Array) && s.dsp.length === this.dsp.length) this.dsp.set(s.dsp)
   }
   reset(): void { if (this.ex) this.ex.instanceClear(0); this.t = 0; this.cBase = [0, 0, 0, 0]; this.cLast = [0, 0, 0, 0] }
   error(): string { return this.err }
