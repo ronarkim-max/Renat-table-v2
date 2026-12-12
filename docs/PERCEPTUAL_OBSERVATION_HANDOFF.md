@@ -1,0 +1,8 @@
+# Claude 실행 지시 — RENAT Table V2
+
+최신 main, 실제 로컬/원격 개발 브랜치, 진행 작업, 열린 PR #5 및 #3, 기존 ABI/실행/회귀/결정 기록과 docs/independent-perceptual-intelligence-2026-12-12 브랜치의 docs/PERCEPTUAL_OBSERVATION.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, NEXT.md, docs/TECHNOLOGY_PORTFOLIO.md 변경을 읽고 통합하라. 목표는 Astra 도입이 아니라 공개 기술을 흡수하여 RENAT 고유 시청각 관측·창작 피드백·지속 실험·공학 실행 능력을 구현하는 것이다. Astra API/SDK/서비스/외부 호출을 Table의 의존성으로 도입하지 말라. AI 단절·오프라인에서도 핵심 실행/관측/직접 편집/저장/복구 가능해야 한다.
+
+1. Astra의 공개된 능동적 영상 탐색 및 오디오 이해, 장시간 작업 능력과 비공개 구현을 구분. ICML OmniAgent, 별개 Audio-Guided OmniAgent, SONIC, WeMM/Qwen/Nemotron의 공개 관측/탐색/캐시/검증 패턴과 FFmpeg/libav, OpenCV, librosa, Essentia 등 기존 또는 공개 정밀 분석/실행 커널 및 더 좋은 통합 구현을 원본/권리/정밀도/자원/호환성으로 조사. 선행 결합 재사용 우선, 필요한 것만 흡수하고 외부 API 의존·다중 에이전트 조직을 복제하지 않는다.
+2. World Graph & Revision, Typed Capability ABI, Execution Islands 및 Sculta 최적화를 유지. 기존 ABI 관측 요청/반환에 revision/asset handle/timebase/range/ROI/fps/audio sample/channel/features/quality/budget, 실제 timestamp/hash/units/누락/오차/provenance/비용을 필요한 만큼 추가. raw binary handle/compact typed return/캐시·delta, 공통 clock, stale 검증, 저비용 preview→관심 구간 정밀 관측. 모델은 AI 책임, Table은 실제 관측·실행·인과 개입·실측·편집 책임. 신경망을 중복 구축하지 말라. AI측 계획과 공동 fixture 조율.
+3. P0/P1 독립 작품 A 안정화 선행: 기존 오디오/GPU 시각/편집/Undo/저장/복원과 공통 clock 보존. 작은 선택 관측 fixture를 필요할 때 추가. P2 실험 사본에서 관측→AI 제안→검증 diff→격리 실행→전후 비교→승인/부분 채택/rollback. P3 AQB/ACS 인간 평가, P4/P5 3D/물리/공간/센서/하드웨어 공통 계약 재사용. 기존 단계·권한·잠금 기준 불변. 실제 장치 안전 한계와 로컬 실시간 제어 보존.
+4. 동일 작품·예산에서 uniform vs adaptive 관측, 구조/원시 버퍼, 짧은 사건 누락/AV drift/정밀도/VRAM/RAM/xrun/프레임 지연/재현/복구/직접 편집/작품 품질을 측정. AI 추론·I/O를 실시간 콜백에서 분리. 원본/pin/override/Undo 보호, 비용/권리/보안 및 외부 전송 제한 유지. 기존 승인 내 필요한 최소 구현·실측만 수행. 새 실행기/정본/버스/조직 금지. 기존 문서를 실제 증거에 맞춰 개정하고 구현·테스트·커밋/PR 및 미실측/실패/후속을 보고하라. 완료된 작업 반복·진행 작업 초기화 금지.
