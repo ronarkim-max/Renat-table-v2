@@ -73,7 +73,7 @@ lp.out -> spk.left, spk.right
 
 ## 한 출력의 요약 (probe)
 
-`GET /api/probe?node=vca[&port=out][&segs=8][&format=json]` → 한 줄: 수준·최고값·음높이·밝기(영교차) 전체와 `segs` 구간별, 대략의 시작점(onset). 그 출력이 의존하는 노드만 렌더하고 나머지는 노드별 캐시를 쓴다. 바뀌는 것 없음. 예: `vca.out audio 48000/s 1s | rms -16dB peak 0.73 pitch 221Hz zc 132Hz | rms/4: -16 -16 -16 -16 | pitch/4: 220 220 220 220 | onsets 4 (0 0.25 0.5 0.75)`.
+`GET /api/probe?node=vca[&port=out][&segs=8][&format=json]` → 한 줄: 수준·최고값·음높이·밝기(영교차) 전체와 `segs` 구간별, 대략의 시작점(onset), 오디오면 가장 큰 구간의 부분음 셋(`partials 193 454 846Hz @2`, 비조화 몸체·종·막대에서 음높이 하나보다 많은 걸 말한다). 그 출력이 의존하는 노드만 렌더하고 나머지는 노드별 캐시를 쓴다. 바뀌는 것 없음. 예: `vca.out audio 48000/s 1s | rms -16dB peak 0.73 pitch 221Hz zc 132Hz | rms/4: -16 -16 -16 -16 | pitch/4: 220 220 220 220 | onsets 4 (0 0.25 0.5 0.75)`.
 
 ## Faust 프로그램 (`faust` 부품)
 
