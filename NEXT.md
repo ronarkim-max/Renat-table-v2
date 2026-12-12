@@ -1,5 +1,8 @@
 # 현재 작업 — 2026-12-09
 
+## 2026-12-12 — 외부 성과 흡수 우선 재정렬 (최신 사용자 지시)
+[AGENTS](AGENTS.md)와 [병목별 적용 지도](docs/TECHNOLOGY_PORTFOLIO.md#2026-12-12--병목-재정렬-외부-성과-흡수와-잔여-연구)를 우선한다. 현대 전문 작품 품질을 가로막는 렌더·재질·조명·동적 표현·물리·DSP 성능 등은 기존 적법한 통합 구현/라이브러리부터 비교·재사용하고, Table 고유의 통합·표현 문법·편집·시간/인과·안전·복구 문제에 직접 개발을 집중한다. 기술 선택과 순서는 실제 요구와 증거에 따라 자율 결정. 독립 실행과 전체 자원·품질 Pareto 유지. 기존 관측 [PR #7](https://github.com/ronarkim-max/Renat-table-v2/pull/7), 작품 품질 [PR #9](https://github.com/ronarkim-max/Renat-table-v2/pull/9)는 목표 및 참고 자료다. 현재 main 3222205는 이미 실행 구현을 포함한다. 최신 개발·감사 브랜치와 실제 로컬 상태를 확인한다.
+
 ## 최신 개발 지시 — 2026-12-12
 [Sculta 및 다매체 초경량화 조사](docs/TECHNOLOGY_PORTFOLIO.md#2026-12-12--ai-native-표현실행-초경량화-sculta-및-다매체-기술-흡수)의 실제 원본과 관련 구현을 더 깊게 확인한다. 기존 branch/dirty/실측/계약 우선, 이미 있는 기능 재사용. 개별 프로젝트와 **결합된 연구·코드**부터 흡수. 우선 표현/참조/부분 관측의 작은 적용, 이후 실제 P단계 작품에서 필요한 DSP/geometry/animation/render/video/goal-based cache 기술만 선별 통합. 품질/토큰/속도/메모리/편집·회귀 검증. 문서 목록은 의무 구현 아님; 신규 비용/설치 및 AI 계약 변경 승인 별도.
 
@@ -9,7 +12,7 @@
 기존 V2 구현을 감사해 [P0~P5](docs/ROADMAP.md)의 다음 미완료·차단되지 않은 수직 과제를 수행한다. 작품 A의 독립 실시간 음향/시각·편집·저장/재열기를 안정화하고, 실제 창작 요구에서 새 표현 규칙·모듈의 실행/관측/편집으로 확장한다. AI 모델 연구는 RENAT AI의 책임이다.
 
 ## 현재 확인된 저장소 상태
-main은 설계 중심. [core vertical 구현](https://github.com/ronarkim-max/Renat-table-v2/tree/f730760e08e82a5e5e609e9093bcf3818554d6ff), [runtime 구현](https://github.com/ronarkim-max/Renat-table-v2/tree/6b8719e6010c89f93ccf5ef8453f3735dc5a341e), [LCE 계약 브랜치](https://github.com/ronarkim-max/Renat-table-v2/tree/ee76fc75ce00a89b994c552b051a9b7faf743a10)가 존재한다. runtime 브랜치에는 AudioWorklet, GPU, 격리/WSL2 등의 코드·증거 파일이 있다. 이전 [구현 현황](https://github.com/ronarkim-max/Renat-table-v2/blob/6b8719e6010c89f93ccf5ef8453f3735dc5a341e/docs/IMPLEMENTATION_STATUS.md)은 12-05 보고이므로 최신 완료 판정으로 사용하지 않는다. 실제 브랜치/로컬 상태와 계약·테스트를 재확인한다. 본 정리에서 코드를 실행하지 않았다.
+초기 main은 설계 중심이었다(역사적 기록). [core vertical 구현](https://github.com/ronarkim-max/Renat-table-v2/tree/f730760e08e82a5e5e609e9093bcf3818554d6ff), [runtime 구현](https://github.com/ronarkim-max/Renat-table-v2/tree/6b8719e6010c89f93ccf5ef8453f3735dc5a341e), [LCE 계약 브랜치](https://github.com/ronarkim-max/Renat-table-v2/tree/ee76fc75ce00a89b994c552b051a9b7faf743a10)가 존재한다. runtime 브랜치에는 AudioWorklet, GPU, 격리/WSL2 등의 코드·증거 파일이 있다. 이전 [구현 현황](https://github.com/ronarkim-max/Renat-table-v2/blob/6b8719e6010c89f93ccf5ef8453f3735dc5a341e/docs/IMPLEMENTATION_STATUS.md)은 12-05 보고이므로 최신 완료 판정으로 사용하지 않는다. 실제 브랜치/로컬 상태와 계약·테스트를 재확인한다. 본 정리에서 코드를 실행하지 않았다.
 
 2026-12-09 구현 인수인계: 구현 브랜치 `claude/v2-p0-03`(이전 `claude/v2-handoff-2026-12-09`에서 이어짐)의 [HANDOFF](HANDOFF.md)와 [구현 현황](docs/IMPLEMENTATION_STATUS.md)이 최신 증거 기준이다(위 12-05 링크를 대체). 같은 날 사용자 PC 첫 GPU·오디오 장치 실측과 충돌 대기 후보가 추가됐다.
 
