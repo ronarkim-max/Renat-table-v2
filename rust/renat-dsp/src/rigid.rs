@@ -467,6 +467,7 @@ mod tests {
         for k in 0..8 { v.extend_from_slice(&[c[0] + if k & 1 == 1 { h } else { -h }, c[1] + if k & 2 == 2 { h } else { -h }, c[2] + if k & 4 == 4 { h } else { -h }]) }
         for t in [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]] { f.extend(t.iter().map(|x| x + b)) }
     }
+    const DISH_DIGEST: u64 = 0x2adf_7c0a_fb3e_2905;
     const DIGEST: u64 = 0x77f6_486d_e43b_2e91;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
         let (mut v, mut f) = (Vec::new(), Vec::new());
@@ -597,6 +598,25 @@ mod tests {
         assert!((e[0] - 1.2).abs() < 0.15, "carried with the bowl to x ≈ 1.2: {e:?}");
         assert_eq!(r.solid_poses.len(), 360 * 7, "the bowl's pose per step");
         assert!((r.solid_poses[r.solid_poses.len() - 7] - 1.2).abs() < 0.02, "the bowl followed: {}", r.solid_poses[r.solid_poses.len() - 7]);
+    }
+    /// A dish turned by sin and cos of s1 (a moving shape followed by fitting), with a cube in it: the same bits on
+    /// every machine (the field language's sin, cos, exp, log, pow are libm's, not the platform's: a PC film of
+    /// Pebble tray struck other pebbles than Linux until they were)
+    #[test]
+    fn a_turning_dish_gives_the_same_bits_everywhere() {
+        let (mut v, mut f) = (Vec::new(), Vec::new());
+        cube([0.2, 0.0, -0.3], 0.08, &mut v, &mut f);
+        let dish = renat_ir::compile("(sin(s1) * p.x + cos(s1) * p.z) + 0.4 - 0.4 * ((cos(s1) * p.x - sin(s1) * p.z) * (cos(s1) * p.x - sin(s1) * p.z) + p.y * p.y)", renat_ir::Ty::F).unwrap();
+        let g = renat_ir::compile_motion("vec3(0.3 * sin(t * 3.0), 0, -9.8 + exp(-t))").unwrap();
+        let mut r = Rigid::new(&v, &f, Some(&dish), [0.0; 4], 0.2, 0.2, 0.1, 1.0 / 120.0).unwrap();
+        let sig: Vec<[f32; 4]> = (0..480).map(|k| [0.3 * libm::sinf(k as f32 / 50.0), 0.0, 0.0, 0.0]).collect();
+        let mut p = Vec::new();
+        let (h, i, _) = r.step(&g, &sig, Some(&mut p));
+        let mut d: u64 = 0xcbf29ce484222325;
+        for x in p.iter().chain(i.iter()).chain(r.solid_poses.iter()) { for b in x.to_bits().to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } }
+        for x in &h { for b in x.to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("dish digest {d:016x}");
+        assert_eq!(d, DISH_DIGEST, "a turning dish differs from the Linux run");
     }
     #[test]
     fn pieces_are_the_connected_parts() {

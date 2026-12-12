@@ -221,10 +221,10 @@ fn ev(n: &Node, x: &Inputs) -> Val {
         Node::Call(f, args) => {
             let a: Vec<Val> = args.iter().map(|y| ev(y, x)).collect();
             match f {
-                Func::Sin => map1(a[0], f32::sin), Func::Cos => map1(a[0], f32::cos), Func::Tan => map1(a[0], f32::tan),
-                Func::Exp => map1(a[0], f32::exp), Func::Log => map1(a[0], f32::ln), Func::Sqrt => map1(a[0], f32::sqrt),
+                Func::Sin => map1(a[0], libm::sinf), Func::Cos => map1(a[0], libm::cosf), Func::Tan => map1(a[0], libm::tanf),
+                Func::Exp => map1(a[0], libm::expf), Func::Log => map1(a[0], libm::logf), Func::Sqrt => map1(a[0], f32::sqrt),
                 Func::Abs => map1(a[0], f32::abs), Func::Floor => map1(a[0], f32::floor), Func::Fract => map1(a[0], wfract), Func::Sign => map1(a[0], wsign),
-                Func::Pow => map2(a[0], a[1], f32::powf), Func::Min => map2(a[0], a[1], f32::min), Func::Max => map2(a[0], a[1], f32::max),
+                Func::Pow => map2(a[0], a[1], libm::powf), Func::Min => map2(a[0], a[1], f32::min), Func::Max => map2(a[0], a[1], f32::max),
                 Func::Clamp => map3(a[0], a[1], a[2], |v, lo, hi| v.max(lo).min(hi)),
                 Func::Mix => map3(a[0], a[1], a[2], |p, q, t| p + (q - p) * t),
                 Func::Step => map2(a[0], a[1], |e, v| if v < e { 0.0 } else { 1.0 }),

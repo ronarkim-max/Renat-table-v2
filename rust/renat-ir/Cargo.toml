@@ -7,6 +7,7 @@ description = "Renat Table V2 field expressions: a small typed, pure expression 
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+libm = "0.2"   # sin, cos, tan, exp, log, pow the same bits on every machine (the platform libraries differ in the last place)
 
 [dev-dependencies]
 naga = { version = "27", features = ["wgsl-in"] }

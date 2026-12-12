@@ -1452,6 +1452,7 @@ dependencies = [
 name = "renat-ir"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "naga",
  "serde",
 ]
