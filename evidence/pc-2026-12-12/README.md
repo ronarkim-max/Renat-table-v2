@@ -64,3 +64,7 @@ TypeScript와 UI 번들 빌드 통과. 음높이·Faust·proposal-trial 12/12 �
 개발 브랜치 1bf56ad에는 #8을 받은 eea982a가 들어 있다. 독립 브랜치와 겹친 features.ts, pitch-correlation.ts, pitch-correlation.test.ts의 상류 내용이 세 파일 모두 fe567d7과 같음을 확인했다. 36464ea에 기존 PC용 압축 FFT와 시험을 유지하고, 상류의 Faust 제한 및 문서와 시험 네 파일을 그대로 통합했다. 1bf56ad 기준 차이에는 Faust·Act·공통 계약 수정이 없다.
 
 TypeScript 검사 통과 후 Node 단일 동시성 전체 266건을 220.77초에 실행했다. 263통과, 0실패, 3생략이다. 생략은 외부 ES6 숫자 벡터, Rust 저장소 종료 시험에 필요한 python3, 셸 기반 엔진 대역이다. 이 작업에서 main이나 상류 개발 브랜치는 변경하지 않았다.
+
+## 실제 화면과 음향 관측
+
+[같은 버전에서 픽셀과 스테레오를 읽는 개발용 경로와 비용 비교](observation.md)에서 짧은 시각 변화의 누락과 회복, 렌더 및 피크 검사를 확인했다.
