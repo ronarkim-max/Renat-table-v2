@@ -220,12 +220,13 @@ export class MeshRenderer {
   private mu: any = null
   private kernels = new Map<string, any>()
   /** points at rest at the mesh's vertices (step 0) */
-  resetMotion(): void { if (this.st) this.device.queue.writeBuffer(this.st, 0, this.startState) }
+  resetMotion(): void { if (this.st && !this.disposed) this.device.queue.writeBuffer(this.st, 0, this.startState) }
   /**
    * Advance every point sig.length / 4 steps from step `start` (sig: s1..s4 per step). dt, damp: the f32
    * values the CPU reference gets. Long stretches go in pieces of 1024 steps (one submit each).
    */
   async stepMotion(kernel: string, start: number, sig: Float32Array, dt: number, damp: number, prev?: Float32Array): Promise<void> {
+    if (this.disposed) return
     if (!this.st) return
     // the kernels read the step before each step too (a moving solid's speed): the buffer starts one step early
     const pre = new Float32Array(sig.length + 4)
@@ -341,6 +342,7 @@ export class MeshRenderer {
 
   /** the motion state read back (8 floats per point): for checking against the CPU reference */
   async motionState(): Promise<Float32Array> {
+    if (this.disposed) return new Float32Array(0)
     const dev = this.device, rd = dev.createBuffer({ size: this.startState.byteLength, usage: GPU.MAP_READ | GPU.COPY_DST })
     const enc = dev.createCommandEncoder(); enc.copyBufferToBuffer(this.st, 0, rd, 0, this.startState.byteLength); dev.queue.submit([enc.finish()])
     await rd.mapAsync(MAP.READ); const out = new Float32Array(rd.getMappedRange().slice(0)); rd.unmap(); rd.destroy()
@@ -405,6 +407,7 @@ export class MeshRenderer {
 
   /** scale about the mesh center; swell along normals as a fraction of the mesh radius */
   draw(yaw: number, pitch: number, tint = [0.5, 0.82, 0.78], scale = 1, swell = 0, field?: FieldDraw): void {
+    if (this.disposed) return
     if (!this.vbuf) return
     const dpr = devicePixelRatio || 1
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), h = Math.max(1, Math.round(this.canvas.clientHeight * dpr))
@@ -460,14 +463,16 @@ export class MeshRenderer {
   }
 
   /** the motion's state on the GPU (8 floats per point: position xyz, _, velocity xyz, _), when the form moves */
-  motionBuffer(): { buf: any; count: number } | null { return this.st && this.startState.length ? { buf: this.st, count: this.startState.length / 8 } : null }
+  motionBuffer(): { buf: any; count: number } | null { return this.st && !this.disposed && this.startState.length ? { buf: this.st, count: this.startState.length / 8 } : null }
   /** the device this renderer computes on (a studio renderer shares it: no copies between devices) */
   get gpuDevice(): any { return this.device }
+  private disposed = false
   /**
    * Run this frame's deformation (shape field and/or motion, then normals) into this renderer's buffers without
    * drawing: for a renderer on the same device that draws from them (studio.ts). Null when nothing deforms the form.
    */
   deformInPlace(field?: FieldDraw): { pos: any; nrm: any; col: any | null; lit: any | null; count: number } | null {
+    if (this.disposed) return null
     const sp = this.studioPipe(field)
     if (!sp) return null
     this.uniforms(1, 1, 0, 0, [1, 1, 1], 1, 0, field)
@@ -515,6 +520,7 @@ export class MeshRenderer {
    * another device (studio.ts on WebGL 2). Null when nothing deforms or colours it (the rest pose).
    */
   async deformed(field?: FieldDraw): Promise<{ pos: Float32Array; nrm: Float32Array; col: Float32Array | null; lit: Float32Array | null } | null> {
+    if (this.disposed) return null
     const sp = this.studioPipe(field)
     if (!sp) return null
     const dev = this.device, bytes = this.pout.size
@@ -539,6 +545,8 @@ export class MeshRenderer {
    * studio use it). For a lane that goes away; the renderer is not used after.
    */
   dispose(): void {
+    // anything still on its way (a motion step, a read-back) finds it gone and does nothing (no work on freed buffers)
+    this.disposed = true
     for (const k of Object.keys(this) as (keyof this)[]) {
       if (k === 'device') continue
       const v = this[k] as unknown as { destroy?: () => void } | null
