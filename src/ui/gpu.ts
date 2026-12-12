@@ -14,7 +14,10 @@ export function gpuDevice(): Promise<any | null> {
       if (!nav.gpu) return null
       const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' })
       if (!adapter) return null
-      const device = await adapter.requestDevice({ requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [] })
+      // every feature the adapter has, as Three.js asks for when it makes its own device: the studio renderer shares
+      // this device, and without them its post passes drew differently (no antialiasing, other occlusion; PC GTX 1660,
+      // 2026-12-12). Features only enable; RENAT's compute does not change with them.
+      const device = await adapter.requestDevice({ requiredFeatures: [...adapter.features] })
       ;(device as any).__info = adapter.info ?? {}
       return device
     } catch {

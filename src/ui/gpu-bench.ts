@@ -616,6 +616,9 @@ async function studioCheck(dev: any): Promise<unknown> {
   const out: any = { points: verts.length }
   const run = async (zeroCopy: boolean) => {
     const st = (await MeshRenderer.create(mk(320, 200)))!
+    // errors the device reports without throwing (a pass that silently does nothing shows up here)
+    const errs: string[] = []
+    st.gpuDevice.addEventListener?.('uncapturederror', (e: any) => { if (errs.length < 5) errs.push(String(e.error?.message ?? e)) })
     st.setMesh(verts, faces)
     const sr = new StudioRenderer(mk(640, 400), undefined, zeroCopy ? st.gpuDevice : undefined)
     sr.setMesh(verts, faces)
@@ -635,7 +638,7 @@ async function studioCheck(dev: any): Promise<unknown> {
       if (k === 39) pic = await sr.capture(0.6, 0.5, undefined, 1, 640, 400)
     }
     times.sort((a, b) => a - b)
-    return { shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic }
+    return { shared, backend: await sr.backend, frame_ms_p50: +times[20]!.toFixed(2), frame_ms_p95: +times[38]!.toFixed(2), picture: pic, device_errors: errs, features: [...(st.gpuDevice.features ?? [])].length }
   }
   const zc = await run(true), rb = await run(false)
   // the same picture both ways (decoded and compared pixel by pixel)
