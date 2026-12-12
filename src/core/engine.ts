@@ -391,6 +391,128 @@ export class Engine {
    * A feedback loop: every member steps block by block (block ≤ shortest delay in the loop, ≤ 4096),
    * members in zero-delay order inside each block. All members must share one time domain.
    */
+  /**
+   * A feedback loop across time domains (2026-12-12, trial 22b: a body's sound pushing the pile that strikes it):
+   * stepped one control sample at a time (the audio members a control period's worth of samples). Each delayed edge
+   * read before its source runs in a step must be at least one step long in its source's domain. A part that
+   * moves points (motion.collisions) steps its motion as the loop goes (the Rust engine's live run: motion_probe's
+   * answers, step by step); inside a loop it reads its signals held per control sample (it cannot look ahead to
+   * smooth between them).
+   */
+  private async runMixedLoop(c: WorkContent, unit: string[], nodes: Record<string, NodeResult>,
+    manOf: (id: string) => Manifest | null, span: (id: string) => { domain: string; rate: number; n: number }, fail: (msg: string, status?: NodeStatus) => void): Promise<void> {
+    const t = performance.now()
+    const members = new Set(unit)
+    const cr = c.clock.rate_hz, ar = domainRate(c.clock, 'audio'), R = ar / cr
+    if (unit.some(id => !['audio', 'control'].includes(span(id).domain))) return fail('a feedback loop across time domains takes audio and control parts only')
+    if (!Number.isInteger(R)) return fail(`a feedback loop across time domains needs the audio rate to be a whole multiple of the control rate (${ar} / ${cr})`)
+    for (const id of unit) {
+      const x = c.nodes[id]!, e = this.registry.get(x.module)!
+      if (e.kind !== 'native') return fail(`${id}: a feedback loop across time domains runs Table's own parts only`)
+      if (x.regions) return fail(`${id}: time ranges inside a feedback loop across time domains are not supported yet`)
+    }
+    const inner = Object.values(c.edges).filter(e => members.has(e.to.node) && members.has(e.from.node))
+    // order: zero-delay edges first (a delayed edge may close the loop)
+    const order: string[] = [], indeg = new Map(unit.map(id => [id, 0]))
+    for (const e of inner) if (!e.delay) indeg.set(e.to.node, indeg.get(e.to.node)! + 1)
+    const ready = unit.filter(id => indeg.get(id) === 0)
+    while (ready.length) { const id = ready.shift()!; order.push(id); for (const e of inner) if (!e.delay && e.from.node === id) { indeg.set(e.to.node, indeg.get(e.to.node)! - 1); if (indeg.get(e.to.node) === 0) ready.push(e.to.node) } }
+    if (order.length !== unit.length) return fail('zero-delay loop')
+    const len = (id: string) => (span(id).domain === 'audio' ? R : 1)
+    for (const e of inner) if (e.delay && order.indexOf(e.from.node) >= order.indexOf(e.to.node) && e.delay < len(e.from.node))
+      return fail(`${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}: a feedback loop across time domains steps one control sample at a time; this delay must be at least ${len(e.from.node)} ${span(e.from.node).domain} samples`)
+    // inputs from outside the loop
+    const extIn: Record<string, Record<string, unknown>> = {}
+    const up: Record<string, unknown> = {}
+    let stale = false
+    for (const e of Object.values(c.edges)) {
+      if (!members.has(e.to.node) || members.has(e.from.node)) continue
+      const r = nodes[e.from.node]
+      if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) return fail(`waiting for ${e.from.node}`, 'blocked')
+      stale ||= r.stale
+      const v = r.outputs[e.from.port]
+      ;(extIn[e.to.node] ??= {})[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
+      up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${e.delay ?? 0}`
+    }
+    const key = sha(canonical({ mixed: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, o: x.overrides ?? null, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
+    const prev = this.cache.get(unit[0]!)
+    if (prev && prev.key === key && (prev.status === 'ok' || prev.status === 'cached')) {
+      for (const id of unit) nodes[id] = { ...this.cache.get(id)!, status: 'cached', ms: 0, stale }
+      return
+    }
+    const nC = Math.round(c.clock.duration_s * cr), lives: number[] = []
+    try {
+      const outs = new Map<string, Record<string, Float64Array>>(unit.map(id => [id, {}]))
+      const steppers = new Map<string, (ins: Record<string, unknown>, b: number) => Record<string, Float64Array>>()
+      for (const id of order) {
+        const node = c.nodes[id]!, man = manOf(id)!, inst = this.registry.get(node.module)!.create!()
+        inst.init(this.initParams(man, node), node.seed)
+        if (node.state) inst.restore?.(structuredClone(node.state.value))
+        const { rate } = span(id), m = len(id)
+        if (!man.capabilities.includes('motion.collisions')) { steppers.set(id, ins => inst.step(ins, m, rate) as Record<string, Float64Array>); continue }
+        // a part that moves points: its motion steps as the loop goes
+        const mesh = extIn[id]?.['mesh'] as { vertices?: number[][]; faces?: number[][] } | undefined
+        const p = nodeParams(man, node), req = motionRequest(man, node, mesh)
+        const wantCentre = man.ports.some(q => q.id === 'centre_x'), solid = String(p['solid'] ?? '').trim()
+        const rest = [0, 1, 2].map(j => (mesh?.vertices?.length ? mesh.vertices.reduce((a, v) => a + v[j]!, 0) / mesh.vertices.length : 0))
+        const centre = [...rest]
+        let live = -1, hz = 1, steps = 0
+        if (req && (solid || wantCentre)) {
+          if (!this.motionProbe) throw new Error('motion needs the Rust engine')
+          const { hz: h, ...open } = req
+          hz = h; steps = Math.floor(c.clock.duration_s * hz + 1e-9)
+          live = (this.motionProbe({ cmd: 'motion_live_open', ...open }) as unknown as { live: number }).live
+          lives.push(live)
+        }
+        let k = 0
+        steppers.set(id, (ins, b) => {
+          const o = inst.step(ins, 1, rate) as Record<string, Float64Array>
+          const hits = new Float64Array(1), impact = new Float64Array(1)
+          if (live >= 0) {
+            const sig: number[] = []
+            while (k < steps && Math.floor((k / hz) * cr + 1e-9) <= b) { for (let j = 1; j <= 4; j++) sig.push(o[`s${j}_now`]?.[0] ?? 0); k++ }
+            if (sig.length) {
+              const r = this.motionProbe!({ cmd: 'motion_live_step', live, sig }) as unknown as { hits: number[]; impact: number[]; centre: number[] }
+              for (const x of r.hits) hits[0]! += x
+              for (const x of r.impact) impact[0]! += x
+              const q = r.centre.length - 3; if (q >= 0) { centre[0] = r.centre[q]!; centre[1] = r.centre[q + 1]!; centre[2] = r.centre[q + 2]! }
+            }
+          }
+          return { ...o, hits, impact, ...(wantCentre ? { centre_x: Float64Array.of(centre[0]!), centre_y: Float64Array.of(centre[1]!), centre_z: Float64Array.of(centre[2]!) } : {}) }
+        })
+      }
+      const full = (id: string) => span(id).n
+      for (let b = 0; b < nC; b++) {
+        for (const id of order) {
+          const m = len(id), t0 = b * m, ins: Record<string, unknown> = {}
+          for (const [port, v] of Object.entries(extIn[id] ?? {})) ins[port] = v instanceof Float64Array && v.length === full(id) ? v.subarray(t0, t0 + m) : v
+          for (const e of inner) {
+            if (e.to.node !== id) continue
+            const sm = len(e.from.node), src = outs.get(e.from.node)![e.from.port] ?? new Float64Array(full(e.from.node))
+            const a0 = b * sm - (e.delay ?? 0), seg = new Float64Array(sm)
+            for (let j = 0; j < sm; j++) { const q = a0 + j; seg[j] = q >= 0 && q < src.length ? src[q]! : 0 }
+            ins[e.to.port] = seg
+          }
+          const res = steppers.get(id)!(ins, b), o = outs.get(id)!
+          for (const [port, v] of Object.entries(res)) {
+            if (!(v instanceof Float64Array)) continue
+            ;(o[port] ??= new Float64Array(full(id))).set(v.subarray(0, Math.min(v.length, full(id) - t0)), t0)
+          }
+        }
+      }
+      const ms = performance.now() - t
+      for (const id of unit) {
+        const r: NodeResult = { status: 'ok', outputs: checkOutputs(manOf(id)!, outs.get(id)!, span(id).n), stale, ms, runtime: `loop(across domains, 1 control sample)`, isolation: 'in-process', key }
+        nodes[id] = r
+        this.cache.set(id, r)
+      }
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e))
+    } finally {
+      for (const live of lives) { try { this.motionProbe?.({ cmd: 'motion_live_close', live }) } catch { /* closed with the engine */ } }
+    }
+  }
+
   private async runLoop(c: WorkContent, unit: string[], nodes: Record<string, NodeResult>,
     manOf: (id: string) => Manifest | null, span: (id: string) => { domain: string; rate: number; n: number }): Promise<void> {
     const t = performance.now()
@@ -398,7 +520,7 @@ export class Engine {
     const fail = (msg: string, status: NodeStatus = 'failed') => { for (const id of unit) nodes[id] = { status, outputs: {}, stale: false, error: msg, ms: 0, runtime: 'loop', isolation: 'n/a', key: '' } }
     const doms = new Set(unit.map(id => span(id).domain))
     if (unit.some(id => !manOf(id))) return fail('module missing from registry')
-    if (doms.size !== 1) return fail(`a feedback loop must stay in one time domain (found ${[...doms].join(', ')}); convert outside the loop`)
+    if (doms.size !== 1) return this.runMixedLoop(c, unit, nodes, manOf, span, fail)
     const inner = Object.values(c.edges).filter(e => members.has(e.to.node) && members.has(e.from.node))
     const delays = inner.filter(e => e.delay).map(e => e.delay!)
     if (!delays.length) return fail('zero-delay loop')

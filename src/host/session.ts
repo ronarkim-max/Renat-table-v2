@@ -3,6 +3,7 @@ import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
+import { sensePicture } from './sense-picture.ts'
 import { measure, measure as measureLoudness } from '../core/loudness.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -607,7 +608,8 @@ export class Session extends EventEmitter {
    * at least 50 ms apart). Renders only what the output depends on (the engine's per-node cache keeps the rest).
    * One line of text for a model, the numbers for a program. Nothing changes.
    */
-  async probe(node: string, port: string | undefined, segs = 8, content?: WorkContent): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
+  /** One signal output, rendering only what it depends on (probe, look, listen). */
+  private async outputOf(node: string, port: string | undefined, content?: WorkContent): Promise<{ ok: true; v: Float64Array; port: string; domain: string; rate: number; duration_s: number } | { ok: false; code: string; message: string }> {
     const c = content ?? this.store.current.content
     const n = c.nodes[node]
     if (!n) return { ok: false, code: 'unknown-node', message: `no node ${node}` }
@@ -620,6 +622,29 @@ export class Session extends EventEmitter {
     try { r = await this.measuredRender(c, node) } catch (x) { return { ok: false, code: 'render-failed', message: (x as Error).message } }
     const v = r.nodes[node]?.outputs[op.id]
     if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: r.nodes[node]?.error ?? `${node}.${op.id} gives no signal` }
+    return { ok: true, v, port: op.id, domain: String(op.time_domain), rate: v.length / c.clock.duration_s, duration_s: c.clock.duration_s }
+  }
+
+  /**
+   * What one output sounds like over [from_s, to_s): a picture (its waveform and a log-frequency spectrogram, with
+   * seconds and Hz marked) and the samples as a WAV — the sense itself, for a person or a multimodal critic, where
+   * the probe line is only a summary. Nothing changes.
+   */
+  async sense(node: string, port: string | undefined, from_s = 0, to_s?: number, content?: WorkContent): Promise<{ ok: true; png: Uint8Array; wav: Uint8Array; port: string; from_s: number; to_s: number; rate: number; lo_hz: number; hi_hz: number; peak: number } | { ok: false; code: string; message: string }> {
+    const o = await this.outputOf(node, port, content)
+    if (!o.ok) return o
+    const a = Math.max(0, Math.min(o.v.length - 1, Math.round(from_s * o.rate))), b = Math.max(a + 1, Math.min(o.v.length, Math.round((to_s ?? o.duration_s) * o.rate)))
+    const pic = sensePicture(o.v, o.rate, a, b - a, o.domain === 'audio')
+    const wav = encodeWav([o.v.subarray(a, b)], Math.round(o.rate), 32).bytes
+    let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(o.v[i]!))
+    return { ok: true, png: pic.png, wav, port: o.port, from_s: a / o.rate, to_s: b / o.rate, rate: o.rate, lo_hz: pic.lo_hz, hi_hz: pic.hi_hz, peak }
+  }
+
+  async probe(node: string, port: string | undefined, segs = 8, content?: WorkContent): Promise<{ ok: true; line: string; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
+    const c = content ?? this.store.current.content
+    const o = await this.outputOf(node, port, content)
+    if (!o.ok) return o
+    const v = o.v, op = { id: o.port, time_domain: o.domain }
     const d = c.clock.duration_s, rate = v.length / d, audio = op.time_domain === 'audio'
     const f = signalFeatures(v, rate, 0, v.length, audio)
     const k = Math.max(1, Math.min(64, Math.round(segs))), len = Math.floor(v.length / k)

@@ -49,3 +49,32 @@ for i in 1..4: p{i} -> body.in{i}`)
   for (const [i, want] of [220, 607.2, 1188].entries()) assert.ok(Math.abs(got[i]! - want) / want < 0.005, `${got} ${p.line}`)
   assert.match(p.line, / \| partials 220 607 1188Hz @\d \| onsets/)
 })
+
+test('look and listen: the sense of one output over a time range, as a picture and as samples; nothing changes', async t => {
+  const { startServer } = await import('../src/host/server.ts')
+  const s = Session.create(tmp(t), 'sense'); t.after(() => s.close())
+  const h = s.store.current.head
+  const r = lowerAct(s.store.current.content, s.store.registry, `clock rate=200 duration=1 audio=48000\ntone = oscillator(freq=440, amp=0.5) @audio\nlfo = oscillator(freq=2)`)
+  assert.ok(r.ok)
+  assert.ok(s.commit({ commandId: 'p', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'p', ops: r.ops }).ok)
+  const { server, token, ready } = startServer(s, 0)
+  const { url: base } = await ready
+  t.after(() => server.close())
+  const hdr = { 'x-renat-token': token }
+  const before = s.store.current.head.hash
+  const look = await fetch(`${base}/api/look?node=tone&from=0.25&to=0.75`, { headers: hdr })
+  assert.equal(look.status, 200)
+  assert.equal(look.headers.get('content-type'), 'image/png')
+  const png = new Uint8Array(await look.arrayBuffer())
+  assert.deepEqual([...png.subarray(1, 4)], [80, 78, 71])
+  const axes = JSON.parse(decodeURIComponent(look.headers.get('x-renat-axes')!))
+  assert.equal(axes.from_s, 0.25); assert.equal(axes.to_s, 0.75); assert.ok(Math.abs(axes.peak - 0.5) < 1e-6)
+  const wav = new Uint8Array(await (await fetch(`${base}/api/listen?node=tone&from=0.25&to=0.75`, { headers: hdr })).arrayBuffer())
+  assert.equal(new TextDecoder().decode(wav.subarray(0, 4)), 'RIFF')
+  assert.ok(wav.length >= 0.5 * 48000 * 4 && wav.length < 0.5 * 48000 * 4 + 200, String(wav.length)) // 32-bit float, half a second
+  const ctl = await fetch(`${base}/api/look?node=lfo`, { headers: hdr })
+  assert.equal(ctl.status, 200)
+  const bad = await fetch(`${base}/api/look?node=nope`, { headers: hdr })
+  assert.equal(bad.status, 409)
+  assert.equal(s.store.current.head.hash, before)
+})
