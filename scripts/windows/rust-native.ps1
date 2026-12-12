@@ -28,6 +28,9 @@ function Step($name, [scriptblock]$b) {
   Step 'rust tests' { cargo test --release --quiet -p renat-core -p renat-ir -p renat-dsp }
   Step 'wasm32 target' { rustup target add wasm32-unknown-unknown }
   Step 'wasm32 build (DSP core)' { cargo build --release --quiet --target wasm32-unknown-unknown -p renat-dsp --lib; Get-ChildItem target\wasm32-unknown-unknown\release\*.rlib | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1KB)) KB" } }
+  # the math module Faust programs link (renat-fmath, outside the workspace): built here because the container has no
+  # wasm32 standard library; the bytes are copied next to this script and compared with the committed copy
+  Step 'faust math module (renat-fmath, wasm32)' { Push-Location renat-fmath; cargo build --release --quiet --target wasm32-unknown-unknown; Pop-Location; $w = 'renat-fmath\target\wasm32-unknown-unknown\release\renat_fmath.wasm'; Copy-Item $w (Join-Path $dir 'fmath.wasm') -Force; $h = (Get-FileHash $w -Algorithm SHA256).Hash.ToLower(); "built $((Get-Item $w).Length) bytes sha256 $h"; if (Test-Path renat-fmath\fmath.wasm) { "committed sha256 $((Get-FileHash renat-fmath\fmath.wasm -Algorithm SHA256).Hash.ToLower())" } }
   Step 'native player build' { cargo build --release --quiet --features play -p renat-dsp --bin renat-play }
   Set-Location $repo
   # the test clone's own packages: installed when missing or when package-lock.json changed (2026-12-12: @grame/faustwasm, approved)

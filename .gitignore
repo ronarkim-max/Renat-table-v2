@@ -4,3 +4,5 @@ node_modules/
 /dist/
 /.work/
 /rust/target/
+/rust/renat-fmath/target/
+/scripts/windows/fmath.wasm

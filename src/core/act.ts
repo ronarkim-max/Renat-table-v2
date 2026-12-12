@@ -309,9 +309,16 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
   const isAdd = (x: { toks: Tok[] | string }) => typeof x.toks !== 'string' && x.toks[0]?.k === 'id' && x.toks[1]?.v === '=' && x.toks[2]?.k === 'id' && x.toks[3]?.v === '('
   const stmts = [...all.filter(isAdd), ...all.filter(x => !isAdd(x))]
   const audioNodes = inferAudio(stmts, c, reg)
+  // where each new node is written: a line that uses a node whose own line failed says so (one cause, named once)
+  const defLine = new Map<string, number>()
+  for (const x of stmts) if (isAdd(x)) defLine.set((x.toks as Tok[])[0]!.v, x.line)
   for (const st of stmts) {
     const before = errors.length
-    const err = (m: string) => errors.push({ line: st.line, message: m })
+    const err = (m: string) => {
+      const miss = /^no node (\S+)$/.exec(m)
+      if (miss && defLine.has(miss[1]!)) m += ` (its line ${defLine.get(miss[1]!)} has an error)`
+      errors.push({ line: st.line, message: m })
+    }
     if (typeof st.toks === 'string') { err(st.toks); continue }
     const t = st.toks
     try {
@@ -488,7 +495,7 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
           }
           continue
         }
-        if (typeof a === 'string' && t[0]!.k !== 'id') { err(a); continue }
+        if (typeof a === 'string' && (t[0]!.k !== 'id' || ['->', '.', '=', '@'].includes(t[1]?.v ?? ''))) { err(a); continue }
       }
       err(`not an Act statement: ${t.map(x => (x.k === 'str' ? JSON.stringify(x.v) : x.v)).join(' ')}`)
     } catch (e) { errors.push({ line: st.line, message: (e as Error).message }) }
