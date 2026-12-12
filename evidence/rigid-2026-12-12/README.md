@@ -197,3 +197,11 @@ Still open:
 
 - The ground is drawn as a square patch, the extent of the solid's surface, and stones roll off its edge.
 - Everything happens in the first three seconds.
+
+## Quicksilver (cfcf10f, PC GTX 1660 SUPER, WebGPU film 1280×720 30 fps)
+
+`quicksilver-pc-cfcf10f.png`: 0.5, 2.5, 4.5, 6.5, 8 and 11 s. Seven mirror-steel balls let go tier by tier gather at the bottom of a stone bowl and show each other (room light, `reflect` 1, SSR).
+- Same as the container: knocks per second 0,2,5,4,6,8,7,8,2,0,0,0; all gathered (mean radius 0.208 m, PC and container).
+- Pace: median 181 ms a frame (SSR + SSGI at 720p).
+- Before this, the film was black (360 frames): five half-float MRT images passed WebGPU's 32-byte limit (812ca86). Container Chrome with SwiftShader WebGPU (`--enable-unsafe-webgpu --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader`) now shows WebGPU-only errors and draws the studio (read with `capture`).
+- Open: the camera frames the pieces' rest bounds, so the bowl is cut off at the bottom; the outer wall of the drawn bowl is still slightly stepped.
