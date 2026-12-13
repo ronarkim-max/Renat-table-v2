@@ -455,7 +455,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -591,7 +591,11 @@ const DEFS: Def[] = [
       // bounces between the forms, exact reflections and refraction, shadows as soft as the light is large; this many
       // samples per pixel, a fixed random sequence (the same film each time). 0 = the raster studio. The live view
       // stays raster.
-      { id: 'path_samples', type: 'integer', default: 0, range: [0, 4096], update: 'live', modulatable: false }],
+      { id: 'path_samples', type: 'integer', default: 0, range: [0, 4096], update: 'live', modulatable: false },
+      // 0.1.32 the form's matter (studio; exact in path traced films): `transmission` (0 opaque .. 1 glass, water),
+      // `ior` (1.33 water, 1.5 glass, 2.4 diamond), `thickness` (m, how far light travels inside), `sheen` (cloth's
+      // velvet rim), `iridescence` (a thin film: soap, oil, beetle)
+      num('transmission', 0, [0, 1], '1'), num('ior', 1.5, [1, 3], '1'), num('thickness', 0.1, [0, 10], 'm'), num('sheen', 0, [0, 1], '1'), num('iridescence', 0, [0, 1], '1')],
   },
 ]
 

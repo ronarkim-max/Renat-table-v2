@@ -20,7 +20,7 @@ import { StudioTracer } from './trace.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
-export interface StudioLook { roughness: number; metalness: number; clearcoat: number; exposure: number; ao: boolean }
+export interface StudioLook { roughness: number; metalness: number; clearcoat: number; exposure: number; ao: boolean; transmission?: number; ior?: number; thickness?: number; sheen?: number; iridescence?: number }
 export const STUDIO_DEFAULT: StudioLook = { roughness: 0.38, metalness: 0.0, clearcoat: 0.35, exposure: 1, ao: true }
 
 export class StudioRenderer {
@@ -640,7 +640,7 @@ export class StudioRenderer {
   }
   private compiledKey = ''
   private shaderKey(): string {
-    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
+    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, (this.mat as any).transmission > 0, (this.mat as any).sheen > 0, (this.mat as any).iridescence > 0, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
   }
   /**
    * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its
@@ -708,7 +708,7 @@ export class StudioRenderer {
           m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.vertexColors = false
           this.traceMat?.dispose(); this.traceMat = m; this.traceMatKey = key
         }
-        for (const k of ['roughness', 'metalness', 'clearcoat', 'clearcoatRoughness']) (this.traceMat as any)[k] = (this.mat as any)[k]
+        for (const k of ['roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) (this.traceMat as any)[k] = (this.mat as any)[k]
         material = this.traceMat!
       }
       form = { positions, normals, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material }
@@ -759,6 +759,13 @@ export class StudioRenderer {
     if (l.metalness !== undefined) this.mat.metalness = l.metalness
     if (l.clearcoat !== undefined) this.mat.clearcoat = l.clearcoat
     if (l.exposure !== undefined) this.renderer.toneMappingExposure = l.exposure
+    // 0.1.32 the matter of the form (MeshPhysicalMaterial, path traced as they are): glass and liquids, cloth, films
+    const m = this.mat as any
+    if (l.transmission !== undefined && m.transmission !== l.transmission) { m.transmission = l.transmission; m.needsUpdate = true }
+    if (l.ior !== undefined) m.ior = l.ior
+    if (l.thickness !== undefined) m.thickness = l.thickness
+    if (l.sheen !== undefined && m.sheen !== l.sheen) { m.sheen = l.sheen; m.sheenRoughness = 0.5; m.sheenColor = new THREE.Color(1, 1, 1); m.needsUpdate = true }
+    if (l.iridescence !== undefined && m.iridescence !== l.iridescence) { m.iridescence = l.iridescence; m.needsUpdate = true }
   }
 
   dispose(): void {
