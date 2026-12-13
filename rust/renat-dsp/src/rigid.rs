@@ -60,6 +60,8 @@ pub struct Rigid {
     pub solid_poses: Vec<f32>,
     /// a solid that is a surface (curved, still or moving): its triangles at the start (x, y, z; 3 indices), for drawing
     pub solid_mesh: Option<(Vec<f32>, Vec<u32>)>,
+    /// a still floor under a still shape (solid = min(shape, plane)): n, d — drawn as the studio's floor
+    pub floor: Option<[f32; 4]>,
     /// the next step
     pub at: u32,
     dt: f32,
@@ -311,6 +313,7 @@ impl Rigid {
         // the form (1.6 times its reach, 1..20 m half), 64 cells a side
         let mut mover: Option<Mover> = None;
         let mut solid_mesh: Option<(Vec<f32>, Vec<u32>)> = None;
+        let mut floor: Option<[f32; 4]> = None;
         let mut ground_body: Option<RigidBodyHandle> = None;
         let groups = InteractionGroups::new(Group::GROUP_1, Group::ALL, InteractionTestMode::And);
         if let Some(se) = solid {
@@ -348,6 +351,17 @@ impl Rigid {
             } else if let Some((n, d)) = here {
                 colliders.insert(ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * d).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
             } else {
+                // a shape on a floor, min(shape, plane): the floor a half-space (edgeless: what rolls off the shape still
+                // lands) and drawn as the studio's floor, the shape alone a surface (as soft forms do)
+                let split = renat_ir::min_parts(se).and_then(|(a, b)| {
+                    if let Some(p) = plane_of(&b, 0.0, prev) { Some((a, p)) } else { plane_of(&a, 0.0, prev).map(|p| (b, p)) }
+                });
+                let shape_e;
+                let se = if let Some((a, (n, d))) = split {
+                    colliders.insert(ColliderBuilder::new(SharedShape::halfspace(n)).translation(-n * d).restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
+                    floor = Some([n.x, n.y, n.z, d]);
+                    shape_e = a; &shape_e
+                } else { se };
                 // a still curved solid reaches farther (3 times the form's reach): what rolls away still finds ground
                 let half = (extent * 3.0).clamp(1.5, 30.0);
                 let (v, f) = renat_ir::polygon::polygonize_with(se, half, 96, prev);
@@ -420,7 +434,7 @@ impl Rigid {
         let params = IntegrationParameters { dt, ..Default::default() };
         Ok(Rigid { bodies, colliders, pipeline: PhysicsPipeline::new(), islands: IslandManager::new(), broad: DefaultBroadPhase::new(), narrow: NarrowPhase::new(),
             ij, mj: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), params, handles, owner, origin,
-            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, at: 0, dt })
+            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt })
     }
 
     /// The number of pieces.

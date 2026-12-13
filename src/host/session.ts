@@ -574,7 +574,7 @@ export class Session extends EventEmitter {
       while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
       return soft
     }
-    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: await drawnLight(a.solid_mesh) } : {}) }
+    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: await drawnLight(a.solid_mesh) } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
     this.posesMemo.set(key, out)
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
     return out

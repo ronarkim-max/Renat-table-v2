@@ -98,12 +98,14 @@ export class StudioTracer {
     s.updateMatrixWorld(true)
     this.pt.maxSamples = samples
     this.renderer.setSize(width, height, false)
+    const tb = performance.now()
     await this.pt.setScene(s, camera)
+    const build = Math.round(performance.now() - tb)
     this.pt.reset()
     // accumulate until every pixel has its samples: the tracer says 'complete' (it builds and compiles first,
     // presenting nothing new meanwhile)
     let done = false, stage = ''
-    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples : ''}`) }
+    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples : ''} · last ${this.last ? Math.round(this.last.ms / 1000) + ' s (build ' + Math.round(this.last.build / 1000) + ' s)' : '-'}`) }
     this.pt.addEventListener('complete', onDone); this.pt.addEventListener('progress', onProgress)
     const t0 = performance.now()
     try {
@@ -112,12 +114,12 @@ export class StudioTracer {
         await new Promise<void>(r => requestAnimationFrame(() => r()))
       }
     } finally { this.pt.removeEventListener('complete', onDone); this.pt.removeEventListener('progress', onProgress) }
-    this.last = { ms: Math.round(performance.now() - t0), done, stage }
+    this.last = { ms: Math.round(performance.now() - t0), build, done, stage }
   }
   /** told the stage as it goes (a film shows it in the page title) */
   report: ((s: string) => void) | null = null
   /** the last frame: how long, whether it reached its samples, the stage it was in */
-  last: { ms: number; done: boolean; stage: string } | null = null
+  last: { ms: number; build: number; done: boolean; stage: string } | null = null
 
   dispose(): void { this.pt.dispose(); this.envRT?.dispose(); this.formMesh?.geometry.dispose() }
 }

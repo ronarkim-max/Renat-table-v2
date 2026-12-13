@@ -34,7 +34,9 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   $t0 = Get-Date
   $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru
   $film = $null
-  while (((Get-Date) - $t0).TotalMinutes -lt 25) {
+  # how long to wait: film.minutes beside this script if there (a path traced film takes far longer), else 25
+  $mf = Join-Path $dir 'film.minutes'; $minutes = if (Test-Path $mf) { [double]((Get-Content $mf -Raw).Trim()) } else { 25 }
+  while (((Get-Date) - $t0).TotalMinutes -lt $minutes) {
     $film = Get-ChildItem (Join-Path $work 'films') -Filter film.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($film) { break }
     Start-Sleep -Seconds 3
