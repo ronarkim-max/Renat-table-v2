@@ -45,6 +45,9 @@ export class StudioTracer {
     this.pt.dynamicLowRes = false; this.pt.adaptiveFrameBudget = false
     this.pt.renderToCanvas = true
     this.pt.maxBounces = 8
+    // a film frame, not an interactive view: many path steps per call (the default 250 000 kept the page responsive,
+    // and a 960×540 frame of glass took 5 s a sample on the PC, mostly waiting for the next animation frame)
+    this.pt.frameBudget = 8_000_000
     this.pt.filterGlossyFactor = 0.25   // fewer fireflies from sharp highlights seen in rough surfaces
     // Open Image Denoise (Intel; oidn-webgpu) once the samples are in, guided by the tracer's albedo and normal: the
     // weights are served with the page (assets/oidn). 'complete' comes after it.
@@ -111,7 +114,9 @@ export class StudioTracer {
     try {
       while (!done && performance.now() - t0 < 600_000) {
         this.pt.renderSample()
-        await new Promise<void>(r => requestAnimationFrame(() => r()))
+        // the GPU's work drained, not the next animation frame (a film needs no display between samples)
+        const dev = (this.renderer.backend as any).device
+        if (dev?.queue?.onSubmittedWorkDone) await dev.queue.onSubmittedWorkDone(); else await new Promise<void>(r => requestAnimationFrame(() => r()))
       }
     } finally { this.pt.removeEventListener('complete', onDone); this.pt.removeEventListener('progress', onProgress) }
     this.last = { ms: Math.round(performance.now() - t0), build, done, stage }
