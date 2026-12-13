@@ -33,7 +33,7 @@ import { noteOf, pitchAt } from '../core/features.ts'
 /** command ids the host makes for itself (store.ts adopt/revert, session.ts frag/tool/layout/capture/apply) */
 export const RESERVED_COMMAND_ID = /^(adopt|revert|frag|tool|layout|capture|apply|version)-/
 const UI_DIR = fileURLToPath(new URL('../../dist/ui', import.meta.url))
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json' }
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json', '.tza': 'application/octet-stream' }
 
 /** Signals are sent decimated (min/max per bucket, ≤ maxPoints) plus exact stats; meshes as-is (capped). */
 export function renderView(r: RenderResult, maxPoints = 1500) { return renderViewSteps(r, maxPoints).next().value as ReturnType<typeof finishView> }

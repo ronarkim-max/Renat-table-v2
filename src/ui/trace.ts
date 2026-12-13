@@ -4,7 +4,7 @@
  * and their TSL graphs (the work's surface laws are path traced as they are), the same environment, the same form
  * at the same instant. Light bounces between the forms, through glass, inside the bowl; shadows soften with the
  * light's size; reflections are exact. A frame is accumulated to a set number of samples with a fixed random
- * sequence, so a film is the same each time it is made.
+ * sequence, so a film is the same each time it is made, then denoised (Open Image Denoise).
  *
  * Not a second scene description: the trace scene is assembled from the studio's objects each frame. Only what the
  * tracer cannot read is restated: the form's drawn positions (they live in GPU buffers RENAT's compute writes) are
@@ -14,7 +14,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { vec3, vec4, uv, pmremTexture, Fn, float } from 'three/tsl'
-import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu'
+import { WebGPUPathTracer, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu'
+import { initUNetFromURL } from 'oidn-webgpu'
 
 export type TraceParts = {
   /** the form as drawn now: positions and normals (3 floats per vertex), faces, rest positions */
@@ -45,6 +46,9 @@ export class StudioTracer {
     this.pt.renderToCanvas = true
     this.pt.maxBounces = 8
     this.pt.filterGlossyFactor = 0.25   // fewer fireflies from sharp highlights seen in rough surfaces
+    // Open Image Denoise (Intel; oidn-webgpu) once the samples are in, guided by the tracer's albedo and normal: the
+    // weights are served with the page (assets/oidn). 'complete' comes after it.
+    try { this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: new URL('oidn/rt_hdr_alb_nrm.tza', location.href).href })) } catch { /* no denoiser: the noisy frame */ }
   }
 
   /** the environment as an equirect image (2048 × 1024, half float), from the PMREM, made once per environment */
