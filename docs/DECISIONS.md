@@ -465,3 +465,19 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
   - 평면 판별(plane_of)이 먼 네 점만 보아 min(수반, 바닥)을 바닥 하나로 읽었다(수반이 사라지고 조각이 바닥에) → 2 m 안의 반 미터 격자도 본다.
   - 유리 조각이 많은 장면에서 SSGI·SSR·빛 번짐의 한 NaN 화소가 흐림을 타고 퍼져 프레임 전체가 검게 됐다 → 세 기여 모두 유한값만 더한다.
   - mesh_view 0.1.33 `aim`·`zoom`: 작품이 자기 카메라 움직임을 시간 구간으로 쓴다(Shards: 0..14 s 동안 내려다보며 다가감). 0.1.27~0.1.33의 수치 조절(bloom, vignette, film_grain, fog, godrays, transmission, ior, thickness, sheen, iridescence, aim, zoom)을 시간 구간이 되는 보기 조절에 넣었다(TS·Rust 문서 규칙 같이).
+
+### V2-IMPL-37 (2026-12-13) — Traced frames: the view held still, the finish kept, a stage for glass
+
+- **Bug found and fixed**: while a frame was path traced, the view's own redraw ran between the tracer's samples and set
+  the canvas to the view's size and the camera to the view's shot. The tracer restarted at another size and traced
+  another shot: in the container the traced Shards frame showed only the floor (the glass outside the picture), and on
+  the PC a 960×540 frame took 311 s and longer. `StudioRenderer.trace` now holds the view still (`tracing`); the same
+  container frame (320×180, 8 spp) went from 325 s to 179 s and shows the glass.
+- **Finish on traced frames**: the tracer's linear result (denoised) goes into a half-float target and through the same
+  `finish` (bloom, vignette, grain) and tone mapping as a raster frame; before, a traced film had no finish.
+- **Stage** (mesh_view 0.1.34 `environment = stage`, src/ui/stage-env.ts): glass photography's dark field — a black room,
+  two strip softboxes behind the form, a box overhead — made as a PMREM scene the way Three.js's RoomEnvironment is.
+  Turned about the up axis by `sun_azimuth` (a rotation, no rebuild). The tracer now takes the environment's rotation
+  (a traced sky was turned wrongly before). Shards uses it.
+- Tracer settings are measurable on a machine: `#film=…,tracer=kernel:mega;budget:N;bounces:N`; the film title shows the
+  sample rate. Container (SwiftShader) 160×90×4: wavefront 21–24 s whatever the budget, megakernel 50 s.

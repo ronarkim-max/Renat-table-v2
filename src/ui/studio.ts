@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { select, cameraViewMatrix, transformNormalToView, fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { select, cameraViewMatrix, transformNormalToView, fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs, texture as texNode } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -18,6 +18,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js'
 import { StudioTracer } from './trace.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { StageEnvironment } from './stage-env.ts'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
 export interface StudioLook { roughness: number; metalness: number; clearcoat: number; exposure: number; ao: boolean; transmission?: number; ior?: number; thickness?: number; sheen?: number; iridescence?: number }
@@ -159,14 +160,20 @@ export class StudioRenderer {
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
     // the finish (mesh_view 0.1.27): bloom on the linear light, then the vignette and a grain of the work's own time
     // (Three.js FilmNode reads the wall clock: a film would differ each time; this one is the same frame for frame)
+    p.outputNode = this.smaaNode = smaa(this.finish(image))
+    return p
+  }
+  /** bloom on the linear light, the vignette, the grain of the work's time: the raster chain's end and a traced frame's */
+  private finish(image: any): any {
     if (this.bloomOn) image = vec4(image.rgb.add(finite3((bloom(image, this.bloomU, 0.4, 1.0) as any).rgb)), image.a)
     const d = uv().sub(0.5).mul(vec2(1.25, 1)).length()
     const vig = mix(float(1), smoothstep(0.85, 0.25, d), this.vignetteU)
     const g = rand(uv().mul(vec2(1931.7, 1129.3)).add(fract(this.surfT.mul(0.6180339)))).sub(0.5)
-    image = vec4(image.rgb.mul(vig).mul(g.mul(this.grainU).mul(0.35).add(1)), image.a)
-    p.outputNode = this.smaaNode = smaa(image)
-    return p
+    return vec4(image.rgb.mul(vig).mul(g.mul(this.grainU).mul(0.35).add(1)), image.a)
   }
+  private traceRT: THREE.RenderTarget | null = null
+  private tracePipe: THREE.RenderPipeline | null = null
+  private tracePipeBloom = false
   private godraysOn = false
   private godraysU = uniform(0)
   private keyColourU = uniform(new THREE.Color(1, 1, 1))
@@ -270,8 +277,23 @@ export class StudioRenderer {
    * sun moves at least `stepDeg` (0.25 for films; the live view passes 1, each rebuild costing ~11 ms on the PC),
    * so a still sky costs nothing per frame.
    */
-  setEnvironment(kind: 'room' | 'sky', elevationDeg = 35, azimuthDeg = -40, stepDeg = 0.25, clouds = 0, haze = 4): void {
+  setEnvironment(kind: 'room' | 'sky' | 'stage', elevationDeg = 35, azimuthDeg = -40, stepDeg = 0.25, clouds = 0, haze = 4): void {
     if (!this.pmrem) return
+    if (kind === 'stage') {
+      // the glass photographer's stage (stage-env.ts, 0.1.34): made once; turned into the work's z-up frame and about
+      // its up axis by sun_azimuth (no rebuild: a rotation, so a swinging rig costs nothing a frame)
+      if (this.envKind !== 'stage') {
+        this.envKind = 'stage'
+        this.stageEnv ??= this.pmrem.fromScene(new StageEnvironment(), 0.02).texture
+        this.scene.environment = this.stageEnv; this.scene.background = new THREE.Color(0x020203)
+        this.scene.backgroundIntensity = 1; this.scene.environmentIntensity = 1
+        // a dim key: the stage's strips and box do the lighting, the key keeps a shadow under the form
+        this.key.intensity = 0.6; this.sunDir = null; this.frameLights()
+      }
+      const a = (azimuthDeg + 40) * Math.PI / 180 // the default azimuth (-40) puts the strips behind the form
+      this.scene.environmentRotation.set(Math.PI / 2, a, 0); this.scene.backgroundRotation.set(Math.PI / 2, a, 0)
+      return
+    }
     if (kind === 'room') {
       if (this.envKind !== 'room') {
         this.envKind = 'room'
@@ -320,7 +342,8 @@ export class StudioRenderer {
   private skyTarget: THREE.RenderTarget | null = null
   private sky: SkyMesh | null = null
   private skyScene: THREE.Scene | null = null
-  private envKind: 'room' | 'sky' = 'room'
+  private envKind: 'room' | 'sky' | 'stage' = 'room'
+  private stageEnv: THREE.Texture | null = null
   private sunEl = NaN
   private air: [number, number] = [NaN, NaN]
   private sunDir: THREE.Vector3 | null = null
@@ -649,8 +672,14 @@ export class StudioRenderer {
     // Wind chimes: the default teal in the room although the work is brass under a sky). Compiled first, then drawn.
     const key = this.shaderKey()
     if (key !== this.compiledKey) { this.compiledKey = key; await this.renderer.compileAsync(this.scene, this.camera) }
+    // not while a frame is being path traced: the view's own redraw, between the tracer's samples, set the canvas to
+    // the view's size and the camera to the view's shot, so the tracer started over at another size and traced
+    // another shot (container: a traced frame of Shards from a different place than its raster frame, the glass out
+    // of the picture)
+    if (this.tracing) return
     this.drawNow(yaw, pitch, tint, scale)
   }
+  private tracing = false
   private compiledKey = ''
   private shaderKey(): string {
     return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, (this.mat as any).transmission > 0, (this.mat as any).sheen > 0, (this.mat as any).iridescence > 0, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
@@ -699,6 +728,10 @@ export class StudioRenderer {
    */
   async trace(yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number, samples: number, type = 'image/png'): Promise<string> {
     await this.ready
+    this.tracing = true
+    try { return await this.traceNow(yaw, pitch, tint, scale, width, height, samples, type) } finally { this.tracing = false }
+  }
+  private async traceNow(yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number, samples: number, type: string): Promise<string> {
     if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
     if (!(this.renderer.backend as any).isWebGPUBackend || samples <= 0) return this.canvas.toDataURL(type)
     this.tracer ??= new StudioTracer(this.renderer)
@@ -729,7 +762,18 @@ export class StudioRenderer {
     const meshes: THREE.Mesh[] = []
     if (this.solid) meshes.push(this.solid)
     if (this.floor.material !== this.shadowMat) meshes.push(this.floor)
-    await this.tracer.frame({ form, meshes, lights: [this.key], environment: this.scene.environment, environmentIntensity: this.scene.environmentIntensity, background: this.scene.background instanceof THREE.Color ? this.scene.background : null }, this.camera, width, height, samples)
+    await this.tracer.frame({ form, meshes, lights: [this.key], environment: this.scene.environment, environmentIntensity: this.scene.environmentIntensity, environmentRotation: this.scene.environmentRotation, background: this.scene.background instanceof THREE.Color ? this.scene.background : null }, this.camera, width, height, samples)
+    // the traced light (linear, half float) through the same finish as a raster frame: bloom, vignette, grain, then the
+    // tone mapping. The tracer drew it straight to the canvas before, so a traced film lost its finish
+    this.traceRT ??= new THREE.RenderTarget(width, height, { type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace })
+    this.tracer.into(this.traceRT)
+    if (!this.tracePipe || this.tracePipeBloom !== this.bloomOn) {
+      ;(this.tracePipe as { dispose?: () => void } | null)?.dispose?.()
+      const p = new THREE.RenderPipeline(this.renderer)
+      p.outputNode = this.finish(vec4(texNode(this.traceRT.texture).rgb, 1))
+      this.tracePipe = p; this.tracePipeBloom = this.bloomOn
+    }
+    this.tracePipe.render()
     return this.canvas.toDataURL(type)
   }
   /** for checks: one frame at the view's own size (as a lane draws), read in the same task */

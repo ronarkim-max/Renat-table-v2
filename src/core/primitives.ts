@@ -458,7 +458,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -539,7 +539,9 @@ const DEFS: Def[] = [
       { id: 'grain', type: 'number', default: 0, range: [0, 10], unit: 'm', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.16: the studio's light from a physical sky: the sky, the light it gives the form (environment) and the sun's
       // key light all from one sun direction (degrees; z up, azimuth from +x toward +y); room = as before
-      ENUM('environment', 'room', ['room', 'sky']),
+      // 0.1.34 stage: a black room with strip softboxes behind the form and a box overhead (glass photography's dark
+      // field), turned about the up axis by sun_azimuth
+      ENUM('environment', 'room', ['room', 'sky', 'stage']),
       { id: 'sun_elevation', type: 'number', default: 35, range: [-10, 90], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
       { id: 'sun_azimuth', type: 'number', default: -40, range: [-180, 180], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.17: the sky's air: clouds (coverage, held still: the same picture every time) and haze (turbidity)

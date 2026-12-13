@@ -52,7 +52,7 @@ const SAMPLES = Number(process.env.RENAT_PATH_SAMPLES ?? 0)
 const PIECE = `title "Shards"
 clock rate=${CR} duration=${DUR} audio=${AR}
 glass = field_mesh(field=${JSON.stringify(SHELL)}, size=0.35, res=128, simplify=0.0005)
-show = mesh_view(motion=${JSON.stringify(FALL)}, solid=${JSON.stringify(BASIN)}, bodies=pieces, bounce=0.08, friction=0.6, damping=0.08, motion_hz=240, render="studio", environment=room, roughness=0.02, metalness=0, clearcoat=0, transmission=1, ior=1.5, thickness=0.006, colour="vec3(0.92, 0.95, 0.97)", solid_surface=${JSON.stringify(SLATE)}, solid_bump=${JSON.stringify(SLATE_B)}, floor_surface=${JSON.stringify(ROOM_FLOOR)}, exposure=1.1, gi=4, reflect=1, tilt=-14, orbit=-20, vignette=0.5, film_grain=0.12, bloom=0.1, path_samples=${SAMPLES})
+show = mesh_view(motion=${JSON.stringify(FALL)}, solid=${JSON.stringify(BASIN)}, bodies=pieces, bounce=0.08, friction=0.6, damping=0.08, motion_hz=240, render="studio", environment=stage, roughness=0.02, metalness=0, clearcoat=0, transmission=1, ior=1.5, thickness=0.006, colour="vec3(0.92, 0.95, 0.97)", solid_surface=${JSON.stringify(SLATE)}, solid_bump=${JSON.stringify(SLATE_B)}, floor_surface=${JSON.stringify(ROOM_FLOOR)}, exposure=1.1, gi=4, reflect=1, tilt=-14, orbit=-20, vignette=0.5, film_grain=0.12, bloom=0.1, path_samples=${SAMPLES})
 glass -> show.mesh
 ring = faust(code=${JSON.stringify(GLASS)})
 hard = map_range(in_min=0, in_max=2.5, out_min=0.06, out_max=1, clamp=true)

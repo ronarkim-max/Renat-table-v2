@@ -1277,7 +1277,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
-function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces'; gi: number; reflect: number; bloom: number; vignette: number; film_grain: number; fog: number; godrays: number; transmission: number; ior: number; thickness: number; sheen: number; iridescence: number; aim: number; zoom: number } {
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky' | 'stage'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces'; gi: number; reflect: number; bloom: number; vignette: number; film_grain: number; fog: number; godrays: number; transmission: number; ior: number; thickness: number; sheen: number; iridescence: number; aim: number; zoom: number } {
   const n = view?.content.nodes[node], surf = view?.surfaces[node]
   const val = (k: string, d: number) => {
     const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
@@ -1287,7 +1287,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
   const r = surf?.controls.find(x => x.id === 'render')?.value
   const env = surf?.controls.find(x => x.id === 'environment')?.value
   return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1), grain: val('grain', 0),
-    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0), gi: val('gi', 0), reflect: val('reflect', 0), bloom: val('bloom', 0), vignette: val('vignette', 0), film_grain: val('film_grain', 0), fog: val('fog', 0), godrays: val('godrays', 0), transmission: val('transmission', 0), ior: val('ior', 1.5), thickness: val('thickness', 0.1), sheen: val('sheen', 0), iridescence: val('iridescence', 0), aim: val('aim', 0), zoom: val('zoom', 1),
+    environment: env === 'sky' || env === 'stage' ? env : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0), gi: val('gi', 0), reflect: val('reflect', 0), bloom: val('bloom', 0), vignette: val('vignette', 0), film_grain: val('film_grain', 0), fog: val('fog', 0), godrays: val('godrays', 0), transmission: val('transmission', 0), ior: val('ior', 1.5), thickness: val('thickness', 0.1), sheen: val('sheen', 0), iridescence: val('iridescence', 0), aim: val('aim', 0), zoom: val('zoom', 1),
     tone: ((t => (t === 'neutral' || t === 'aces' ? t : 'agx'))(surf?.controls.find(x => x.id === 'tone')?.value)) as 'agx' | 'neutral' | 'aces' }
 }
 

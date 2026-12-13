@@ -26,6 +26,8 @@ export type TraceParts = {
   /** the PMREM environment the raster studio uses, and its intensity */
   environment: THREE.Texture | null
   environmentIntensity: number
+  /** how the environment is turned into the work's frame (a sky, the stage: their y up is the work's z up) */
+  environmentRotation?: THREE.Euler
   background: THREE.Color | THREE.Texture | null
 }
 
@@ -45,8 +47,9 @@ export class StudioTracer {
     this.pt.dynamicLowRes = false; this.pt.adaptiveFrameBudget = false
     this.pt.renderToCanvas = true
     this.pt.maxBounces = 8
-    // a film frame, not an interactive view: many path steps per call (the default 250 000 kept the page responsive,
-    // and a 960×540 frame of glass took 5 s a sample on the PC, mostly waiting for the next animation frame)
+    // a film frame, not an interactive view: many path steps per call (the default 250 000 keeps a page responsive).
+    // (The PC's 5 s a sample at 960×540 was mostly something else: the view redrew itself between samples at its own
+    // size and shot, and the tracer started over each time; studio.ts now holds the view still while it traces.)
     this.pt.frameBudget = 8_000_000
     // for measuring the tracer on a machine (a film's address: #film=…,tracer=kernel:mega;budget:1000000;bounces:6)
     const o = /tracer=([^,&]+)/.exec(typeof location === 'undefined' ? '' : decodeURIComponent(location.hash))?.[1]
@@ -105,6 +108,7 @@ export class StudioTracer {
     for (const m of parts.meshes) { const c = new THREE.Mesh(m.geometry, m.material); m.updateWorldMatrix(true, false); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); c.matrixWorld.copy(m.matrixWorld); s.add(c) }
     for (const l of parts.lights) { const c = l.clone(); l.updateWorldMatrix(true, false); c.position.setFromMatrixPosition(l.matrixWorld); if ((l as any).target) { const t = new THREE.Object3D(); t.position.setFromMatrixPosition((l as any).target.matrixWorld); s.add(t); (c as any).target = t } s.add(c) }
     if (parts.environment) { s.environment = this.equirect(parts.environment); s.environmentIntensity = parts.environmentIntensity }
+    s.environmentRotation.copy(parts.environmentRotation ?? new THREE.Euler()); s.backgroundRotation.copy(s.environmentRotation)
     s.background = parts.background instanceof THREE.Color ? parts.background : s.environment
     s.updateMatrixWorld(true)
     this.pt.maxSamples = samples
@@ -129,6 +133,8 @@ export class StudioTracer {
     } finally { this.pt.removeEventListener('complete', onDone); this.pt.removeEventListener('progress', onProgress) }
     this.last = { ms: Math.round(performance.now() - t0), build, done, stage }
   }
+  /** the last frame (denoised when a denoiser ran) as linear light into a render target, sized to the frame */
+  into(target: THREE.RenderTarget): void { this.pt.renderTo(target) }
   /** told the stage as it goes (a film shows it in the page title) */
   report: ((s: string) => void) | null = null
   /** the last frame: how long, whether it reached its samples, the stage it was in */
