@@ -205,3 +205,7 @@ Still open:
 - Pace: median 181 ms a frame (SSR + SSGI at 720p).
 - Before this, the film was black (360 frames): five half-float MRT images passed WebGPU's 32-byte limit (812ca86). Container Chrome with SwiftShader WebGPU (`--enable-unsafe-webgpu --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader`) now shows WebGPU-only errors and draws the studio (read with `capture`).
 - Open: the camera frames the pieces' rest bounds, so the bowl is cut off at the bottom; the outer wall of the drawn bowl is still slightly stepped.
+
+## Quicksilver with surface laws and finish (83b312f, PC film)
+
+`quicksilver-pc-83b312f-surface-finish.png`: travertine bowl and hammered steel (mesh_view 0.1.26 surface laws), bloom, vignette and grain (0.1.27), the whole bowl framed, a zita-rev1 stone hall in the sound. Same physics as before (mean radius 0.208 m). Pace median 178 ms a frame. On the PC the bloom of 0.35 spread over the pale stone: lowered to 0.12 after this film.
