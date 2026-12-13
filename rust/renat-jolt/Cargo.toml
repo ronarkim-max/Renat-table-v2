@@ -1,0 +1,10 @@
+[package]
+name = "renat-jolt"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Jolt Physics soft bodies for Renat Table (Jolt 5.3.0, MIT, vendored in jolt/; built cross-platform deterministic)"
+links = "renat_jolt"
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

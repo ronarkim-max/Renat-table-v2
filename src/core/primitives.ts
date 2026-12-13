@@ -98,6 +98,27 @@ class FieldMesh implements Instance {
   step() { return { mesh: this.p.__mesh ?? { vertices: [], faces: [] } } }
 }
 
+/** A rectangular sheet (cloth, a membrane, a sail): width × length metres, cells × cells squares split in two. */
+class Sheet implements Instance {
+  p: any = {}
+  init(params: any) { this.p = params; return { ready: true } }
+  step() {
+    const { width, length, cells, height, upright } = this.p
+    const nx = Math.max(1, Math.round(cells)), ny = Math.max(1, Math.round(cells * length / Math.max(1e-6, width)))
+    const vertices: number[][] = [], faces: number[][] = []
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+      const u = (i / nx - 0.5) * width, v = (j / ny - 0.5) * length
+      // flat at `height`, or upright (a curtain): standing in x–z, its top edge at `height`
+      vertices.push(upright ? [u, 0, height - (j / ny) * length] : [u, v, height])
+    }
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1
+      faces.push([a, b, d], [a, d, c])
+    }
+    return { mesh: { vertices, faces } }
+  }
+}
+
 class SweepTube implements Instance {
   p: any = {}
   init(params: any) { this.p = params; return { ready: true } }
@@ -326,6 +347,17 @@ const DEFS: Def[] = [
     ],
   },
   {
+    // 0.1.0: a sheet to make soft (mesh_view bodies: soft) — cloth, a membrane, a sail, a curtain
+    name: 'sheet', title: 'Sheet', kernel: Sheet, capabilities: ['geometry.mesh'], stateful: false,
+    ports: [{ id: 'mesh', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' }],
+    parameters: [
+      num('width', 1, [0.01, 100], 'm'), num('length', 1, [0.01, 100], 'm'),
+      { id: 'cells', type: 'integer', default: 24, range: [1, 120], update: 'live', modulatable: false },
+      num('height', 1, [-1000, 1000], 'm'),
+      { id: 'upright', type: 'boolean', default: false, update: 'live', modulatable: false },
+    ],
+  },
+  {
     name: 'sweep_tube', title: 'Sweep tube', kernel: SweepTube, capabilities: ['geometry.mesh', 'geometry.sweep', 'map.time-to-form'], stateful: false,
     ports: [
       { ...sig('profile', 'in', '1', { optional: true }), time_domain: 'static', buffering: 'whole' },
@@ -423,7 +455,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -480,7 +512,10 @@ const DEFS: Def[] = [
       // part of the form is one rigid body: it turns, rests, stacks and strikes the others; Rapier's deterministic
       // build in the Rust engine). The same motion force (read at points of each piece, so it can turn it), the same
       // solid (still), bounce, friction and damping, and the same answers (hits, impact, centre)
-      ENUM('bodies', 'points', ['points', 'pieces']),
+      // 0.1.28: 'soft' — the whole form one soft body (cloth, a membrane; closed and with `pressure`, inflated), as
+      // Jolt Physics keeps it together (edges, shear, dihedral bends; XPBD), moved by the same force per vertex and
+      // meeting the same still solid; `pin` (an expression of p at rest, > 0) holds those vertices where they are
+      ENUM('bodies', 'points', ['points', 'pieces', 'soft']),
       // 0.1.21: joints between pieces (bodies: pieces): pieces that come within `reach` (m) of each other at rest are
       // joined where they come closest — 'balls' turn freely about that point (chains, pendulums, mobiles), 'welds'
       // hold (a solid of several pieces). A piece within reach of the solid is held by it there (hung from a ceiling)
@@ -536,7 +571,13 @@ const DEFS: Def[] = [
       // time (0..1). Time ranges move them.
       { id: 'bloom', type: 'number', default: 0, range: [0, 3], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       { id: 'vignette', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
-      { id: 'film_grain', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'film_grain', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.28 soft forms: `pin` (number expression of p at rest; > 0 = held), `stretch` (0 = edges keep their length;
+      // more = rubber), `limp` (bending: 0 = a stiff sheet, more = silk), `pressure` (a closed form inflated; 0 = none)
+      { id: 'pin', type: 'string', default: '', update: 'live', modulatable: false },
+      { id: 'stretch', type: 'number', default: 0, range: [0, 100], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'limp', type: 'number', default: 0.5, range: [0, 100], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'pressure', type: 'number', default: 0, range: [0, 100000], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

@@ -2,7 +2,9 @@
 with the work's sound and an MP4 where ffmpeg is installed). Checks: the frames are there, in order, not empty,
 they change over time as the work does, the MP4 has the frames and the sound, and the work did not change.
 
-    python scripts/verify-film-ui.py <work-dir> [--node show] [--fps 12] [--blur 1] [--via-form] [--size 640x360] [--chrome PATH] [--out e.json]
+    python scripts/verify-film-ui.py <work-dir> [--node show] [--fps 12] [--blur 1] [--via-form] [--size 640x360] [--chrome PATH] [--webgpu] [--out e.json]
+
+--webgpu: Chrome's software WebGPU (SwiftShader Vulkan), so the studio runs as on a GPU (surface laws, shared buffers)
 """
 import json, re, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -25,7 +27,8 @@ def check(name, cond, detail=None):
     ok = ok and bool(cond)
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        gpu = ["--enable-unsafe-webgpu", "--enable-features=Vulkan,WebGPU", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface"] if "--webgpu" in sys.argv else []
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", *gpu])
         pg = b.new_page(viewport={"width": 1500, "height": 1100})
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))

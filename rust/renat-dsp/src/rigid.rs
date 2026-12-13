@@ -17,6 +17,8 @@ use std::collections::BTreeSet;
 pub const BODIES_MAX: usize = 512;
 /// cells a side of a curved solid's drawn surface (its colliding surface has 64: a grid's saw shows on sharp edges)
 const DRAW_CELLS: usize = 128;
+/// the drawn solid's cells, for the soft forms' solid too
+pub(crate) const DRAW_CELLS_PUB: usize = DRAW_CELLS;
 /// the most vertices a piece's hull is made of
 const HULL_POINTS: usize = 96;
 /// a piece's smallest moment of inertia is at least this share of its largest
@@ -210,6 +212,9 @@ fn plane_of(se: &Expr, t: f32, s: [f32; 4]) -> Option<(Vector, f32)> {
     let even = g.length() > 1e-6 && c0.is_finite() && probes.iter().all(|p| (sd(*p) - (c0 + g.dot(*p))).abs() <= 1e-4 * (1.0 + p.length()));
     even.then(|| (g / g.length(), c0 / g.length()))
 }
+
+/// [`plane_of`] as plain numbers (n, d), for the soft forms
+pub(crate) fn plane_of_pub(se: &Expr, t: f32, s: [f32; 4]) -> Option<([f32; 3], f32)> { plane_of(se, t, s).map(|(n, d)| ([n.x, n.y, n.z], d)) }
 
 /// The pieces of a form: vertices joined by faces (union-find; each piece numbered by its first vertex).
 pub fn pieces(n: usize, faces: &[u32]) -> (Vec<u32>, usize) {

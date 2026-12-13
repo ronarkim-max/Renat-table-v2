@@ -110,7 +110,7 @@ export const WARM_MIN_S = 30
 installFaust()
 
 /** mesh_view 0.1.26 surface laws (field expressions run per pixel in the studio) */
-const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump']
+const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin']
 
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
@@ -555,10 +555,21 @@ export class Session extends EventEmitter {
     const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
     const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
     const req = motionRequest(man, node, mesh)
-    if (!req || !req['rigid']) return null
+    if (!req || (!req['rigid'] && !req['soft'])) return null
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
     const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
     const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
+    if (req['soft']) {
+      // a soft form drawn as the rigid pieces are: each vertex a 'piece' of its own (origin at rest, not turned), its
+      // pose per frame its position — the same poses, GPU pass, film and solid drawing; frames at a 30th of a second
+      const fr = a.soft_frames as number[], every = Number(a.every), rest = (req['positions'] as number[]), nv = rest.length / 3
+      const steps = Math.floor(fr.length / (nv * 3)), poses = new Float32Array(steps * nv * 7)
+      for (let k = 0; k < steps; k++) for (let i = 0; i < nv; i++) { const o = (k * nv + i) * 7, q = (k * nv + i) * 3; poses[o] = fr[q]!; poses[o + 1] = fr[q + 1]!; poses[o + 2] = fr[q + 2]!; poses[o + 6] = 1 }
+      const soft = { hash: r.hash, hz: hz / every, bodies: nv, steps, owner: Array.from({ length: nv }, (_, i) => i), origin: rest, poses, ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}) }
+      this.posesMemo.set(key, soft)
+      while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
+      return soft
+    }
     const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}) }
     this.posesMemo.set(key, out)
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
@@ -621,7 +632,7 @@ export class Session extends EventEmitter {
       if (node === null) continue
       for (const [param, src] of fields) {
         if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
-        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
+        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' || param === 'pin' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }

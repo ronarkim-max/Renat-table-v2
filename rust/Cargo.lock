@@ -1442,6 +1442,7 @@ dependencies = [
  "rapier3d",
  "renat-core",
  "renat-ir",
+ "renat-jolt",
  "serde",
  "serde_json",
  "wasmi",
@@ -1455,6 +1456,13 @@ dependencies = [
  "libm",
  "naga",
  "serde",
+]
+
+[[package]]
+name = "renat-jolt"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

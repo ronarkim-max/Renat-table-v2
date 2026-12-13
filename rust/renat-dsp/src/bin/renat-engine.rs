@@ -230,6 +230,21 @@ fn handle(req: &Value) -> Result<Value, String> {
             // "faces": triangles (3 indices each) for the neighbour lists when the force uses l
             let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
             let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
+            if req["soft"].as_bool() == Some(true) {
+                // the whole form as one soft body (renat_dsp::soft, Jolt): the same force, solid and answers
+                if renat_ir::uses_neighbours(&e) { return Err("a soft form holds together by itself: its force is of p, v, t, s, r (not l)".into()) }
+                if spacing > 0.0 { return Err("a soft form keeps its own shape (spacing is for points)".into()) }
+                let mut sf = soft_of(&req, &rest, &faces, solid_e.as_ref(), prev, dt, damp)?;
+                // the frames the view draws: every step that falls on a 30th of a second (or every step if slower)
+                let every = ((1.0 / (30.0 * dt)).round() as usize).max(1);
+                let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
+                let mut frames = Vec::new();
+                let (hits, impact, centre) = sf.step(&e, &sig, every, if want { Some(&mut frames) } else { None });
+                if cmd == "motion_run" { return Ok(json!({ "state": sf.state() })) }
+                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>() });
+                if want { out["soft_frames"] = json!(frames); out["every"] = json!(every); if let Some((v, f)) = &sf.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } }
+                return Ok(out)
+            }
             if req["rigid"].as_bool() == Some(true) {
                 // the pieces as rigid bodies (renat_dsp::rigid, Rapier): the same force, solid and answers
                 if renat_ir::uses_neighbours(&e) { return Err("pieces that move as bodies take a force of p, v, t, s, r (not l)".into()) }
@@ -257,7 +272,7 @@ fn handle(req: &Value) -> Result<Value, String> {
             // a live run of a view's motion (the audience moves it): opened with what motion_probe takes (no "sig"),
             // then stepped piece by piece with the signals as they come; the answers are motion_probe's for the
             // same steps (renat_ir::motion::Observer). A few runs are kept; opening another drops the oldest.
-            struct Live { e: renat_ir::Expr, solid_e: Option<renat_ir::Expr>, bounce: f32, moving: bool, friction: f32, spacing: f32, rev: u8, rest: Vec<f32>, nb: Option<(Vec<u32>, Vec<u32>)>, dt: f32, damp: f32, run: renat_ir::motion::Observer, rg: Option<renat_dsp::rigid::Rigid> }
+            struct Live { e: renat_ir::Expr, solid_e: Option<renat_ir::Expr>, bounce: f32, moving: bool, friction: f32, spacing: f32, rev: u8, rest: Vec<f32>, nb: Option<(Vec<u32>, Vec<u32>)>, dt: f32, damp: f32, run: renat_ir::motion::Observer, rg: Option<renat_dsp::rigid::Rigid>, sf: Option<renat_dsp::soft::Soft> }
             thread_local! { static RUNS: std::cell::RefCell<Vec<(u64, Live)>> = const { std::cell::RefCell::new(Vec::new()) }; static NEXT_RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(1) }; }
             if cmd == "motion_live_close" { let id = req["live"].as_u64().unwrap_or(0); RUNS.with(|r| r.borrow_mut().retain(|x| x.0 != id)); return Ok(json!({})) }
             if cmd == "motion_live_step" {
@@ -267,6 +282,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 return RUNS.with(|r| {
                     let mut r = r.borrow_mut();
                     let Some((_, l)) = r.iter_mut().find(|x| x.0 == id) else { return Err("no such live run".into()) };
+                    if let Some(sf) = l.sf.as_mut() { let (hits, impact, centre) = sf.step(&l.e, &sig, 0, None); return Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "at": sf.at })) }
                     if let Some(rg) = l.rg.as_mut() { let (hits, impact, centre, struck) = rg.step_struck(&l.e, &sig, None); return Ok(json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "at": rg.at })) }
                     let solid = if l.solid_e.is_some() || l.spacing > 0.0 { Some(renat_ir::motion::Solid { e: l.solid_e.as_ref(), bounce: l.bounce, moving: l.moving, prev: [0.0; 4], friction: l.friction, spacing: l.spacing, rev: l.rev }) } else { None };
                     let (hits, impact, centre) = l.run.step(&l.e, solid.as_ref(), &l.rest, l.nb.as_ref().map(|(o, n)| (o.as_slice(), n.as_slice())), l.dt, l.damp, &sig);
@@ -293,7 +309,12 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.0 };
                 Some(renat_dsp::rigid::Rigid::with_joints(&rest, &faces, solid_e.as_ref(), prev, (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0), damping, dt, joints_of(&req))?)
             } else { None };
-            let live = Live { rg, bounce: (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), moving: req["moving"].as_bool() == Some(true), friction: (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0),
+            let sf = if req["soft"].as_bool() == Some(true) {
+                if renat_ir::uses_neighbours(&e) { return Err("a soft form holds together by itself: its force is of p, v, t, s, r (not l)".into()) }
+                let dt = req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32;
+                Some(soft_of(&req, &rest, &faces, solid_e.as_ref(), prev, dt, req["damp"].as_f64().unwrap_or(1.0) as f32)?)
+            } else { None };
+            let live = Live { rg, sf, bounce: (req["bounce"].as_f64().unwrap_or(0.5) as f32).clamp(0.0, 1.0), moving: req["moving"].as_bool() == Some(true), friction: (req["friction"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0),
                 rev: req["rev"].as_u64().unwrap_or(0).min(2) as u8, spacing, run: renat_ir::motion::Observer::new(&rest, prev), rest, nb, e, solid_e,
                 dt: req["dt"].as_f64().unwrap_or(1.0 / 60.0) as f32, damp: req["damp"].as_f64().unwrap_or(1.0) as f32 };
             let id = NEXT_RUN.with(|n| { let v = n.get(); n.set(v + 1); v });
@@ -350,6 +371,17 @@ fn main() {
 }
 
 /// The joints of a rigid run ("joints": "balls" | "welds", "reach" in metres; mesh_view ≥ 0.1.21).
+/// A soft form (mesh_view `bodies = soft`) from a motion request: Jolt soft body, the work's force per vertex.
+fn soft_of(req: &Value, rest: &[f32], faces: &[u32], solid_e: Option<&renat_ir::Expr>, prev: [f32; 4], dt: f32, damp: f32) -> Result<renat_dsp::soft::Soft, String> {
+    let pin_src = req["pin"].as_str().unwrap_or("").trim().to_string();
+    let pin = if pin_src.is_empty() { None } else { Some(renat_ir::compile(&pin_src, renat_ir::Ty::F).map_err(|e| format!("pin at {}: {}", e.at, e.message))?) };
+    let g = |k: &str, d: f64| req[k].as_f64().unwrap_or(d) as f32;
+    // damping per step (motion's `damping` as kept per step) as a rate
+    let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.05 };
+    let stuff = renat_jolt::Stuff { compliance: g("stretch", 0.0).max(0.0) * 1e-3, shear: g("stretch", 0.0).max(0.0) * 1e-3, bend: g("limp", 0.5).max(0.0) * 1e-2, pressure: g("pressure", 0.0).max(0.0), iterations: 8, damping, friction: 0.0, restitution: 0.0 };
+    renat_dsp::soft::Soft::new(rest, faces, solid_e, pin.as_ref(), prev, (g("bounce", 0.5)).clamp(0.0, 1.0), (g("friction", 0.0)).clamp(0.0, 1.0), damping, dt, stuff)
+}
+
 fn joints_of(req: &Value) -> renat_dsp::rigid::Joints {
     use renat_dsp::rigid::{JointKind, Joints};
     let kind = match req["joints"].as_str() { Some("balls") => JointKind::Ball, Some("welds") => JointKind::Weld, Some("hinges") => JointKind::Hinge, _ => JointKind::None };
