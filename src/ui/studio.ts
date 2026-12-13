@@ -431,16 +431,18 @@ export class StudioRenderer {
    * it moves (x, y, z, qx, qy, qz, qw), so what the pieces meet is seen. null = none drawn.
    */
   setSolid(sol: { mesh: { vertices: Float32Array; faces: Uint32Array }; pose: number[] | null } | null): void {
-    if (!sol) { if (this.solid) { this.scene.remove(this.solid); this.solid.geometry.dispose(); this.solid = null; this.solidOf = null } return }
+    if (!sol) { if (this.solid) { this.scene.remove(this.solid); this.solid.geometry.dispose(); this.solid = null; this.solidOf = null; this.solidSphere = null; this.solidBottom = null; this.frameShot() } return }
     if (this.solidOf !== sol.mesh) {
       if (this.solid) { this.scene.remove(this.solid); this.solid.geometry.dispose() }
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(sol.mesh.vertices, 3))
       g.setIndex(new THREE.BufferAttribute(sol.mesh.faces, 1))
       g.computeVertexNormals()
+      g.computeBoundingSphere(); this.solidSphere = g.boundingSphere!.clone(); g.computeBoundingBox(); this.solidBottom = g.boundingBox!.min.z
       this.solid = new THREE.Mesh(g, this.solidMat ??= new THREE.MeshPhysicalNodeMaterial({ color: 0x8c8780, roughness: 0.78, metalness: 0 }))
       this.solid.castShadow = true; this.solid.receiveShadow = true
       this.scene.add(this.solid); this.solidOf = sol.mesh
+      this.frameShot()
     }
     const p = sol.pose
     if (p) { this.solid.position.set(p[0]!, p[1]!, p[2]!); this.solid.quaternion.set(p[3]!, p[4]!, p[5]!, p[6]!) }
@@ -479,6 +481,8 @@ export class StudioRenderer {
     mat.needsUpdate = true
   }
   private solid: any = null
+  private solidSphere: THREE.Sphere | null = null
+  private solidBottom: number | null = null
   private solidOf: unknown = null
   private solidMat: any = null
   /**
@@ -487,7 +491,14 @@ export class StudioRenderer {
    * the rest form, the settled pile sat half below the picture).
    */
   private frameShot(): void {
-    const c = this.restCenter, r = this.restRadius, g = this.ground
+    let c = this.restCenter, r = this.restRadius
+    const g = this.ground
+    // with a solid drawn, it and the form together (Quicksilver: framed on the hanging balls alone, the bowl they fall
+    // into was cut off at the bottom of the picture)
+    if (this.solidSphere) {
+      const u = new THREE.Sphere(c.clone(), r).union(this.solidSphere)
+      c = u.center; r = u.radius * 0.92
+    }
     if (g === null || g >= c.z + r) { this.center.copy(c); this.radius = r }
     else {
       const top = c.z + r
@@ -508,7 +519,8 @@ export class StudioRenderer {
     // far past the view: the floor writes depth, and its edge against the background made ambient occlusion draw a line
     this.floor.scale.set(r * 200, r * 200, 1)
     // the work is z-up (right-handed): the floor lies in x–y just below the form
-    if (!this.planeSet) this.floor.position.set(c.x, c.y, this.ground ?? this.restCenter.z - this.restRadius * 1.02)
+    // (with a solid drawn, under it: the floor cut the bowl through its middle)
+    if (!this.planeSet) this.floor.position.set(c.x, c.y, this.ground ?? (this.solidBottom !== null ? Math.min(this.solidBottom - 0.002, this.restCenter.z - this.restRadius * 1.02) : this.restCenter.z - this.restRadius * 1.02))
     // the key light: the work's sun when it has a sky, else above and to the side
     if (this.sunDir) this.key.position.set(c.x + this.sunDir.x * r * 4.2, c.y + this.sunDir.y * r * 4.2, c.z + this.sunDir.z * r * 4.2)
     else this.key.position.set(c.x + r * 2.2, c.y - r * 1.6, c.z + r * 3.2)
