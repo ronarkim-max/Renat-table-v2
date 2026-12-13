@@ -525,7 +525,9 @@ export class StudioRenderer {
     // with a solid drawn, it and the form together (Quicksilver: framed on the hanging balls alone, the bowl they fall
     // into was cut off at the bottom of the picture)
     if (this.solidSphere) {
-      const u = new THREE.Sphere(c.clone(), r).union(this.solidSphere)
+      // (a solid that runs on as a floor counts only near the form: at most 2.2 times its reach from its centre)
+      const sr = Math.min(this.solidSphere.radius, r * 2.2), sc = this.solidSphere.radius > r * 2.2 ? c.clone().lerp(this.solidSphere.center, 0.3) : this.solidSphere.center
+      const u = new THREE.Sphere(c.clone(), r).union(new THREE.Sphere(sc, sr))
       c = u.center; r = u.radius * 0.92
     }
     if (g === null || g >= c.z + r) { this.center.copy(c); this.radius = r }
