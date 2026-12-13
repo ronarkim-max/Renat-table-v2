@@ -926,7 +926,8 @@ function rigidPoses(node: string): RigidPoses | null {
  */
 function poseLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, hz: number, meshRef: unknown) {
   const ms = ((el as any).__motion ??= { key: '', mesh: null, step: 0, busy: false, exact: null }) as { key: string; mesh: unknown; step: number; busy: boolean; exact: Float32Array | null; poses?: RigidPoses }
-  const want = Math.floor(viewTime() * hz + 1e-9), P = rigidPoses(node)
+  // the step at the poses' own rate (rigid pieces: every motion step; soft forms: a 30th of a second)
+  const P = rigidPoses(node), want = Math.floor(viewTime() * (P?.hz ?? hz) + 1e-9)
   // until the poses come the form waits at rest (a film frame waits too: the step is not yet the frame's)
   if (!P) { if (ms.key !== 'pieces-pending') { st.resetMotion(); ms.key = 'pieces-pending'; ms.mesh = meshRef } ms.step = -1; return }
   if (ms.key === 'pieces' && ms.poses === P && ms.mesh === meshRef && ms.step === want) return
