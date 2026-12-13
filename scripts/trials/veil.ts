@@ -1,9 +1,9 @@
 /**
  * Veil — silk in a breath of air (mesh_view 0.1.28 `bodies = soft`, Jolt Physics).
  *
- * A sheet of silk is held along one edge above a stone. The air is a field of the work's own: still at first, then a
- * slow breath that rises and falls (its strength follows the sound's own swell, s1), lifting the free edge and
- * letting it sink over the stone, where it drapes and slides off. Each touch of silk on stone is heard as a hush of
+ * A sheet of silk falls over a stone and settles on it. The air is a field of the work's own: still at first, then a
+ * slow breath that rises and falls (its strength follows the sound's own swell, s1, sharpened into gusts), lifting
+ * the silk off the stone and letting it sink back, each time in other folds. Each touch of silk on stone is heard as a hush of
  * air: filtered noise shaped by how much of the cloth met the stone and how fast.
  *
  * Different from the earlier works: a textile (the form bends and folds, it has no pieces); a breathing time
@@ -17,14 +17,18 @@ import { Session } from '../../src/host/session.ts'
 const CR = 200, AR = 48000, DUR = 14
 const s = Session.create(process.argv[2] ?? 'trial-veil', 'veil', 'Veil')
 
-// the stone the silk falls over: a rounded boulder, half sunk in a flat floor
-const STONE = 'min(length(vec3(p.x * 0.9, p.y, (p.z + 0.15) * 1.25)) - 0.45 + 0.04 * fbm(p * 3.0), p.z + 0.5)'
-// the air: a breath along +y and up (it lifts the free edge), its strength the swell s1, a little turbulence from
+// the stone the silk falls over: a rounded boulder, half sunk in a flat floor (min(shape, plane): the floor is
+// the studio's floor, the stone a surface)
+const STONE = 'min(length(vec3(p.x * 0.9, p.y, (p.z - 0.12) * 1.3)) - 0.42 + 0.035 * fbm(p * 3.0), p.z)'
+// the air: a breath from below and aside (it lifts the silk), its strength the swell s1 cubed (gusts), turbulence from
 // the work's fractal noise moving with time; gravity under it; drag toward the air's speed
-const AIR = 'vec3(0.0, 1.0, 0.35) * (9.0 * s1) * (0.7 + 0.6 * fbm(p * 1.5 + vec3(0.0, 0.0, 0.7 * t))) - 0.6 * v + vec3(0.0, 0.0, -9.8)'
+const AIR = 'vec3(0.25, 0.4, 1.0) * (14.5 * pow(s1, 3.0)) * (0.8 + 0.5 * fbm(p * 1.2 + vec3(0.0, 0.0, 0.9 * t))) - 0.8 * v + vec3(0.0, 0.0, -9.8)'
 // silk: a fine twill (warp and weft as two crossed fine stripes), ivory with a warm cast, and the weave's relief
 const SILK = 'mix(vec3(0.62, 0.52, 0.40), vec3(0.80, 0.70, 0.56), 0.5 + 0.25 * sin(p.x * 260.0 + p.y * 40.0) * sin(p.y * 260.0)) * (0.92 + 0.08 * fbm(p * 9.0))'
 const WEAVE = '0.00015 * sin(p.x * 260.0 + p.y * 40.0) * sin(p.y * 260.0)'
+// the ground: dark raked sand, fading away from the stone
+const EARTH = 'mix(vec3(0.05, 0.042, 0.032), vec3(0.16, 0.13, 0.095), 0.5 + 0.5 * sin(length(vec3(p.x, p.y, 0.0)) * 38.0 + 0.6 * fbm(p * 2.0))) * (0.85 + 0.15 * fbm(p * 30.0)) * exp(-0.35 * length(vec3(p.x, p.y, 0.0)))'
+const RIPPLE = '0.003 * sin(length(vec3(p.x, p.y, 0.0)) * 38.0 + 0.6 * fbm(p * 2.0))'
 const MOSS = 'mix(vec3(0.16, 0.15, 0.13), vec3(0.36, 0.34, 0.29), smoothstep(-0.4, 0.5, fbm(p * 4.0))) * (0.8 + 0.2 * smoothstep(0.0, 0.4, cells(p * 9.0)))'
 const GRAIN = '0.006 * fbm(p * 14.0) + 0.002 * smoothstep(0.0, 0.3, cells(p * 30.0))'
 
@@ -33,7 +37,7 @@ const HUSH = `import("stdfaust.lib");
 d = hslider("density",0,0,100000,0.01);
 v = hslider("vel",0,0,1,0.001);
 amt = d * 0.05 : min(1) : si.smooth(0.998);
-process = no.noise * amt * (0.2 + v) : fi.resonbp(500 + 2500 * v, 1.2, 1) * 4.0 <: _, _;`
+process = no.noise * amt * (0.2 + v) : fi.resonbp(500 + 2500 * v, 1.2, 1) * 1.2 <: _, _;`
 // the room: Faust's zita-rev1, a wooden hall, mixed under
 const ROOM = `import("stdfaust.lib");
 process = _,_ <: (*(0.75),*(0.75)), (re.zita_rev1_stereo(25, 200, 4000, 2.6, 2.2, 48000) : *(0.3),*(0.3)) :> _,_;`
@@ -44,9 +48,9 @@ process = no.pink_noise * g * 0.5 : fi.lowpass(2, 300 + 900 * g) <: _, _;`
 
 const PIECE = `title "Veil"
 clock rate=${CR} duration=${DUR} audio=${AR}
-silk = sheet(width=1.4, length=1.0, cells=32, height=1.0)
+silk = sheet(width=1.8, length=1.8, cells=34, height=0.95)
 up = oscillator(shape=sine, freq=0.16, amp=0.5, offset=0.5, phase=0.75)
-show = mesh_view(motion=${JSON.stringify(AIR)}, solid=${JSON.stringify(STONE)}, bodies=soft, pin="-0.49 - p.y", stretch=0, limp=4, friction=0.6, bounce=0, damping=0.4, motion_hz=120, render="studio", environment=sky, sun_elevation=11, sun_azimuth=-60, haze=3, clouds=0.3, roughness=0.55, metalness=0, clearcoat=0, surface=${JSON.stringify(SILK)}, bump=${JSON.stringify(WEAVE)}, solid_surface=${JSON.stringify(MOSS)}, solid_bump=${JSON.stringify(GRAIN)}, gi=4, tilt=-14, orbit=-30, vignette=0.45, film_grain=0.2, bloom=0.1)
+show = mesh_view(motion=${JSON.stringify(AIR)}, solid=${JSON.stringify(STONE)}, bodies=soft, stretch=0, limp=6, friction=0.6, bounce=0, damping=0.4, motion_hz=120, render="studio", environment=sky, sun_elevation=7, sun_azimuth=-55, haze=1.6, clouds=0.45, roughness=0.55, metalness=0, clearcoat=0, surface=${JSON.stringify(SILK)}, bump=${JSON.stringify(WEAVE)}, solid_surface=${JSON.stringify(MOSS)}, solid_bump=${JSON.stringify(GRAIN)}, floor_surface=${JSON.stringify(EARTH)}, floor_bump=${JSON.stringify(RIPPLE)}, gi=4, tilt=-20, orbit=-30, vignette=0.45, film_grain=0.2, bloom=0.1)
 silk -> show.mesh
 up -> show.s1
 hush = faust(code=${JSON.stringify(HUSH)})
@@ -63,7 +67,7 @@ room = faust(code=${JSON.stringify(ROOM)})
 mixL -> room.in1; mixR -> room.in2
 spk = audio_out(gain=0.9)
 room.out1 -> spk.left; room.out2 -> spk.right
-show.orbit @ 0..14 ramp -30..25`
+show.orbit @ 0..14 ramp -30..15`
 
 const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
 if (!low.ok) { console.log(JSON.stringify(low.errors, null, 1)); process.exit(1) }

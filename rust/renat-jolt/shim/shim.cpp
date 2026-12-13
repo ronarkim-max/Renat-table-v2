@@ -187,7 +187,8 @@ uint32_t rj_step(void *wp, float dt, int substeps, float *impact) {
     const auto &vs = static_cast<const SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties())->GetVertices();
     for (size_t i = 0; i < vs.size(); i++) {
       uint8_t now = w->now[k][i];
-      if (now && !w->contact[k][i]) { hits++; if (before[k][i] > most) most = before[k][i]; }
+      // a touch counts when it comes in at 5 cm/s or more (cloth resting on stone chatters at a few mm/s)
+      if (now && !w->contact[k][i] && before[k][i] >= 0.05f) { hits++; if (before[k][i] > most) most = before[k][i]; }
       w->contact[k][i] = now;
     }
   }

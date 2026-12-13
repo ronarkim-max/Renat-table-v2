@@ -543,7 +543,7 @@ export class Session extends EventEmitter {
    * offset), so the floor drawn tips with it; a solid that is a surface (`solid_mesh`, its start triangles) and, if it
    * moves, its pose per step (`solid_poses`), so it is drawn where the pieces meet it. Per render; null without pieces.
    */
-  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] } } | null> {
+  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] } | null> {
     const rust = this.rustEngine()
     if (!rust) return null
     const r = await this.render(), { content } = this.store.current
@@ -565,7 +565,7 @@ export class Session extends EventEmitter {
       const fr = a.soft_frames as number[], every = Number(a.every), rest = (req['positions'] as number[]), nv = rest.length / 3
       const steps = Math.floor(fr.length / (nv * 3)), poses = new Float32Array(steps * nv * 7)
       for (let k = 0; k < steps; k++) for (let i = 0; i < nv; i++) { const o = (k * nv + i) * 7, q = (k * nv + i) * 3; poses[o] = fr[q]!; poses[o + 1] = fr[q + 1]!; poses[o + 2] = fr[q + 2]!; poses[o + 6] = 1 }
-      const soft = { hash: r.hash, hz: hz / every, bodies: nv, steps, owner: Array.from({ length: nv }, (_, i) => i), origin: rest, poses, ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}) }
+      const soft = { hash: r.hash, hz: hz / every, bodies: nv, steps, owner: Array.from({ length: nv }, (_, i) => i), origin: rest, poses, ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
       this.posesMemo.set(key, soft)
       while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
       return soft
@@ -575,7 +575,7 @@ export class Session extends EventEmitter {
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
     return out
   }
-  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] } }>()
+  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
   /**

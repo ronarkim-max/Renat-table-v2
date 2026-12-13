@@ -39,10 +39,17 @@ impl Soft {
         for p in rest { extent = extent.max(p.abs()) }
         if let Some(se) = solid {
             if se.uses_time || !se.signals.is_empty() { return Err("a soft form lands on a still solid (a moving one is for points and rigid pieces)".into()) }
-            if let Some((nv, d)) = crate::rigid::plane_of_pub(se, 0.0, prev) {
+            // a shape on a floor (min(shape, plane)): the floor a half-space, drawn as the studio's floor, and only the
+            // shape as a surface (drawn as a patch of the whole box, the floor read as a mat under the form)
+            let split = renat_ir::min_parts(se).and_then(|(a, b)| {
+                if let Some(p) = crate::rigid::plane_of_pub(&b, 0.0, prev) { Some((a, p)) } else { crate::rigid::plane_of_pub(&a, 0.0, prev).map(|p| (b, p)) }
+            });
+            let (shape, floor) = match &split { Some((a, p)) => (Some(a), Some(*p)), None => (if crate::rigid::plane_of_pub(se, 0.0, prev).is_some() { None } else { Some(se) }, crate::rigid::plane_of_pub(se, 0.0, prev)) };
+            if let Some((nv, d)) = floor {
                 w.plane(nv, d, friction.max(0.05) * 2.0, bounce)?;
                 plane = Some([nv[0], nv[1], nv[2], d]);
-            } else {
+            }
+            if let Some(se) = shape {
                 let half = (extent * 3.0).clamp(1.5, 30.0);
                 let (v, f) = renat_ir::polygon::polygonize_with(se, half, 96, prev);
                 if f.is_empty() { return Err("the solid has no surface near the form".into()) }

@@ -242,7 +242,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let (hits, impact, centre) = sf.step(&e, &sig, every, if want { Some(&mut frames) } else { None });
                 if cmd == "motion_run" { return Ok(json!({ "state": sf.state() })) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>() });
-                if want { out["soft_frames"] = json!(frames); out["every"] = json!(every); if let Some((v, f)) = &sf.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } }
+                if want { out["soft_frames"] = json!(frames); out["every"] = json!(every); if let Some((v, f)) = &sf.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = sf.plane { out["floor"] = json!(pl) } }
                 return Ok(out)
             }
             if req["rigid"].as_bool() == Some(true) {

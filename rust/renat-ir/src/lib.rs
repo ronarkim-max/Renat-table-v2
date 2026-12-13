@@ -162,6 +162,20 @@ fn compile_in(src: &str, want: Ty, motion: bool) -> Result<Expr, CompileError> {
     let tape = tape_of(&root);
     Ok(Expr { root, tape, ty, nodes: p.nodes, uses_time, signals })
 }
+/// The two sides of an expression that is `min(a, b)` at its top (a shape on a floor: the shape and the floor),
+/// each as an expression of its own; None otherwise.
+pub fn min_parts(e: &Expr) -> Option<(Expr, Expr)> {
+    let Node::Call(Func::Min, args) = &e.root else { return None };
+    if args.len() != 2 { return None }
+    let part = |root: &Node| -> Option<Expr> {
+        let ty = check(root, 0).ok()?;
+        let mut signals = vec![]; let mut uses_time = false; let mut nodes = 0;
+        walk(root, &mut |n| { nodes += 1; if let Node::Var(Var::S(k)) = n { if !signals.contains(k) { signals.push(*k) } } if let Node::Var(Var::T) = n { uses_time = true } });
+        signals.sort();
+        Some(Expr { tape: tape_of(root), root: root.clone(), ty, nodes, uses_time, signals })
+    };
+    Some((part(&args[0])?, part(&args[1])?))
+}
 fn tyname(t: Ty) -> &'static str { match t { Ty::F => "number", Ty::V3 => "vec3 (x, y, z)" } }
 fn walk(n: &Node, f: &mut impl FnMut(&Node)) {
     f(n);
