@@ -13,9 +13,12 @@ libm = "0.2"
 wasmi = { version = "=2.0.6", default-features = false, features = ["std", "validate", "deterministic"] }   # runs Faust programs (the same WebAssembly as the TypeScript side)
 wasmtime = { version = "=51.0.1", optional = true, default-features = false, features = ["cranelift", "runtime", "std"] }
 renat-ir = { path = "../renat-ir" }
-renat-jolt = { path = "../renat-jolt" }   # soft forms (Jolt Physics 5.3.0, MIT, vendored; cross-platform deterministic build)
 cpal = { version = "0.15", optional = true }
 rapier3d = { version = "=0.36.1", default-features = false, features = ["std", "dim3", "f32", "enhanced-determinism"] }   # rigid pieces of a view's motion (Apache-2.0; the cross-platform deterministic build)
+
+# soft forms (Jolt Physics 5.3.0, MIT, vendored; cross-platform deterministic build): C++, so not in the wasm32 DSP core
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renat-jolt = { path = "../renat-jolt" }
 
 [features]
 # native playback on this computer's sound device (renat-play); off by default (the container has no device)

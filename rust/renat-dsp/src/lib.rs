@@ -6,6 +6,7 @@ pub mod live;
 pub mod kernels;
 pub mod plan;
 pub mod rigid;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod soft;
 pub use graph::Graph;
 pub use guard::OutputGuard;
