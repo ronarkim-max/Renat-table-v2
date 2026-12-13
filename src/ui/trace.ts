@@ -48,6 +48,14 @@ export class StudioTracer {
     // a film frame, not an interactive view: many path steps per call (the default 250 000 kept the page responsive,
     // and a 960×540 frame of glass took 5 s a sample on the PC, mostly waiting for the next animation frame)
     this.pt.frameBudget = 8_000_000
+    // for measuring the tracer on a machine (a film's address: #film=…,tracer=kernel:mega;budget:1000000;bounces:6)
+    const o = /tracer=([^,&]+)/.exec(typeof location === 'undefined' ? '' : decodeURIComponent(location.hash))?.[1]
+    for (const kv of o?.split(';') ?? []) {
+      const [k, v] = kv.split(':')
+      if (k === 'kernel') (this.pt as any).useMegakernel(v === 'mega')
+      else if (k === 'budget' && Number(v) > 0) this.pt.frameBudget = Number(v)
+      else if (k === 'bounces' && Number(v) > 0) this.pt.maxBounces = Number(v)
+    }
     this.pt.filterGlossyFactor = 0.25   // fewer fireflies from sharp highlights seen in rough surfaces
     // Open Image Denoise (Intel; oidn-webgpu) once the samples are in, guided by the tracer's albedo and normal: the
     // weights are served with the page (assets/oidn). 'complete' comes after it.
@@ -108,7 +116,7 @@ export class StudioTracer {
     // accumulate until every pixel has its samples: the tracer says 'complete' (it builds and compiles first,
     // presenting nothing new meanwhile)
     let done = false, stage = ''
-    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples : ''} · last ${this.last ? Math.round(this.last.ms / 1000) + ' s (build ' + Math.round(this.last.build / 1000) + ' s)' : '-'}`) }
+    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples + ' (' + e.samples.avg.toFixed(1) + ' avg, ' + e.samples.samplesPerSecond.toFixed(2) + '/s)' : ''} · last ${this.last ? Math.round(this.last.ms / 1000) + ' s (build ' + Math.round(this.last.build / 1000) + ' s)' : '-'}`) }
     this.pt.addEventListener('complete', onDone); this.pt.addEventListener('progress', onProgress)
     const t0 = performance.now()
     try {

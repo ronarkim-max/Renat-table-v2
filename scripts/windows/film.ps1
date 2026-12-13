@@ -30,7 +30,7 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   $launch = [regex]::Match($line, 'http://\S+/\?k=[\w-]+').Value
   "host: $($launch -replace 'k=[\w-]+', 'k=(hidden)')"
   $url = $launch + "#film=$($q[1]),$($q[2]),$($q[3])"
-  if ($q.Count -gt 4) { $url += ",$($q[4])" } # e.g. blur=8 (instants averaged per frame)
+  if ($q.Count -gt 4) { $url += ',' + ($q[4..($q.Count - 1)] -join ',') } # e.g. blur=8 (instants averaged per frame), tracer=kernel:mega
   $t0 = Get-Date
   $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru
   $film = $null
