@@ -344,6 +344,9 @@ const DEFS: Def[] = [
       // 0.1.3: each vertex moved onto the surface itself (two Newton steps along the field's gradient): a surface cut
       // from a grid lies off a curved one by up to a cell, which shows as rings and fluting where light grazes
       { id: 'snap', type: 'boolean', default: true, update: 'rebuild', modulatable: false },
+      // 0.1.4: made lighter within this many metres (meshoptimizer, in the engine): most of a marching-cubes mesh lies
+      // on smooth stretches; the physics, the view and the film all take the lighter form. 0 = as cut
+      num('simplify', 0, [0, 0.1], 'm', 'rebuild'),
     ],
   },
   {
@@ -455,7 +458,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -595,7 +598,10 @@ const DEFS: Def[] = [
       // 0.1.32 the form's matter (studio; exact in path traced films): `transmission` (0 opaque .. 1 glass, water),
       // `ior` (1.33 water, 1.5 glass, 2.4 diamond), `thickness` (m, how far light travels inside), `sheen` (cloth's
       // velvet rim), `iridescence` (a thin film: soap, oil, beetle)
-      num('transmission', 0, [0, 1], '1'), num('ior', 1.5, [1, 3], '1'), num('thickness', 0.1, [0, 10], 'm'), num('sheen', 0, [0, 1], '1'), num('iridescence', 0, [0, 1], '1')],
+      num('transmission', 0, [0, 1], '1'), num('ior', 1.5, [1, 3], '1'), num('thickness', 0.1, [0, 10], 'm'), num('sheen', 0, [0, 1], '1'), num('iridescence', 0, [0, 1], '1'),
+      // 0.1.33 the work's own shot: `aim` raises or lowers where the camera looks (m), `zoom` brings it nearer (×);
+      // with time ranges, a camera move written into the work
+      num('aim', 0, [-100, 100], 'm'), num('zoom', 1, [0.05, 20], '1')],
   },
 ]
 

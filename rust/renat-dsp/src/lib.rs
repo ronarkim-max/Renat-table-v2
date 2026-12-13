@@ -8,6 +8,8 @@ pub mod plan;
 pub mod rigid;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod soft;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod lighten;
 pub use graph::Graph;
 pub use guard::OutputGuard;
 pub use live::LiveGraph;

@@ -209,7 +209,10 @@ fn plane_of(se: &Expr, t: f32, s: [f32; 4]) -> Option<(Vector, f32)> {
     let c0 = sd(Vector::ZERO);
     let g = Vector::new(sd(Vector::X) - c0, sd(Vector::Y) - c0, sd(Vector::Z) - c0);
     let probes = [Vector::new(2.3, -1.7, 0.9), Vector::new(-3.1, 2.2, -2.6), Vector::new(0.4, 3.3, 2.8), Vector::new(-1.2, -2.9, 3.4)];
-    let even = g.length() > 1e-6 && c0.is_finite() && probes.iter().all(|p| (sd(*p) - (c0 + g.dot(*p))).abs() <= 1e-4 * (1.0 + p.length()));
+    // and a grid through the space a work stands in (half-metre steps to 2 m): a shape standing on a floor,
+    // min(shape, plane), read as the plane alone from the four far probes (Shards' basin vanished; only its floor)
+    let grid = (0..9 * 9 * 9).map(|i| Vector::new((i % 9) as f32 * 0.5 - 2.0, ((i / 9) % 9) as f32 * 0.5 - 2.0, (i / 81) as f32 * 0.5 - 2.0));
+    let even = g.length() > 1e-6 && c0.is_finite() && probes.iter().copied().chain(grid).all(|p| (sd(p) - (c0 + g.dot(p))).abs() <= 1e-4 * (1.0 + p.length()));
     even.then(|| (g / g.length(), c0 / g.length()))
 }
 
@@ -221,7 +224,11 @@ pub(crate) fn drawn_solid(se: &Expr, reach: f32, coarse: &[f32], prev: [f32; 4])
     let half = if fill > 0.0 { (fill * 1.04 + 0.02).min(reach) } else { reach };
     let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev);
     renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / DRAW_CELLS as f32);
-    (dv, df)
+    // then lighter within 1.2 mm (meshoptimizer: Quicksilver's bowl 469k → 13.5k triangles, the same picture)
+    #[cfg(not(target_arch = "wasm32"))]
+    { crate::lighten::simplify_mesh(&dv, &df, 0.0012) }
+    #[cfg(target_arch = "wasm32")]
+    { (dv, df) }
 }
 
 /// [`plane_of`] as plain numbers (n, d), for the soft forms

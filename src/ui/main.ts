@@ -823,7 +823,7 @@ function fit(cv: HTMLCanvasElement) {
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
 
 // ---------------------------------------------------------------- live mesh views (mesh_view nodes)
-const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'sun_elevation', 'sun_azimuth', 'orbit', 'tilt'] as const
+const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'sun_elevation', 'sun_azimuth', 'orbit', 'tilt', 'aim', 'zoom'] as const
 type ViewCtl = Record<(typeof VIEW_KEYS)[number], number>
 const isMeshView = (node: string) => view?.surfaces[node]?.module.id === 'renat.prim.mesh_view'
 /** A mesh_view's shape expression, if it moves the mesh (mesh_view ≥ 0.1.1; "p" = unchanged). */
@@ -1031,7 +1031,7 @@ function regionValueAt(regs: { from_s: number; to_s: number; mode: string; amoun
 /** the hand's pitch with the work's tilt (mesh_view ≥ 0.1.23, degrees), kept short of straight up or down */
 function camPitch(pitch: number, tilt: number): number { return Math.max(-1.45, Math.min(1.45, pitch + (tilt * Math.PI) / 180)) }
 function viewControls(node: string): ViewCtl {
-  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0, sun_elevation: 35, sun_azimuth: -40, orbit: 0, tilt: 0 }
+  const ctl = { turn: 0, scale: 1, swell: 0, hue: 0.47, s1: 0, s2: 0, s3: 0, s4: 0, sun_elevation: 35, sun_azimuth: -40, orbit: 0, tilt: 0, aim: 0, zoom: 1 }
   const surf = view?.surfaces[node]
   for (const k of VIEW_KEYS) { const c = surf?.controls.find(x => x.id === k); if (c && typeof c.value === 'number') ctl[k] = c.value }
   if (audio && live.values && live.taps.some(tp => tp.view === node)) {
@@ -1117,6 +1117,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     const pv = (el as any).__sunPreview as { el: number; az: number } | null
     if (pv) { look.sun_elevation = pv.el; look.sun_azimuth = pv.az }
     sr.setLook(look)
+    { const vc = viewControls(wd.node); sr.setShot(vc.aim, vc.zoom) } // (time ranges move them)
     // the work's light: the room, or a sky whose one sun lights, reflects and stands behind the form (0.1.16)
     // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)
     // These are set once the renderer is ready, after this paint has drawn: when they change, the view is painted once
@@ -1276,7 +1277,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
-function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces'; gi: number; reflect: number; bloom: number; vignette: number; film_grain: number; fog: number; godrays: number; transmission: number; ior: number; thickness: number; sheen: number; iridescence: number } {
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces'; gi: number; reflect: number; bloom: number; vignette: number; film_grain: number; fog: number; godrays: number; transmission: number; ior: number; thickness: number; sheen: number; iridescence: number; aim: number; zoom: number } {
   const n = view?.content.nodes[node], surf = view?.surfaces[node]
   const val = (k: string, d: number) => {
     const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
@@ -1286,7 +1287,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
   const r = surf?.controls.find(x => x.id === 'render')?.value
   const env = surf?.controls.find(x => x.id === 'environment')?.value
   return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1), grain: val('grain', 0),
-    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0), gi: val('gi', 0), reflect: val('reflect', 0), bloom: val('bloom', 0), vignette: val('vignette', 0), film_grain: val('film_grain', 0), fog: val('fog', 0), godrays: val('godrays', 0), transmission: val('transmission', 0), ior: val('ior', 1.5), thickness: val('thickness', 0.1), sheen: val('sheen', 0), iridescence: val('iridescence', 0),
+    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0), gi: val('gi', 0), reflect: val('reflect', 0), bloom: val('bloom', 0), vignette: val('vignette', 0), film_grain: val('film_grain', 0), fog: val('fog', 0), godrays: val('godrays', 0), transmission: val('transmission', 0), ior: val('ior', 1.5), thickness: val('thickness', 0.1), sheen: val('sheen', 0), iridescence: val('iridescence', 0), aim: val('aim', 0), zoom: val('zoom', 1),
     tone: ((t => (t === 'neutral' || t === 'aces' ? t : 'agx'))(surf?.controls.find(x => x.id === 'tone')?.value)) as 'agx' | 'neutral' | 'aces' }
 }
 
@@ -2198,7 +2199,7 @@ async function drawInspector() {
   if (rs?.error) { const e = document.createElement('p'); e.className = 'why'; e.style.color = 'var(--bad)'; e.textContent = rs.error; root.append(e) }
   // a mesh view's studio values (material, grains, sky, lens) in their own section: open when the work draws in the
   // studio, folded otherwise (they do nothing in the plain view), so the shape and motion values are not buried
-  const studioIds = new Set(['transmission', 'ior', 'thickness', 'sheen', 'iridescence', 'roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'environment', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'tone', 'gi', 'orbit', 'tilt', 'reflect'])
+  const studioIds = new Set(['aim', 'zoom', 'transmission', 'ior', 'thickness', 'sheen', 'iridescence', 'roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'environment', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'tone', 'gi', 'orbit', 'tilt', 'reflect'])
   const studioCtl = selected && isMeshView(selected) ? s.controls.filter(c => studioIds.has(c.id)) : []
   for (const c of s.controls) if (!studioCtl.includes(c)) root.append(controlEl(selected, c))
   if (studioCtl.length) {

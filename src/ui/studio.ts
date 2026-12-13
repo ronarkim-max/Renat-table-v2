@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { cameraViewMatrix, transformNormalToView, fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { select, cameraViewMatrix, transformNormalToView, fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -22,6 +22,15 @@ import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
 export interface StudioLook { roughness: number; metalness: number; clearcoat: number; exposure: number; ao: boolean; transmission?: number; ior?: number; thickness?: number; sheen?: number; iridescence?: number }
 export const STUDIO_DEFAULT: StudioLook = { roughness: 0.38, metalness: 0.0, clearcoat: 0.35, exposure: 1, ao: true }
+
+/**
+ * A colour with no NaN or infinity in it (else black). One bad pixel from a screen-space pass (seen with glass:
+ * transmission under SSGI and SSR) spread through the blurs and the bloom until the whole frame was black.
+ */
+function finite3(v: any): any {
+  const n = v.x.add(v.y).add(v.z)
+  return select(n.lessThan(1e30).and(n.greaterThan(-1e30)), v, vec3(0, 0, 0))
+}
 
 export class StudioRenderer {
   private renderer: THREE.WebGPURenderer
@@ -112,7 +121,7 @@ export class StudioRenderer {
       gi.sliceCount.value = 3; gi.stepCount.value = 8
       gi.giIntensity = this.giU
       const g = gi // the node itself is the result (rgb: bounced light, a: occlusion)
-      image = vec4(colour.rgb.mul(g.a).add(diffuse.rgb.mul(g.rgb)), colour.a)
+      image = vec4(finite3(colour.rgb.mul(g.a).add(diffuse.rgb.mul(g.rgb))), colour.a)
     } else if (withAo) {
       const colour = scenePass.getTextureNode('output'), depth = scenePass.getTextureNode('depth'), nrmTex = scenePass.getTextureNode('normal')
       const nrm = sample((uv: any) => unpackRGBToNormal(nrmTex.sample(uv)))
@@ -136,7 +145,7 @@ export class StudioRenderer {
       // and its alpha is the hit's distance (for its blur), not a strength: mixing by it, as before, mixed the frame
       // toward black wherever SSR wrote nothing, since its target is cleared to (0, 0, 0, 1) behind an opaque canvas
       // (read back: every pixel of Wind chimes; PC and container mean 168 → 131). A miss adds nothing now.
-      image = vec4(image.rgb.add(r.rgb.mul(this.reflectU).mul(saturate(metal))), image.a)
+      image = vec4(image.rgb.add(finite3(r.rgb).mul(this.reflectU).mul(saturate(metal))), image.a)
     }
     // light in the air (mesh_view 0.1.30 `godrays`): the key light's shafts through the scene's shadows (Three.js
     // GodraysNode: raymarched through the shadow map, its noise fixed per pixel, so the same frame each time),
@@ -150,7 +159,7 @@ export class StudioRenderer {
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
     // the finish (mesh_view 0.1.27): bloom on the linear light, then the vignette and a grain of the work's own time
     // (Three.js FilmNode reads the wall clock: a film would differ each time; this one is the same frame for frame)
-    if (this.bloomOn) image = vec4(image.rgb.add((bloom(image, this.bloomU, 0.4, 1.0) as any).rgb), image.a)
+    if (this.bloomOn) image = vec4(image.rgb.add(finite3((bloom(image, this.bloomU, 0.4, 1.0) as any).rgb)), image.a)
     const d = uv().sub(0.5).mul(vec2(1.25, 1)).length()
     const vig = mix(float(1), smoothstep(0.85, 0.25, d), this.vignetteU)
     const g = rand(uv().mul(vec2(1931.7, 1129.3)).add(fract(this.surfT.mul(0.6180339)))).sub(0.5)
@@ -604,6 +613,10 @@ export class StudioRenderer {
     this.frameLights()
   }
   private restCenter = new THREE.Vector3()
+  private aim = 0
+  private zoom = 1
+  /** the work's own shot (mesh_view 0.1.33): aim (m, up or down from the framed centre), zoom (× nearer) */
+  setShot(aim: number, zoom: number): void { this.aim = Number.isFinite(aim) ? aim : 0; this.zoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1 }
   private restRadius = 1
   private framed = false
   private ground: number | null = null
@@ -738,9 +751,11 @@ export class StudioRenderer {
     if (this.pipeline && this.chainSize && px !== this.chainSize) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.(); rebuilt = true }
     this.chainSize = px
     this.camera.aspect = w / h
-    const d = (this.radius * scale) / Math.sin((this.camera.fov * Math.PI) / 360) * 1.15
-    this.camera.position.set(this.center.x + d * Math.cos(pitch) * Math.cos(yaw), this.center.y + d * Math.cos(pitch) * Math.sin(yaw), this.center.z + d * Math.sin(pitch))
-    this.camera.lookAt(this.center)
+    // the work's own shot (0.1.33): the aim raised or lowered by `aim` metres, nearer by `zoom` (both time-rangeable)
+    const d = (this.radius * scale) / Math.sin((this.camera.fov * Math.PI) / 360) * 1.15 / Math.max(0.05, this.zoom)
+    const at = this.center.clone(); at.z += this.aim
+    this.camera.position.set(at.x + d * Math.cos(pitch) * Math.cos(yaw), at.y + d * Math.cos(pitch) * Math.sin(yaw), at.z + d * Math.sin(pitch))
+    this.camera.lookAt(at)
     this.camera.updateProjectionMatrix()
     // the focal plane: the form's centre, moved by the work's focus; the depth in focus scales with the form
     this.focusU.value = Math.max(0.01, d + this.focusOffset); this.focalU.value = Math.max(1e-3, this.radius * scale * 0.35)
