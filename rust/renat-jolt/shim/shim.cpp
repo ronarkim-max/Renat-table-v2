@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <vector>
 #include <algorithm>
+#include <mutex>
 
 using namespace JPH;
 
@@ -66,17 +67,15 @@ void Touch::OnSoftBodyContactAdded(const Body &inSoftBody, const SoftBodyManifol
   }
 }
 
-bool g_ready = false;
+std::once_flag g_once;
 }
 
 extern "C" {
 
+// Jolt's registry and allocator are global: set up once, whichever thread comes first (tests run in parallel; a
+// second set-up raced the first and crashed)
 void rj_init() {
-  if (g_ready) return;
-  RegisterDefaultAllocator();
-  Factory::sInstance = new Factory();
-  RegisterTypes();
-  g_ready = true;
+  std::call_once(g_once, [] { RegisterDefaultAllocator(); Factory::sInstance = new Factory(); RegisterTypes(); });
 }
 
 void *rj_world_new() {
