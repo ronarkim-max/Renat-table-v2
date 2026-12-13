@@ -113,7 +113,8 @@ fn iv(n: &Node, b: &Box3) -> IV {
                 Func::Cross => { let (p, q) = (a[0].lanes(), a[1].lanes()); IV::V([p[1].mul(q[2]).sub(p[2].mul(q[1])), p[2].mul(q[0]).sub(p[0].mul(q[2])), p[0].mul(q[1]).sub(p[1].mul(q[0]))]) }
                 Func::Normalize => { let v = a[0].lanes(); let l = v[0].sq().add(v[1].sq()).add(v[2].sq()).mono(f64::sqrt); IV::V(v.map(|c| c.div(l).max(I::pt(-1.0)).min(I::pt(1.0)))) }
                 Func::Vec3 => IV::V([a[0].f(), a[1].f(), a[2].f()]),
-                Func::Noise => { let (lo, hi) = noise_bounds(); IV::F(I(lo, hi)) }
+                Func::Noise | Func::Fbm => { let (lo, hi) = noise_bounds(); IV::F(I(lo, hi)) }
+                Func::Cells => IV::F(I(0.0, 1.7321)),
             }
         }
     }

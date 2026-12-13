@@ -33,13 +33,13 @@ enum Node {
 pub enum Var { P, N, T, S(u8), Pi, /** a motion's rest position (where the point started) */ R, /** a motion's neighbour term: (mean neighbour − p) now minus at rest */ L }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Func { Sin, Cos, Tan, Exp, Log, Sqrt, Abs, Floor, Fract, Sign, Pow, Min, Max, Clamp, Mix, Step, Smooth, Length, Dot, Cross, Normalize, Vec3, Noise }
+enum Func { Sin, Cos, Tan, Exp, Log, Sqrt, Abs, Floor, Fract, Sign, Pow, Min, Max, Clamp, Mix, Step, Smooth, Length, Dot, Cross, Normalize, Vec3, Noise, Fbm, Cells }
 
 const FUNCS: &[(&str, Func, usize)] = &[
     ("sin", Func::Sin, 1), ("cos", Func::Cos, 1), ("tan", Func::Tan, 1), ("exp", Func::Exp, 1), ("log", Func::Log, 1), ("sqrt", Func::Sqrt, 1),
     ("abs", Func::Abs, 1), ("floor", Func::Floor, 1), ("fract", Func::Fract, 1), ("sign", Func::Sign, 1), ("pow", Func::Pow, 2),
     ("min", Func::Min, 2), ("max", Func::Max, 2), ("clamp", Func::Clamp, 3), ("mix", Func::Mix, 3), ("step", Func::Step, 2), ("smoothstep", Func::Smooth, 3),
-    ("length", Func::Length, 1), ("dot", Func::Dot, 2), ("cross", Func::Cross, 2), ("normalize", Func::Normalize, 1), ("vec3", Func::Vec3, 3), ("noise", Func::Noise, 1),
+    ("length", Func::Length, 1), ("dot", Func::Dot, 2), ("cross", Func::Cross, 2), ("normalize", Func::Normalize, 1), ("vec3", Func::Vec3, 3), ("noise", Func::Noise, 1), ("fbm", Func::Fbm, 1), ("cells", Func::Cells, 1),
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -136,7 +136,7 @@ fn check(n: &Node, at: usize) -> Result<Ty, CompileError> {
                 Func::Cross => { if t != [Ty::V3, Ty::V3] { return e("cross needs two vec3".into()) } Ty::V3 }
                 Func::Normalize => { if t[0] != Ty::V3 { return e("normalize needs a vec3".into()) } Ty::V3 }
                 Func::Vec3 => { if any_v { return e("vec3 takes three numbers".into()) } Ty::V3 }
-                Func::Noise => { if t[0] != Ty::V3 { return e("noise needs a vec3 (a point)".into()) } Ty::F }
+                Func::Noise | Func::Fbm | Func::Cells => { if t[0] != Ty::V3 { return e(format!("{} needs a vec3 (a point)", match f { Func::Fbm => "fbm", Func::Cells => "cells", _ => "noise" })) } Ty::F }
                 Func::Pow => { if t[1] == Ty::V3 && t[0] == Ty::F { return e("pow(number, vec3) is not defined; use pow(vec3, number)".into()) } t[0] }
                 _ => if any_v { Ty::V3 } else { Ty::F },
             }
@@ -207,6 +207,36 @@ pub fn noise3(p: [f32; 3]) -> f32 {
     let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
     l(l(l(h(x, y, z), h(x + 1, y, z), u[0]), l(h(x, y + 1, z), h(x + 1, y + 1, z), u[0]), u[1]),
       l(l(h(x, y, z + 1), h(x + 1, y, z + 1), u[0]), l(h(x, y + 1, z + 1), h(x + 1, y + 1, z + 1), u[0]), u[1]), u[2])
+}
+
+/// Fractal noise: five octaves of [`noise3`], each twice the frequency and half the weight of the one before
+/// (shifted so their lattices do not line up), divided by the weights' sum: in [−1, 1]. The same in WGSL.
+pub fn fbm3(p: [f32; 3]) -> f32 {
+    let (mut sum, mut w, mut f) = (0.0f32, 1.0f32, 1.0f32);
+    for k in 0..5 {
+        let o = k as f32 * 17.13;
+        sum += w * noise3([p[0] * f + o, p[1] * f + o, p[2] * f + o]);
+        w *= 0.5; f *= 2.0;
+    }
+    sum / 1.9375
+}
+/// Cells (Worley F1): the distance to the nearest of one hashed point per unit cell, over the 27 cells around p
+/// (0 at a point, about 0.5 between two, at most √3). The same in WGSL.
+pub fn cells3(p: [f32; 3]) -> f32 {
+    let h = |x: i32, y: i32, z: i32| -> f32 {
+        let mut n = (x as u32).wrapping_mul(0x8da6b343) ^ (y as u32).wrapping_mul(0xd8163841) ^ (z as u32).wrapping_mul(0xcb1ab31f);
+        n = (n ^ (n >> 13)).wrapping_mul(0x5bd1e995); n ^= n >> 15;
+        (n & 0x00ff_ffff) as f32 / 16_777_215.0
+    };
+    let i = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
+    let mut best = 3.0f32;
+    for dz in -1..=1 { for dy in -1..=1 { for dx in -1..=1 {
+        let (x, y, z) = (i[0] + dx, i[1] + dy, i[2] + dz);
+        let q = [x as f32 + h(x, y, z), y as f32 + h(x + 101, y, z), z as f32 + h(x, y + 211, z)];
+        let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+        best = best.min(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    } } }
+    best.sqrt()
 }
 
 /// One step of an expression's tape: the expression as a list where each distinct part appears once, after the
@@ -293,6 +323,8 @@ fn call(f: Func, a: &[Val; 3]) -> Val {
         Func::Normalize => { let v = a[0].lanes(); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); Val::V([v[0] / l, v[1] / l, v[2] / l]) }
         Func::Vec3 => Val::V([a[0].as_f(), a[1].as_f(), a[2].as_f()]),
         Func::Noise => Val::F(noise3(a[0].lanes())),
+        Func::Fbm => Val::F(fbm3(a[0].lanes())),
+        Func::Cells => Val::F(cells3(a[0].lanes())),
     }
 }
 
@@ -313,7 +345,7 @@ pub fn noise_wgsl_if(e: &Expr) -> &'static str { if uses_noise(e) { NOISE_WGSL }
 pub fn uses_neighbours(e: &Expr) -> bool { let mut u = false; walk(&e.root, &mut |n| if let Node::Var(Var::L) = n { u = true }); u }
 pub fn uses_noise(e: &Expr) -> bool {
     let mut u = false;
-    walk(&e.root, &mut |n| if let Node::Call(Func::Noise, _) = n { u = true });
+    walk(&e.root, &mut |n| if let Node::Call(Func::Noise | Func::Fbm | Func::Cells, _) = n { u = true });
     u
 }
 /// The expression as one WGSL function `fn <name>(p: vec3f, n: vec3f, t: f32, s: vec4f) -> …`, without the
@@ -344,7 +376,7 @@ fn cg(n: &Node) -> String {
                 Func::Sin => "sin", Func::Cos => "cos", Func::Tan => "tan", Func::Exp => "exp", Func::Log => "log", Func::Sqrt => "sqrt", Func::Abs => "abs",
                 Func::Floor => "floor", Func::Fract => "fract", Func::Sign => "sign", Func::Min => "min", Func::Max => "max", Func::Clamp => "clamp",
                 Func::Mix => "mix", Func::Step => "step", Func::Smooth => "smoothstep", Func::Length => "length", Func::Dot => "dot", Func::Cross => "cross",
-                Func::Normalize => "normalize", Func::Vec3 => "vec3f", Func::Noise => "rn_noise",
+                Func::Normalize => "normalize", Func::Vec3 => "vec3f", Func::Noise => "rn_noise", Func::Fbm => "rn_fbm", Func::Cells => "rn_cells",
                 Func::Pow => { return if any_v && ty_of(&args[1]) == Ty::F { format!("pow({}, vec3f({}))", a[0], cg(&args[1])) } else { format!("pow({}, {})", a[0], a[1]) } }
             };
             format!("{name}({})", a.join(", "))
@@ -363,6 +395,20 @@ fn rn_noise(q: vec3f) -> f32 {
   let x = i32(i.x); let y = i32(i.y); let z = i32(i.z);
   return mix(mix(mix(rn_hash(x, y, z), rn_hash(x + 1, y, z), u.x), mix(rn_hash(x, y + 1, z), rn_hash(x + 1, y + 1, z), u.x), u.y),
              mix(mix(rn_hash(x, y, z + 1), rn_hash(x + 1, y, z + 1), u.x), mix(rn_hash(x, y + 1, z + 1), rn_hash(x + 1, y + 1, z + 1), u.x), u.y), u.z);
+}
+fn rn_fbm(q: vec3f) -> f32 {
+  var sum = 0.0; var w = 1.0; var f = 1.0;
+  for (var k = 0; k < 5; k++) { let o = f32(k) * 17.13; sum += w * rn_noise(q * f + vec3f(o)); w *= 0.5; f *= 2.0; }
+  return sum / 1.9375;
+}
+fn rn_cells(q: vec3f) -> f32 {
+  let i = vec3i(floor(q)); var best = 3.0;
+  for (var dz = -1; dz <= 1; dz++) { for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let c = i + vec3i(dx, dy, dz);
+    let h = vec3f(rn_hash(c.x, c.y, c.z), rn_hash(c.x + 101, c.y, c.z), rn_hash(c.x, c.y + 211, c.z)) * 0.5 + 0.5;
+    let d = vec3f(c) + h - q; best = min(best, dot(d, d));
+  } } }
+  return sqrt(best);
 }
 "#;
 
@@ -402,6 +448,17 @@ mod tests {
         assert!(w.contains("fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f"));
         assert!(w.contains("rn_noise(") && w.contains("fn rn_hash"));
         assert!(w.contains("s.x") && w.contains("sin("));
+    }
+    #[test] fn fbm_and_cells_are_bounded_continuous_and_valid_wgsl() {
+        let (mut flo, mut fhi, mut clo, mut chi) = (9f32, -9f32, 9f32, -9f32);
+        for i in 0..4000 { let q = [i as f32 * 0.0371 - 40.0, i as f32 * 0.0113 + 3.0, (i % 97) as f32 * 0.29 - 7.0]; let (f, c) = (fbm3(q), cells3(q)); flo = flo.min(f); fhi = fhi.max(f); clo = clo.min(c); chi = chi.max(c) }
+        assert!(flo >= -1.0 && fhi <= 1.0 && fhi - flo > 0.8, "fbm in [-1, 1] and varied: {flo}..{fhi}");
+        assert!(clo >= 0.0 && chi <= 1.7321 && chi > 0.5, "cells in [0, sqrt 3]: {clo}..{chi}");
+        for q in [[0.3f32, 1.7, -2.2], [5.5, 5.5, 5.5]] { let d = [q[0] + 1e-3, q[1], q[2]]; assert!((fbm3(q) - fbm3(d)).abs() < 0.05 && (cells3(q) - cells3(d)).abs() < 0.01, "continuous") }
+        let e = compile("vec3(fbm(p * 3.0), cells(p * 4.0), noise(p))", Ty::V3).unwrap();
+        let src = format!("{}{}", NOISE_WGSL, wgsl_fn(&e, "surface"));
+        let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|er| panic!("{}", er.emit_to_string(&src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).expect("valid WGSL");
     }
     #[test] fn noise_is_smooth_and_bounded() {
         let mut lo = f32::MAX; let mut hi = f32::MIN;

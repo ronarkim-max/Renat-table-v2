@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { wgslFn, wgsl, bumpMap, float, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -275,6 +275,9 @@ export class StudioRenderer {
     this.geo.setIndex(new THREE.BufferAttribute(idx, 1))
     this.geo.computeVertexNormals()
     this.geo.computeBoundingSphere()
+    // the material's own coordinates: where each point is at rest (a surface law moves with the material it is in)
+    this.restAttr = new THREE.BufferAttribute(pos.slice(), 3); this.restNrm = this.geo.getAttribute('normal') as THREE.BufferAttribute
+    this.geo.setAttribute('restp', this.restAttr); this.geo.setAttribute('restn', this.restNrm)
     this.mesh.geometry = this.geo
     this.count = pos.length / 3
     const s = this.geo.boundingSphere!
@@ -300,6 +303,7 @@ export class StudioRenderer {
     const ap = new THREE.InterleavedBufferAttribute(ip, 3, 0), an = new THREE.InterleavedBufferAttribute(inr, 3, 0)
     g.setAttribute('position', ap); g.setAttribute('normal', an)
     if (index) g.setIndex(index)
+    if (this.restAttr && this.restAttr.count === count) { g.setAttribute('restp', this.restAttr); g.setAttribute('restn', this.restNrm!) }
     // Three.js keeps each attribute's GPU buffer in its backend record; one set beforehand is used as it is
     const be = this.renderer.backend as any
     be.get(ip).buffer = pos; be.get(inr).buffer = nrm
@@ -434,13 +438,45 @@ export class StudioRenderer {
       g.setAttribute('position', new THREE.BufferAttribute(sol.mesh.vertices, 3))
       g.setIndex(new THREE.BufferAttribute(sol.mesh.faces, 1))
       g.computeVertexNormals()
-      this.solid = new THREE.Mesh(g, this.solidMat ??= new THREE.MeshPhysicalMaterial({ color: 0x8c8780, roughness: 0.78, metalness: 0 }))
+      this.solid = new THREE.Mesh(g, this.solidMat ??= new THREE.MeshPhysicalNodeMaterial({ color: 0x8c8780, roughness: 0.78, metalness: 0 }))
       this.solid.castShadow = true; this.solid.receiveShadow = true
       this.scene.add(this.solid); this.solidOf = sol.mesh
     }
     const p = sol.pose
     if (p) { this.solid.position.set(p[0]!, p[1]!, p[2]!); this.solid.quaternion.set(p[3]!, p[4]!, p[5]!, p[6]!) }
     else { this.solid.position.set(0, 0, 0); this.solid.quaternion.identity() }
+  }
+  private restAttr: THREE.BufferAttribute | null = null
+  private restNrm: THREE.BufferAttribute | null = null
+  /** time and s1..s4 that surface laws read (set each frame) */
+  readonly surfT = uniform(0)
+  readonly surfS = uniform(new THREE.Vector4())
+  setSurfaceTime(t: number, s: ArrayLike<number> | null): void { this.surfT.value = t; if (s) this.surfS.value.set(s[0] ?? 0, s[1] ?? 0, s[2] ?? 0, s[3] ?? 0) }
+  private surfaceKeys: Record<string, string> = {}
+  /**
+   * A surface law (mesh_view 0.1.26): the work's own expressions, in the field language of its shape and motion,
+   * compiled by the engine to WGSL and run per pixel. `colour` gives the base colour (linear rgb), `bump` a height
+   * whose slopes tilt the shading normal. They read p and n where the material point is at rest (the form) or in the
+   * solid's own frame, so a pattern stays with the material as it moves; t and s1..s4 as everywhere else.
+   * WebGPU only (the WGSL runs as it is); on WebGL 2 the plain material stays. null = none.
+   */
+  setSurface(target: 'form' | 'solid', colour: string | null, bump: string | null): void {
+    const mat = target === 'form' ? this.mat : this.solidMat
+    if (!mat) return
+    const key = `${colour}\n${bump}`
+    if (this.surfaceKeys[target] === key) return
+    this.surfaceKeys[target] = key
+    const webgpu = !!(this.renderer.backend as any).isWebGPUBackend
+    const split = (w: string | null, name: string) => { if (!w) return null; const i = w.indexOf(`fn ${name}(`); return i < 0 ? null : { helpers: w.slice(0, i), fn: w.slice(i) } }
+    const c = webgpu ? split(colour, 'surface') : null, b = webgpu ? split(bump, 'bump') : null
+    // the noise functions once per shader, however many laws use them
+    const helpers = c?.helpers || b?.helpers || ''
+    const inc = helpers.trim() ? [wgsl(helpers)] : []
+    const p = target === 'form' ? attribute('restp', 'vec3') : posLocal, n = target === 'form' ? attribute('restn', 'vec3') : normalLocal
+    const args = { p, n, t: this.surfT, s: this.surfS }
+    mat.colorNode = c ? vec4((wgslFn(c.fn, inc) as any)(args), 1) : null
+    mat.normalNode = b ? bumpMap((wgslFn(b.fn, inc) as any)(args), float(1)) : null
+    mat.needsUpdate = true
   }
   private solid: any = null
   private solidOf: unknown = null
@@ -497,7 +533,7 @@ export class StudioRenderer {
   }
   private compiledKey = ''
   private shaderKey(): string {
-    return [this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
+    return [JSON.stringify(this.surfaceKeys), this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
   }
   /**
    * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its

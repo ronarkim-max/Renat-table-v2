@@ -109,6 +109,9 @@ export const WARM_MIN_S = 30
 // the Faust compiler for the engine's `faust` nodes (src/host/faust.ts)
 installFaust()
 
+/** mesh_view 0.1.26 surface laws (field expressions run per pixel in the studio) */
+const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump']
+
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
   readonly engine: Engine
@@ -610,15 +613,15 @@ export class Session extends EventEmitter {
     for (const o of ops) {
       let node: string | null = null
       const fields: [string, unknown][] = []
-      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light' || o.param === 'solid')) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
-      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light', 'solid']) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
+      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light' || o.param === 'solid' || SURFACE_LAWS.includes(o.param))) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
+      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light', 'solid', ...SURFACE_LAWS]) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
       // field_mesh: its field is a number expression too
       else if (o?.op === 'setParam' && o.param === 'field' && fieldMesh(this.store.current.content.nodes[o.node]?.module)) { node = o.node; fields.push(['field', o.value]) }
       else if (o?.op === 'addNode' && fieldMesh(o.node?.module) && typeof o.node?.params?.field === 'string') { node = o.node.id; fields.push(['field', o.node.params.field]) }
       if (node === null) continue
       for (const [param, src] of fields) {
         if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
-        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
+        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }
@@ -798,7 +801,7 @@ export class Session extends EventEmitter {
   }
 
   /** A field expression (mesh_view `shape`, rust/renat-ir) compiled to WGSL by the Rust engine. */
-  async compileField(src: string, type: 'v3' | 'f' = 'v3', name: 'field' | 'colour' | 'light' = 'field'): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
+  async compileField(src: string, type: 'v3' | 'f' = 'v3', name: 'field' | 'colour' | 'light' | 'surface' | 'bump' = 'field'): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
     const rust = this.rustEngine()
     if (!rust) return { ok: false, error: `shapes need the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
     try { const r = await rust.request({ cmd: 'field', src, type, name }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }

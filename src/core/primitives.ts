@@ -423,7 +423,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -521,7 +521,16 @@ const DEFS: Def[] = [
       { id: 'tilt', type: 'number', default: 0, range: [-80, 80], unit: 'deg', update: 'live', modulatable: false, smoothing_s: 0 },
       // 0.1.25: reflections (studio, 0..1): the scene seen in its own metal and clear coat — screen-space reflections
       // (Three.js SSR, one mirror ray softened by roughness), deterministic per frame
-      { id: 'reflect', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'reflect', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.26: surface laws (studio, WebGPU): the material written in the same field language as the shape and the
+      // motion, run per pixel — `surface` the base colour (vec3, linear rgb), `bump` a height (metres) whose slopes
+      // tilt the shading; `solid_surface` and `solid_bump` the same for the solid. They read p and n where the
+      // material point is at rest (the solid: in its own frame), so the pattern stays with what moves; t, s1..s4; and
+      // noise, fbm (fractal) and cells (Worley) for stone, grain, rust and veins. Empty = the plain material.
+      { id: 'surface', type: 'string', default: '', update: 'live', modulatable: false },
+      { id: 'bump', type: 'string', default: '', update: 'live', modulatable: false },
+      { id: 'solid_surface', type: 'string', default: '', update: 'live', modulatable: false },
+      { id: 'solid_bump', type: 'string', default: '', update: 'live', modulatable: false }],
   },
 ]
 

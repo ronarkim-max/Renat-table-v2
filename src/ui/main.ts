@@ -832,6 +832,10 @@ function shapeOf(node: string): string | null {
   return v && v !== 'p' ? v : null
 }
 /** A mesh_view's colour expression (mesh_view ≥ 0.1.2; "" = the hue). */
+function stringControl(node: string, id: string): string | null {
+  const c = view?.surfaces[node]?.controls.find(x => x.id === id), v = typeof c?.value === 'string' ? c.value.trim() : ''
+  return v || null
+}
 function colourOf(node: string): string | null {
   const c = view?.surfaces[node]?.controls.find(x => x.id === 'colour'), v = typeof c?.value === 'string' ? c.value.trim() : ''
   return v || null
@@ -991,7 +995,7 @@ function exactSignals(node: string, hz: number): Float32Array | null {
 }
 /** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
-function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' | 'light' = 'field', extra = ''): { wgsl: string } | { error: string } | null {
+function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' | 'light' | 'surface' | 'bump' = 'field', extra = ''): { wgsl: string } | { error: string } | null {
   const key = `${name}\n${src}\n${extra}`, have = fields.get(key)
   if (have === 'pending') return null
   if (have) return have
@@ -1130,6 +1134,12 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     // a moving solid under rigid pieces: the floor where it is at this step (from the same run)
     sr.setGroundPlane((el as any).__plane ?? null)
     sr.setSolid((el as any).__solid ?? null)
+    // surface laws (0.1.26): compiled by the engine, run per pixel; t and s1..s4 as the shape and colour see them
+    const law = (id: string, name: 'surface' | 'bump') => { const src = stringControl(wd.node, id); if (!src) return null; const f = fieldFor(src, () => paintLane(el), name, name === 'bump' ? '&type=f' : ''); return f && 'wgsl' in f ? f.wgsl : null }
+    const sv = new Float32Array(4); batchSignalsAt(wd.node, viewTime(), sv, 0)
+    sr.setSurfaceTime(viewTime(), sv)
+    sr.setSurface('form', law('surface', 'surface'), law('bump', 'bump'))
+    sr.setSurface('solid', law('solid_surface', 'surface'), law('solid_bump', 'bump'))
   }
   // over the plain canvas, at its size (the plain one keeps taking the drags)
   const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement
@@ -1743,13 +1753,13 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   ta.setAttribute('aria-label', c.label)
   const note = document.createElement('div')
   note.className = 'expr-note'
-  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'field' ? 'p 위치 → 0인 곳이 표면(안쪽은 음수), 예: length(p) - 1 = 공, min(…, …) = 합치기' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
-  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'light' ? '비우면 고정된 빛' : c.id === 'solid' ? '비우면 부딪칠 것 없음(움직임 식과 함께 씀)' : '비우면 멈춤'
+  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'field' ? 'p 위치 → 0인 곳이 표면(안쪽은 음수), 예: length(p) - 1 = 공, min(…, …) = 합치기' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : c.id === 'surface' || c.id === 'solid_surface' ? 'p 재질 속 위치 · n 법선 · t 시간 · s1..s4 신호 · noise fbm cells → 화소마다 색(선형 rgb)' : c.id === 'bump' || c.id === 'solid_bump' ? 'p 재질 속 위치 · n 법선 · t · s1..s4 · noise fbm cells → 높이(m), 기울기가 음영을 바꿈' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
+  const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'surface' || c.id === 'solid_surface' ? '비우면 고른 재질' : c.id === 'bump' || c.id === 'solid_bump' ? '비우면 매끈함' : c.id === 'light' ? '비우면 고정된 빛' : c.id === 'solid' ? '비우면 부딪칠 것 없음(움직임 식과 함께 씀)' : '비우면 멈춤'
   let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
   const check = () => {
     const src = ta.value.trim(), my = ++seq
     if (!src || (c.id === 'shape' && src === 'p')) { note.textContent = `${empty} · ${names}`; note.classList.remove('bad'); return }
-    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' || c.id === 'field' ? '&type=f' : `&name=${c.id}`}`).then((r: any) => {
+    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' || c.id === 'field' ? '&type=f' : c.id === 'bump' || c.id === 'solid_bump' ? '&type=f&name=bump' : c.id === 'surface' || c.id === 'solid_surface' ? '&name=surface' : `&name=${c.id}`}`).then((r: any) => {
       if (my !== seq) return
       if (r.ok) { note.textContent = `식 맞음${r.signals?.length ? ` · 신호 s${r.signals.join(', s')}` : ''}${r.uses_time ? ' · 시간' : ''} · ${names}`; note.classList.remove('bad') }
       else {
@@ -1953,7 +1963,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     return row
   }
   const fieldShape = c.id === 'field' && view?.content.modules[view?.content.nodes[node]?.module ?? '']?.id === 'renat.prim.field_mesh'
-  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid' || c.id === 'surface' || c.id === 'bump' || c.id === 'solid_surface' || c.id === 'solid_bump'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
   if (c.id === 'code' && view?.content.modules[view.content.nodes[node]?.module ?? '']?.id === 'renat.prim.faust') { row.append(label, faustEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
