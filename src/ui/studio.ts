@@ -8,13 +8,14 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { godrays } from 'three/addons/tsl/display/GodraysNode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
@@ -136,6 +137,14 @@ export class StudioRenderer {
       // (read back: every pixel of Wind chimes; PC and container mean 168 → 131). A miss adds nothing now.
       image = vec4(image.rgb.add(r.rgb.mul(this.reflectU).mul(saturate(metal))), image.a)
     }
+    // light in the air (mesh_view 0.1.30 `godrays`): the key light's shafts through the scene's shadows (Three.js
+    // GodraysNode: raymarched through the shadow map, its noise fixed per pixel, so the same frame each time),
+    // added in the light's own colour
+    if (this.godraysOn) {
+      const gr = godrays(scenePass.getTextureNode('depth'), this.camera, this.key) as any
+      gr.raymarchSteps.value = 48; gr.density.value = 0.9; gr.maxDensity.value = 0.6
+      image = vec4(image.rgb.add(vec3(gr.r).mul(this.keyColourU).mul(this.godraysU)), image.a)
+    }
     // the lens (mesh_view 0.1.19): depth of field from the scene's own depth, before antialiasing
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
     // the finish (mesh_view 0.1.27): bloom on the linear light, then the vignette and a grain of the work's own time
@@ -147,6 +156,36 @@ export class StudioRenderer {
     image = vec4(image.rgb.mul(vig).mul(g.mul(this.grainU).mul(0.35).add(1)), image.a)
     p.outputNode = this.smaaNode = smaa(image)
     return p
+  }
+  private godraysOn = false
+  private godraysU = uniform(0)
+  private keyColourU = uniform(new THREE.Color(1, 1, 1))
+  private fogU = uniform(0)
+  private fogColourU = uniform(new THREE.Color(0.08, 0.09, 0.1))
+  /**
+   * The air (mesh_view 0.1.30): `fog` thickens with distance toward the air's colour (the room's dark, or a pale
+   * haze under a sky; per metre, 0 = clear), `godrays` the key light's shafts through it (the chain is rebuilt only
+   * when they turn on or off).
+   */
+  setAir(fogK: number, godraysK: number, skyLit: boolean): void {
+    if (!this.scene.fogNode) this.scene.fogNode = fog(this.fogColourU, densityFogFactor(this.fogU))
+    this.fogU.value = Math.max(0, fogK) * 0.25
+    if (skyLit) this.fogColourU.value.setRGB(0.5, 0.52, 0.56); else this.fogColourU.value.setRGB(0.012, 0.013, 0.016)
+    this.keyColourU.value.copy(this.key.color).multiplyScalar(0.8)
+    this.godraysU.value = Math.max(0, godraysK)
+    const want = godraysK > 0
+    if (want !== this.godraysOn) {
+      // the shafts read the light's depth shadow map: PCF while they are on (the studio's soft VSM shadows keep
+      // a colour map that GodraysNode cannot sample: its shader did not build)
+      // (a light's shadow is built once for its type: the key light is made anew, as it was, for the other type)
+      this.renderer.shadowMap.type = want ? THREE.PCFSoftShadowMap : THREE.VSMShadowMap
+      const old = this.key, k = old.clone()
+      k.shadow = old.shadow.clone(); k.shadow.map = null
+      this.scene.remove(old, old.target); old.shadow.dispose(); old.dispose()
+      this.key = k; this.scene.add(k, k.target); k.target.position.copy(old.target.position)
+      for (const m of [this.mat, this.solidMat, this.floorMat, this.shadowMat]) if (m) m.needsUpdate = true
+    }
+    if (want !== this.godraysOn) { this.godraysOn = want; if (this.pipeline) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.() } }
   }
   private bloomOn = false
   private bloomU = uniform(0)
@@ -576,7 +615,7 @@ export class StudioRenderer {
   }
   private compiledKey = ''
   private shaderKey(): string {
-    return [JSON.stringify(this.surfaceKeys), this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
+    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
   }
   /**
    * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its

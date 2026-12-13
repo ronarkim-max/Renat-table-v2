@@ -139,13 +139,14 @@ test('mesh_view 0.1.1 adds shape and s1..s4 (0.1.2 colour): an old pin (0.1.0, b
   const v10 = ARCHIVE.find(a => a.manifest.module.id === 'renat.prim.mesh_view' && a.manifest.module.version === '0.1.0')!
   assert.ok(v10 && !v10.realtime, '0.1.0 archived as a batch Instance')
   const cur = primitives().find(p => p.manifest.module.id === 'renat.prim.mesh_view')!.manifest
-  assert.equal(cur.module.version, '0.1.29')
+  assert.equal(cur.module.version, '0.1.30')
   assert.ok(cur.parameters.some(p => p.id === 'reflect' && p.default === 0), '0.1.25: no reflections unless the work asks')
   assert.ok(['surface', 'bump', 'solid_surface', 'solid_bump'].every(id => cur.parameters.some(p => p.id === id && p.default === '')), '0.1.26: no surface law unless the work writes one')
   assert.ok(['bloom', 'vignette', 'film_grain'].every(id => cur.parameters.some(p => p.id === id && p.default === 0)), '0.1.27: no finish unless the work asks')
   assert.ok(cur.parameters.some(p => p.id === 'bodies' && (p as any).options?.includes('soft')) || cur.parameters.some(p => p.id === 'bodies'), '0.1.28: soft forms')
   assert.ok(cur.parameters.some(p => p.id === 'pressure' && p.default === 0), '0.1.28: not inflated unless the work asks')
   assert.ok(['floor_surface', 'floor_bump'].every(id => cur.parameters.some(p => p.id === id && p.default === '')), '0.1.29: the floor only catches shadows unless the work gives it a law')
+  assert.ok(['fog', 'godrays'].every(id => cur.parameters.some(p => p.id === id && p.default === 0)), '0.1.30: clear air unless the work asks')
   assert.ok(cur.parameters.some(p => p.id === 'hinge_axis' && p.default === 'y'), '0.1.24: hinges about an axis')
   assert.ok(cur.parameters.some(p => p.id === 'orbit' && p.default === 0), '0.1.23: the camera a person drags unless the work turns it')
   assert.ok(cur.parameters.some(p => p.id === 'gi' && p.default === 0), '0.1.22: no bounced light unless the work asks')

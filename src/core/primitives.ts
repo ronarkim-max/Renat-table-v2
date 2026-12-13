@@ -455,7 +455,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -581,7 +581,12 @@ const DEFS: Def[] = [
       // 0.1.29: the floor's own surface laws (studio, WebGPU): `floor_surface` colour and `floor_bump` height of p
       // where it is on the floor (world metres) — flagstones, sand, still water. Empty = only the shadows it catches
       { id: 'floor_surface', type: 'string', default: '', update: 'live', modulatable: false },
-      { id: 'floor_bump', type: 'string', default: '', update: 'live', modulatable: false }],
+      { id: 'floor_bump', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.30: the air (studio): `fog` — the scene thickens with distance toward the air's colour (0 = clear);
+      // `godrays` — the key light's shafts through the shadows (Three.js GodraysNode, fixed noise: the same frame
+      // each time; 0 = none). Time ranges move them.
+      { id: 'fog', type: 'number', default: 0, range: [0, 10], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'godrays', type: 'number', default: 0, range: [0, 4], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 
