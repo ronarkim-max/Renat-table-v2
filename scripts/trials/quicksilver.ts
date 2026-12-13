@@ -45,7 +45,12 @@ d = hslider("density",0,0,10000,0.01);
 v = hslider("vel",0.5,0,1,0.001);
 f = ba.selectn(7, int(piece), 587.33, 659.25, 739.99, 830.61, 880, 987.77, 1108.73);
 strike = (no.noise : abs) > (1 - d * ${CR / AR});
-process = strike * v : pm.modalModel(4, (f, f*2.76, f*5.40, f*8.93), (1.6, 0.9, 0.5, 0.25), (1, 0.5, 0.3, 0.15)) * 0.04 <: _, _;`
+process = strike * v : pm.modalModel(4, (f, f*2.76, f*5.40, f*8.93), (1.6, 0.9, 0.5, 0.25), (1, 0.5, 0.3, 0.15)) * 0.1 <: _, _;`
+
+// the room the bowl stands in: Faust\'s zita-rev1 (Fons Adriaensen\'s reverb, in the Faust library), a long stone
+// hall, mixed under the dry sound (a struck steel ball rings in a space, not in a vacuum)
+const ROOM = `import("stdfaust.lib");
+process = _,_ <: (*(0.8),*(0.8)), (re.zita_rev1_stereo(35, 180, 5500, 3.8, 3.0, 48000) : *(0.28),*(0.28)) :> _,_;`
 
 const PIECE = `title "Quicksilver"
 clock rate=${CR} duration=${DUR} audio=${AR}
@@ -61,7 +66,9 @@ cx = math(op=mul, b=4)
 toa = to_audio()
 show.centre_x -> cx.a; cx -> toa; toa -> at.x; bell.out1 -> at.in
 spk = audio_out(gain=0.8)
-at.left -> spk.left; at.right -> spk.right
+room = faust(code=${JSON.stringify(ROOM)})
+at.left -> room.in1; at.right -> room.in2
+room.out1 -> spk.left; room.out2 -> spk.right
 show.orbit @ 0..12 ramp 20..-25`
 
 const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
