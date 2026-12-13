@@ -47,8 +47,7 @@ impl Soft {
                 let (v, f) = renat_ir::polygon::polygonize_with(se, half, 96, prev);
                 if f.is_empty() { return Err("the solid has no surface near the form".into()) }
                 w.mesh(&v, &f, friction.max(0.05) * 2.0, bounce)?;
-                let cells = crate::rigid::DRAW_CELLS_PUB;
-                solid_mesh = Some({ let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, cells, prev); renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / cells as f32); (dv, df) });
+                solid_mesh = Some(crate::rigid::drawn_solid(se, half, &v, prev));
             }
         }
         let held: Vec<bool> = (0..n).map(|i| pin.is_some_and(|pe| {

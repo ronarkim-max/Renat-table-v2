@@ -16,9 +16,7 @@ use std::collections::BTreeSet;
 /// at most this many pieces (each piece a body; a form of more pieces is refused, not cut short)
 pub const BODIES_MAX: usize = 512;
 /// cells a side of a curved solid's drawn surface (its colliding surface has 64: a grid's saw shows on sharp edges)
-const DRAW_CELLS: usize = 128;
-/// the drawn solid's cells, for the soft forms' solid too
-pub(crate) const DRAW_CELLS_PUB: usize = DRAW_CELLS;
+const DRAW_CELLS: usize = 160;
 /// the most vertices a piece's hull is made of
 const HULL_POINTS: usize = 96;
 /// a piece's smallest moment of inertia is at least this share of its largest
@@ -213,6 +211,17 @@ fn plane_of(se: &Expr, t: f32, s: [f32; 4]) -> Option<(Vector, f32)> {
     even.then(|| (g / g.length(), c0 / g.length()))
 }
 
+/// The solid as drawn: over the box its surface actually fills (from the collision surface `coarse`, a little
+/// wider), not the whole reach the collisions need, so the same cells are much finer where the eye is (a bowl in a
+/// 3.6 m box drew 5.6 cm cells and a stepped wall; over its own 1.3 m, 1 cm); then put on the surface itself.
+pub(crate) fn drawn_solid(se: &Expr, reach: f32, coarse: &[f32], prev: [f32; 4]) -> (Vec<f32>, Vec<u32>) {
+    let fill = coarse.iter().fold(0f32, |m, x| m.max(x.abs()));
+    let half = if fill > 0.0 { (fill * 1.04 + 0.02).min(reach) } else { reach };
+    let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev);
+    renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / DRAW_CELLS as f32);
+    (dv, df)
+}
+
 /// [`plane_of`] as plain numbers (n, d), for the soft forms
 pub(crate) fn plane_of_pub(se: &Expr, t: f32, s: [f32; 4]) -> Option<([f32; 3], f32)> { plane_of(se, t, s).map(|(n, d)| ([n.x, n.y, n.z], d)) }
 
@@ -331,7 +340,7 @@ impl Rigid {
                     pose = next;
                 }
                 let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                solid_mesh = Some({ let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev); renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / DRAW_CELLS as f32); (dv, df) }); // drawn finer than it collides, on the surface itself
+                solid_mesh = Some(drawn_solid(se, half, &v, prev)); // drawn finer than it collides, on the surface itself
                 let kb = bodies.insert(RigidBodyBuilder::kinematic_position_based().build());
                 colliders.insert_with_parent(ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build(), kb, &mut bodies);
                 mover = Some(Mover::Shape { kb, se: se.clone(), pts, pose: Pose::IDENTITY });
@@ -345,7 +354,7 @@ impl Rigid {
                 if !f.is_empty() {
                     let verts: Vec<Vector> = v.chunks_exact(3).map(|c| Vector::new(c[0], c[1], c[2])).collect();
                     let tris: Vec<[u32; 3]> = f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                    solid_mesh = Some({ let (mut dv, df) = renat_ir::polygon::polygonize_with(se, half, DRAW_CELLS, prev); renat_ir::polygon::refine(se, &mut dv, prev, 0.0, 2.0 * half / DRAW_CELLS as f32); (dv, df) }); // drawn finer than it collides, on the surface itself
+                    solid_mesh = Some(drawn_solid(se, half, &v, prev)); // drawn finer than it collides, on the surface itself
                     let floor = ColliderBuilder::trimesh(verts, tris).map_err(|e| format!("solid: {e:?}"))?;
                     colliders.insert(floor.restitution(bounce).friction(friction).user_data(0).collision_groups(groups).build());
                 }
