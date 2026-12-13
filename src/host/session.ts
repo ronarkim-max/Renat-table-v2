@@ -32,6 +32,7 @@ import { VERSIONS } from '../core/versions.ts'
 const rustStore = () => process.env.RENAT_STORE !== 'ts' && RustWorkStore.available()
 import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.ts'
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
+import { lighten } from './mesh-lod.ts'
 import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
 import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
@@ -108,6 +109,9 @@ export const WARM_MIN_S = 30
 
 // the Faust compiler for the engine's `faust` nodes (src/host/faust.ts)
 installFaust()
+
+/** the drawn solid lightened (meshoptimizer, within 1.2 mm): the physics keeps its own */
+async function drawnLight(m: unknown): Promise<{ vertices: number[]; faces: number[] }> { const x = m as { vertices: number[]; faces: number[] }; const l = await lighten(x); return { vertices: l.vertices, faces: l.faces } }
 
 /** mesh_view 0.1.26 surface laws (field expressions run per pixel in the studio) */
 const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', 'floor_surface', 'floor_bump']
@@ -565,12 +569,12 @@ export class Session extends EventEmitter {
       const fr = a.soft_frames as number[], every = Number(a.every), rest = (req['positions'] as number[]), nv = rest.length / 3
       const steps = Math.floor(fr.length / (nv * 3)), poses = new Float32Array(steps * nv * 7)
       for (let k = 0; k < steps; k++) for (let i = 0; i < nv; i++) { const o = (k * nv + i) * 7, q = (k * nv + i) * 3; poses[o] = fr[q]!; poses[o + 1] = fr[q + 1]!; poses[o + 2] = fr[q + 2]!; poses[o + 6] = 1 }
-      const soft = { hash: r.hash, hz: hz / every, bodies: nv, steps, owner: Array.from({ length: nv }, (_, i) => i), origin: rest, poses, ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
+      const soft = { hash: r.hash, hz: hz / every, bodies: nv, steps, owner: Array.from({ length: nv }, (_, i) => i), origin: rest, poses, ...(a.solid_mesh ? { solid_mesh: await drawnLight(a.solid_mesh) } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
       this.posesMemo.set(key, soft)
       while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
       return soft
     }
-    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}) }
+    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: await drawnLight(a.solid_mesh) } : {}) }
     this.posesMemo.set(key, out)
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
     return out
