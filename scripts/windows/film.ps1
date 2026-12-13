@@ -15,7 +15,8 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   $q = if (Test-Path $qf) { (Get-Content $qf -Raw).Trim() -split '\s+' } else { @('scripts/trials/struck-pile-film.ts', 'show', '30', '1280x720') }
   "settings: $q"
   Set-Location $repo
-  if (-not (Test-Path node_modules)) { npm ci --no-audit --no-fund 2>&1 | Select-Object -Last 2 }
+  $lockStamp = Get-Item node_modules/.package-lock.json -ErrorAction SilentlyContinue
+  if (-not (Test-Path node_modules) -or -not $lockStamp -or (Get-Item package-lock.json).LastWriteTime -gt $lockStamp.LastWriteTime) { npm ci --no-audit --no-fund 2>&1 | Select-Object -Last 2 } # as rust-native.ps1: the lock as it is, when it changed
   node scripts/build-ui.ts 2>&1
   # the host's engine from this commit too (its store checks the work's rules: an older engine refuses newer works)
   $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"

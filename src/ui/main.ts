@@ -938,7 +938,7 @@ function poseLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, hz: num
   ;(el as any).__plane = P.planes && k > 0 ? Array.from(P.planes.subarray((k - 1) * 4, k * 4)) : P.floor  // (a still floor under a shape: min(shape, plane), 0.1.28 soft forms)
   // a solid that is a surface: drawn, where it is at this step if it moves
   ;(el as any).__solid = P.solidMesh ? { mesh: P.solidMesh, pose: P.solidPoses && k > 0 ? Array.from(P.solidPoses.subarray((k - 1) * 7, k * 7)) : null } : null
-  ms.key = 'pieces'; ms.poses = P; ms.mesh = meshRef; ms.step = want
+  ms.key = 'pieces'; ms.poses = P; ms.mesh = meshRef; ms.step = want; (ms as any).hz = P.hz
 }
 /** field_mesh forms by time (/api/field-mesh), per render; fields that do not read t are remembered as still */
 const timedMeshes = new Map<string, MeshOut | 'pending'>(), stillFields = new Set<string>()
@@ -1209,7 +1209,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
       // paint begun after them
       for (let k = 0; k < 6000; k++) {
         const ms = x.__motion, mo = isMeshView(w.node) ? motionOf(w.node) : null
-        const moving = mo && ms && ms.key && (ms.busy || ms.step !== Math.floor(viewTime() * mo.hz + 1e-9))
+        const moving = mo && ms && ms.key && (ms.busy || ms.step !== Math.floor(viewTime() * (ms.hz ?? mo.hz) + 1e-9)) // (ms.hz: the rate its steps are counted at; soft forms 30)
         if (!moving && !x.__studioBusy && !timedMeshPending(w.node)) break
         await new Promise<void>(frame)
       }
