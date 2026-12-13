@@ -1,0 +1,117 @@
+/**
+ * Path traced frames of the studio (mesh_view 0.1.31 `path_samples`): three-gpu-pathtracer's WebGPU path tracer
+ * (MIT, Garrett Johnson and contributors) on the studio's own renderer and device — the same camera, lights, materials
+ * and their TSL graphs (the work's surface laws are path traced as they are), the same environment, the same form
+ * at the same instant. Light bounces between the forms, through glass, inside the bowl; shadows soften with the
+ * light's size; reflections are exact. A frame is accumulated to a set number of samples with a fixed random
+ * sequence, so a film is the same each time it is made.
+ *
+ * Not a second scene description: the trace scene is assembled from the studio's objects each frame. Only what the
+ * tracer cannot read is restated: the form's drawn positions (they live in GPU buffers RENAT's compute writes) are
+ * read back, and its rest position (the coordinates its surface laws read) goes in the two uv channels the tracer
+ * keeps; the environment is turned from the PMREM the raster studio samples into the equirect image the tracer
+ * samples.
+ */
+import * as THREE from 'three/webgpu'
+import { vec3, vec4, uv, pmremTexture, Fn, float } from 'three/tsl'
+import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu'
+
+export type TraceParts = {
+  /** the form as drawn now: positions and normals (3 floats per vertex), faces, rest positions */
+  form: { positions: Float32Array; normals: Float32Array; index: Uint32Array | null; rest: Float32Array; material: THREE.Material } | null
+  /** other meshes as they are (the solid, the floor with its own law) */
+  meshes: THREE.Mesh[]
+  lights: THREE.Light[]
+  /** the PMREM environment the raster studio uses, and its intensity */
+  environment: THREE.Texture | null
+  environmentIntensity: number
+  background: THREE.Color | THREE.Texture | null
+}
+
+export class StudioTracer {
+  private pt: WebGPUPathTracer
+  private scene = new THREE.Scene()
+  private envRT: THREE.RenderTarget | null = null
+  private envOf: THREE.Texture | null = null
+  private formMesh: THREE.Mesh | null = null
+  private renderer: THREE.WebGPURenderer
+
+  constructor(renderer: THREE.WebGPURenderer) {
+    this.renderer = renderer
+    this.pt = new WebGPUPathTracer(renderer)
+    this.pt.stableNoise = true          // the same image for the same frame
+    this.pt.renderDelay = 0; this.pt.fadeDuration = 0; this.pt.minSamples = 1
+    this.pt.dynamicLowRes = false; this.pt.adaptiveFrameBudget = false
+    this.pt.renderToCanvas = true
+    this.pt.maxBounces = 8
+    this.pt.filterGlossyFactor = 0.25   // fewer fireflies from sharp highlights seen in rough surfaces
+  }
+
+  /** the environment as an equirect image (2048 × 1024, half float), from the PMREM, made once per environment */
+  private equirect(env: THREE.Texture): THREE.Texture {
+    if (this.envOf === env && this.envRT) return this.envRT.texture
+    this.envRT?.dispose()
+    const rt = new THREE.RenderTarget(2048, 1024, { type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace })
+    const dir = Fn(() => {
+      // Three.js's equirect convention (equirectUV) turned round: u around y, v up
+      const a = uv().x.sub(0.5).mul(Math.PI * 2), b = uv().y.sub(0.5).mul(Math.PI)
+      return vec3(b.cos().mul(a.cos()), b.sin(), b.cos().mul(a.sin()))
+    })()
+    const m = new THREE.NodeMaterial()
+    m.colorNode = vec4(pmremTexture(env, dir, float(0)).rgb, 1)
+    const quad = new THREE.QuadMesh(m)
+    const prev = this.renderer.getRenderTarget()
+    this.renderer.setRenderTarget(rt); quad.render(this.renderer); this.renderer.setRenderTarget(prev)
+    m.dispose()
+    rt.texture.mapping = THREE.EquirectangularReflectionMapping
+    this.envRT = rt; this.envOf = env
+    return rt.texture
+  }
+
+  /**
+   * One frame path traced to `samples` samples per pixel, drawn into the renderer's canvas at width × height.
+   * Resolves when the frame is complete.
+   */
+  async frame(parts: TraceParts, camera: THREE.Camera, width: number, height: number, samples: number): Promise<void> {
+    const s = this.scene
+    s.clear()
+    if (parts.form) {
+      const f = parts.form, g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(f.positions, 3))
+      g.setAttribute('normal', new THREE.BufferAttribute(f.normals, 3))
+      const n = f.positions.length / 3, uv0 = new Float32Array(n * 2), uv1 = new Float32Array(n * 2)
+      for (let i = 0; i < n; i++) { uv0[2 * i] = f.rest[3 * i]!; uv0[2 * i + 1] = f.rest[3 * i + 1]!; uv1[2 * i] = f.rest[3 * i + 2]! }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv0, 2)); g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2))
+      if (f.index) g.setIndex(new THREE.BufferAttribute(f.index, 1))
+      this.formMesh?.geometry.dispose()
+      this.formMesh = new THREE.Mesh(g, f.material)
+      s.add(this.formMesh)
+    }
+    for (const m of parts.meshes) { const c = new THREE.Mesh(m.geometry, m.material); m.updateWorldMatrix(true, false); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); c.matrixWorld.copy(m.matrixWorld); s.add(c) }
+    for (const l of parts.lights) { const c = l.clone(); l.updateWorldMatrix(true, false); c.position.setFromMatrixPosition(l.matrixWorld); if ((l as any).target) { const t = new THREE.Object3D(); t.position.setFromMatrixPosition((l as any).target.matrixWorld); s.add(t); (c as any).target = t } s.add(c) }
+    if (parts.environment) { s.environment = this.equirect(parts.environment); s.environmentIntensity = parts.environmentIntensity }
+    s.background = parts.background instanceof THREE.Color ? parts.background : s.environment
+    s.updateMatrixWorld(true)
+    this.pt.maxSamples = samples
+    this.renderer.setSize(width, height, false)
+    await this.pt.setScene(s, camera)
+    this.pt.reset()
+    // accumulate until every pixel has its samples: the tracer says 'complete' (it builds and compiles first,
+    // presenting nothing new meanwhile)
+    let done = false, stage = ''
+    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage }
+    this.pt.addEventListener('complete', onDone); this.pt.addEventListener('progress', onProgress)
+    const t0 = performance.now()
+    try {
+      while (!done && performance.now() - t0 < 600_000) {
+        this.pt.renderSample()
+        await new Promise<void>(r => requestAnimationFrame(() => r()))
+      }
+    } finally { this.pt.removeEventListener('complete', onDone); this.pt.removeEventListener('progress', onProgress) }
+    this.last = { ms: Math.round(performance.now() - t0), done, stage }
+  }
+  /** the last frame: how long, whether it reached its samples, the stage it was in */
+  last: { ms: number; done: boolean; stage: string } | null = null
+
+  dispose(): void { this.pt.dispose(); this.envRT?.dispose(); this.formMesh?.geometry.dispose() }
+}

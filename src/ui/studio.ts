@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { cameraViewMatrix, transformNormalToView, fog, densityFogFactor, positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -16,6 +16,7 @@ import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js'
+import { StudioTracer } from './trace.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
@@ -534,17 +535,41 @@ export class StudioRenderer {
     const key = `${colour}\n${bump}`
     if (this.surfaceKeys[target] === key) return
     this.surfaceKeys[target] = key
-    const webgpu = !!(this.renderer.backend as any).isWebGPUBackend
-    const split = (w: string | null, name: string) => { if (!w) return null; const i = w.indexOf(`fn ${name}(`); return i < 0 ? null : { helpers: w.slice(0, i), fn: w.slice(i) } }
-    const c = webgpu ? split(colour, 'surface') : null, b = webgpu ? split(bump, 'bump') : null
-    // the noise functions once per shader, however many laws use them
-    const helpers = c?.helpers || b?.helpers || ''
-    const inc = helpers.trim() ? [wgsl(helpers)] : []
+    if (target === 'form') this.formLaw = { colour, bump }
+    if (!(this.renderer.backend as any).isWebGPUBackend) return
     const p = target === 'form' ? attribute('restp', 'vec3') : target === 'floor' ? positionWorld : posLocal, n = target === 'form' ? attribute('restn', 'vec3') : target === 'floor' ? vec3(0, 0, 1) : normalLocal
-    const args = { p, n, t: this.surfT, s: this.surfS }
-    mat.colorNode = c ? vec4((wgslFn(c.fn, inc) as any)(args), 1) : null
-    mat.normalNode = b ? bumpMap((wgslFn(b.fn, inc) as any)(args), float(1)) : null
+    const nodes = this.lawNodes(target, colour, bump, p, n, target === 'floor' ? vec3(0, 0, 1) : normalLocal, target === 'floor')
+    mat.colorNode = nodes.colour; mat.normalNode = nodes.normal
     mat.needsUpdate = true
+  }
+  /** the noise functions as one code node, shared by every law of every material (the path tracer compiles all
+   *  materials into one kernel: a second copy was a redeclaration) */
+  private noiseCode: any = null
+  private noiseOf = ''
+  /**
+   * A surface law's nodes: the colour, and the bump as a shading normal from the height's own slope — three more
+   * evaluations a few tenths of a millimetre apart, in the law's coordinates — instead of screen-space derivatives
+   * (the path tracer runs in a compute kernel, which has none: BumpMapNode failed to build there). Each law's
+   * function gets a name of its own (`surface_solid`, `bump_floor`...), for the same reason.
+   * `drawn`: the normal of the surface as drawn, in the object's space (the world's, for the floor).
+   */
+  lawNodes(tag: string, colour: string | null, bump: string | null, p: any, n: any, drawn: any, world: boolean): { colour: any; normal: any } {
+    const split = (w: string | null, name: string) => { if (!w) return null; const i = w.indexOf(`fn ${name}(`); return i < 0 ? null : { helpers: w.slice(0, i), fn: w.slice(i).replace(`fn ${name}(`, `fn ${name}_${tag}(`) } }
+    const c = split(colour, 'surface'), b = split(bump, 'bump')
+    const helpers = (c?.helpers || b?.helpers || '').trim()
+    if (helpers && helpers !== this.noiseOf) { this.noiseCode = wgsl(helpers); this.noiseOf = helpers }
+    const inc = helpers ? [this.noiseCode] : []
+    const t = this.surfT, s = this.surfS
+    const colourNode = c ? vec4((wgslFn(c.fn, inc) as any)({ p, n, t, s }), 1) : null
+    let normal: any = null
+    if (b) {
+      const H = wgslFn(b.fn, inc) as any, e = 0.0004
+      const h0 = H({ p, n, t, s })
+      const g = vec3(H({ p: p.add(vec3(e, 0, 0)), n, t, s }).sub(h0), H({ p: p.add(vec3(0, e, 0)), n, t, s }).sub(h0), H({ p: p.add(vec3(0, 0, e)), n, t, s }).sub(h0)).div(e)
+      const nb = drawn.sub(g.sub(drawn.mul(drawn.dot(g)))).normalize()
+      normal = world ? cameraViewMatrix.mul(vec4(nb, 0)).xyz.normalize() : transformNormalToView(nb).normalize()
+    }
+    return { colour: colourNode, normal }
   }
   private solid: any = null
   private shadowMat = new THREE.ShadowMaterial({ opacity: 0.35 })
@@ -636,6 +661,51 @@ export class StudioRenderer {
     await this.ready
     if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
     ctx.drawImage(this.canvas, 0, 0, width, height)
+  }
+  private formLaw: { colour: string | null; bump: string | null } = { colour: null, bump: null }
+  private tracer: StudioTracer | null = null
+  /** a GPU buffer of 4 floats per vertex (RENAT's compute writes the drawn form there), read back as 3 per vertex */
+  private async readBack(buf: unknown, count: number): Promise<Float32Array> {
+    const dev = (this.renderer.backend as any).device, U = (globalThis as any).GPUBufferUsage, M = (globalThis as any).GPUMapMode
+    const size = count * 16, st = dev.createBuffer({ size, usage: U.COPY_DST | U.MAP_READ })
+    const enc = dev.createCommandEncoder(); enc.copyBufferToBuffer(buf, 0, st, 0, size); dev.queue.submit([enc.finish()])
+    await st.mapAsync(M.READ)
+    const f4 = new Float32Array(st.getMappedRange().slice(0)); st.unmap(); st.destroy()
+    const out = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) { out[3 * i] = f4[4 * i]!; out[3 * i + 1] = f4[4 * i + 1]!; out[3 * i + 2] = f4[4 * i + 2]! }
+    return out
+  }
+  /**
+   * One frame path traced (mesh_view 0.1.31 `path_samples`; trace.ts): the raster frame is drawn first (it places
+   * the camera, the lights and the form at this instant), then the same scene is traced to `samples` per pixel
+   * into the canvas and read. WebGPU only; elsewhere the raster frame stands.
+   */
+  async trace(yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number, samples: number, type = 'image/png'): Promise<string> {
+    await this.ready
+    if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
+    if (!(this.renderer.backend as any).isWebGPUBackend || samples <= 0) return this.canvas.toDataURL(type)
+    this.tracer ??= new StudioTracer(this.renderer)
+    const count = this.restAttr?.count ?? 0
+    let form: any = null
+    if (count > 0) {
+      const positions = this.boundPos ? await this.readBack(this.boundPos, count) : (this.geo.getAttribute('position').array as Float32Array).slice()
+      const normals = this.boundNrm ? await this.readBack(this.boundNrm, count) : (this.geo.getAttribute('normal').array as Float32Array).slice()
+      const ix = this.geo.getIndex()
+      // the form's material for the tracer: the same, its surface law reading the rest position from the uv channels
+      let material: THREE.Material = this.mat
+      if (this.formLaw.colour || this.formLaw.bump) {
+        const m = (this.mat as any).clone() as any
+        const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, vec3(uv().x, uv().y, uv(1).x), normalLocal, normalLocal, false)
+        m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.vertexColors = false
+        material = m
+      }
+      form = { positions, normals, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material }
+    }
+    const meshes: THREE.Mesh[] = []
+    if (this.solid) meshes.push(this.solid)
+    if (this.floor.material !== this.shadowMat) meshes.push(this.floor)
+    await this.tracer.frame({ form, meshes, lights: [this.key], environment: this.scene.environment, environmentIntensity: this.scene.environmentIntensity, background: this.scene.background instanceof THREE.Color ? this.scene.background : null }, this.camera, width, height, samples)
+    return this.canvas.toDataURL(type)
   }
   /** for checks: one frame at the view's own size (as a lane draws), read in the same task */
   async drawAndRead(yaw: number, pitch: number): Promise<string> {

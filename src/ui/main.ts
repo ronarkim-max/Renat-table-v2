@@ -1247,7 +1247,9 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
         paintLane(el)
         await settle()
         const [yaw, pitch, tint, scale] = x.__studioArgs
-        const url = await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
+        // path traced (mesh_view 0.1.31 path_samples > 0): the same frame, its light traced to that many samples
+        const ps = Number(view?.surfaces[w.node]?.controls.find(c => c.id === 'path_samples')?.value ?? 0)
+        const url = ps > 0 ? await (x.__studio as StudioRenderer).trace(yaw, pitch, tint, scale, width, height, ps, 'image/png') : await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
         bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0))
       }
       const r = await fetch(`/api/film/${start.id}/frame/${i}`, { method: 'POST', headers: { 'content-type': 'image/png', 'x-renat-human': '1' }, body: bytes })
