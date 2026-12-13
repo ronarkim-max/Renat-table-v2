@@ -423,7 +423,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -530,7 +530,13 @@ const DEFS: Def[] = [
       { id: 'surface', type: 'string', default: '', update: 'live', modulatable: false },
       { id: 'bump', type: 'string', default: '', update: 'live', modulatable: false },
       { id: 'solid_surface', type: 'string', default: '', update: 'live', modulatable: false },
-      { id: 'solid_bump', type: 'string', default: '', update: 'live', modulatable: false }],
+      { id: 'solid_bump', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.27: the finish (studio): bloom — light above white spreads as in a lens (Three.js BloomNode, 0 = none);
+      // vignette — the edges darkened (0..1); film_grain — grain of the work's own time, so a film is the same each
+      // time (0..1). Time ranges move them.
+      { id: 'bloom', type: 'number', default: 0, range: [0, 3], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'vignette', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      { id: 'film_grain', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
   },
 ]
 

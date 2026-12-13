@@ -8,12 +8,13 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { wgslFn, wgsl, bumpMap, float, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
+import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 
@@ -137,8 +138,25 @@ export class StudioRenderer {
     }
     // the lens (mesh_view 0.1.19): depth of field from the scene's own depth, before antialiasing
     if (withDof) image = dof(image, scenePass.getViewZNode(), this.focusU, this.focalU, this.bokehU)
+    // the finish (mesh_view 0.1.27): bloom on the linear light, then the vignette and a grain of the work's own time
+    // (Three.js FilmNode reads the wall clock: a film would differ each time; this one is the same frame for frame)
+    if (this.bloomOn) image = vec4(image.rgb.add((bloom(image, this.bloomU, 0.4, 1.0) as any).rgb), image.a)
+    const d = uv().sub(0.5).mul(vec2(1.25, 1)).length()
+    const vig = mix(float(1), smoothstep(0.85, 0.25, d), this.vignetteU)
+    const g = rand(uv().mul(vec2(1931.7, 1129.3)).add(fract(this.surfT.mul(0.6180339)))).sub(0.5)
+    image = vec4(image.rgb.mul(vig).mul(g.mul(this.grainU).mul(0.35).add(1)), image.a)
     p.outputNode = this.smaaNode = smaa(image)
     return p
+  }
+  private bloomOn = false
+  private bloomU = uniform(0)
+  private vignetteU = uniform(0)
+  private grainU = uniform(0)
+  /** The finish (mesh_view 0.1.27): bloom strength (the chain is rebuilt only when it turns on or off), vignette, grain. */
+  setFinish(bloomK: number, vignette: number, grain: number): void {
+    this.bloomU.value = Math.max(0, bloomK); this.vignetteU.value = Math.max(0, Math.min(1, vignette)); this.grainU.value = Math.max(0, Math.min(1, grain))
+    const want = bloomK > 0
+    if (want !== this.bloomOn) { this.bloomOn = want; if (this.pipeline) { const old = this.pipeline as { dispose?: () => void }; this.pipeline = this.post(this.aoOn, this.dofOn); old.dispose?.() } }
   }
   private reflectOn = false
   private reflectU = uniform(0)

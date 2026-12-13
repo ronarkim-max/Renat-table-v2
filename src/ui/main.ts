@@ -1120,9 +1120,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     // (a film follows the sun to a quarter degree each frame; the live view rebuilds the sky only every degree)
     // These are set once the renderer is ready, after this paint has drawn: when they change, the view is painted once
     // more (a still view showed the look from before them — in the container, the default room and colour)
-    const lookKey = JSON.stringify([look.aperture, look.focus, look.tone, look.gi, look.reflect, look.environment, look.clouds, look.haze])
+    const lookKey = JSON.stringify([look.aperture, look.focus, look.tone, look.gi, look.reflect, look.bloom > 0, look.environment, look.clouds, look.haze])
     void sr.whenReady().then(() => {
-      sr.setLens(look.aperture, look.focus, look.tone); sr.setGi(look.gi); sr.setReflect(look.reflect)
+      sr.setLens(look.aperture, look.focus, look.tone); sr.setGi(look.gi); sr.setReflect(look.reflect); sr.setFinish(look.bloom, look.vignette, look.film_grain)
       sr.setEnvironment(look.environment, look.sun_elevation, look.sun_azimuth, (el as any).__film ? 0.25 : 1, look.clouds, look.haze)
       if (x.__lookKey !== lookKey) { x.__lookKey = lookKey; paintLane(el) }
     })
@@ -1271,7 +1271,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
 }
 
 /** The studio material of a mesh_view (0.1.14), each value at the playhead (time ranges as the plain view's controls). */
-function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces'; gi: number; reflect: number } {
+function studioLookOf(node: string): { studio: boolean; roughness: number; metalness: number; clearcoat: number; exposure: number; grain: number; environment: 'room' | 'sky'; sun_elevation: number; sun_azimuth: number; clouds: number; haze: number; aperture: number; focus: number; tone: 'agx' | 'neutral' | 'aces'; gi: number; reflect: number; bloom: number; vignette: number; film_grain: number } {
   const n = view?.content.nodes[node], surf = view?.surfaces[node]
   const val = (k: string, d: number) => {
     const c = surf?.controls.find(x => x.id === k), base = typeof c?.value === 'number' ? c.value : d
@@ -1281,7 +1281,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
   const r = surf?.controls.find(x => x.id === 'render')?.value
   const env = surf?.controls.find(x => x.id === 'environment')?.value
   return { studio: r === 'studio', roughness: val('roughness', 0.38), metalness: val('metalness', 0), clearcoat: val('clearcoat', 0.35), exposure: val('exposure', 1), grain: val('grain', 0),
-    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0), gi: val('gi', 0), reflect: val('reflect', 0),
+    environment: env === 'sky' ? 'sky' : 'room', sun_elevation: val('sun_elevation', 35), sun_azimuth: val('sun_azimuth', -40), clouds: val('clouds', 0), haze: val('haze', 4), aperture: val('aperture', 0), focus: val('focus', 0), gi: val('gi', 0), reflect: val('reflect', 0), bloom: val('bloom', 0), vignette: val('vignette', 0), film_grain: val('film_grain', 0),
     tone: ((t => (t === 'neutral' || t === 'aces' ? t : 'agx'))(surf?.controls.find(x => x.id === 'tone')?.value)) as 'agx' | 'neutral' | 'aces' }
 }
 

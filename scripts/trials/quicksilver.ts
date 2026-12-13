@@ -50,7 +50,7 @@ process = strike * v : pm.modalModel(4, (f, f*2.76, f*5.40, f*8.93), (1.6, 0.9, 
 const PIECE = `title "Quicksilver"
 clock rate=${CR} duration=${DUR} audio=${AR}
 balls = field_mesh(field=${JSON.stringify(join(balls))}, size=1.6, res=128)
-show = mesh_view(motion="vec3(0.0, 0.0, -9.8 * step(0.8 + 0.9 * floor((r.z - 0.15) / 0.2 + 0.5), t))", solid=${JSON.stringify(BOWL)}, bounce=0.45, friction=0.08, damping=0.02, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.05, metalness=1.0, clearcoat=0.0, colour="vec3(0.86, 0.87, 0.9)", reflect=1, bump=${JSON.stringify(HAMMERED)}, solid_surface=${JSON.stringify(STONE)}, solid_bump=${JSON.stringify(PITS)}, gi=4, tilt=-8, orbit=20)
+show = mesh_view(motion="vec3(0.0, 0.0, -9.8 * step(0.8 + 0.9 * floor((r.z - 0.15) / 0.2 + 0.5), t))", solid=${JSON.stringify(BOWL)}, bounce=0.45, friction=0.08, damping=0.02, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.05, metalness=1.0, clearcoat=0.0, colour="vec3(0.86, 0.87, 0.9)", reflect=1, bump=${JSON.stringify(HAMMERED)}, bloom=0.35, vignette=0.55, film_grain=0.25, solid_surface=${JSON.stringify(STONE)}, solid_bump=${JSON.stringify(PITS)}, gi=4, tilt=-8, orbit=20)
 balls -> show.mesh
 bell = faust(code=${JSON.stringify(BELL)})
 hard = map_range(in_min=0, in_max=1.5, out_min=0.08, out_max=1, clamp=true)
