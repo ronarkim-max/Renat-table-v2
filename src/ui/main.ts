@@ -1249,6 +1249,7 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
         const [yaw, pitch, tint, scale] = x.__studioArgs
         // path traced (mesh_view 0.1.31 path_samples > 0): the same frame, its light traced to that many samples
         const ps = Number(view?.surfaces[w.node]?.controls.find(c => c.id === 'path_samples')?.value ?? 0)
+        if (ps > 0) (x.__studio as StudioRenderer).traceReport = (st: string) => { document.title = `film ${i + 1}/${n} · ${st}` }
         const url = ps > 0 ? await (x.__studio as StudioRenderer).trace(yaw, pitch, tint, scale, width, height, ps, 'image/png') : await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
         bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0))
       }

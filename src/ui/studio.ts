@@ -664,6 +664,10 @@ export class StudioRenderer {
   }
   private formLaw: { colour: string | null; bump: string | null } = { colour: null, bump: null }
   private tracer: StudioTracer | null = null
+  private traceMat: THREE.Material | null = null
+  private traceMatKey = ''
+  /** told how a traced frame goes */
+  traceReport: ((s: string) => void) | null = null
   /** a GPU buffer of 4 floats per vertex (RENAT's compute writes the drawn form there), read back as 3 per vertex */
   private async readBack(buf: unknown, count: number): Promise<Float32Array> {
     const dev = (this.renderer.backend as any).device, U = (globalThis as any).GPUBufferUsage, M = (globalThis as any).GPUMapMode
@@ -685,6 +689,7 @@ export class StudioRenderer {
     if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
     if (!(this.renderer.backend as any).isWebGPUBackend || samples <= 0) return this.canvas.toDataURL(type)
     this.tracer ??= new StudioTracer(this.renderer)
+    this.tracer.report = this.traceReport
     const count = this.restAttr?.count ?? 0
     let form: any = null
     if (count > 0) {
@@ -692,12 +697,19 @@ export class StudioRenderer {
       const normals = this.boundNrm ? await this.readBack(this.boundNrm, count) : (this.geo.getAttribute('normal').array as Float32Array).slice()
       const ix = this.geo.getIndex()
       // the form's material for the tracer: the same, its surface law reading the rest position from the uv channels
+      // (made once per law and kept: a new material is a new graph, and every new graph recompiles the tracer's
+      // kernels — a film frame each)
       let material: THREE.Material = this.mat
       if (this.formLaw.colour || this.formLaw.bump) {
-        const m = (this.mat as any).clone() as any
-        const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, vec3(uv().x, uv().y, uv(1).x), normalLocal, normalLocal, false)
-        m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.vertexColors = false
-        material = m
+        const key = `${this.formLaw.colour}\n${this.formLaw.bump}`
+        if (this.traceMatKey !== key) {
+          const m = (this.mat as any).clone() as any
+          const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, vec3(uv().x, uv().y, uv(1).x), normalLocal, normalLocal, false)
+          m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.vertexColors = false
+          this.traceMat?.dispose(); this.traceMat = m; this.traceMatKey = key
+        }
+        for (const k of ['roughness', 'metalness', 'clearcoat', 'clearcoatRoughness']) (this.traceMat as any)[k] = (this.mat as any)[k]
+        material = this.traceMat!
       }
       form = { positions, normals, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material }
     }

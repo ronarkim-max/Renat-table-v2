@@ -103,7 +103,7 @@ export class StudioTracer {
     // accumulate until every pixel has its samples: the tracer says 'complete' (it builds and compiles first,
     // presenting nothing new meanwhile)
     let done = false, stage = ''
-    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage }
+    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples : ''}`) }
     this.pt.addEventListener('complete', onDone); this.pt.addEventListener('progress', onProgress)
     const t0 = performance.now()
     try {
@@ -114,6 +114,8 @@ export class StudioTracer {
     } finally { this.pt.removeEventListener('complete', onDone); this.pt.removeEventListener('progress', onProgress) }
     this.last = { ms: Math.round(performance.now() - t0), done, stage }
   }
+  /** told the stage as it goes (a film shows it in the page title) */
+  report: ((s: string) => void) | null = null
   /** the last frame: how long, whether it reached its samples, the stage it was in */
   last: { ms: number; done: boolean; stage: string } | null = null
 
