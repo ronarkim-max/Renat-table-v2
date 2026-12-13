@@ -8,7 +8,7 @@
  * WebGPU where the browser has it, WebGL 2 otherwise (Three.js picks).
  */
 import * as THREE from 'three/webgpu'
-import { wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
+import { positionWorld, wgslFn, wgsl, bumpMap, float, uv, rand, fract, smoothstep, positionLocal as posLocal, pass, mrt, output, normalView, vec4, vec3, vec2, packNormalToRGB, unpackRGBToNormal, sample, diffuseColor, metalness, roughness, storage, instanceIndex, positionLocal, length, mix, saturate, uniform, attribute, materialColor, normalLocal, normalize, dot, abs } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -60,7 +60,7 @@ export class StudioRenderer {
     this.key.shadow.blurSamples = 16
     this.key.shadow.bias = -0.0005
     this.scene.add(this.key, this.key.target)
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.35 }))
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.shadowMat)
     this.floor.receiveShadow = true
     this.scene.add(this.floor)
     this.ready = this.renderer.init().then(() => {
@@ -480,8 +480,17 @@ export class StudioRenderer {
    * solid's own frame, so a pattern stays with the material as it moves; t and s1..s4 as everywhere else.
    * WebGPU only (the WGSL runs as it is); on WebGL 2 the plain material stays. null = none.
    */
-  setSurface(target: 'form' | 'solid', colour: string | null, bump: string | null): void {
-    const mat = target === 'form' ? this.mat : this.solidMat
+  setSurface(target: 'form' | 'solid' | 'floor', colour: string | null, bump: string | null): void {
+    // the floor (0.1.29): with a law it is a material of its own, read where it is in the world; without, only the
+    // shadows it catches over the background, as before
+    if (target === 'floor') {
+      const want = !!(colour || bump) && !!(this.renderer.backend as any).isWebGPUBackend
+      if (want && !this.floorMat) this.floorMat = new THREE.MeshPhysicalNodeMaterial({ color: 0x77736c, roughness: 0.85, metalness: 0 })
+      this.floor.material = want ? this.floorMat : this.shadowMat
+      this.floor.receiveShadow = true
+      if (!want) { this.surfaceKeys[target] = ''; return }
+    }
+    const mat = target === 'form' ? this.mat : target === 'solid' ? this.solidMat : this.floorMat
     if (!mat) return
     const key = `${colour}\n${bump}`
     if (this.surfaceKeys[target] === key) return
@@ -492,13 +501,15 @@ export class StudioRenderer {
     // the noise functions once per shader, however many laws use them
     const helpers = c?.helpers || b?.helpers || ''
     const inc = helpers.trim() ? [wgsl(helpers)] : []
-    const p = target === 'form' ? attribute('restp', 'vec3') : posLocal, n = target === 'form' ? attribute('restn', 'vec3') : normalLocal
+    const p = target === 'form' ? attribute('restp', 'vec3') : target === 'floor' ? positionWorld : posLocal, n = target === 'form' ? attribute('restn', 'vec3') : target === 'floor' ? vec3(0, 0, 1) : normalLocal
     const args = { p, n, t: this.surfT, s: this.surfS }
     mat.colorNode = c ? vec4((wgslFn(c.fn, inc) as any)(args), 1) : null
     mat.normalNode = b ? bumpMap((wgslFn(b.fn, inc) as any)(args), float(1)) : null
     mat.needsUpdate = true
   }
   private solid: any = null
+  private shadowMat = new THREE.ShadowMaterial({ opacity: 0.35 })
+  private floorMat: any = null
   private solidSphere: THREE.Sphere | null = null
   private solidBottom: number | null = null
   private solidOf: unknown = null

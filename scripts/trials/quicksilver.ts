@@ -35,6 +35,11 @@ const BOWL = rmax(rmax(rmax('p.z + 0.45 - 0.5 * (p.x * p.x + p.y * p.y)', 'p.z',
 // Worley cell, 0.6 mm deep), the bowl a pale travertine — banded fractal colour, darker in its pores, and pitted
 const HAMMERED = '0.0006 * smoothstep(0.0, 0.6, cells(p * 45.0))'
 const STONE = 'mix(vec3(0.20, 0.15, 0.10), vec3(0.62, 0.52, 0.38), smoothstep(-0.35, 0.45, fbm(vec3(p.x * 2.0, p.y * 2.0, p.z * 9.0) + 0.6 * fbm(p * 3.0)))) * (0.78 + 0.22 * smoothstep(0.05, 0.35, cells(p * 18.0)))'
+// the floor: dark slate flags 62 cm square with sunk joints, each stone a little different, fading into the dark
+// away from the bowl (a pool of light, not a showroom floor)
+const JOINT = 'smoothstep(0.0, 0.025, min(min(fract(p.x * 1.6), 1.0 - fract(p.x * 1.6)), min(fract(p.y * 1.6), 1.0 - fract(p.y * 1.6))))'
+const SLATE = `mix(vec3(0.012, 0.012, 0.014), vec3(0.045, 0.044, 0.042), smoothstep(-0.5, 0.6, fbm(p * 1.3) + 0.15 * noise(floor(p * 1.6) * 7.0))) * (0.4 + 0.6 * ${JOINT}) * exp(-0.45 * length(vec3(p.x, p.y, 0.0)))`
+const FLAGS = `0.004 * ${JOINT} + 0.0008 * fbm(p * 25.0)`
 const PITS = '0.003 * smoothstep(0.0, 0.3, cells(p * 18.0)) + 0.0012 * fbm(p * 60.0)'
 
 // a knock of steel on steel: a bright inharmonic bell (partials of a struck sphere), its pitch by the ball struck
@@ -55,7 +60,7 @@ process = _,_ <: (*(0.8),*(0.8)), (re.zita_rev1_stereo(35, 180, 5500, 3.8, 3.0, 
 const PIECE = `title "Quicksilver"
 clock rate=${CR} duration=${DUR} audio=${AR}
 balls = field_mesh(field=${JSON.stringify(join(balls))}, size=1.6, res=128)
-show = mesh_view(motion="vec3(0.0, 0.0, -9.8 * step(0.8 + 0.9 * floor((r.z - 0.15) / 0.2 + 0.5), t))", solid=${JSON.stringify(BOWL)}, bounce=0.45, friction=0.08, damping=0.02, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.05, metalness=1.0, clearcoat=0.0, colour="vec3(0.86, 0.87, 0.9)", reflect=1, bump=${JSON.stringify(HAMMERED)}, bloom=0.12, vignette=0.55, film_grain=0.25, solid_surface=${JSON.stringify(STONE)}, solid_bump=${JSON.stringify(PITS)}, gi=4, tilt=-8, orbit=20)
+show = mesh_view(motion="vec3(0.0, 0.0, -9.8 * step(0.8 + 0.9 * floor((r.z - 0.15) / 0.2 + 0.5), t))", solid=${JSON.stringify(BOWL)}, bounce=0.45, friction=0.08, damping=0.02, motion_hz=240, bodies=pieces, render="studio", environment=room, roughness=0.05, metalness=1.0, clearcoat=0.0, colour="vec3(0.86, 0.87, 0.9)", reflect=1, bump=${JSON.stringify(HAMMERED)}, bloom=0.12, vignette=0.55, film_grain=0.25, solid_surface=${JSON.stringify(STONE)}, solid_bump=${JSON.stringify(PITS)}, floor_surface=${JSON.stringify(SLATE)}, floor_bump=${JSON.stringify(FLAGS)}, gi=4, tilt=-8, orbit=20)
 balls -> show.mesh
 bell = faust(code=${JSON.stringify(BELL)})
 hard = map_range(in_min=0, in_max=1.5, out_min=0.08, out_max=1, clamp=true)

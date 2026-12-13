@@ -110,7 +110,7 @@ export const WARM_MIN_S = 30
 installFaust()
 
 /** mesh_view 0.1.26 surface laws (field expressions run per pixel in the studio) */
-const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin']
+const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', 'floor_surface', 'floor_bump']
 
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
@@ -632,7 +632,7 @@ export class Session extends EventEmitter {
       if (node === null) continue
       for (const [param, src] of fields) {
         if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
-        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' || param === 'pin' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
+        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' || param === 'floor_bump' || param === 'pin' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }
