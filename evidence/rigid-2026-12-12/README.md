@@ -209,3 +209,9 @@ Still open:
 ## Quicksilver with surface laws and finish (83b312f, PC film)
 
 `quicksilver-pc-83b312f-surface-finish.png`: travertine bowl and hammered steel (mesh_view 0.1.26 surface laws), bloom, vignette and grain (0.1.27), the whole bowl framed, a zita-rev1 stone hall in the sound. Same physics as before (mean radius 0.208 m). Pace median 178 ms a frame. On the PC the bloom of 0.35 spread over the pale stone: lowered to 0.12 after this film.
+
+## Veil (74442ba, PC film; soft forms, Jolt Physics)
+
+`veil-pc-74442ba-sheet.png`: 0.4, 1.5, 3.3, 5.5, 9.8, 13 s. Silk dropped over a stone drapes, is lifted by the first gust, falls beside the stone, rises with the second and leaves the picture. The cloth's numbers (height by second, touches, sound) are the same on the PC (MSVC) as on Linux (GCC): Jolt built cross-platform deterministic. Pace median 202 ms a frame.
+- Fixed on the way: the poses of a soft form were indexed at the motion rate (4 times too fast; the cloth vanished after 1 s), and the film waited at that rate (it crawled).
+- Open: the stone shows through the silk where it first lands (contact thickness); the silk reads stiff (more cells, a little stretch); the end leaves the frame (keep the cloth in view, or let it go as the close).
