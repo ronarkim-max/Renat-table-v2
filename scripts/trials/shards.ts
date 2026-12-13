@@ -67,8 +67,8 @@ at.left -> room.in1; at.right -> room.in2
 spk = audio_out(gain=0.9)
 room.out1 -> spk.left; room.out2 -> spk.right
 show.orbit @ 0..14 ramp -20..35
-show.aim @ 0..14 ramp 0..-0.75
-show.zoom @ 0..14 ramp 1.0..1.35`
+show.aim @ 0..14 ramp 0.3..-0.75
+show.zoom @ 0..14 ramp 0.9..1.35`
 
 const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
 if (!low.ok) { console.log(JSON.stringify(low.errors, null, 1)); process.exit(1) }
