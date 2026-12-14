@@ -24,7 +24,8 @@ const CR = 200, AR = 48000, DUR = 12
 const s = Session.create(process.argv[2] ?? 'trial-still-life', 'still-life', 'Still Life with Veil')
 
 // the plinth: a slab of slate 0.9 m square, 0.3 m high, edges rounded 2 cm, its top at z = 0, on the studio's floor
-const PLINTH = 'length(vec3(max(abs(p.x) - 0.43, 0.0), max(abs(p.y) - 0.43, 0.0), max(abs(p.z + 0.15) - 0.13, 0.0))) - 0.02'
+// (edges rounded 4 cm: on 2 cm corners the silk's vertices caught and the corners showed through as dark points)
+const PLINTH = 'length(vec3(max(abs(p.x) - 0.41, 0.0), max(abs(p.y) - 0.41, 0.0), max(abs(p.z + 0.15) - 0.11, 0.0))) - 0.04'
 const SLATE = 'mix(vec3(0.020, 0.021, 0.024), vec3(0.055, 0.057, 0.062), smoothstep(-0.4, 0.6, fbm(vec3(p.x * 4.0, p.y * 4.0, p.z * 16.0))))'
 const SLATE_B = '0.0004 * fbm(vec3(p.x * 30.0, p.y * 30.0, p.z * 90.0))'
 // the bowl: a heavy hemispherical shell of brass, 0.4 m across, 18 mm thick (a cloth meets a thin shell's two faces at
@@ -42,7 +43,8 @@ const GLASS_TINT = 'mix(vec3(0.82, 0.92, 0.95), vec3(0.95, 0.97, 0.9), 0.5 + 0.5
 // the silk: 1.5 m square, 2.2 m up in the dark; let go at 5 s into a slow fall (air drag: it comes down at under 2 m/s, as silk does — faster, it passed
 // through the bowl's wall between two steps), with a slight drift
 const DRAPE = 'vec3(0.8 * sin(1.3 * t + p.y * 2.0), 0.3, -9.8) * step(5.0, t) - 5.0 * v * step(5.0, t)'
-const CRIMSON = 'vec3(0.13, 0.004, 0.012) * (0.85 + 0.15 * fbm(p * 7.0))'
+// (deeper: traced with its sheen, 0.13 read as pink on the PC film)
+const CRIMSON = 'vec3(0.075, 0.0015, 0.006) * (0.85 + 0.15 * fbm(p * 7.0))'
 const FLOOR = 'vec3(0.006, 0.006, 0.007) * (0.8 + 0.2 * fbm(p * 1.5))'
 
 // each thing its own sound (mesh_view 0.1.41): every strike and every slide of every thing rung through the measured
@@ -67,7 +69,7 @@ bowl = mesh_view(render="studio", roughness=0.24, metalness=1, clearcoat=0, surf
 bowlm -> bowl.mesh
 marbles = mesh_view(motion=${JSON.stringify(DROP)}, bodies=pieces, bounce=0.35, friction=0.3, render="studio", roughness=0.02, metalness=0, clearcoat=0, transmission=1, ior=1.5, thickness=0.06, surface=${JSON.stringify(GLASS_TINT)}, sound="glass")
 marblesm -> marbles.mesh
-silk = mesh_view(motion=${JSON.stringify(DRAPE)}, bodies=soft, limp=12, stretch=0.3, bounce=0, friction=0.7, render="studio", roughness=0.5, metalness=0, clearcoat=0, sheen=0.12, surface=${JSON.stringify(CRIMSON)}, sound="silk", sound_gain=0.5)
+silk = mesh_view(motion=${JSON.stringify(DRAPE)}, bodies=soft, limp=12, stretch=0.3, bounce=0, friction=0.7, render="studio", roughness=0.5, metalness=0, clearcoat=0, sheen=0.08, surface=${JSON.stringify(CRIMSON)}, sound="silk", sound_gain=0.5)
 silkm -> silk.mesh
 show = mesh_view(solid="p.z + 0.3", damping=0.05, motion_hz=120, render="studio", environment=stage, roughness=0.7, metalness=0, clearcoat=0.1, surface=${JSON.stringify(SLATE)}, bump=${JSON.stringify(SLATE_B)}, floor_surface=${JSON.stringify(FLOOR)}, exposure=1.15, gi=4, reflect=1, tilt=-16, orbit=-30, vignette=0.55, film_grain=0.1, bloom=0.12, path_samples=${SAMPLES}, sound="slate", ground_sound="stone")
 slab -> show.mesh
