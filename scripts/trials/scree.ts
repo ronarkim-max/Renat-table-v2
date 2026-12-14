@@ -8,7 +8,8 @@
  *    sharpen into the few frequencies they share: ringing chords that the avalanches themselves tune;
  *  - strings: a resonator of quantised sympathetic strings struck by the clatter's own onsets (Rings' onset detector
  *    on its input), its structure and brightness leaning with the world.
- *   node scripts/trials/scree.ts <dir> <sound folder>      STEMS=0: the mix only
+ *   node scripts/trials/scree.ts <dir> <sound folder>      STEMS=0: the mix only; BINAURAL=1: heard through ears
+ *   (mesh_view 0.1.44, for headphones)
  */
 import { Session } from '../../src/host/session.ts'
 import { H, MASTER, Q, SPACE, commitPiece, exportSound, mixLines } from './sound-kit.ts'
@@ -56,7 +57,7 @@ porc = mesh_view(motion=${Q(G)}, bodies=pieces, bounce=0.35, friction=0.45, soun
 pm -> porc.mesh
 chips = mesh_view(motion=${Q(G)}, bodies=pieces, bounce=0.4, friction=0.45, sound="glass", render="studio")
 cm -> chips.mesh
-show = mesh_view(solid="p.z + 0.01", motion_hz=240, sound="stone", ground_sound="stone", render="studio")
+show = mesh_view(solid="p.z + 0.01", motion_hz=240, sound="stone", ground_sound="stone", sound_space=${process.env.BINAURAL ? "binaural" : "stereo"}, render="studio")
 terr -> show.mesh
 glass.thing -> show.with1
 brass.thing -> show.with2

@@ -171,7 +171,7 @@ pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contact
     // where each body was touched, from which sample on
     let mut marks: Vec<Vec<(usize, (f64, f64))>> = vec![Vec::new(); nb];
     // binaural: where each body was touched as ambisonic gains (its direction around the listener, 1/distance)
-    let mut dirs: Vec<Vec<[f64; crate::binaural::CH]>> = vec![Vec::new(); nb];
+    let mut dirs: Vec<Vec<[f32; 3]>> = vec![Vec::new(); nb];   // (azimuth, elevation, 1/distance): gains computed when used
     let gidx = nb - 1;
     let mut order: Vec<&Contact> = contacts.iter().collect();
     order.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
@@ -192,8 +192,8 @@ pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contact
         let dir = if binaural {
             let (pf, pr) = (c.p[0] as f64 * fx + c.p[1] as f64 * fy, c.p[0] as f64 * fy - c.p[1] as f64 * fx);
             let az = pr.atan2(pf); let el = (c.p[2] as f64).atan2(pf.hypot(pr));
-            crate::binaural::sh(-az, el).map(|g| g / d)
-        } else { [0.0; crate::binaural::CH] };
+            [az as f32, el as f32, (1.0 / d) as f32]
+        } else { [0.0; 3] };
         let mass = |k: usize| if k == gidx { ground_bank.as_ref().map(|b| b.mass).unwrap_or(1e3) } else { banks[k].as_ref().map(|b| b.mass).unwrap_or(1.0) };
         let lighter = who.iter().map(|&k| mass(k)).fold(f32::MAX, f32::min).max(1e-4);
         let key = (c.a.min(c.b), c.a.max(c.b));
@@ -251,10 +251,11 @@ pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contact
         // a smoothed pan (no clicks when the body moves across)
         let (mut sl, mut sr) = (pl, pr);
         let ds = &dirs[k];
-        let mut gt = ds.first().copied().unwrap_or([0.0; crate::binaural::CH]);
+        let gains = |q: [f32; 3]| crate::binaural::sh(-(q[0] as f64), q[1] as f64).map(|g| g * q[2] as f64);
+        let mut gt = ds.first().map(|q| gains(*q)).unwrap_or([0.0; crate::binaural::CH]);
         let mut gs = gt;
         for i in 0..n {
-            while mi < marks.len() && marks[mi].0 <= i { pl = marks[mi].1 .0; pr = marks[mi].1 .1; if binaural { gt = ds[mi] } mi += 1 }
+            while mi < marks.len() && marks[mi].0 <= i { pl = marks[mi].1 .0; pr = marks[mi].1 .1; if binaural { gt = gains(ds[mi]) } mi += 1 }
             sl += (pl - sl) * 0.002; sr += (pr - sr) * 0.002;
             let x = f.get(i).copied().unwrap_or(0.0) as f64;
             let y = b.tick(x);
