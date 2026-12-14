@@ -550,7 +550,10 @@ const DEFS: Def[] = [
       audio('out', 'out', '1', { latency_s: 2048 / 48000 }), audio('aux', 'out', '1', { latency_s: 2048 / 48000 })],
     parameters: [{ id: 'law', type: 'string', default: 'vec3(p.x, p.x, 0.0)', update: 'rebuild', modulatable: false },
       { id: 'start', type: 'string', default: 'vec3(0.0, 0.0, 0.0)', update: 'rebuild', modulatable: false },
-      { id: 'size', type: 'integer', default: 2048, range: [256, 16384], update: 'rebuild', modulatable: false }],
+      { id: 'size', type: 'integer', default: 2048, range: [256, 16384], update: 'rebuild', modulatable: false },
+      // 0.1.1 (V2-IMPL-65): `law` — the state's third channel moves each bin in frequency, r.z bins (shifting,
+      // inharmonic stretching, detuning, spectral vibrato as laws); `kept` — r.z is only state (as 0.1.0)
+      ENUM('frequency', 'kept', ['kept', 'law'])],
   },
   {
     // a lens on a sound's own past (V2-IMPL-61, Signalsmith Stretch, MIT): a read head moving at `rate` through what

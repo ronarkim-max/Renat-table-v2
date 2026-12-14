@@ -1017,3 +1017,23 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   feedback structures where additive, grain and modal targets wanted noise, folding or no feedback. The library
   learned the learning set's bias. Next: learn from a diverse set (and from wake solutions judged good on the
   independent metric, not the fit), and let concepts carry values as well as blocks.
+
+### V2-IMPL-65 (2026-12-15) — The spectral field moves frequency by law; a review of what the new sound kernels duplicate
+
+- spectral_field 0.1.1 `frequency = law`: the state's third channel moves each bin in frequency, r.z bins. The phase
+  vocoder's own remapping: a bin's energy goes to bin k + r.z (rounded, so a window's spread of bins moves together)
+  and sounds at k + its input's measured deviation + r.z (the strongest arrival sets the bin's frequency). Frequency
+  shifting, inharmonic stretching (r.z = a·k^b − k), detuning by band, spectral vibrato and frequency laws fed by
+  other state are one line each — no new node. Test: +20 bins at 2048 turns 440 Hz into 909 Hz at its level.
+  `kept` (the default) is 0.1.0's behaviour: existing works (Turing Static's erode keeps u in r.z) sound the same;
+  0.1.0 archived (its class stub made self-contained: the archive tool had copied `extends NativeVoice` without it).
+- Review (the user's principle 0: absorb, fuse, remove duplication):
+  - one batch protocol for every native kernel (kernel_render; voice_render removed), one latency rule for all
+    (latency.ts), one STFT crate (realfft) for the spectral field and the binaural decoder;
+  - duplicated, kept for now: Signalsmith Stretch carries its own STFT (signalsmith-linear) beside realfft — its
+    quality comes from its own analysis (multi-channel phase locking, transient handling); the candidate fusion is
+    the other way round: the spectral field reading its input's history at a moving time (a time law over the field)
+    would cover freeze/scrub with one STFT and leave the stretcher for what it does best;
+  - the field language now runs over space (motion), surfaces (living fields) and frequency (spectral fields) with
+    one evaluator; the binaural encoder places world sounds, not yet a spectral field's bins (spatial spectra: each
+    bin placed by a law — a next fusion).

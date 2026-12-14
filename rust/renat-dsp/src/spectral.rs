@@ -42,6 +42,8 @@ pub struct Spectral {
     /// each bin's last measured deviation (held while the first input is silent there: a frozen sound keeps its pitch)
     dev: Vec<f32>,
     phase: [Vec<f32>; 2],
+    /// remapping work arrays: magnitude, frequency (bins) and the strongest arrival at each output bin
+    mag: [Vec<f32>; 2], freq: [Vec<f32>; 2], top: [Vec<f32>; 2],
     frames: u64,
     rate: f32,
     /// work buffers (no allocation in process)
@@ -52,6 +54,8 @@ pub struct Spectral {
     tout: Vec<f32>,
     pub bound: f32,
     pub error: Option<String>,
+    /// r.z moves each bin in frequency (spectral_field 0.1.1 `frequency = law`); otherwise r.z is only state
+    pub moves: bool,
 }
 
 impl Spectral {
@@ -74,9 +78,9 @@ impl Spectral {
         Spectral {
             size, hop, law, win, hist: [vec![0.0; size], vec![0.0; size]], acc: [vec![0.0; size], vec![0.0; size]],
             ready: [vec![0.0; hop], vec![0.0; hop]], rd: 0, fill: 0, next: state.clone(), state,
-            last_phase: vec![0.0; bins], dev: vec![0.0; bins], phase: [vec![0.0; bins], vec![0.0; bins]], frames: 0, rate: rate as f32,
+            last_phase: vec![0.0; bins], dev: vec![0.0; bins], phase: [vec![0.0; bins], vec![0.0; bins]], mag: [vec![0.0; bins], vec![0.0; bins]], freq: [vec![0.0; bins], vec![0.0; bins]], top: [vec![0.0; bins], vec![0.0; bins]], frames: 0, rate: rate as f32,
             tin: vec![0.0; size], spec: [vec![Complex::new(0.0, 0.0); bins], vec![Complex::new(0.0, 0.0); bins]],
-            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv,
+            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv, moves: false,
         }
     }
 
@@ -124,11 +128,31 @@ impl Spectral {
             let nx = [lo[0], hi[0], devk];
             let v = match &self.law { Some(e) => e.eval(&Inputs { p, n: nx, t, s: *s, r, l }).as_v3(), None => [0.0; 3] };
             self.next[k] = v.map(|x| if x.is_finite() { x.clamp(-self.bound, self.bound) } else { 0.0 });
-            // resynthesis: each channel's phase advances by the bin's frequency plus the first input's deviation
+        }
+        // resynthesis (V2-IMPL-65): the state's third channel moves each bin's energy in frequency — r.z bins up or down
+        // (frequency shifting, inharmonic stretching, detuning, spectral vibrato are laws). Every bin's magnitude goes to
+        // the bin k + r.z (rounded: a window's spread of bins moves together), sounding at k + its input's deviation + r.z
+        // (the strongest arrival sets that bin's frequency), whose phase advances by it — the phase vocoder's own remapping, so a shift of many bins is a
+        // clean shift, not a beating inside one bin. r.z = 0 everywhere is the plain resynthesis it was.
+        for c in 0..2 { for k in 0..bins { self.mag[c][k] = 0.0; self.freq[c][k] = k as f32 } }
+        for k in 0..bins {
+            // placed by k + r.z (a window's spread of bins moves together), sounding at its measured frequency + r.z
+            let dz = if self.moves { self.next[k][2] } else { 0.0 };
+            let f = k as f32 + self.dev[k] + dz;
+            let j = (k as f32 + dz).round();
+            if !(j >= 0.0 && (j as usize) < bins) { continue }
+            let j = j as usize;
             for c in 0..2 {
-                self.phase[c][k] = (self.phase[c][k] + expect(k) + two_pi * hop as f32 * devk / size as f32) % two_pi;
-                let m = self.next[k][c].abs() / norm;
-                self.spec[c][k] = Complex::from_polar(m, self.phase[c][k]);
+                let m = self.next[k][c].abs();
+                if m > self.top[c][j] { self.top[c][j] = m; self.freq[c][j] = f }
+                self.mag[c][j] += m;
+            }
+        }
+        for c in 0..2 {
+            for j in 0..bins {
+                self.top[c][j] = 0.0;
+                self.phase[c][j] = (self.phase[c][j] + two_pi * hop as f32 * self.freq[c][j] / size as f32) % two_pi;
+                self.spec[c][j] = Complex::from_polar(self.mag[c][j] / norm, self.phase[c][j]);
             }
         }
         std::mem::swap(&mut self.state, &mut self.next);
@@ -183,5 +207,18 @@ mod tests {
         let (o2, _) = run(&mut Spectral::new(law, "", 2048, 48000.0), &a, &z);
         assert_eq!(o1, o2);
         assert!(rms(&o1[40000..]) > 0.1, "rings on after the input stopped: {}", rms(&o1[40000..]));
+    }
+    /// r.z moves energy in frequency: +20 bins at 2048 (≈ 469 Hz) turns a 440 Hz sine into ~909 Hz, cleanly
+    #[test]
+    fn shifts_frequency_by_its_third_channel() {
+        let n = 48000; let a = sine(n, 440.0); let z = vec![0f32; n];
+        let mut sp = Spectral::new("vec3(p.x, p.x, 20.0)", "", 2048, 48000.0);
+        sp.moves = true;
+        let (o, _) = run(&mut sp, &a, &z);
+        let seg = &o[12000..44000];
+        let zc = seg.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f32 / (seg.len() as f32 / 48000.0);
+        let want = 440.0 + 20.0 * 48000.0 / 2048.0;
+        assert!((zc - want).abs() < 10.0, "shifted to {zc} Hz, wanted {want}");
+        assert!(rms(seg) > 0.2, "level kept: {}", rms(seg));
     }
 }

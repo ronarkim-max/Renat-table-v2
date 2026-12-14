@@ -88,7 +88,7 @@
   "sha256": "ef546aabf78bcd20aefe8154f6c0f28212f381351a2b6f2904afb976377dba50"
  },
  "spectral_field": {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "sha256": "4eb8def62d95c7fb205c0e46bfbbae804b786790a3781ef1959b8f0bdce59f18"
  },
  "time_lens": {
