@@ -13,6 +13,7 @@ what the Table plays.
 from __future__ import annotations
 
 import itertools
+import json
 import os
 
 SR = 48000
@@ -39,9 +40,13 @@ def name(s: dict) -> str:
             + ("+rm" if s.get("rm") else "") + ("+nz" if s.get("nz") else "") + ("+lp" if s["r"] else ""))
 
 
+LIB = json.load(open(os.environ["LIB"]))["concepts"] if os.environ.get("LIB") else []
+
+
 def edits(s: dict) -> list[dict]:
-    """Every structure one edit away (v3): add, remove or switch one block — the moves of discrete invention."""
-    out = []
+    """Every structure one edit away (v3): add, remove or switch one block — the moves of discrete invention; with a
+    library (LIB, timbre_library.py) also each learned concept added whole in one move."""
+    out = [{**s, **c["add"]} for c in LIB if any(s.get(k, 0) != v for k, v in c["add"].items())]
     for d in (0, 1, 2):
         if d != s["d"]: out.append({**s, "d": d})
     for k in ("f", "r", "pd", "rm", "nz"):

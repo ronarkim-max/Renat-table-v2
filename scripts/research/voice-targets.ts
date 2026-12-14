@@ -19,7 +19,7 @@ const n = Math.round(seconds * 48000)
 const trig = new Float32Array(n); for (let i = 0; i < 12000; i++) trig[i] = 1
 const b64 = (x: Float32Array) => Buffer.from(x.buffer).toString('base64')
 // engine, note, harmonics, timbre, morph, decay: chosen so each is a distinct, rich, non-trivial timbre
-const T: [string, number, number, number, number, number][] = [
+const SET_A: [string, number, number, number, number, number][] = [
   ['six_op_fm_1', 48, 0.30, 0.55, 0.40, 0.55],
   ['six_op_fm_2', 55, 0.70, 0.45, 0.60, 0.50],
   ['waveshaping', 45, 0.65, 0.70, 0.35, 0.50],
@@ -29,6 +29,18 @@ const T: [string, number, number, number, number, number][] = [
   ['fm', 57, 0.45, 0.65, 0.40, 0.45],
   ['chiptune', 60, 0.50, 0.50, 0.30, 0.45],
 ]
+// a held-out set (other engines) for validating what was learned on SET_A (V2-IMPL-63)
+const SET_B: [string, number, number, number, number, number][] = [
+  ['additive', 50, 0.55, 0.60, 0.45, 0.50],
+  ['wavetable', 48, 0.40, 0.55, 0.60, 0.50],
+  ['grain', 55, 0.50, 0.45, 0.55, 0.50],
+  ['swarm', 45, 0.60, 0.50, 0.50, 0.55],
+  ['string', 52, 0.45, 0.60, 0.40, 0.55],
+  ['modal', 57, 0.35, 0.55, 0.50, 0.55],
+  ['virtual_analog', 47, 0.60, 0.40, 0.65, 0.50],
+  ['phase_distortion', 62, 0.75, 0.35, 0.80, 0.45],
+]
+const T = process.env.SET === 'B' ? SET_B : SET_A
 const meta: Record<string, unknown>[] = []
 for (const [engine, note, h, tb, m, d] of T) {
   const r = rs.call({ cmd: 'kernel_render', kernel: 'MacroVoice', params: { engine, note, harmonics: h, timbre: tb, morph: m, decay: d, colour: 0.6, fm_amount: 0, timbre_amount: 0, morph_amount: 0 },

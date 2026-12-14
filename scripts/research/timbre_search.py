@@ -248,11 +248,16 @@ def main() -> None:
                 if v < short.get(nm, (np.inf,))[0]: short[nm] = (v, th)
         for s_ in G.STRUCTURES: brief(G.name(s_))
         # v3: discrete invention by edits — the two best structures' every one-edit neighbour, briefly fitted, rounds
-        for _ in range(EDIT_ROUNDS if V3 else 0):
+        # EDIT_S: the edit phase gets a time budget instead of rounds (equal cost with and without a library)
+        EDIT_S = float(os.environ.get("EDIT_S", "0")); te = time.time(); rounds = 0
+        while V3 and (rounds < EDIT_ROUNDS if not EDIT_S else time.time() - te < EDIT_S):
+            rounds += 1; grew = False
             for nm in sorted(short, key=lambda k: short[k][0])[:2]:
                 for e_ in G.edits(mods[nm]["s"]):
+                    if EDIT_S and time.time() - te >= EDIT_S: break
                     n2 = get(e_)
-                    if n2 not in short: brief(n2)
+                    if n2 not in short: brief(n2); grew = True
+            if not grew: break
         beam = sorted(short, key=lambda k: short[k][0])[:BEAM]
         best = (np.inf, None, None); per = {k: round(v[0], 4) for k, v in short.items()}
         for nm in beam:
@@ -261,11 +266,13 @@ def main() -> None:
                 if v < best[0]: best = (v, nm, th)
         (v, nm, th), secs = best, time.time() - t1
         rec["arms"]["search"] = {"fit": v, "structure": nm, "values": phys(mods[nm], th), "s": round(secs, 1), "short_fit": dict(sorted(per.items(), key=lambda kv: kv[1])), "beam": beam}
-        for arm, names in (("fixed", ["pm1"]), ("full", [G.name(FULL)])):
+        ONLY = os.environ.get("ARMS") == "search"
+        for arm, names in (() if ONLY else (("fixed", ["pm1"]), ("full", [G.name(FULL)]))):
             (v2, nm2, th2), s2, _ = run_arm(names, secs)
             rec["arms"][arm] = {"fit": v2, "structure": nm2, "values": phys(mods[nm2], th2), "s": round(s2, 1)}
         # random: structures and values at random, forward only, for the search's wall time
         t1 = time.time(); bestr = (np.inf, None, None); evals = 0
+        if ONLY: secs = 0
         while time.time() - t1 < secs:
             if V3:
                 nm3 = get(dict(d=int(rng.integers(3)), f=int(rng.integers(2)), w=int(rng.integers(3)), r=int(rng.integers(2)), pd=int(rng.integers(2)), rm=int(rng.integers(2)), nz=int(rng.integers(2))))
@@ -276,7 +283,7 @@ def main() -> None:
             if rng.uniform() < 0.5: th3["f0"] = norm(m, "f0", ob["f0"])
             v3 = float(m["lf"]({k: jnp.array(x, jnp.float32) for k, x in th3.items()}, tgt)); evals += 1
             if v3 < bestr[0]: bestr = (v3, nm3, th3)
-        rec["arms"]["random"] = {"fit": bestr[0], "structure": bestr[1], "values": phys(mods[bestr[1]], bestr[2]), "s": round(time.time() - t1, 1), "evaluations": evals}
+        if not ONLY: rec["arms"]["random"] = {"fit": bestr[0], "structure": bestr[1], "values": phys(mods[bestr[1]], bestr[2]), "s": round(time.time() - t1, 1), "evaluations": evals}
         # every answer played and scored by the Table
         jobs = [(f"{name}__{arm}", G.program(mods[a["structure"]]["s"], a["values"])) for arm, a in rec["arms"].items()]
         (out / name).mkdir(parents=True, exist_ok=True)
@@ -289,9 +296,10 @@ def main() -> None:
         (out / "report.json").write_text(json.dumps(report, indent=1))
         print(name, {arm: (a["structure"], round(a["fit"], 3), a["table"]) for arm, a in rec["arms"].items()}, flush=True)
     # summary: mean over targets per arm, and wins of search over each baseline on the independent metric
-    arms = ["search", "fixed", "full", "random"]
+    arms = ["search"] if os.environ.get("ARMS") == "search" else ["search", "fixed", "full", "random"]
     summ = {a: {k: float(np.mean([report["targets"][t]["arms"][a]["table"][k] for t in report["targets"]])) for k in ("mrstft", "mfcc", "centroid_oct")} for a in arms}
     wins = {a: sum(report["targets"][t]["arms"]["search"]["table"]["mfcc"] < report["targets"][t]["arms"][a]["table"]["mfcc"] for t in report["targets"]) for a in arms[1:]}
+    report["library"] = os.environ.get("LIB", "")
     report["summary"] = {"means": summ, "search_wins_on_mfcc": wins, "n": len(report["targets"])}
     (out / "report.json").write_text(json.dumps(report, indent=1))
     print(json.dumps(report["summary"], indent=1))
