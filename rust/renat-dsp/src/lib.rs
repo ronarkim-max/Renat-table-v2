@@ -9,6 +9,8 @@ pub mod rigid;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod soft;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod jworld;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lighten;
 pub use graph::Graph;
 pub use guard::OutputGuard;

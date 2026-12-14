@@ -46,24 +46,28 @@ export function motionSignals(out: Record<string, unknown>, n: number, rate: num
  * force and solid, the collision values, the flags of the pinned version, the mesh at rest, dt and damping per
  * step and the steps per second (`hz`); `rigid` (mesh_view ≥ 0.1.20 bodies: pieces) moves each connected piece as one body; `soft` (≥ 0.1.28) the whole form as one soft body. Null when the node has no motion or no mesh.
  */
+function cmpVersion(a: string, b: string): number { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0 }
 /** a world's part (mesh_view ≥ 0.1.35): whose vertices and faces, and how that view's form moves */
-export interface WorldPart { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { bodies: string; motion: string; bounce: number; friction: number } }
+export interface WorldPart { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { bodies: string; motion: string; bounce: number; friction: number; pin?: string; stretch?: number; limp?: number; pressure?: number } }
 export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined): (Record<string, unknown> & { hz: number }) | null {
   const p = nodeParams(man, node)
   let motion = String(p['motion'] ?? '').trim()
   const solid = String(p['solid'] ?? '').trim(), spacing = Number(p['spacing'] ?? 0)
   // one world of things (0.1.35): every part a thing of one rigid world — pieces, one whole body, or still (a view
   // whose form does not move as bodies: points, soft or no motion: what the others land on and strike)
-  const kindOf = (b?: WorldPart['body']) => !b?.motion.trim() ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : 'still'
-  const parts = Array.isArray(mesh?.parts) && mesh!.parts.length > 1 && p['bodies'] !== 'soft' ? mesh!.parts : null
-  const things = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: q.body?.motion ?? '' }))
+  // (0.1.36: a soft thing — cloth, a skin — makes the whole world a Jolt world, soft and rigid coupled both ways)
+  const softWorlds = man.ports.some(q => q.id === 'with1') && !!(man.module.version && cmpVersion(man.module.version, '0.1.36') >= 0)
+  const kindOf = (b?: WorldPart['body']) => !b?.motion.trim() ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : b.bodies === 'soft' && softWorlds ? 'soft' : 'still'
+  const parts = Array.isArray(mesh?.parts) && mesh!.parts.length > 1 && (p['bodies'] !== 'soft' || softWorlds) ? mesh!.parts : null
+  const things = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: q.body?.motion ?? '', ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
   const worldMoves = !!things?.some(t => t.bodies !== 'still')
+  const softWorld = !!things?.some(t => t.bodies === 'soft')
   if (worldMoves && !motion) motion = 'vec3(0.0, 0.0, 0.0)'
   if (!motion || !mesh?.vertices?.length) return null
   const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60)))
   const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz)), fl = motionFlags(man)
   const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
-  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(p['bodies'] === 'pieces' || p['bodies'] === 'whole' || worldMoves ? { rigid: true, ...(things && worldMoves ? { things } : p['bodies'] === 'whole' ? { things: [{ from: 0, count: mesh.vertices.length, bodies: 'whole', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion }] } : {}), ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
+  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' && !softWorld ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(softWorld ? { soft_world: true, things } : p['bodies'] === 'pieces' || p['bodies'] === 'whole' || worldMoves ? { rigid: true, ...(things && worldMoves ? { things } : p['bodies'] === 'whole' ? { things: [{ from: 0, count: mesh.vertices.length, bodies: 'whole', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion }] } : {}), ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
 }
 
 export interface NodeResult {

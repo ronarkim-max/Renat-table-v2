@@ -23,6 +23,8 @@
 //!   with "rigid":true (mesh_view ≥ 0.1.20 bodies: pieces) the three above move each connected piece (by "faces") as one
 //!       rigid body (renat_dsp::rigid, Rapier; "joints": "balls" | "welds" with "reach" join them); motion_probe with "poses":true adds "poses" (7 per piece per step), "owner", "origin"
 //!       "things" (mesh_view ≥ 0.1.35, one world of things): [{"from","count","bodies": "pieces"|"whole"|"still","bounce","friction","src"}]
+//!   with "soft_world":true and "things" (mesh_view ≥ 0.1.36, a thing "bodies": "soft" with "pin","stretch","limp","pressure"):
+//!       one Jolt world (renat_dsp::jworld); motion_probe "poses" every "every" steps (each soft vertex a body)
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
 //!   {"id":9,"cmd":"apply","content":{…work…},"ops":[…],"origin":"human"|"ai:…","registry":{hash:{manifest,native}}}
 //!       → {"hash": next content's hash, "changed": [keys]} or {"error": {code, message, at}}   (= applyOps)
@@ -234,6 +236,24 @@ fn handle(req: &Value) -> Result<Value, String> {
             // "faces": triangles (3 indices each) for the neighbour lists when the force uses l
             let faces: Vec<u32> = req["faces"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u32).collect()).unwrap_or_default();
             let nb = if renat_ir::uses_neighbours(&e) && !faces.is_empty() { Some(renat_ir::motion::neighbours(rest.len() / 3, &faces)) } else { None };
+            if req["soft_world"].as_bool() == Some(true) {
+                // a world with soft things (mesh_view ≥ 0.1.36): every thing in one Jolt world (renat_dsp::jworld), soft
+                // and rigid coupled both ways; poses every 30th of a second (each soft vertex a body of its own)
+                if renat_ir::uses_neighbours(&e) { return Err("things of a world take a force of p, v, t, s, r (not l)".into()) }
+                let (things, forces) = things_of(&req, &e)?;
+                let softs = soft_things_of(&req)?;
+                let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.05 };
+                let mut jw = renat_dsp::jworld::JWorld::new(&rest, &faces, solid_e.as_ref(), prev, damping, dt, &things, &softs)?;
+                let every = ((1.0 / (30.0 * dt)).round() as usize).max(1);
+                let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
+                let mut poses = Vec::new();
+                let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
+                let (hits, impact, centre, struck) = jw.step(&fr, &sig, every, if want { Some(&mut poses) } else { None });
+                if cmd == "motion_run" { return Err("a world with soft things is drawn from its poses (motion_probe)".into()) }
+                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck });
+                if want { out["poses"] = json!(poses); out["every"] = json!(every); out["owner"] = json!(jw.owner); out["origin"] = json!(jw.origin.iter().flatten().collect::<Vec<_>>()); if let Some((v, f)) = &jw.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = jw.plane { out["floor"] = json!(pl) } }
+                return Ok(out)
+            }
             if req["soft"].as_bool() == Some(true) {
                 // the whole form as one soft body (renat_dsp::soft, Jolt): the same force, solid and answers
                 if renat_ir::uses_neighbours(&e) { return Err("a soft form holds together by itself: its force is of p, v, t, s, r (not l)".into()) }
@@ -384,6 +404,7 @@ fn things_of(req: &Value, own: &renat_ir::Expr) -> Result<(Vec<renat_dsp::rigid:
     let Some(a) = req["things"].as_array() else { return Ok((vec![], vec![own.clone()])) };
     let (mut things, mut forces) = (Vec::new(), vec![own.clone()]);
     for (k, t) in a.iter().enumerate() {
+        // (a soft thing, "soft": moved per vertex in a Jolt world; its kind here only says it moves)
         let kind = match t["bodies"].as_str() { Some("whole") => ThingKind::Whole, Some("still") => ThingKind::Still, _ => ThingKind::Pieces };
         let src = t["src"].as_str().unwrap_or("").trim();
         let force = if k == 0 || src.is_empty() { 0 } else {
@@ -399,6 +420,19 @@ fn things_of(req: &Value, own: &renat_ir::Expr) -> Result<(Vec<renat_dsp::rigid:
             bounce: t["bounce"].as_f64().unwrap_or(0.5) as f32, friction: t["friction"].as_f64().unwrap_or(0.0) as f32, force });
     }
     Ok((things, forces))
+}
+
+/// A world's soft things (mesh_view ≥ 0.1.36: "things"[k] with "bodies": "soft", its "pin", "stretch", "limp",
+/// "pressure"); None for the others.
+fn soft_things_of(req: &Value) -> Result<Vec<Option<renat_dsp::jworld::SoftOf>>, String> {
+    let Some(a) = req["things"].as_array() else { return Ok(vec![]) };
+    a.iter().enumerate().map(|(k, t)| {
+        if t["bodies"].as_str() != Some("soft") { return Ok(None) }
+        let pin_src = t["pin"].as_str().unwrap_or("").trim();
+        let pin = if pin_src.is_empty() { None } else { Some(renat_ir::compile(pin_src, renat_ir::Ty::F).map_err(|e| format!("thing {k} pin at {}: {}", e.at, e.message))?) };
+        let g = |key: &str, d: f64| t[key].as_f64().unwrap_or(d) as f32;
+        Ok(Some(renat_dsp::jworld::SoftOf { pin, stretch: g("stretch", 0.0), limp: g("limp", 0.5), pressure: g("pressure", 0.0) }))
+    }).collect()
 }
 
 /// The joints of a rigid run ("joints": "balls" | "welds", "reach" in metres; mesh_view ≥ 0.1.21).

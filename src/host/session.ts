@@ -557,7 +557,7 @@ export class Session extends EventEmitter {
     // (the view's world, 0.1.35: its own form and the views joined to it; without others, its form)
     const mesh = (r.nodes[nodeId]?.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
     const req = motionRequest(man, node, mesh)
-    if (!req || (!req['rigid'] && !req['soft'])) return null
+    if (!req || (!req['rigid'] && !req['soft'] && !req['soft_world'])) return null
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
     const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
     const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
@@ -572,7 +572,9 @@ export class Session extends EventEmitter {
       while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
       return soft
     }
-    const origin = a.origin as number[], out = { hash: r.hash, hz, bodies: origin.length / 3, steps: sig.length / 4, owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
+    // (a world with soft things, 0.1.36: its poses every `every` steps, a 30th of a second)
+    const every = req['soft_world'] ? Math.max(1, Number(a.every)) : 1
+    const origin = a.origin as number[], out = { hash: r.hash, hz: hz / every, bodies: origin.length / 3, steps: Math.floor(sig.length / 4 / every), owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
     this.posesMemo.set(key, out)
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
     return out

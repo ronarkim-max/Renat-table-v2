@@ -14,7 +14,16 @@ extern "C" {
     fn rj_push(w: *mut c_void, k: c_int, accel: *const f32, dt: f32);
     fn rj_read(w: *mut c_void, k: c_int, pos: *mut f32, vel: *mut f32);
     fn rj_step(w: *mut c_void, dt: f32, substeps: c_int, impact: *mut f32) -> u32;
+    fn rj_add_soft2(w: *mut c_void, v: *const f32, nv: u32, t: *const u32, nt: u32, inv_mass: *const f32, compliance: f32, shear: f32, bend: f32, pressure: f32, iterations: u32, damping: f32, friction: f32, restitution: f32, vertex_radius: f32, max_velocity: f32) -> c_int;
+    fn rj_add_hull(w: *mut c_void, pts: *const f32, n: u32, ox: f32, oy: f32, oz: f32, friction: f32, restitution: f32, damping: f32) -> c_int;
+    fn rj_rigid_push(w: *mut c_void, k: c_int, ax: f32, ay: f32, az: f32, px: f32, py: f32, pz: f32);
+    fn rj_rigid_read(w: *mut c_void, k: c_int, out: *mut f32);
+    fn rj_rigid_strikes(w: *mut c_void, impact: *mut f32, struck: *mut c_int) -> u32;
 }
+
+/// A rigid body now (mesh_view 0.1.36 worlds): pose (position, rotation x y z w), centre of mass, velocity, turning.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RigidNow { pub pos: [f32; 3], pub rot: [f32; 4], pub com: [f32; 3], pub vel: [f32; 3], pub ang: [f32; 3] }
 
 /// How a soft body holds together.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +63,29 @@ impl World {
     pub fn push(&mut self, k: usize, accel: &[f32], dt: f32) { assert_eq!(accel.len(), self.counts[k] * 3); unsafe { rj_push(self.w, k as c_int, accel.as_ptr(), dt) } }
     /// positions and velocities, world space
     pub fn read(&self, k: usize, pos: &mut [f32], vel: &mut [f32]) { assert!(pos.len() == self.counts[k] * 3 && vel.len() == pos.len()); unsafe { rj_read(self.w, k as c_int, pos.as_mut_ptr(), vel.as_mut_ptr()) } }
+    /// [`World::soft`] kept `radius` off what it lies on, no vertex faster than `max_speed` (m/s)
+    pub fn soft_with(&mut self, v: &[f32], t: &[u32], inv_mass: &[f32], s: Stuff, radius: f32, max_speed: f32) -> Result<usize, String> {
+        if inv_mass.len() != v.len() / 3 { return Err("inv_mass: one per vertex".into()) }
+        if t.iter().any(|&i| i as usize >= v.len() / 3) { return Err("faces index past the vertices".into()) }
+        let k = unsafe { rj_add_soft2(self.w, v.as_ptr(), (v.len() / 3) as u32, t.as_ptr(), (t.len() / 3) as u32, inv_mass.as_ptr(), s.compliance, s.shear, s.bend, s.pressure, s.iterations.max(1), s.damping, s.friction, s.restitution, radius, max_speed) };
+        if k < 0 { return Err("soft body refused".into()) }
+        self.counts.push(v.len() / 3);
+        Ok(k as usize)
+    }
+    /// a rigid body moving as one: the convex hull of `pts` (relative to `origin`), placed at `origin`. Its index.
+    pub fn hull(&mut self, pts: &[f32], origin: [f32; 3], friction: f32, restitution: f32, damping: f32) -> Result<usize, String> {
+        let k = unsafe { rj_add_hull(self.w, pts.as_ptr(), (pts.len() / 3) as u32, origin[0], origin[1], origin[2], friction, restitution, damping) };
+        if k < 0 { Err("a rigid body's hull refused (too few or flat points)".into()) } else { Ok(k as usize) }
+    }
+    /// a force per unit mass on rigid body k, at a world point
+    pub fn rigid_push(&mut self, k: usize, a: [f32; 3], at: [f32; 3]) { unsafe { rj_rigid_push(self.w, k as c_int, a[0], a[1], a[2], at[0], at[1], at[2]) } }
+    pub fn rigid_read(&self, k: usize) -> RigidNow {
+        let mut o = [0f32; 16];
+        unsafe { rj_rigid_read(self.w, k as c_int, o.as_mut_ptr()) }
+        RigidNow { pos: [o[0], o[1], o[2]], rot: [o[3], o[4], o[5], o[6]], com: [o[7], o[8], o[9]], vel: [o[10], o[11], o[12]], ang: [o[13], o[14], o[15]] }
+    }
+    /// the rigid strikes of the last step: (count, fastest speed, the body struck by it)
+    pub fn rigid_strikes(&self) -> (u32, f32, i32) { let (mut im, mut st) = (0f32, -1 as c_int); let h = unsafe { rj_rigid_strikes(self.w, &mut im, &mut st) }; (h, im, st as i32) }
     /// one step: (new contacts, the fastest of them coming in)
     pub fn step(&mut self, dt: f32, substeps: u32) -> (u32, f32) { let mut im = 0f32; let h = unsafe { rj_step(self.w, dt, substeps.max(1) as c_int, &mut im) }; (h, im) }
 }

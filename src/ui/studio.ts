@@ -376,7 +376,7 @@ export class StudioRenderer {
     this.count = pos.length / 3
     const s = this.geo.boundingSphere!
     // a form changing over time keeps its shot (the camera does not jump with each new form)
-    if (!keepShot || !this.framed) { this.restCenter.copy(s.center); this.restRadius = Math.max(1e-6, s.radius); this.framed = true; this.frameShot() }
+    if (!keepShot || !this.framed) { this.restCenter.copy(s.center); this.restRadius = Math.max(1e-6, s.radius); this.framed = true; this.frameKey = 'null'; this.frameShot() }
   }
 
   /** true when this renderer draws on the given device (WebGPU), so it can take RENAT's buffers as they are */
@@ -583,6 +583,22 @@ export class StudioRenderer {
     const key = JSON.stringify(list.map(q => [q.faces_from, q.faces_count]))
     if (key !== this.partsKey) { this.partsKey = key; this.applyParts(this.geo) }
   }
+  /**
+   * A world's shot (0.1.35): framed on its still things — the view's own form and the joined views that do not move
+   * — not on where moving things start (a cloth let go from two metres up, a marble above the bowl made everything
+   * small in the picture). `ranges`: [from, count] of vertices; null: the whole form, as before.
+   */
+  frameOn(ranges: [number, number][] | null): void {
+    const key = JSON.stringify(ranges)
+    if (key === this.frameKey || !this.restAttr) return
+    this.frameKey = key
+    const a = this.restAttr.array as Float32Array, pts: THREE.Vector3[] = []
+    if (ranges) for (const [f, c] of ranges) for (let i = f; i < f + c && i < this.count; i++) pts.push(new THREE.Vector3(a[3 * i], a[3 * i + 1], a[3 * i + 2]))
+    if (!pts.length) { this.geo.computeBoundingSphere(); const s = this.geo.boundingSphere!; this.restCenter.copy(s.center); this.restRadius = Math.max(1e-6, s.radius) }
+    else { const sp = new THREE.Sphere().setFromPoints(pts); this.restCenter.copy(sp.center); this.restRadius = Math.max(1e-6, sp.radius) }
+    this.frameShot()
+  }
+  private frameKey = 'null'
   private partMats: { mat: any; key: string; law: { colour: string | null; bump: string | null }; range: [number, number] }[] = []
   private partsKey = '[]'
   private triStart: Uint32Array | null = null

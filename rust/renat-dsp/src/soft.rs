@@ -34,29 +34,9 @@ impl Soft {
         if n == 0 || faces.is_empty() { return Err("a soft form needs a mesh with faces".into()) }
         if n > SOFT_MAX { return Err(format!("a soft form works on up to {SOFT_MAX} points (this one has {n}): a coarser mesh")) }
         let mut w = World::new();
-        let (mut solid_mesh, mut plane) = (None, None);
         let mut extent = 1.0f32;
         for p in rest { extent = extent.max(p.abs()) }
-        if let Some(se) = solid {
-            if se.uses_time || !se.signals.is_empty() { return Err("a soft form lands on a still solid (a moving one is for points and rigid pieces)".into()) }
-            // a shape on a floor (min(shape, plane)): the floor a half-space, drawn as the studio's floor, and only the
-            // shape as a surface (drawn as a patch of the whole box, the floor read as a mat under the form)
-            let split = renat_ir::min_parts(se).and_then(|(a, b)| {
-                if let Some(p) = crate::rigid::plane_of_pub(&b, 0.0, prev) { Some((a, p)) } else { crate::rigid::plane_of_pub(&a, 0.0, prev).map(|p| (b, p)) }
-            });
-            let (shape, floor) = match &split { Some((a, p)) => (Some(a), Some(*p)), None => (if crate::rigid::plane_of_pub(se, 0.0, prev).is_some() { None } else { Some(se) }, crate::rigid::plane_of_pub(se, 0.0, prev)) };
-            if let Some((nv, d)) = floor {
-                w.plane(nv, d, friction.max(0.05) * 2.0, bounce)?;
-                plane = Some([nv[0], nv[1], nv[2], d]);
-            }
-            if let Some(se) = shape {
-                let half = (extent * 3.0).clamp(1.5, 30.0);
-                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 96, prev);
-                if f.is_empty() { return Err("the solid has no surface near the form".into()) }
-                w.mesh(&v, &f, friction.max(0.05) * 2.0, bounce)?;
-                solid_mesh = Some(crate::rigid::drawn_solid(se, half, &v, prev));
-            }
-        }
+        let (solid_mesh, plane) = add_solid(&mut w, solid, prev, extent, bounce, friction)?;
         let held: Vec<bool> = (0..n).map(|i| pin.is_some_and(|pe| {
             let p = [rest[3 * i], rest[3 * i + 1], rest[3 * i + 2]];
             pe.eval(&Inputs { p, n: [0.0; 3], t: 0.0, s: prev, r: p, l: [0.0; 3] }).as_f() > 0.0
@@ -100,6 +80,35 @@ impl Soft {
         for i in 0..n { let o = i * renat_ir::motion::STRIDE; s[o..o + 3].copy_from_slice(&self.pos[3 * i..3 * i + 3]); s[o + 3] = 1.0; s[o + 4..o + 7].copy_from_slice(&self.vel[3 * i..3 * i + 3]) }
         s
     }
+}
+
+
+/// The root view's solid in a Jolt world (soft forms, worlds of soft things): a still plane as a half-space, a still
+/// curved solid as its surface, a shape on a floor (min(shape, plane)) as both. Its drawn surface and floor plane.
+#[allow(clippy::type_complexity)]
+pub fn add_solid(w: &mut World, solid: Option<&Expr>, prev: [f32; 4], extent: f32, bounce: f32, friction: f32) -> Result<(Option<(Vec<f32>, Vec<u32>)>, Option<[f32; 4]>), String> {
+        let (mut solid_mesh, mut plane) = (None, None);
+        if let Some(se) = solid {
+            if se.uses_time || !se.signals.is_empty() { return Err("a soft form lands on a still solid (a moving one is for points and rigid pieces)".into()) }
+            // a shape on a floor (min(shape, plane)): the floor a half-space, drawn as the studio's floor, and only the
+            // shape as a surface (drawn as a patch of the whole box, the floor read as a mat under the form)
+            let split = renat_ir::min_parts(se).and_then(|(a, b)| {
+                if let Some(p) = crate::rigid::plane_of_pub(&b, 0.0, prev) { Some((a, p)) } else { crate::rigid::plane_of_pub(&a, 0.0, prev).map(|p| (b, p)) }
+            });
+            let (shape, floor) = match &split { Some((a, p)) => (Some(a), Some(*p)), None => (if crate::rigid::plane_of_pub(se, 0.0, prev).is_some() { None } else { Some(se) }, crate::rigid::plane_of_pub(se, 0.0, prev)) };
+            if let Some((nv, d)) = floor {
+                w.plane(nv, d, friction.max(0.05) * 2.0, bounce)?;
+                plane = Some([nv[0], nv[1], nv[2], d]);
+            }
+            if let Some(se) = shape {
+                let half = (extent * 3.0).clamp(1.5, 30.0);
+                let (v, f) = renat_ir::polygon::polygonize_with(se, half, 96, prev);
+                if f.is_empty() { return Err("the solid has no surface near the form".into()) }
+                w.mesh(&v, &f, friction.max(0.05) * 2.0, bounce)?;
+                solid_mesh = Some(crate::rigid::drawn_solid(se, half, &v, prev));
+            }
+        }
+        Ok((solid_mesh, plane))
 }
 
 #[cfg(test)]

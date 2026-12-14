@@ -853,7 +853,7 @@ function motionOf(node: string): { src: string; hz: number; damping: number; sol
   // one world of things (0.1.35): a view whose joined views move as bodies moves as their world (poses), even if its
   // own form stays still
   const parts = (render?.nodes[node]?.outputs?.['shown'] as { parts?: { body?: { bodies: string; motion: string } }[] } | undefined)?.parts
-  const world = !!parts && parts.length > 1 && ctl('bodies') !== 'soft' && parts.some(q => !!q.body?.motion.trim() && (q.body.bodies === 'pieces' || q.body.bodies === 'whole'))
+  const world = !!parts && parts.length > 1 && parts.some(q => !!q.body?.motion.trim() && (q.body.bodies === 'pieces' || q.body.bodies === 'whole' || q.body.bodies === 'soft'))
   if (world && !v) v = 'vec3(0.0, 0.0, 0.0)'
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
@@ -1161,7 +1161,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     sr.setSurface('floor', law('floor_surface', 'surface'), law('floor_bump', 'bump'))
     // one world of things (0.1.35): each joined view's part of the form drawn with that view's own matter, colour
     // (its hue, or its colour expression as a surface law) and surface laws, read from that node as it is now
-    const parts = (m as unknown as { parts?: { at: number[]; faces_from: number; faces_count: number }[] }).parts
+    const parts = (m as unknown as { parts?: { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { motion: string } }[] }).parts
+    // a world framed on its still things (the view's own form and joined views without a motion)
+    sr.frameOn(parts && parts.length > 1 ? parts.filter((q, i) => i === 0 || !q.body?.motion.trim()).map(q => [q.from, q.count] as [number, number]) : null)
     if (parts && parts.length > 1) {
       const lawOf = (nid: string, id: string, name: 'surface' | 'bump') => { const src = stringControl(nid, id); if (!src) return null; const f = fieldFor(src, () => paintLane(el), name, name === 'bump' ? '&type=f' : ''); return f && 'wgsl' in f ? f.wgsl : null }
       sr.setParts(parts.slice(1).map(q => {

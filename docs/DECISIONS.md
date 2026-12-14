@@ -507,3 +507,24 @@ not put a glass on a table, balls in a bowl or a bell above stones. Removed with
   engine: Jolt does both, the candidate for unifying the world); a joined view's `shape` field is not applied in its
   world (the root's deformation runs over the whole mesh); the root's s1..s4 drive every thing's force; `whole` is a
   convex hull (a concave body needs a decomposition with deterministic mass properties).
+
+### V2-IMPL-39 (2026-12-14) — Soft and rigid things in one world (mesh_view 0.1.36, Jolt), and why cloth was stiff
+
+- **One engine where they meet**: a world with a soft thing runs every thing in one Jolt world (`renat_dsp::jworld`):
+  the silk drapes over the bowl and the plinth, marbles land in the bowl, both ways coupled. Worlds of rigid things
+  only stay in Rapier (joints, moving solids, pinned digests unchanged). The Jolt shim gained rigid hulls, forces at a
+  point, poses and a contact listener for strikes (`rj_add_hull`, `rj_rigid_push`, `rj_rigid_read`,
+  `rj_rigid_strikes`) and `rj_add_soft2` (vertex radius, speed limit); `rj_add_soft` is unchanged (HANG_DIGEST).
+- **Found by measurement — why soft forms looked stiff** (Veil's silk, "the stone pokes through"): XPBD compliance
+  weighs against a vertex's inverse mass, and the soft forms' mapping (limp × 0.01, shear = stretch × 0.001, 1 kg
+  per vertex) gives a bend so stiff that a cloth held at its middle stayed flat (corner 0.98 m of 1.0). In worlds the
+  view's numbers are scaled by the vertex's inverse mass (cloth at 0.3 kg/m²) and limp is 0.2 per unit: a cloth
+  drapes over a box to the floor. (Existing soft forms keep their old mapping: changing it would change existing works.)
+- **Found by measurement — thin things through cloth**: Jolt meets cloth at its vertices only, so a bowl's rim
+  narrower than the cloth's cells slid between two vertices and stood through the silk; a soft thing is now kept off
+  surfaces by 0.4 of its mean edge. Still meshes wound inward are turned round (Jolt pushes along a triangle's front).
+- **The shot of a world** is framed on its still things (the view's own form and joined views without motion), not on
+  where moving things start (a cloth let go from 2 m up made the bowl a speck).
+- Work: `scripts/trials/still-life.ts` (Still Life with Veil): a slate plinth, a hammered brass bowl, five glass
+  marbles dropped into it, crimson silk falling over all of it; glass and brass modes rung by the marble struck, the
+  silk's hush. SOFT_WORLD_DIGEST pinned on Linux.

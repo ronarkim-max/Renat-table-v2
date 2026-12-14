@@ -185,15 +185,21 @@ class MeshView implements Instance {
     const w = this.world(inputs)
     if (Array.isArray(w.parts)) return w
     const had = this.thingMade; if (had && had.key === w) return had.mesh
-    const mesh = { vertices: w.vertices, faces: w.faces, body: { bodies: String(this.p.bodies ?? 'points'), motion: String(this.p.motion ?? ''), bounce: Number(this.p.bounce ?? 0.5), friction: Number(this.p.friction ?? 0) } }
+    const mesh = { vertices: w.vertices, faces: w.faces, body: this.body() }
     this.thingMade = { key: w, mesh }
     return mesh
+  }
+  /** how this view's own form moves, for a world it is in (0.1.36: a soft form's matter too) */
+  private body() {
+    const p = this.p
+    return { bodies: String(p.bodies ?? 'points'), motion: String(p.motion ?? ''), bounce: Number(p.bounce ?? 0.5), friction: Number(p.friction ?? 0),
+      ...(p.bodies === 'soft' ? { pin: String(p.pin ?? ''), stretch: Number(p.stretch ?? 0), limp: Number(p.limp ?? 0.5), pressure: Number(p.pressure ?? 0) } : {}) }
   }
   private world(inputs: any): any {
     const own = inputs.mesh ?? { vertices: [], faces: [] }
     const withs = [1, 2, 3, 4].map(k => inputs[`with${k}`] as any)
     // how this view's own form moves, for the world it is in (its own static values: what the engine needs)
-    const body = { bodies: String(this.p.bodies ?? 'points'), motion: String(this.p.motion ?? ''), bounce: Number(this.p.bounce ?? 0.5), friction: Number(this.p.friction ?? 0) }
+    const body = this.body()
     if (withs.every(w => !w)) return own
     const key = [own, ...withs]
     if (this.made && this.made.key.every((x, i) => x === key[i])) return this.made.mesh
@@ -498,7 +504,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
