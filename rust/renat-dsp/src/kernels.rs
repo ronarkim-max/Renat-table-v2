@@ -831,6 +831,15 @@ impl Kernel for SpectralField {
     fn error(&self) -> Option<String> { self.sp.error.clone() }
 }
 
+/// a kernel that cannot run here: silent, and says why
+pub struct Refuse(String);
+impl Kernel for Refuse {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, _id: &str, _v: &Value) {}
+    fn process(&mut self, _ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) { for o in outs.iter_mut() { for x in o[..n].iter_mut() { *x = 0.0 } } }
+    fn error(&self) -> Option<String> { Some(self.0.clone()) }
+}
+
 pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Option<f64>) -> Option<Box<dyn Kernel>> {
     let (base, version) = match key.split_once('@') { Some((b, v)) => (b, v), None => (key, "") };
     Some(match base {
@@ -853,6 +862,8 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Place" => Box::new(Place::new(p, rate, version)),
         "Chance" => Box::new(Chance::new(p, seed, rate)),
         "Faust" => Box::new(Faust::new(p, rate, in_rate)),
+        // the Mutable Instruments voices are tuned to 48 kHz: at another rate they refuse (silent, with the reason)
+        "MacroVoice" | "RingsVoice" if rate != 48000.0 => Box::new(Refuse(format!("{base} runs at 48 kHz (this work's audio is {rate} Hz)"))),
         "MacroVoice" => Box::new(MacroVoice::new(p, seed)),
         "RingsVoice" => Box::new(RingsVoice::new(p, seed)),
         "SpectralField" => Box::new(SpectralField::new(p, rate)),

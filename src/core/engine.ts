@@ -342,10 +342,12 @@ export class Engine {
    *  render hears what the realtime plan plays (V2-IMPL-58). */
   private nativeVoice(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
     if (!this.motionProbe) throw new Error(`${man.module.title} needs the Rust engine`)
-    if (rate !== 48000) throw new Error(`${man.module.title} runs at 48 kHz (this work's audio is ${rate} Hz)`)
+    const kernel = man.source.entrypoint.replace(/^native:/, '')
+    // the Mutable Instruments voices are tuned to 48 kHz (their tables and filters); a spectral field runs at any rate
+    if (rate !== 48000 && (kernel === 'MacroVoice' || kernel === 'RingsVoice')) throw new Error(`${man.module.title} runs at 48 kHz (this work's audio is ${rate} Hz)`)
     const b64 = (v: unknown) => v instanceof Float64Array && v.length >= n ? Buffer.from(Float32Array.from(v.subarray(0, n)).buffer).toString('base64') : null
     const ins = man.ports.filter(q => q.direction === 'in'), outs = man.ports.filter(q => q.direction === 'out')
-    const r = this.motionProbe({ cmd: 'kernel_render', kernel: man.source.entrypoint.replace(/^native:/, ''), params: nodeParams(man, node),
+    const r = this.motionProbe({ cmd: 'kernel_render', kernel, params: nodeParams(man, node),
       seed: node.seed ?? 0, rate, n, inputs: ins.map(q => b64(inputs[q.id])), outputs: outs.length }) as unknown as { outs: string[] }
     return Object.fromEntries(outs.map((q, j) => [q.id, Float64Array.from(f32Of(r.outs[j]!))]))
   }

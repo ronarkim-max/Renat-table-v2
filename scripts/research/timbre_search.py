@@ -34,6 +34,7 @@ STEPS = int(os.environ.get("STEPS", "200"))
 RSTARTS = int(os.environ.get("STARTS", "2"))
 SHORT = int(os.environ.get("SHORT", "40"))
 BEAM = int(os.environ.get("BEAM", "4"))
+MEL = float(os.environ.get("MEL", "0"))   # weight of the perceptual mel term (0: v1's loss)
 
 
 def mel_fb(n_fft: int, n_mels=40, fmin=40.0, fmax=16000.0) -> np.ndarray:
@@ -75,15 +76,38 @@ def independent(x: np.ndarray, y: np.ndarray) -> dict:
             "centroid_oct": float(np.mean(np.abs(np.log2((cen(fx)[live] + 1) / (cen(fy)[live] + 1)))))}
 
 
+def yin(x: np.ndarray, fmin=30.0, fmax=2000.0, thresh=0.12) -> float:
+    """YIN (de Cheveigné & Kawahara 2002): the cumulative-mean-normalised difference's first dip under the threshold,
+    refined parabolically; the median over frames of the first 0.3 s."""
+    W = 2048; taus = np.arange(1, int(SR / fmin) + 1)
+    est = []
+    for a in range(int(0.02 * SR), int(0.3 * SR) - W - taus[-1], 1024):
+        f = x[a:a + W + taus[-1]]
+        d = np.array([np.sum((f[:W] - f[t:t + W]) ** 2) for t in taus])
+        cm = d * taus / np.maximum(np.cumsum(d), 1e-12)
+        lo = int(SR / fmax)
+        under = np.where(cm[lo:] < thresh)[0]
+        i = lo + (under[0] if len(under) else int(np.argmin(cm[lo:])))
+        while i + 1 < len(cm) and cm[i + 1] < cm[i]: i += 1
+        if 0 < i < len(cm) - 1:
+            a_, b_, c_ = cm[i - 1], cm[i], cm[i + 1]; den = a_ - 2 * b_ + c_
+            i = i + (0.5 * (a_ - c_) / den if den != 0 else 0)
+        est.append(SR / (i + 1))
+    return float(np.median(est)) if est else 220.0
+
+
 def observed(y: np.ndarray) -> dict:
-    """The target's pitch (harmonic product spectrum over the first 0.25 s) and its partials' ratios to it."""
+    """The target's pitch (YIN; v1 used a harmonic product spectrum, wrong on 4 of 5 targets by octaves or partials)
+    and its strongest partials' ratios to it."""
     seg = y[: int(0.25 * SR)]
     F = np.abs(np.fft.rfft(seg * np.hanning(len(seg)), n=1 << 16)); f = np.fft.rfftfreq(1 << 16, 1 / SR)
-    hps = np.log(F + 1e-9).copy()
-    for h in (2, 3, 4):
-        d = F[::h]; hps[: len(d)] += np.log(d + 1e-9)
-    lo, hi = np.searchsorted(f, 30), np.searchsorted(f, 2000)
-    f0 = float(f[lo + int(np.argmax(hps[lo:hi]))])
+    f0 = yin(y) if os.environ.get("PITCH", "yin") == "yin" else 0.0
+    if not f0:
+        hps = np.log(F + 1e-9).copy()
+        for h in (2, 3, 4):
+            d = F[::h]; hps[: len(d)] += np.log(d + 1e-9)
+        lo, hi = np.searchsorted(f, 30), np.searchsorted(f, 2000)
+        f0 = float(f[lo + int(np.argmax(hps[lo:hi]))])
     # strongest partials not on the harmonic grid: candidate ratios for the modulators
     idx = np.argsort(F)[::-1]
     ratios = []
@@ -107,6 +131,7 @@ def main() -> None:
     X = jnp.zeros((1, N), jnp.float32)
     sizes = (256, 1024, 4096)
 
+    MELJ = jnp.asarray(mel_fb(1024, 64), jnp.float32)
     IDX = {s: jnp.asarray(np.arange(0, N - s, s // 4)[:, None] + np.arange(s)[None, :]) for s in sizes}
     WIN = {s: jnp.hanning(s) for s in sizes}
 
@@ -117,6 +142,11 @@ def main() -> None:
             fx = jnp.abs(jnp.fft.rfft(y[IDX[s]] * WIN[s], axis=-1))
             fy = jnp.abs(jnp.fft.rfft(tgt[IDX[s]] * WIN[s], axis=-1))
             tot = tot + jnp.mean(jnp.abs(jnp.log(fx + 1e-5) - jnp.log(fy + 1e-5)))
+            if MEL and s == 1024:
+                # a perceptual term: log mel-band energies with a floor 80 dB under the target's loudest band
+                ex, ey = (fx ** 2) @ MELJ.T, (fy ** 2) @ MELJ.T
+                fl = jnp.max(ey) * 1e-8
+                tot = tot + MEL * jnp.mean(jnp.abs(jnp.log(ex + fl) - jnp.log(ey + fl)))
         return tot
 
     mods = {}
@@ -127,7 +157,7 @@ def main() -> None:
         lf = jax.jit(lambda th, tgt, mod=mod: spec_loss(mod(X, normalized_params=th)[0], tgt))
         vg = jax.jit(jax.value_and_grad(lambda th, tgt, mod=mod: spec_loss(mod(X, normalized_params=th)[0], tgt)))
         mods[G.name(s)] = dict(s=s, mod=mod, meta=pm, lf=lf, vg=vg)
-    report = {"steps": STEPS, "random_starts": RSTARTS, "compile_s": round(time.time() - t0, 1), "targets": {}}
+    report = {"steps": STEPS, "random_starts": RSTARTS, "mel": MEL, "pitch": os.environ.get("PITCH", "yin"), "compile_s": round(time.time() - t0, 1), "targets": {}}
 
     def norm(m, k, x):
         q = m["meta"][k]; lo, hi = q["min"], q["max"]
