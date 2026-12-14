@@ -826,3 +826,37 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   on slate, feed a Gray–Scott skin on a second form (feed rises with the strikes); its living matter is heard as a drone
   that thickens as it fills — physics → sound → field → form → sound through the graph's own edges. The field moves the
   surface (relief), not yet its colour.
+
+### V2-IMPL-57 (2026-12-15) — Professional voices absorbed: Mutable Instruments' Plaits and Rings in the Rust engine
+
+- Why: the user's listening judged the works' sound poor — monotonous, artificial, not art. The causes were in the
+  making, not in one missing algorithm: single bare oscillators and resonators, timbres that do not evolve, one plain
+  reverb, no mixing or master stage, no long-form structure. The fastest leap in the voices themselves is to absorb
+  DSP that is already professional and open: Mutable Instruments' eurorack modules (Emilie Gillet, MIT; commit in
+  rust/renat-mi/vendor/EURORACK_COMMIT, stmlib in STMLIB_COMMIT), used for a decade by musicians and ported widely.
+- rust/renat-mi: Plaits (24 synthesis engines — virtual analog ± VCF, phase distortion, three six-operator FM banks, wave
+  terrain, string machine, chiptune, waveshaping, two-op FM, grains, additive, wavetable, chords, speech, swarm, noise,
+  particles, strings, modal, bass drum, snare, hi-hat — each with harmonics/timbre/morph, a low-pass gate and an aux)
+  and Rings (modal bodies, sympathetic strings, inharmonic strings, FM voices, a string machine; polyphony 1–4), built
+  as a static library behind a C shim (desktop `TEST` build of the originals). Three fixes of our own, each found by
+  a test: (1) stmlib's random generator is one global — each voice keeps its own (restored before it renders) and the
+  global is now per thread (`thread_local`, the one line changed in the vendored code), since two voices rendering on
+  two threads at once (the test runner did) interleaved one sequence; (2) the modules' classes have constructors that
+  leave members unset — instances are allocated zeroed, so a fresh voice starts from the same state; (3) both modules
+  are written for 24-sample blocks and detect onsets and triggers per block: the shim gathers inputs and always runs
+  whole 24-sample blocks (0.5 ms of latency), so the realtime plan's 128-sample blocks and a whole-piece render give the
+  same samples, bit for bit (tested). Before (3), a resonator fed by a voice was silent in the batch render and rang in
+  the plan: in whole blocks Rings' onset detector struck once at the start, moving the input to its second voice,
+  which it sends to the other output (odd voices to one, even to the other); the plan's odd sub-blocks made the
+  detector fire again and again. Its outputs are now the whole sound (out) and its side (aux, odd − even): out ± aux is
+  the stereo pair, and one cable carries everything.
+- In the Table: primitives `macro_voice` (Plaits) and `resonator` (Rings) — every parameter a live value and every
+  control also a signal input. The Rust engine runs them in its realtime plan block by block (export, the native
+  player); the TypeScript batch path asks the Rust engine for the whole piece at once (capability `dsp.native`). Not in
+  the browser's audio thread. Tests: every engine and model sounds and repeats; plan and batch export agree (test/native-voice); Rings strums on a `strum`
+  input (its onset detection on an input did not fire for us; with no note input the strummer must be told the note is
+  internal — our first shim told it otherwise and it never re-strummed).
+- Found on the way: a 185 s piece with ~40 audio-rate parts ran the host out of memory in the batch render (every part's
+  whole output kept as f64); the Rust plan streams it in 0.8 GB. Faust's greyhole asserts in this Faust (2.95.5) at a
+  damping of exactly 0 (jpverb asserts too). A 24-bit WAV request (not supported: 16 or 32) wrote a mismatched header
+  and a channel of noise — encodeWav now refuses it.

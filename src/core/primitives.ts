@@ -275,6 +275,17 @@ class Take implements Instance {
   reset() { this.k = 0; return { reset: true } }
 }
 
+/** Mutable Instruments' voices (V2-IMPL-57): rendered by the Rust engine (renat-mi) over the whole piece; this
+ * class only holds the place (the engine fills the outputs, capability dsp.native) */
+class NativeVoice implements Instance {
+  init() { return { ready: true } }
+  setParam() {}
+  step(_inputs: any, n: number) { return { out: new Float64Array(n), aux: new Float64Array(n) } }
+}
+/** (the Rust plan's kernels are named by these: renat-dsp kernels.rs MacroVoice / RingsVoice, block by block) */
+class MacroVoice extends NativeVoice {}
+class RingsVoice extends NativeVoice {}
+
 /** a world's sounds (mesh_view `sounds`: rate, left, right), played from the start of the piece */
 class WorldSound implements Instance {
   p: any = {}
@@ -490,6 +501,37 @@ const DEFS: Def[] = [
       { id: 'bounce', type: 'number', default: 0.5, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       { id: 'friction', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
       num('spacing', 0, [0, 100], 'm')],
+  },
+  {
+    // Plaits (Mutable Instruments, Emilie Gillet, MIT): 24 synthesis engines in one voice — each with three timbre
+    // controls (harmonics, timbre, morph), a strike (trigger) through its own low-pass gate (decay, colour) or a level
+    // (a VCA), an out and an aux (each engine's second voice: a sub, a variant, a raw signal). Rendered by the Rust
+    // engine at 48 kHz: the whole piece at once in a batch render, block by block in its realtime plan (export, the
+    // native player); the browser's own audio thread cannot run it
+    name: 'macro_voice', title: 'Macro voice (Plaits)', kernel: MacroVoice, capabilities: ['signal.generate', 'dsp.native'], stateful: false,
+    ports: [audio('note', 'in', 'semitone', { optional: true }), audio('harmonics', 'in', '1', { optional: true }), audio('timbre', 'in', '1', { optional: true }),
+      audio('morph', 'in', '1', { optional: true }), audio('trigger', 'in', '1', { optional: true }), audio('level', 'in', '1', { optional: true }),
+      audio('out', 'out'), audio('aux', 'out')],
+    parameters: [ENUM('engine', 'virtual_analog', ['virtual_analog_vcf', 'phase_distortion', 'six_op_fm_1', 'six_op_fm_2', 'six_op_fm_3', 'wave_terrain', 'string_machine', 'chiptune',
+      'virtual_analog', 'waveshaping', 'fm', 'grain', 'additive', 'wavetable', 'chord', 'speech', 'swarm', 'noise', 'particle', 'string', 'modal', 'bass_drum', 'snare_drum', 'hi_hat']),
+      num('note', 48, [-24, 120], 'semitone'), num('harmonics', 0.5, [0, 1]), num('timbre', 0.5, [0, 1]), num('morph', 0.5, [0, 1]),
+      num('decay', 0.5, [0, 1]), num('colour', 0.5, [0, 1]), num('fm_amount', 0, [-1, 1]), num('timbre_amount', 0, [-1, 1]), num('morph_amount', 0, [-1, 1])],
+  },
+  {
+    // Rings (Mutable Instruments, MIT): a resonator — modal bodies, sympathetic strings, inharmonic strings, FM voices,
+    // a string machine — excited by its `in` (any sound) or, without one, by its own exciter at each `strum`; polyphonic
+    // (1, 2 or 4 voices ringing on). out is the whole sound; aux its side (Rings' odd voices minus its even ones, or with
+    // one voice its two sets of harmonics): out ± aux is a stereo pair. Both voices run the modules' own 24-sample
+    // blocks whatever the host's block (0.5 ms later than their input), so every render of a work gives the same
+    // samples. Rendered by the Rust engine at 48 kHz, like macro_voice
+    name: 'resonator', title: 'Resonator (Rings)', kernel: RingsVoice, capabilities: ['signal.process', 'dsp.native'], stateful: false,
+    ports: [audio('in', 'in', '1', { optional: true }), audio('strum', 'in', '1', { optional: true }), audio('note', 'in', 'semitone', { optional: true }),
+      audio('structure', 'in', '1', { optional: true }), audio('brightness', 'in', '1', { optional: true }), audio('damping', 'in', '1', { optional: true }),
+      audio('position', 'in', '1', { optional: true }), audio('out', 'out'), audio('aux', 'out')],
+    parameters: [ENUM('model', 'modal', ['modal', 'sympathetic_strings', 'inharmonic_string', 'fm_voice', 'sympathetic_quantized', 'string_and_reverb']),
+      { id: 'polyphony', type: 'integer', default: 2, range: [1, 4], update: 'rebuild', modulatable: false },
+      num('tonic', 40, [0, 120], 'semitone'), num('structure', 0.4, [0, 1]), num('brightness', 0.6, [0, 1]), num('damping', 0.6, [0, 1]), num('position', 0.3, [0, 1]),
+      { id: 'chord', type: 'integer', default: 0, range: [0, 10], update: 'live', modulatable: false }],
   },
   {
     // a world's own sound (mesh_view ≥ 0.1.41 `sounds`): its strikes and slides as they were rung, left and right

@@ -400,6 +400,32 @@ fn handle(req: &Value) -> Result<Value, String> {
             RUNS.with(|r| { let mut r = r.borrow_mut(); r.push((id, live)); while r.len() > 8 { r.remove(0); } });
             Ok(json!({ "live": id }))
         }
+        "voice_render" => {
+            // Mutable Instruments' Plaits ("plaits") or Rings ("rings") over a whole render (renat-mi, V2-IMPL-57):
+            // "k" the constants, "inputs" {name: base64 f32} per-sample signals (absent = the constant), "n" samples at
+            // 48 kHz, "seed"; → "out", "aux" (base64 f32)
+            let n = req["n"].as_u64().unwrap_or(0) as usize;
+            if n > 48000 * 3600 { return Err("at most an hour of sound".into()) }
+            let seed = req["seed"].as_u64().unwrap_or(0) as u32;
+            let k: Vec<f32> = req["k"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
+            let get = |name: &str| -> Option<Vec<f32>> { req["inputs"][name].as_str().map(f32_of_b64).filter(|v| v.len() >= n) };
+            let (mut out, mut aux) = (vec![0f32; n], vec![0f32; n]);
+            match req["kind"].as_str() {
+                Some("plaits") => {
+                    let mut kk = [0f32; 10]; for (i, x) in k.iter().take(10).enumerate() { kk[i] = *x }
+                    let (note, harm, timbre, morph, trig, level) = (get("note"), get("harmonics"), get("timbre"), get("morph"), get("trigger"), get("level"));
+                    renat_mi::Plaits::new(seed).render(&kk, note.as_deref(), harm.as_deref(), timbre.as_deref(), morph.as_deref(), trig.as_deref(), level.as_deref(), &mut out, &mut aux);
+                }
+                Some("rings") => {
+                    let mut kk = [0f32; 6]; for (i, x) in k.iter().take(6).enumerate() { kk[i] = *x }
+                    let (inp, strum, note, st, br, da, po) = (get("in"), get("strum"), get("note"), get("structure"), get("brightness"), get("damping"), get("position"));
+                    renat_mi::Rings::new(req["polyphony"].as_i64().unwrap_or(2) as i32, req["model"].as_i64().unwrap_or(0) as i32, seed)
+                        .process(&kk, inp.as_deref(), strum.as_deref(), note.as_deref(), st.as_deref(), br.as_deref(), da.as_deref(), po.as_deref(), &mut out, &mut aux);
+                }
+                _ => return Err("kind: plaits or rings".into()),
+            }
+            Ok(json!({ "out": b64_f32(&out), "aux": b64_f32(&aux) }))
+        }
         "field_jax" => {
             // the expression as a JAX function with its number literals as parameters (V2-IMPL-53); "values" back:
             // the source with fitted numbers written in
@@ -572,6 +598,19 @@ fn events_into(out: &mut Value, events: &[renat_dsp::rigid::Event], owner: &[u32
     let raw2 = e2(&mut events.iter().filter(|e| !e.slide).map(|e| e.speed));
     let kept2 = e2(&mut m.iter().filter(|e| !e.slide).map(|e| e.speed));
     out["kept_strike_energy"] = json!(if raw2 > 0.0 { kept2 / raw2 } else { 1.0 });
+}
+fn f32_of_b64(s: &str) -> Vec<f32> {
+    let val = |c: u8| -> u32 { match c { b'A'..=b'Z' => (c - b'A') as u32, b'a'..=b'z' => (c - b'a' + 26) as u32, b'0'..=b'9' => (c - b'0' + 52) as u32, b'+' => 62, b'/' => 63, _ => 0 } };
+    let b = s.as_bytes();
+    let mut bytes = Vec::with_capacity(b.len() / 4 * 3);
+    for c in b.chunks(4) {
+        if c.len() < 4 { break }
+        let n = val(c[0]) << 18 | val(c[1]) << 12 | val(c[2]) << 6 | val(c[3]);
+        bytes.push((n >> 16) as u8);
+        if c[2] != b'=' { bytes.push((n >> 8) as u8) }
+        if c[3] != b'=' { bytes.push(n as u8) }
+    }
+    bytes.chunks_exact(4).map(|q| f32::from_le_bytes([q[0], q[1], q[2], q[3]])).collect()
 }
 fn b64_f32(x: &[f32]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

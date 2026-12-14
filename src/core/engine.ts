@@ -335,6 +335,23 @@ export class Engine {
     return { hits, impact, ...centre }
   }
 
+  /** Plaits / Rings (renat-mi, capability dsp.native): the Rust engine renders the whole piece at 48 kHz */
+  private nativeVoice(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
+    if (!this.motionProbe) throw new Error(`${man.module.title} needs the Rust engine`)
+    if (rate !== 48000) throw new Error(`${man.module.title} runs at 48 kHz (this work's audio is ${rate} Hz)`)
+    const p = nodeParams(man, node), name = man.module.id.replace('renat.prim.', '')
+    const enumIndex = (id: string) => { const spec = man.parameters.find(q => q.id === id) as { choices?: string[] } | undefined; return Math.max(0, spec?.choices?.indexOf(String(p[id])) ?? 0) }
+    const b64 = (v: unknown) => v instanceof Float64Array && v.length >= n ? Buffer.from(Float32Array.from(v.subarray(0, n)).buffer).toString('base64') : undefined
+    const ins: Record<string, string> = {}
+
+    for (const q of man.ports) if (q.direction === 'in') { const x = b64(inputs[q.id]); if (x) ins[q.id] = x }
+    const req = name === 'macro_voice'
+      ? { cmd: 'voice_render', kind: 'plaits', k: [enumIndex('engine'), +p['note']!, +p['harmonics']!, +p['timbre']!, +p['morph']!, +p['decay']!, +p['colour']!, +p['fm_amount']!, +p['timbre_amount']!, +p['morph_amount']!] }
+      : { cmd: 'voice_render', kind: 'rings', model: enumIndex('model'), polyphony: Number(p['polyphony'] ?? 2), k: [+p['tonic']!, +p['structure']!, +p['brightness']!, +p['damping']!, +p['position']!, Number(p['chord'] ?? 0)] }
+    const r = this.motionProbe({ ...req, seed: node.seed ?? 0, n, inputs: ins }) as unknown as { out: string; aux: string }
+    return { out: Float64Array.from(f32Of(r.out)), aux: Float64Array.from(f32Of(r.aux)) }
+  }
+
   constructor(registry: Registry) {
     this.registry = registry
   }
@@ -750,7 +767,7 @@ export class Engine {
     inst.init(this.initParams(man, node), node.seed)
     if (node.regions) {
       const outputs = regionalStep(inst, man, node, inputs, rate, n, 0, n, ctlRate)
-      return { outputs: man.capabilities.includes('motion.collisions') ? { ...outputs, ...this.collisions(man, node, inputs, outputs, rate, n) } : outputs, isolation: 'in-process' as const }
+      return { outputs: man.capabilities.includes('dsp.native') ? this.nativeVoice(man, node, inputs, rate, n) : man.capabilities.includes('motion.collisions') ? { ...outputs, ...this.collisions(man, node, inputs, outputs, rate, n) } : outputs, isolation: 'in-process' as const }
     }
     if (node.state) {
       if (!inst.restore) throw new Error('module cannot restore captured state')
@@ -767,7 +784,7 @@ export class Engine {
       return { outputs: concatOutputs(man, a, b, k, n), isolation: 'in-process', captured: { at_s: k / rate, value } }
     }
     const outputs = inst.step(ins, n, rate)
-    return { outputs: man.capabilities.includes('motion.collisions') ? { ...outputs, ...this.collisions(man, node, inputs, outputs, rate, n) } : outputs, isolation: 'in-process' }
+    return { outputs: man.capabilities.includes('dsp.native') ? this.nativeVoice(man, node, inputs, rate, n) : man.capabilities.includes('motion.collisions') ? { ...outputs, ...this.collisions(man, node, inputs, outputs, rate, n) } : outputs, isolation: 'in-process' }
   }
 
   private async worker(id: string, dir: string, man: Manifest): Promise<PythonWorker> {

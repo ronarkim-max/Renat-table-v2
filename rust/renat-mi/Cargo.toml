@@ -1,0 +1,9 @@
+[package]
+name = "renat-mi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Mutable Instruments' Plaits and Rings DSP (Emilie Gillet, MIT) for the Table's sound, behind a small C shim"
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

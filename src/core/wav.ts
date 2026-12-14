@@ -1,5 +1,7 @@
 /** WAV files: 32-bit float (exact for the engine's float output) or 16-bit PCM (clipped to ±1, rounded). */
 export function encodeWav(channels: ArrayLike<number>[], rate: number, bits: 16 | 32 = 32): { bytes: Uint8Array; clipped: number } {
+  // (a bit depth outside 16 | 32 wrote a mismatched header and a channel of noise when called past the type: refuse it)
+  if (bits !== 16 && bits !== 32) throw new Error(`a WAV of ${bits} bits is not written here (16 or 32)`)
   const ch = channels.length, n = ch ? channels[0]!.length : 0, bps = bits / 8
   const data = n * ch * bps
   const buf = new ArrayBuffer(44 + data), v = new DataView(buf)

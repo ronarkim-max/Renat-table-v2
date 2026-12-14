@@ -739,6 +739,73 @@ impl Kernel for AudioOut {
     }
 }
 
+// ---------------------------------------------------------------- Mutable Instruments' voices (renat-mi, V2-IMPL-57)
+
+pub const PLAITS_ENGINES: [&str; 24] = ["virtual_analog_vcf", "phase_distortion", "six_op_fm_1", "six_op_fm_2", "six_op_fm_3", "wave_terrain", "string_machine", "chiptune",
+    "virtual_analog", "waveshaping", "fm", "grain", "additive", "wavetable", "chord", "speech", "swarm", "noise", "particle", "string", "modal", "bass_drum", "snare_drum", "hi_hat"];
+pub const RINGS_MODELS: [&str; 6] = ["modal", "sympathetic_strings", "inharmonic_string", "fm_voice", "sympathetic_quantized", "string_and_reverb"];
+fn idx(list: &[&str], v: &str) -> usize { list.iter().position(|x| *x == v).unwrap_or(0) }
+/// per-block f32 scratch for the C shim (allocated once at the largest block, never in the audio callback after)
+struct Scratch { b: Vec<Vec<f32>> }
+impl Scratch {
+    fn new(k: usize) -> Self { Scratch { b: (0..k).map(|_| vec![0f32; 4096]).collect() } }
+    fn fill(&mut self, j: usize, x: Option<&[f64]>, n: usize) -> bool { match x { Some(v) => { for i in 0..n.min(4096) { self.b[j][i] = v[i] as f32 } true } None => false } }
+}
+
+/// Plaits (macro_voice): params engine, note, harmonics, timbre, morph, decay, colour, fm/timbre/morph amounts; ins note,
+/// harmonics, timbre, morph, trigger, level; outs out, aux
+pub struct MacroVoice { v: renat_mi::Plaits, k: [f32; 10], s: Scratch, o: Vec<f32>, a: Vec<f32> }
+impl MacroVoice {
+    pub fn new(p: &Map<String, Value>, seed: f64) -> Self {
+        let k = [idx(&PLAITS_ENGINES, p_str(p, "engine")) as f32, p_num(p, "note") as f32, p_num(p, "harmonics") as f32, p_num(p, "timbre") as f32, p_num(p, "morph") as f32,
+            p_num(p, "decay") as f32, p_num(p, "colour") as f32, p_num(p, "fm_amount") as f32, p_num(p, "timbre_amount") as f32, p_num(p, "morph_amount") as f32];
+        MacroVoice { v: renat_mi::Plaits::new(seed as u32), k: k.map(|x| if x.is_finite() { x } else { 0.0 }), s: Scratch::new(6), o: vec![0f32; 4096], a: vec![0f32; 4096] }
+    }
+}
+impl Kernel for MacroVoice {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, id: &str, v: &Value) {
+        let i = match id { "engine" => { self.k[0] = idx(&PLAITS_ENGINES, v.as_str().unwrap_or("")) as f32; return } "note" => 1, "harmonics" => 2, "timbre" => 3, "morph" => 4, "decay" => 5, "colour" => 6, "fm_amount" => 7, "timbre_amount" => 8, "morph_amount" => 9, _ => return };
+        self.k[i] = num(v) as f32;
+    }
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let n = n.min(4096);
+        let mut has = [false; 6];
+        for j in 0..6 { has[j] = self.s.fill(j, ins.get(j).copied().flatten(), n) }
+        fn g<'s>(has: &[bool], j: usize, s: &'s Scratch, n: usize) -> Option<&'s [f32]> { if has[j] { Some(&s.b[j][..n]) } else { None } }
+        let (o, a) = (&mut self.o[..n], &mut self.a[..n]);
+        self.v.render(&self.k, g(&has, 0, &self.s, n), g(&has, 1, &self.s, n), g(&has, 2, &self.s, n), g(&has, 3, &self.s, n), g(&has, 4, &self.s, n), g(&has, 5, &self.s, n), o, a);
+        for i in 0..n { outs[0][i] = o[i] as f64; outs[1][i] = a[i] as f64 }
+    }
+}
+
+/// Rings (resonator): params model, polyphony, tonic, structure, brightness, damping, position, chord; ins in, strum, note,
+/// structure, brightness, damping, position; outs out, aux
+pub struct RingsVoice { v: renat_mi::Rings, k: [f32; 6], s: Scratch, o: Vec<f32>, a: Vec<f32> }
+impl RingsVoice {
+    pub fn new(p: &Map<String, Value>, seed: f64) -> Self {
+        let poly = p_num(p, "polyphony"); let poly = if poly.is_finite() { poly as i32 } else { 2 };
+        let k = [p_num(p, "tonic") as f32, p_num(p, "structure") as f32, p_num(p, "brightness") as f32, p_num(p, "damping") as f32, p_num(p, "position") as f32, p_num(p, "chord") as f32];
+        RingsVoice { v: renat_mi::Rings::new(poly, idx(&RINGS_MODELS, p_str(p, "model")) as i32, seed as u32), k: k.map(|x| if x.is_finite() { x } else { 0.0 }), s: Scratch::new(7), o: vec![0f32; 4096], a: vec![0f32; 4096] }
+    }
+}
+impl Kernel for RingsVoice {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, id: &str, v: &Value) {
+        let i = match id { "tonic" => 0, "structure" => 1, "brightness" => 2, "damping" => 3, "position" => 4, "chord" => 5, _ => return };
+        self.k[i] = num(v) as f32;
+    }
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let n = n.min(4096);
+        let mut has = [false; 7];
+        for j in 0..7 { has[j] = self.s.fill(j, ins.get(j).copied().flatten(), n) }
+        fn g<'s>(has: &[bool], j: usize, s: &'s Scratch, n: usize) -> Option<&'s [f32]> { if has[j] { Some(&s.b[j][..n]) } else { None } }
+        let (o, a) = (&mut self.o[..n], &mut self.a[..n]);
+        self.v.process(&self.k, g(&has, 0, &self.s, n), g(&has, 1, &self.s, n), g(&has, 2, &self.s, n), g(&has, 3, &self.s, n), g(&has, 4, &self.s, n), g(&has, 5, &self.s, n), g(&has, 6, &self.s, n), o, a);
+        for i in 0..n { outs[0][i] = o[i] as f64; outs[1][i] = a[i] as f64 }
+    }
+}
+
 fn obj(v: Value) -> Map<String, Value> { match v { Value::Object(m) => m, _ => Map::new() } }
 
 /// Build a kernel by its plan key (`Oscillator`, `Oscillator@0.1.0`, …). `in_rate`: the other side's rate for converters.
@@ -764,6 +831,8 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Place" => Box::new(Place::new(p, rate, version)),
         "Chance" => Box::new(Chance::new(p, seed, rate)),
         "Faust" => Box::new(Faust::new(p, rate, in_rate)),
+        "MacroVoice" => Box::new(MacroVoice::new(p, seed)),
+        "RingsVoice" => Box::new(RingsVoice::new(p, seed)),
         _ => return None,
     })
 }

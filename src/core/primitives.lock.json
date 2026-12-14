@@ -79,6 +79,14 @@
   "version": "0.1.1",
   "sha256": "63a4b2e1c4100cee682089b15e7f1969c219b99c29da0d98d1c857431f20c53f"
  },
+ "macro_voice": {
+  "version": "0.1.0",
+  "sha256": "6a77b6ba594faede6efe7087f748fa2ce78f7c60befb28f925d360a3ca83c3ff"
+ },
+ "resonator": {
+  "version": "0.1.0",
+  "sha256": "ef546aabf78bcd20aefe8154f6c0f28212f381351a2b6f2904afb976377dba50"
+ },
  "world_sound": {
   "version": "0.1.0",
   "sha256": "e01eae687950b363ab22d0d394fba7c1b9836b8cf614fbaa6f58132de57cbe09"
