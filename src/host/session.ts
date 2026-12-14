@@ -326,7 +326,9 @@ export class Session extends EventEmitter {
   private makeEngine(registry = this.store.registry): Engine {
     const e = new Engine(registry)
     e.assetDir = join(this.store.dir, 'assets')
-    if (RustEngine.locate()) e.motionProbe = req => (this.probeSync ??= new RustSync(RustEngine.locate()!)).call(req)
+    // (a world of soft and rigid things over a whole piece takes minutes on a CPU: 10 minutes before the engine is
+    // given up, not the 2 of other requests)
+    if (RustEngine.locate()) e.motionProbe = req => (this.probeSync ??= new RustSync(RustEngine.locate()!)).call(req, 600_000)
     return e
   }
   close(): void {

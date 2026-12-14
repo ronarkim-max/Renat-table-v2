@@ -28,8 +28,9 @@ const PLINTH = 'length(vec3(max(abs(p.x) - 0.43, 0.0), max(abs(p.y) - 0.43, 0.0)
 const SLATE = 'mix(vec3(0.020, 0.021, 0.024), vec3(0.055, 0.057, 0.062), smoothstep(-0.4, 0.6, fbm(vec3(p.x * 4.0, p.y * 4.0, p.z * 16.0))))'
 const SLATE_B = '0.0004 * fbm(vec3(p.x * 30.0, p.y * 30.0, p.z * 90.0))'
 // the bowl: a heavy hemispherical shell of brass, 0.4 m across, 18 mm thick (a cloth meets a thin shell's two faces at
-// once and slipped through its wall), standing on the plinth
-const BOWL = 'max(abs(length(p - vec3(0.0, 0.0, 0.215)) - 0.2) - 0.009, p.z - 0.15)'
+// once and slipped through its wall), with a rolled lip (2.8 cm round: a rim thinner than the silk's cells stood
+// through it), standing on the plinth
+const BOWL = 'min(max(abs(length(p - vec3(0.0, 0.0, 0.215)) - 0.2) - 0.009, p.z - 0.15), length(vec3(length(vec3(p.x, p.y, 0.0)) - 0.188, 0.0, p.z - 0.15)) - 0.014)'
 // brass, hammered: warm metal, darker in the dents (Worley cells), the dents' relief
 const BRASS = 'mix(vec3(0.62, 0.42, 0.16), vec3(0.86, 0.66, 0.32), smoothstep(0.0, 0.25, cells(p * 34.0))) * (0.9 + 0.1 * fbm(p * 12.0))'
 const DENTS = '0.0012 * smoothstep(0.0, 0.25, cells(p * 34.0))'
@@ -41,7 +42,7 @@ const GLASS_TINT = 'mix(vec3(0.82, 0.92, 0.95), vec3(0.95, 0.97, 0.9), 0.5 + 0.5
 // the silk: 1.5 m square, 2.2 m up in the dark; let go at 5 s into a slow fall (air drag: it comes down at under 2 m/s, as silk does — faster, it passed
 // through the bowl's wall between two steps), with a slight drift
 const DRAPE = 'vec3(0.8 * sin(1.3 * t + p.y * 2.0), 0.3, -9.8) * step(5.0, t) - 5.0 * v * step(5.0, t)'
-const CRIMSON = 'vec3(0.30, 0.016, 0.030) * (0.85 + 0.15 * fbm(p * 7.0))'
+const CRIMSON = 'vec3(0.13, 0.004, 0.012) * (0.85 + 0.15 * fbm(p * 7.0))'
 const FLOOR = 'vec3(0.006, 0.006, 0.007) * (0.8 + 0.2 * fbm(p * 1.5))'
 
 // each thing its own voice (struck_part, mesh_view 0.1.39): a marble struck rings as glass (pitch from the body) in
@@ -67,12 +68,12 @@ clock rate=${CR} duration=${DUR} audio=${AR}
 slab = field_mesh(field=${JSON.stringify(PLINTH)}, size=0.5, res=96, simplify=0.0004)
 bowlm = field_mesh(field=${JSON.stringify(BOWL)}, size=0.26, res=112, simplify=0.0003)
 marblesm = field_mesh(field=${JSON.stringify(MARBLES)}, size=1.4, res=128, simplify=0.0004)
-silkm = sheet(width=1.5, length=1.5, cells=40, height=2.2)
+silkm = sheet(width=1.5, length=1.5, cells=60, height=2.2)
 bowl = mesh_view(render="studio", roughness=0.24, metalness=1, clearcoat=0, surface=${JSON.stringify(BRASS)}, bump=${JSON.stringify(DENTS)}, bounce=0.25, friction=0.4)
 bowlm -> bowl.mesh
 marbles = mesh_view(motion=${JSON.stringify(DROP)}, bodies=pieces, bounce=0.35, friction=0.3, render="studio", roughness=0.02, metalness=0, clearcoat=0, transmission=1, ior=1.5, thickness=0.06, surface=${JSON.stringify(GLASS_TINT)})
 marblesm -> marbles.mesh
-silk = mesh_view(motion=${JSON.stringify(DRAPE)}, bodies=soft, limp=12, stretch=0.3, bounce=0, friction=0.7, render="studio", roughness=0.5, metalness=0, clearcoat=0, sheen=0.35, surface=${JSON.stringify(CRIMSON)})
+silk = mesh_view(motion=${JSON.stringify(DRAPE)}, bodies=soft, limp=12, stretch=0.3, bounce=0, friction=0.7, render="studio", roughness=0.5, metalness=0, clearcoat=0, sheen=0.12, surface=${JSON.stringify(CRIMSON)})
 silkm -> silk.mesh
 show = mesh_view(solid="p.z + 0.3", damping=0.05, motion_hz=120, render="studio", environment=stage, roughness=0.7, metalness=0, clearcoat=0.1, surface=${JSON.stringify(SLATE)}, bump=${JSON.stringify(SLATE_B)}, floor_surface=${JSON.stringify(FLOOR)}, exposure=1.15, gi=4, reflect=1, tilt=-16, orbit=-30, vignette=0.55, film_grain=0.1, bloom=0.12, path_samples=${SAMPLES})
 slab -> show.mesh

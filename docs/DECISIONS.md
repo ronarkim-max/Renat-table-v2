@@ -544,3 +544,15 @@ A soft form alone is now a world of one soft thing (Jolt, `jworld`), so every so
 that drapes, cloth kept off thin edges by its own spacing). Veil, lowered again: the silk drapes the stone and the
 stone no longer shows through it; its gusts retuned (6.5 instead of 14.5: limp silk is lifted easily — at the old
 strength it was blown out of the picture). Works pinned to 0.1.28–0.1.37 keep the soft forms' own run.
+
+### V2-IMPL-42 (2026-12-14) — Where a traced frame's time goes; denoiser tiles; cloth over rims
+
+- A traced film's title now says where the last frame's time went: settling, the raster frame, reading the form
+  back, the tracer's scene, samples, denoising, the finish, the image, sending. (PC, Still Life 1280×720 64 spp:
+  about 11 s a frame of which the sample loop is under 1 s at 80 samples a pixel a second — the rest to be found.)
+- The denoiser (OIDN) ran in adaptive tiles kept within a display frame, waiting for the next animation frame between
+  tiles; for films: fixed tiles up to 2048 px (container 320×180: 37 s → 22 s on software WebGPU).
+- Cloth over a thin rim: cloth meets things at its vertices only, so a rim narrower than the cloth's cells slid
+  between two vertices; a soft thing's vertices are now kept off surfaces by half its mean edge, so neighbouring
+  vertices' spheres overlap and nothing passes between them. Still Life: a rolled lip on the bowl, finer silk.
+- A world's physics over a whole piece may take minutes on a CPU: the engine is given 10 minutes for motion runs.

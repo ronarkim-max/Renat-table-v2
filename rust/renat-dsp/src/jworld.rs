@@ -137,11 +137,11 @@ impl JWorld {
             // held a cloth flat over a box: Veil's stiff silk), stretch 0.001 per unit on edges and their shear
             let (stretch, bend) = (1e-6 + so.stretch.max(0.0) * 1e-3, 1e-4 + so.limp.max(0.0) * 0.2);
             let stuff = Stuff { compliance: stretch * inv_m, shear: stretch * inv_m, bend: bend * inv_m, pressure: so.pressure.max(0.0), iterations: 12, damping, friction: th.friction, restitution: th.bounce };
-            // kept off what it lies on by 0.4 of its mean edge (at least SOFT_RADIUS): Jolt meets the cloth at its
+            // kept off what it lies on by half its mean edge (at least SOFT_RADIUS): Jolt meets the cloth at its
             // vertices only, so a thin edge (a bowl's rim) narrower than the cloth's cells slid between two of them and
             // stood through the silk
             let edge: f64 = f.chunks_exact(3).map(|t| { let q = |i: u32| [v[3 * i as usize] as f64, v[3 * i as usize + 1] as f64, v[3 * i as usize + 2] as f64]; let (a, b) = (q(t[0]), q(t[1])); ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() }).sum::<f64>() / (f.len() / 3).max(1) as f64;
-            let radius = SOFT_RADIUS.max(0.4 * edge as f32);
+            let radius = SOFT_RADIUS.max(0.5 * edge as f32);
             let k = w.soft_with(v, &f, &inv, stuff, radius, SOFT_SPEED)?;
             debug_assert_eq!(soft_k.get(&t), Some(&k));
             softs.push((k, th.from, th.count, th.force, v.to_vec(), vec![0.0; v.len()], held));
@@ -226,7 +226,7 @@ mod tests {
         for j in 0..n { for i in 0..n { v.extend([(i as f32 / (n - 1) as f32 - 0.5) * 1.2, (j as f32 / (n - 1) as f32 - 0.5) * 1.2, z]) } }
         for j in 0..n - 1 { for i in 0..n - 1 { let a = b + (j * n + i) as u32; let (bb, c, d) = (a + 1, a + n as u32, a + n as u32 + 1); f.extend([a, bb, d, a, d, c]) } }
     }
-    const SOFT_WORLD_DIGEST: u64 = 0xc25a_63bb_0fd0_98fe;
+    const SOFT_WORLD_DIGEST: u64 = 0x7bd2_fee4_a3ec_f051;
     /// A cloth falls over a cube that falls onto a still slab: the cloth drapes over the cube, the cube rests on the
     /// slab, each moved by its own force; the same bits every run (pinned on Linux, checked on Windows)
     #[test]

@@ -62,7 +62,10 @@ export class StudioTracer {
     this.pt.filterGlossyFactor = 0.25   // fewer fireflies from sharp highlights seen in rough surfaces
     // Open Image Denoise (Intel; oidn-webgpu) once the samples are in, guided by the tracer's albedo and normal: the
     // weights are served with the page (assets/oidn). 'complete' comes after it.
-    try { this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: new URL('oidn/rt_hdr_alb_nrm.tza', location.href).href })) } catch { /* no denoiser: the noisy frame */ }
+    // a film frame, not an interactive view: the denoiser in tiles of up to 2048 pixels a side, their size fixed (its
+    // adaptive tiling keeps each tile within a display frame and waits for the next frame between tiles: a 320×180
+    // frame took 37 s to denoise in the container's software WebGPU)
+    try { this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: new URL('oidn/rt_hdr_alb_nrm.tza', location.href).href, maxTileSize: 2048, dynamicTile: false } as any)) } catch { /* no denoiser: the noisy frame */ }
   }
 
   /** the environment as an equirect image (2048 × 1024, half float), from the PMREM, made once per environment */
@@ -121,8 +124,8 @@ export class StudioTracer {
     this.pt.reset()
     // accumulate until every pixel has its samples: the tracer says 'complete' (it builds and compiles first,
     // presenting nothing new meanwhile)
-    let done = false, stage = ''
-    const onDone = () => { done = true }, onProgress = (e: any) => { stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples + ' (' + e.samples.avg.toFixed(1) + ' avg, ' + e.samples.samplesPerSecond.toFixed(2) + '/s)' : ''} · last ${this.last ? Math.round(this.last.ms / 1000) + ' s (build ' + Math.round(this.last.build / 1000) + ' s)' : '-'}`) }
+    let done = false, stage = '', denoiseAt = 0
+    const onDone = () => { done = true }, onProgress = (e: any) => { if (e.stage === 'denoising' && !denoiseAt) denoiseAt = performance.now(); stage = e.stage; this.report?.(`${e.stage}${e.samples ? ' ' + Math.round(e.samples.min) + '/' + samples + ' (' + e.samples.avg.toFixed(1) + ' avg, ' + e.samples.samplesPerSecond.toFixed(2) + '/s)' : ''} · last ${this.last ? Math.round(this.last.ms / 1000) + ' s (build ' + Math.round(this.last.build / 1000) + ' s)' : '-'}`) }
     this.pt.addEventListener('complete', onDone); this.pt.addEventListener('progress', onProgress)
     const t0 = performance.now()
     try {
@@ -133,14 +136,15 @@ export class StudioTracer {
         if (dev?.queue?.onSubmittedWorkDone) await dev.queue.onSubmittedWorkDone(); else await new Promise<void>(r => requestAnimationFrame(() => r()))
       }
     } finally { this.pt.removeEventListener('complete', onDone); this.pt.removeEventListener('progress', onProgress) }
-    this.last = { ms: Math.round(performance.now() - t0), build, done, stage }
+    const end = performance.now()
+    this.last = { ms: Math.round(end - t0), build, done, stage, samples: Math.round((denoiseAt || end) - t0), denoise: denoiseAt ? Math.round(end - denoiseAt) : 0 }
   }
   /** the last frame (denoised when a denoiser ran) as linear light into a render target, sized to the frame */
   into(target: THREE.RenderTarget): void { this.pt.renderTo(target) }
   /** told the stage as it goes (a film shows it in the page title) */
   report: ((s: string) => void) | null = null
   /** the last frame: how long, whether it reached its samples, the stage it was in */
-  last: { ms: number; build: number; done: boolean; stage: string } | null = null
+  last: { ms: number; build: number; done: boolean; stage: string; samples?: number; denoise?: number } | null = null
 
   dispose(): void { this.pt.dispose(); this.envRT?.dispose(); this.formMesh?.geometry.dispose() }
 }

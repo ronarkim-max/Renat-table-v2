@@ -1276,17 +1276,25 @@ async function filmLane(el: HTMLElement, fps: number, width: number, height: num
         bytes = new Uint8Array(await (await new Promise<Blob>(r => c2.toBlob(b => r(b!), 'image/png'))).arrayBuffer())
       } else {
         t01 = Math.min(1, (i / fps) / dur)
+        const F0 = performance.now()
         paintLane(el)
         await settle()
+        const F1 = performance.now()
         const [yaw, pitch, tint, scale] = x.__studioArgs
         // path traced (mesh_view 0.1.31 path_samples > 0): the same frame, its light traced to that many samples
         const ps = Number(view?.surfaces[w.node]?.controls.find(c => c.id === 'path_samples')?.value ?? 0)
-        if (ps > 0) (x.__studio as StudioRenderer).traceReport = (st: string) => { document.title = `film ${i + 1}/${n} · ${st}` }
+        // (the title: the tracer's stage, and where the last frame's time went, settling and sending included)
+        const tt = (x.__studio as StudioRenderer).traceTimes, lastAll = x.__filmLast as Record<string, number> | undefined
+        const spent = lastAll ? ' · ' + Object.entries({ ...lastAll, ...tt }).map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}`).join(' ') : ''
+        if (ps > 0) (x.__studio as StudioRenderer).traceReport = (st: string) => { document.title = `film ${i + 1}/${n} · ${st}${spent}` }
         const url = ps > 0 ? await (x.__studio as StudioRenderer).trace(yaw, pitch, tint, scale, width, height, ps, 'image/png') : await (x.__studio as StudioRenderer).capture(yaw, pitch, tint, scale, width, height, 'image/png')
         bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0))
+        x.__filmLast = { settle: F1 - F0 }
       }
+      const P0 = performance.now()
       const r = await fetch(`/api/film/${start.id}/frame/${i}`, { method: 'POST', headers: { 'content-type': 'image/png', 'x-renat-human': '1' }, body: bytes })
       if (!r.ok) throw new Error((await r.json()).message)
+      if (x.__filmLast) x.__filmLast.send = performance.now() - P0
       info.textContent = `영상 ${i + 1}/${n} 프레임`
     }
     const done = await api(`/api/film/${start.id}/finish`, {})

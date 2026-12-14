@@ -807,8 +807,13 @@ export class StudioRenderer {
     this.tracing = true
     try { return await this.traceNow(yaw, pitch, tint, scale, width, height, samples, type) } finally { this.tracing = false }
   }
+  /** where a traced frame's time went (ms): the raster frame, reading the form back, the tracer (scene, samples,
+   *  denoising), the finish and the image — shown in a film's title, to find what to make faster */
+  traceTimes: Record<string, number> = {}
   private async traceNow(yaw: number, pitch: number, tint: number[] | undefined, scale: number, width: number, height: number, samples: number, type: string): Promise<string> {
+    const T0 = performance.now()
     if (this.drawNow(yaw, pitch, tint, scale, width, height)) { await this.smaaReady(); this.drawNow(yaw, pitch, tint, scale, width, height) }
+    const T1 = performance.now()
     if (!(this.renderer.backend as any).isWebGPUBackend || samples <= 0) return this.canvas.toDataURL(type)
     this.tracer ??= new StudioTracer(this.renderer)
     this.tracer.report = this.traceReport
@@ -843,6 +848,7 @@ export class StudioRenderer {
       const colours = !this.vertexColours ? null : this.boundCol ? await this.readBack(this.boundCol, count) : ((this.geo.getAttribute('color') as THREE.BufferAttribute | undefined)?.array as Float32Array | undefined)?.slice() ?? null
       form = { positions, normals, colours, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material: materials, groups }
     }
+    const T2 = performance.now()
     const meshes: THREE.Mesh[] = []
     if (this.solid) meshes.push(this.solid)
     if (this.floor.material !== this.shadowMat) meshes.push(this.floor)
@@ -858,7 +864,11 @@ export class StudioRenderer {
       this.tracePipe = p; this.tracePipeBloom = this.bloomOn
     }
     this.tracePipe.render()
-    return this.canvas.toDataURL(type)
+    const T3 = performance.now()
+    const url = this.canvas.toDataURL(type)
+    const L = this.tracer.last
+    this.traceTimes = { raster: Math.round(T1 - T0), read: Math.round(T2 - T1), scene: L?.build ?? 0, samples: L?.samples ?? 0, denoise: L?.denoise ?? 0, finish: Math.round(T3 - T2 - (L ? L.ms + L.build : 0)), image: Math.round(performance.now() - T3) }
+    return url
   }
   /** a part's material for the tracer: itself, or (with a law) a copy whose law reads the rest position from the uv
    *  channels — kept per law, as the form's is (a new graph recompiles the tracer's kernels) */
