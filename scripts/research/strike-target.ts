@@ -10,14 +10,16 @@ import { lowerAct, lowerActReady } from '../../src/core/act.ts'
 import { Session } from '../../src/host/session.ts'
 
 const [outPath, plate = 'brass', marble = 'glass'] = process.argv.slice(2)
+// scene variations (V2-IMPL-52: independent targets): drop height, ball radius, sideways speed (rolling), physics rate
+const H0 = Number(process.env.HEIGHT ?? 0.25), RB = Number(process.env.RADIUS ?? 0.02), VX = Number(process.env.VX ?? 0), HZ = Number(process.env.HZ ?? 60)
 const s = Session.create(join(tmpdir(), `strike-${process.pid}`), 'strike', 'Strike')
 const PIECE = `title "Strike"
 clock rate=200 duration=1.5 audio=48000
 platem = field_mesh(field="max(max(abs(p.x) - 0.15, abs(p.y) - 0.15), abs(p.z) - 0.01)", size=0.2, res=48)
-plate = mesh_view(sound="${plate}", resonance=1)
+plate = mesh_view(sound="${plate}", resonance=1, motion_hz=${HZ})
 platem -> plate.mesh
-ballm = field_mesh(field="length(p - vec3(0.0, 0.0, 0.25)) - 0.02", size=0.3, res=40)
-ball = mesh_view(motion="vec3(0.0, 0.0, -9.8)", bodies=pieces, bounce=0.2, friction=0.5, motion_hz=240, sound="${marble}")
+ballm = field_mesh(field="length(p - vec3(0.0, 0.0, ${H0})) - ${RB}", size=${Math.max(0.3, H0 + RB + 0.05)}, res=48)
+ball = mesh_view(motion="vec3(${VX} * (1.0 - step(0.05, t)) * 20.0, 0.0, -9.8)", bodies=pieces, bounce=0.2, friction=0.5, sound="${marble}")
 ballm -> ball.mesh
 ball.thing -> plate.with1
 w = world_sound(gain=1)

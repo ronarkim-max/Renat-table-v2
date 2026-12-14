@@ -1,12 +1,20 @@
 """
-The Table's inverse-design runs as experience records for RENAT AI (V2-IMPL-48): the same record shape as RENAT AI's
-experience registry (genesis/experience.py: id, kind, origin, task, family, split, rights, verification), without
-`hash`/`prev` — the registry chains them when it appends. Self-generated data only (Table-made targets, the Table's
-own scores); nothing of RENAT AI's private material.
+The Table's inverse-design runs as experience records for RENAT AI (V2-IMPL-48, corrected V2-IMPL-52): the same
+record shape as RENAT AI's experience registry (genesis/experience.py: id, kind, origin, task, family, split, rights,
+verification), without `hash`/`prev` — the registry chains them when it appends. Self-generated data only.
 
-Each record is one decision with its outcome: what was observed (strikes, slides), which structure was tried, how it
-was fitted (method, budget, wall time), what the Table scored when it played the result, how many of the target's
-peaks it kept — so a learner can learn which structure and which method to try next, not only the parameters.
+What each record says, and what it does not:
+  payload.input    — what a learner may condition on: the target's name, what the world observation gave (strikes
+                     and, in v3, slides) and at what resolution, the structure tried, the method and its budget.
+  payload.outcome  — what happened: the Table's score of the played program, the target's peaks it kept, wall time.
+  Nothing chosen from the outcomes of other records is in a record (the old `structure_kept` was the best score among
+  all arms of a target — an answer, not an input). The choice is a separate `evidence` record per target, marked as
+  derived from outcomes.
+Arm names were overloaded and are spelled out: in v2, C0..C2 / R0..R2 / Z0..Z2 are CMA-ES / random search / Adam
+from a uniform start with seeds 0..2 (all on the strikes-only structure); in v3, S0..S2 are structures 0..2 fitted by
+Adam (no seed: deterministic) and C2 is CMA-ES (seed 1) on structure 2.
+Independence: all targets are one physics scene (the same strike times and slides) with six material pairs; v2 and v3
+fit the same six sounds. `scene` says so; split holds out two material pairs, not two scenes.
   python3 scripts/research/export-experience.py <evidence-dir> > experience.jsonl
 """
 import json
@@ -14,34 +22,68 @@ import sys
 from pathlib import Path
 
 ev = Path(sys.argv[1])
-HOLDOUT = {"glass-glass", "cardboard-wood"}  # kept apart: a learner must not see these during training
-METHOD = {"P": "peaks only", "G": "adam, all parameters, from peaks", "H1": "adam, frequencies held at peaks",
-          "H": "adam, frequencies held, then joint fine-tune", "N": "nelder-mead from peaks", "S0": "adam, frequencies held",
-          "S1": "adam, frequencies held", "S2": "adam, frequencies held", "C2": "cma-es from peaks"}
-STRUCT = {"S0": "strikes -> modes", "S1": "strikes + slides*noise -> modes", "S2": "strikes + slides*noise -> modes + slides*noise -> band"}
+HOLDOUT = {"glass-glass", "cardboard-wood"}
+STRUCT = {0: "strikes -> modes", 1: "strikes + slides*noise -> modes", 2: "strikes + slides*noise -> modes + slides*noise -> band"}
+RIGHTS = {"license": "self-generated", "consent": "table-generated", "uses": ["reference", "analysis", "train"],
+          "derived_from": ["ThreeDWorld PyImpact material modes and scrape spectra (BSD-2-Clause, MIT 2020) - rung by the Table's foley",
+                           "Faust libraries pm.modeFilter / fi.resonbp (compiled programs; Faust library terms)",
+                           "faustax 343be21 (MIT / Apache-2.0) and Faust master-dev e141f80f2 NNX backend for fitting"]}
+OBS = {"physics_hz": 60, "time_resolution_s": round(1 / 60, 5), "strike_time": "start of its physics step (before V2-IMPL-50 sub-step time)",
+       "merging": "one contact per pair, kind and step (the fastest)", "scene": "strike-target: one glass/metal/... ball dropped on a plate; same physics for every material pair"}
+
+
+def arm_meaning(ver: str, arm: str) -> tuple[int, str, int | None]:
+    """(structure, method, seed)"""
+    if ver == "v2":
+        if arm in ("P",): return 0, "spectral peaks only (no fitting)", None
+        if arm == "G": return 0, "adam, all parameters, from peaks", None
+        if arm == "H1": return 0, "adam, frequencies held at peaks", None
+        if arm == "H": return 0, "adam, frequencies held, then joint fine-tune", None
+        if arm == "N": return 0, "nelder-mead from peaks", None
+        m = {"Z": "adam, all parameters, uniform random start", "R": "random search", "C": "cma-es from peaks"}[arm[0]]
+        return 0, m, int(arm[1:])
+    if arm == "C2": return 2, "cma-es from peaks", 1
+    return int(arm[1]), "adam, frequencies held at peaks", None
+
+
 out = []
 for ver in ("v2", "v3"):
     rep = json.loads((ev / f"report-{ver}.json").read_text())
     for tname, rec in rep["targets"].items():
+        best = None
         for arm, d in rec["arms"].items():
-            base = arm.rstrip("0123456789")
-            if arm[0] in "ZRC" and ver == "v2":
-                method = {"Z": "adam, all parameters, uniform start", "R": "random search", "C": "cma-es from peaks"}[arm[0]]
-            else:
-                method = METHOD.get(arm, METHOD.get(base, arm))
+            structure, method, seed = arm_meaning(ver, arm)
+            observed = {"strikes": rec["strikes"] if isinstance(rec["strikes"], int) else len(rec["strikes"]),
+                        "slide_segments": rec.get("slide_segments", 0 if ver == "v2" else None),
+                        "slides_in_observation": ver == "v3",
+                        **({"note": "v2 targets' observation lacked the slides (a bug in strike-target.ts asked for strikes only); the sound has them"} if ver == "v2" else {})}
             out.append({
                 "id": f"table-invdesign-{ver}-{tname}-{arm}",
-                "kind": "run", "origin": "simulation", "task": "inverse-design: a Table world's contact sound as an editable Faust instrument",
+                "kind": "run", "origin": "simulation",
+                "task": "inverse-design: a Table world's contact sound as an editable Faust instrument",
                 "family": "table.invdesign.modal", "split": "holdout" if tname in HOLDOUT else "train",
-                "rights": {"license": "self-generated", "consent": "table-generated", "uses": ["reference", "analysis", "train"]},
-                "verification": {"status": "passed", "by": "the Table played the fitted program (libfaust wasm) and scored it", "score": "mrstft log L1, lower is better"},
+                "rights": RIGHTS,
+                "verification": {"status": "passed", "by": "the fitted program played by the Table (libfaust wasm) and scored there",
+                                 "score": "multi-resolution log-magnitude STFT L1 against the target (lower is closer; not a quality judgement)"},
                 "payload": {
-                    "target": tname, "observed": {"strikes": rec.get("strikes"), "slide_segments": rec.get("slide_segments")},
-                    "structure": STRUCT.get(arm[:2], "strikes -> modes"), "modes": rep.get("modes"), "method": method,
-                    "budget": d.get("evals"), "wall_s": d.get("s"), "table_score": d["table"], "peaks_kept": d["kept"],
-                    "structure_kept": rec.get("structure_kept"), "seed": arm[-1] if arm[-1].isdigit() else None,
+                    "input": {"target": tname, "scene": "strike-target#1", "observation": {**OBS, **observed}, "modes": rep.get("modes"),
+                              "structure": structure, "structure_text": STRUCT[structure], "method": method, "seed": seed, "budget_steps_or_evals": d.get("evals")},
+                    "outcome": {"table_score": d["table"], "peaks_kept": d["kept"], "peaks_of": 16, "wall_s": d.get("s")},
                 },
-                "source": f"Renat-table-v2 evidence/invdesign-2026-12-14/report-{ver}.json",
+                "source": f"Renat-table-v2 evidence/invdesign-2026-12-14/report-{ver}.json arm {arm}",
+            })
+            if ver == "v3" and arm.startswith("S") and (best is None or d["table"] < best[1]):
+                best = (int(arm[1]), d["table"])
+        if ver == "v3" and best:
+            out.append({
+                "id": f"table-invdesign-v3-{tname}-selection", "kind": "evidence", "origin": "simulation",
+                "task": "structure selection over observed causes", "family": "table.invdesign.modal",
+                "split": "holdout" if tname in HOLDOUT else "train", "rights": RIGHTS,
+                "verification": {"status": "passed", "by": "lowest Table score among the Adam-fitted structures of this target",
+                                 "derived_from_outcomes": True},
+                "payload": {"target": tname, "selected_structure": best[0], "selected_score": best[1],
+                            "note": "derived from the outcomes of this target's S0..S2 runs: an answer, not an input"},
+                "source": "Renat-table-v2 evidence/invdesign-2026-12-14/report-v3.json",
             })
 for r in out:
     print(json.dumps(r, ensure_ascii=False, sort_keys=True))

@@ -381,6 +381,21 @@ fn handle(req: &Value) -> Result<Value, String> {
             RUNS.with(|r| { let mut r = r.borrow_mut(); r.push((id, live)); while r.len() > 8 { r.remove(0); } });
             Ok(json!({ "live": id }))
         }
+        "field_jax" => {
+            // the expression as a JAX function with its number literals as parameters (V2-IMPL-53); "values" back:
+            // the source with fitted numbers written in
+            let motion = req["motion"].as_bool() == Some(true);
+            let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };
+            let src = req["src"].as_str().unwrap_or("");
+            let e = if motion { renat_ir::compile_motion(src) } else { renat_ir::compile(src, ty) };
+            let e = match e { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };
+            if let Some(v) = req["values"].as_array() {
+                let lits: Vec<f32> = v.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
+                return Ok(json!({ "src": renat_ir::source_with(&e, &lits, motion) }))
+            }
+            let (f, lits) = renat_ir::jax_fn(&e, req["name"].as_str().unwrap_or("law"));
+            Ok(json!({ "py": f, "prelude": renat_ir::JAX_PRELUDE, "literals": lits }))
+        }
         "field" | "field_eval" => {
             let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };
             let e = match renat_ir::compile(req["src"].as_str().unwrap_or(""), ty) { Ok(e) => e, Err(e) => return Err(format!("at {}: {}", e.at, e.message)) };

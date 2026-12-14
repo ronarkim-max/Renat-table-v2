@@ -510,3 +510,117 @@ mod tape_tests {
         assert!(dish.tape.len() * 2 < dish.nodes, "shared parts once: {} of {}", dish.tape.len(), dish.nodes);
     }
 }
+
+// ------------------------------------------------------------------ the JAX backend (V2-IMPL-53)
+/// The expression as a JAX function — the language's third backend after the CPU tape and WGSL — so every law written
+/// in it (a shape, a surface, a light, a deformation, a force) can be differentiated and fitted. Every number literal
+/// becomes `k[i]` (in the order the source writes them; their values are returned), so a fit moves the numbers a person
+/// wrote, and `source_with` writes the fitted numbers back as an expression a person reads and edits. The function is
+/// `name(p, n, t, s, r, l, k)` over a batch: vectors are (..., 3) arrays, scalars (...); `noise`, `fbm` and `cells`
+/// use the same integer hash as the CPU and WGSL (`JAX_PRELUDE`). With `motion`, the second input is `v`.
+pub fn jax_fn(e: &Expr, name: &str) -> (String, Vec<f32>) {
+    assert!(!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()), "bad function name");
+    let mut lits = Vec::new();
+    let body = jx(&e.root, &mut lits);
+    let body = match e.ty { Ty::V3 => format!("_vec({body})"), Ty::F => format!("_sca({body})") };
+    (format!("def {name}(p, n, t, s, r, l, k):\n    return {body}\n"), lits)
+}
+/// The expression's source with its number literals replaced, in order, by `lits` (a fit written back).
+pub fn source_with(e: &Expr, lits: &[f32], motion: bool) -> String { let mut i = 0; src(&e.root, lits, &mut i, motion) }
+fn jx(n: &Node, lits: &mut Vec<f32>) -> String {
+    match n {
+        Node::Num(v) => { lits.push(*v); format!("k[{}]", lits.len() - 1) }
+        Node::Var(v) => match v { Var::P => "p".into(), Var::N => "n".into(), Var::T => "t".into(), Var::S(k) => format!("s[..., {k}]"), Var::Pi => "3.14159265358979".into(), Var::R => "r".into(), Var::L => "l".into() },
+        Node::Neg(a) => format!("(-{})", jx(a, lits)),
+        Node::Swz(a, k) => format!("({})[..., {k}]", jx(a, lits)),
+        Node::Bin(op, a, b) => {
+            let (ta, tb) = (ty_of(a), ty_of(b));
+            let (x, y) = (jx(a, lits), jx(b, lits));
+            let (x, y) = if ta == Ty::V3 && tb == Ty::F { (x, format!("_up({y})")) } else if ta == Ty::F && tb == Ty::V3 { (format!("_up({x})"), y) } else { (x, y) };
+            format!("({x} {op} {y})")
+        }
+        Node::Call(f, args) => {
+            let any_v = args.iter().any(|a| ty_of(a) == Ty::V3);
+            let mut a: Vec<String> = Vec::new();
+            for x in args { let c = jx(x, lits); a.push(if any_v && ty_of(x) == Ty::F && !matches!(f, Func::Pow | Func::Vec3 | Func::Step | Func::Smooth | Func::Mix | Func::Clamp) { format!("_up({c})") } else { c }) }
+            let up = |i: usize| if any_v && ty_of(&args[i]) == Ty::F { format!("_up({})", a[i]) } else { a[i].clone() };
+            match f {
+                Func::Sin => format!("jnp.sin({})", a[0]), Func::Cos => format!("jnp.cos({})", a[0]), Func::Tan => format!("jnp.tan({})", a[0]),
+                Func::Exp => format!("jnp.exp({})", a[0]), Func::Log => format!("jnp.log({})", a[0]), Func::Sqrt => format!("_sqrt({})", a[0]),
+                Func::Abs => format!("jnp.abs({})", a[0]), Func::Floor => format!("jnp.floor({})", a[0]), Func::Fract => format!("_fract({})", a[0]),
+                Func::Sign => format!("jnp.sign({})", a[0]), Func::Min => format!("jnp.minimum({}, {})", a[0], a[1]), Func::Max => format!("jnp.maximum({}, {})", a[0], a[1]),
+                Func::Pow => if any_v && ty_of(&args[1]) == Ty::F { format!("jnp.power({}, _up({}))", a[0], a[1]) } else { format!("jnp.power({}, {})", a[0], a[1]) },
+                Func::Clamp => format!("jnp.clip({}, {}, {})", up(0), up(1), up(2)),
+                Func::Mix => format!("_mix({}, {}, {})", up(0), up(1), up(2)),
+                Func::Step => format!("_step({}, {})", up(0), up(1)),
+                Func::Smooth => format!("_smooth({}, {}, {})", up(0), up(1), up(2)),
+                Func::Length => format!("_len({})", a[0]), Func::Dot => format!("jnp.sum({} * {}, axis=-1)", a[0], a[1]),
+                Func::Cross => format!("jnp.cross({}, {})", a[0], a[1]), Func::Normalize => format!("_norm({})", a[0]),
+                Func::Vec3 => format!("_vec3({}, {}, {})", a[0], a[1], a[2]),
+                Func::Noise => format!("rn_noise({})", a[0]), Func::Fbm => format!("rn_fbm({})", a[0]), Func::Cells => format!("rn_cells({})", a[0]),
+            }
+        }
+    }
+}
+fn src(n: &Node, lits: &[f32], i: &mut usize, motion: bool) -> String {
+    match n {
+        Node::Num(v) => { let x = lits.get(*i).copied().unwrap_or(*v); *i += 1; let s = format!("{:.6}", x); let s = s.trim_end_matches('0').to_string(); if s.ends_with('.') { format!("{s}0") } else { s } }
+        Node::Var(v) => match v { Var::P => "p".into(), Var::N => if motion { "v".into() } else { "n".into() }, Var::T => "t".into(), Var::S(k) => format!("s{}", k + 1), Var::Pi => "pi".into(), Var::R => "r".into(), Var::L => "l".into() },
+        Node::Neg(a) => format!("(-{})", src(a, lits, i, motion)),
+        Node::Swz(a, k) => format!("{}.{}", src(a, lits, i, motion), ["x", "y", "z"][*k as usize]),
+        Node::Bin(op, a, b) => { let x = src(a, lits, i, motion); let y = src(b, lits, i, motion); format!("({x} {op} {y})") }
+        Node::Call(f, args) => {
+            let name = FUNCS.iter().find(|x| x.1 == *f).map(|x| x.0).unwrap_or("?");
+            let a: Vec<String> = args.iter().map(|x| src(x, lits, i, motion)).collect();
+            format!("{name}({})", a.join(", "))
+        }
+    }
+}
+/// The helpers a `jax_fn` needs (once per module): broadcasting, safe roots, and the language's own noise.
+pub const JAX_PRELUDE: &str = r#"import jax.numpy as jnp
+def _up(x): return jnp.asarray(x)[..., None]
+def _vec(x):
+    x = jnp.asarray(x)
+    return x if x.ndim and x.shape[-1] == 3 else jnp.broadcast_to(_up(x), x.shape + (3,))
+def _sca(x): return jnp.asarray(x)
+def _sqrt(x): return jnp.sqrt(jnp.maximum(x, 0.0) + 1e-20)
+def _len(x): return jnp.sqrt(jnp.sum(x * x, axis=-1) + 1e-20)
+def _norm(x): return x / _up(_len(x))
+def _fract(x): return x - jnp.floor(x)
+def _mix(a, b, u): return a + (b - a) * u
+def _step(e, x): return jnp.where(x >= e, 1.0, 0.0)
+def _smooth(a, b, x):
+    u = jnp.clip((x - a) / (b - a), 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+def _vec3(a, b, c):
+    a, b, c = jnp.broadcast_arrays(jnp.asarray(a, jnp.float32), jnp.asarray(b, jnp.float32), jnp.asarray(c, jnp.float32))
+    return jnp.stack([a, b, c], axis=-1)
+def rn_hash(x, y, z):
+    u = lambda v: v.astype(jnp.int32).astype(jnp.uint32)
+    n = (u(x) * jnp.uint32(0x8da6b343)) ^ (u(y) * jnp.uint32(0xd8163841)) ^ (u(z) * jnp.uint32(0xcb1ab31f))
+    n = (n ^ (n >> 13)) * jnp.uint32(0x5bd1e995)
+    n = n ^ (n >> 15)
+    return (n & jnp.uint32(0x00ffffff)).astype(jnp.float32) / 16777215.0 * 2.0 - 1.0
+def rn_noise(q):
+    i = jnp.floor(q); f = q - i; u = f * f * (3.0 - 2.0 * f)
+    x, y, z = i[..., 0], i[..., 1], i[..., 2]
+    h = lambda dx, dy, dz: rn_hash(x + dx, y + dy, z + dz)
+    lx = lambda a, b: a + (b - a) * u[..., 0]
+    ly = lambda a, b: a + (b - a) * u[..., 1]
+    return ly(lx(h(0, 0, 0), h(1, 0, 0)), lx(h(0, 1, 0), h(1, 1, 0))) + (ly(lx(h(0, 0, 1), h(1, 0, 1)), lx(h(0, 1, 1), h(1, 1, 1))) - ly(lx(h(0, 0, 0), h(1, 0, 0)), lx(h(0, 1, 0), h(1, 1, 0)))) * u[..., 2]
+def rn_fbm(q):
+    s, w, f = 0.0, 1.0, 1.0
+    for k in range(5):
+        s = s + w * rn_noise(q * f + k * 17.13); w *= 0.5; f *= 2.0
+    return s / 1.9375
+def rn_cells(q):
+    i = jnp.floor(q); best = jnp.full(q.shape[:-1], 3.0)
+    for dz in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                c = i + jnp.array([dx, dy, dz], jnp.float32)
+                h = jnp.stack([rn_hash(c[..., 0], c[..., 1], c[..., 2]), rn_hash(c[..., 0] + 101, c[..., 1], c[..., 2]), rn_hash(c[..., 0], c[..., 1] + 211, c[..., 2])], -1) * 0.5 + 0.5
+                d = c + h - q
+                best = jnp.minimum(best, jnp.sum(d * d, -1))
+    return jnp.sqrt(best)
+"#;
