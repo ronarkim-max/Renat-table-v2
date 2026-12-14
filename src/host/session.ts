@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, normalize, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
-import { Engine, motionRequest, motionSignals, type RenderResult } from '../core/engine.ts'
+import { Engine, motionRequest, motionSignals, type RenderResult, type WorldPart } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, atomicWrite, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
@@ -583,6 +583,52 @@ export class Session extends EventEmitter {
     while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
     return out
   }
+  /**
+   * A world's contacts, each as it happened (mesh_view ≥ 0.1.35, a view whose world moves as bodies): when (s), the
+   * two things (world parts: 0 = the view's own form, then the joined things in order; −1 the floor or a still
+   * solid), strike or slide, how fast (m/s) and where — the same steps the view draws and sounds, for a person to
+   * inspect and for RENAT AI to observe (V2-IMPL-46). Only what is asked is returned: a time range, a least speed,
+   * one kind, one thing, at most `limit` (the hardest first when cut). Null when the view has no such world.
+   */
+  async worldEvents(nodeId: string, q: { from_s?: number; to_s?: number; min_speed?: number; kind?: 'strike' | 'slide'; thing?: number; limit?: number } = {}): Promise<{ hash: string; revision: number; hz: number; total: number; raw: number; things: { part: number; at: number[]; bodies: string; sound: string }[]; events: { t: number; kind: 'strike' | 'slide'; a: number; b: number; body_a: number; body_b: number; speed: number; at: [number, number, number] }[] } | null> {
+    const rust = this.rustEngine()
+    if (!rust) return null
+    const r = await this.render(), { content } = this.store.current
+    const node = content.nodes[nodeId], e = node ? this.store.registry.get(node.module) : undefined
+    if (!node || !e || !e.manifest.capabilities.includes('motion.collisions')) return null
+    const man = effectiveManifest(e.manifest, node)
+    const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
+    const mesh = (r.nodes[nodeId]?.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined
+    const req = motionRequest(man, node, mesh)
+    if (!req || (!req['rigid'] && !req['soft'] && !req['soft_world'])) return null
+    const key = `${r.hash}\u0000${nodeId}`
+    let a = this.eventsMemo.get(key)
+    const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
+    if (!a) {
+      const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
+      const o = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), events: true })
+      const b = Buffer.from(String(o.events ?? ''), 'base64'), u = new Uint8Array(b.byteLength); u.set(b)
+      a = { flat: new Float32Array(u.buffer, 0, u.byteLength >> 2), bodyThing: (o.body_thing as number[]) ?? [], raw: Number(o.raw_events ?? 0) }
+      this.eventsMemo.set(key, a)
+      while (this.eventsMemo.size > 4) this.eventsMemo.delete(this.eventsMemo.keys().next().value!)
+    }
+    const thingOf = (b: number) => (b < 0 ? -1 : a!.bodyThing[b] ?? -1)
+    let ev: { t: number; kind: 'strike' | 'slide'; a: number; b: number; body_a: number; body_b: number; speed: number; at: [number, number, number] }[] = []
+    for (let i = 0; i + 8 <= a.flat.length; i += 8) {
+      const f = a.flat, t = f[i]! / hz, kind = f[i + 3]! > 0.5 ? 'slide' as const : 'strike' as const, sp = f[i + 4]!
+      if ((q.from_s !== undefined && t < q.from_s) || (q.to_s !== undefined && t > q.to_s) || (q.min_speed !== undefined && sp < q.min_speed) || (q.kind && q.kind !== kind)) continue
+      const ta = thingOf(f[i + 1]!), tb = thingOf(f[i + 2]!)
+      if (q.thing !== undefined && ta !== q.thing && tb !== q.thing) continue
+      ev.push({ t: +t.toFixed(6), kind, a: ta, b: tb, body_a: f[i + 1]!, body_b: f[i + 2]!, speed: +sp.toFixed(4), at: [+f[i + 5]!.toFixed(4), +f[i + 6]!.toFixed(4), +f[i + 7]!.toFixed(4)] })
+    }
+    const total = ev.length, limit = Math.max(0, Math.floor(q.limit ?? 2000))
+    if (ev.length > limit) ev = [...ev].sort((x, y) => y.speed - x.speed).slice(0, limit).sort((x, y) => x.t - y.t)
+    const parts = mesh?.parts?.length ? mesh.parts : [{ at: [], body: undefined } as unknown as WorldPart]
+    const p = node.params as Record<string, unknown>
+    const things = parts.map((pt, i) => ({ part: i, at: pt.at, bodies: i === 0 ? String(p['bodies'] ?? 'points') : pt.body?.bodies ?? 'still', sound: i === 0 ? String(p['sound'] ?? '') : pt.body?.sound ?? '' }))
+    return { hash: r.hash, revision: this.store.current.head.revision, hz, total, raw: a.raw, things, events: ev }
+  }
+  private eventsMemo = new Map<string, { flat: Float32Array; bodyThing: number[]; raw: number }>()
   private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }

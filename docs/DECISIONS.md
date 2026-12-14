@@ -591,3 +591,17 @@ the box and leaves the bowl.
 - mesh_view 0.1.41: `sound` (what a thing is made of; aliases: porcelain, marble, brass, silk…), `resonance`,
   `sound_gain`, `ground_sound`, output `sounds`; new primitive `world_sound` (left, right). The test world (porcelain
   bowl, glass balls, a wooden box on stone) rings at −32 dB RMS, peak −6 dBFS: strikes, then rolling.
+
+### V2-IMPL-46 (2026-12-14) — A world's contacts observed one by one (`Session.worldEvents`, `GET /api/world-events`)
+
+- For the joint observation plan (docs/CREATIVE_INTELLIGENCE_EXECUTION.md §3, main): the contacts the world's physics
+  records (V2-IMPL-45) are now an observation, not only a sound — each contact's time (s, on the view's motion clock),
+  the two things (world parts as the work names them: 0 = the view's own form, then the joined things; −1 the floor or
+  a still solid), strike or slide, speed (m/s) and place, plus each thing's way of moving and material. Same steps the
+  view draws and sounds (one `motion_probe`, `events: true`), derived from the revision (cached per render hash).
+- Selective: a time range, a least speed, one kind, one thing, a limit (the hardest kept, in time order); raw and merged
+  counts both reported. Still Life: 353,916 raw contacts → 8,459 (one per pair, kind and step). A person reads the same
+  thing as the AI; no second graph, no AI-only path.
+- Still Life with Veil, final film (PC, 140cb48, 1280×720, 288 frames, 64 spp): 43.5 min, median 3.9 s a frame; one frame
+  336 s. At 18:17 the GPU was held at 100 % and 5.9 GB by another process (python.exe, not this work) — Lanterns waits
+  for it; nothing was stopped. The film's sound re-made from 4d14a50 (each contact rung, −20 LUFS for delivery).

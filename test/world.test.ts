@@ -82,4 +82,13 @@ test('mesh_view with1..with4 — a world of things: parts, one physical world, e
   if (process.env.FOLEY_WAV) (await import('node:fs')).writeFileSync(process.env.FOLEY_WAV, Buffer.from(Float32Array.from(Array.from(L).flatMap((v, i) => [v, R[i]!])).buffer))
   assert.ok(L.length > 3 * 40000 && rms(L) > 1e-4 && rms(R) > 1e-4, `the world sounds: ${L.length} ${rms(L)} ${rms(R)}`)
   assert.ok(L.every(Number.isFinite) && L.reduce((a, v) => Math.max(a, Math.abs(v)), 0) < 4, 'finite and bounded')
+  // each contact as it happened (V2-IMPL-46): the glass balls (thing 1) strike the porcelain bowl (thing 0); asked
+  // for only the strikes harder than 0.5 m/s
+  const ev = await s.worldEvents('bowl', { kind: 'strike', min_speed: 0.5 })
+  assert.ok(ev && ev.events.length >= 2 && ev.events.every(x => x.kind === 'strike' && x.speed >= 0.5), JSON.stringify(ev?.events.slice(0, 3)))
+  assert.deepEqual(ev!.things.map(x => x.sound), ['porcelain', 'glass', 'wood'])
+  assert.ok(ev!.events.some(x => (x.a === 1 && x.b === 0) || (x.a === 0 && x.b === 1)), 'a ball strikes the bowl')
+  assert.ok(ev!.events.every((x, i, a) => i === 0 || a[i - 1]!.t <= x.t) && ev!.events[0]!.t > 0, 'in time order, after the start')
+  const few = await s.worldEvents('bowl', { limit: 3 })
+  assert.equal(few!.events.length, 3); assert.ok(few!.total > 3 && few!.raw >= few!.total)
 })

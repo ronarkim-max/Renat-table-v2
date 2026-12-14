@@ -276,6 +276,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash, 'x-head-bytes': String(head.length) })
         return res.end(Buffer.concat([head, Buffer.from(r.poses.buffer, r.poses.byteOffset, r.poses.byteLength)]))
       }
+      if (req.method === 'GET' && p === '/api/world-events') {
+        // a world's contacts, each as it happened (Session.worldEvents): ?node=&from=&to=&min_speed=&kind=&thing=&limit=
+        const g = (k: string) => { const v = url.searchParams.get(k); return v === null || v === '' ? undefined : Number(v) }
+        const kind = url.searchParams.get('kind')
+        const r = await session.worldEvents(url.searchParams.get('node') ?? '', { from_s: g('from'), to_s: g('to'), min_speed: g('min_speed'), thing: g('thing'), limit: g('limit'), ...(kind === 'strike' || kind === 'slide' ? { kind } : {}) })
+        if (!r) return json(404, { error: 'no world that moves as bodies in this view' })
+        return json(200, r)
+      }
       if (req.method === 'GET' && p === '/api/lane') {
         // one signal output in detail over a window of the piece (fractions from..to), for a zoomed lane
         const q = url.searchParams, r = await session.render()
