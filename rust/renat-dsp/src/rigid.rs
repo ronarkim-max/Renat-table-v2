@@ -42,6 +42,13 @@ pub enum ThingKind { Pieces, Whole, Still }
 #[derive(Clone, Copy, Debug)]
 pub struct Thing { pub from: usize, pub count: usize, pub kind: ThingKind, pub bounce: f32, pub friction: f32, pub force: usize }
 
+/// A world whose ringing moves it (mesh_view 0.1.42 `ring_field`): every strike leaves its speed² as ringing in both
+/// bodies, which dies away as each one's material rings (`t60`, per body); the law — a force of p, v, t, s, r — is felt
+/// by every moving body with r the sound field where it is: Σ over the other ringing bodies of energy × the direction
+/// away from them / distance². Sound and motion are one loop in one step: a strike rings, the ringing pushes, the push
+/// strikes again.
+pub struct Ring { pub law: Expr, pub t60: Vec<f32>, pub energy: Vec<f32> }
+
 /// A contact as it happened (mesh_view 0.1.41): at a step, between bodies a and b (−1: the solid or the ground), a
 /// strike (its speed into each other) or a step of sliding (its speed along each other), where
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +93,8 @@ pub struct Rigid {
     force_of: Vec<usize>,
     /// record each contact (strikes and sliding) in `events`
     pub record: bool,
+    /// mesh_view 0.1.42: the world's ringing as a force (None: sound does not move it)
+    pub ring: Option<Ring>,
     pub events: Vec<Event>,
 }
 
@@ -504,7 +513,7 @@ impl Rigid {
         let params = IntegrationParameters { dt, ..Default::default() };
         Ok(Rigid { bodies, colliders, pipeline: PhysicsPipeline::new(), islands: IslandManager::new(), broad: DefaultBroadPhase::new(), narrow: NarrowPhase::new(),
             ij, mj: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), params, handles, owner, origin,
-            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt, force_of, record: false, events: Vec::new() })
+            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt, force_of, record: false, ring: None, events: Vec::new() })
     }
 
     /// The number of pieces.
@@ -562,6 +571,25 @@ impl Rigid {
                     if a.iter().all(|x| x.is_finite()) { body.add_force_at_point(Vector::new(a[0], a[1], a[2]) * (mass / 6.0), p, true) }
                 }
             }
+            // the world's ringing as a force (0.1.42): r = Σ others' energy × direction away from them / distance²
+            if let Some(ring) = &self.ring {
+                let cs: Vec<Vector> = self.handles.iter().map(|h| self.bodies[*h].center_of_mass()).collect();
+                for (b, h) in self.handles.iter().enumerate() {
+                    if self.bodies[*h].is_fixed() { continue }
+                    let mut r = Vector::ZERO;
+                    for (i, c) in cs.iter().enumerate() {
+                        let e = ring.energy.get(i).copied().unwrap_or(0.0);
+                        if i == b || e <= 0.0 { continue }
+                        let d = cs[b] - *c;
+                        let l2 = d.length_squared().max(1e-4);
+                        r += d * (e / (l2 * l2.sqrt()));
+                    }
+                    let body = &mut self.bodies[*h];
+                    let (c, v, mass) = (cs[b], body.linvel(), body.mass());
+                    let a = ring.law.eval(&Inputs { p: [c.x, c.y, c.z], n: [v.x, v.y, v.z], t, s: *s, r: [r.x, r.y, r.z], l: [0.0; 3] }).as_v3();
+                    if a.iter().all(|x| x.is_finite()) { body.add_force(Vector::new(a[0], a[1], a[2]) * mass, true) }
+                }
+            }
             // a moving solid where it is at the end of this step (its speed is the change)
             match &mut self.mover {
                 Some(Mover::Plane { kb, n0, se }) => {
@@ -614,6 +642,7 @@ impl Rigid {
                 // pieces lying against each other touch and part from step to step: only a contact that comes with
                 // some speed (5 cm/s) is a strike; a slower one stays touching without sounding
                 if sp < MIN_STRIKE { now.remove(&key); continue }
+                if let Some(ring) = &mut self.ring { for u in [a, b] { if u > 0 { if let Some(e) = ring.energy.get_mut(u as usize - 1) { *e += sp * sp } } } }
                 hits[k] += 1;
                 impact[k] += sp.max(0.0);
                 if struck[k] < 0 || sp > hardest[k] {
@@ -623,6 +652,7 @@ impl Rigid {
                 }
             }
             self.touching = now;
+            if let Some(ring) = &mut self.ring { for (e, t60) in ring.energy.iter_mut().zip(&ring.t60) { *e *= (-6.9078 * self.dt / t60.max(1e-3)).exp() } }
             // the centre of the points; the poses
             let mut sum = [0f64; 3];
             if let Some(ps) = poses.as_deref_mut() {

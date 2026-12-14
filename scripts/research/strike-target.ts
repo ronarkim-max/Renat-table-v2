@@ -34,7 +34,7 @@ const bad = Object.entries(out.nodes).filter(([, n]) => n.status !== 'ok' && n.s
 if (bad.length) { console.log(bad); process.exit(1) }
 const L = out.nodes['w']!.outputs['left'] as Float64Array
 writeFileSync(outPath!, Buffer.from(Float32Array.from(L).buffer))
-const ev = await s.worldEvents('plate', { kind: 'strike' })
+const ev = await s.worldEvents('plate')
 writeFileSync(outPath!.replace(/\.f32$/, '') + '.events.json', JSON.stringify(ev?.events ?? []))
 console.log(JSON.stringify({ samples: L.length, strikes: ev?.events.filter(e => e.kind === 'strike').slice(0, 4) }))
 s.close()

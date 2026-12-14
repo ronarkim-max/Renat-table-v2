@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, normalize, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
-import { Engine, motionRequest, motionSignals, type RenderResult, type WorldPart } from '../core/engine.ts'
+import { Engine, motionRequest, motionSignals, worldEventsKey, type RenderResult, type WorldPart } from '../core/engine.ts'
 import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, atomicWrite, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
@@ -590,7 +590,7 @@ export class Session extends EventEmitter {
    * inspect and for RENAT AI to observe (V2-IMPL-46). Only what is asked is returned: a time range, a least speed,
    * one kind, one thing, at most `limit` (the hardest first when cut). Null when the view has no such world.
    */
-  async worldEvents(nodeId: string, q: { from_s?: number; to_s?: number; min_speed?: number; kind?: 'strike' | 'slide'; thing?: number; limit?: number } = {}): Promise<{ hash: string; revision: number; hz: number; total: number; raw: number; things: { part: number; at: number[]; bodies: string; sound: string }[]; events: { t: number; kind: 'strike' | 'slide'; a: number; b: number; body_a: number; body_b: number; speed: number; at: [number, number, number] }[] } | null> {
+  async worldEvents(nodeId: string, q: { from_s?: number; to_s?: number; min_speed?: number; kind?: 'strike' | 'slide'; thing?: number; limit?: number } = {}): Promise<{ hash: string; revision: number; hz: number; total: number; raw: number; kept_strike_energy: number; reused: boolean; things: { part: number; at: number[]; bodies: string; sound: string }[]; events: { t: number; kind: 'strike' | 'slide'; a: number; b: number; body_a: number; body_b: number; speed: number; at: [number, number, number] }[] } | null> {
     const rust = this.rustEngine()
     if (!rust) return null
     const r = await this.render(), { content } = this.store.current
@@ -604,11 +604,15 @@ export class Session extends EventEmitter {
     const key = `${r.hash}\u0000${nodeId}`
     let a = this.eventsMemo.get(key)
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
+    let reused = !!a
     if (!a) {
       const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
-      const o = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), events: true })
+      // the render's own simulation when it kept its contacts (Engine.worldEvents); else simulate once more
+      const kept = this.engine.worldEvents.get(worldEventsKey({ cmd: 'motion_probe', ...req, from: 0, sig: Array.from(sig) }))
+      reused = !!kept
+      const o: Record<string, unknown> = kept ?? await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), events: true })
       const b = Buffer.from(String(o.events ?? ''), 'base64'), u = new Uint8Array(b.byteLength); u.set(b)
-      a = { flat: new Float32Array(u.buffer, 0, u.byteLength >> 2), bodyThing: (o.body_thing as number[]) ?? [], raw: Number(o.raw_events ?? 0) }
+      a = { flat: new Float32Array(u.buffer, 0, u.byteLength >> 2), bodyThing: (o.body_thing as number[]) ?? [], raw: Number(o.raw_events ?? 0), keptEnergy: Number(o.kept_strike_energy ?? 1) }
       this.eventsMemo.set(key, a)
       while (this.eventsMemo.size > 4) this.eventsMemo.delete(this.eventsMemo.keys().next().value!)
     }
@@ -626,9 +630,9 @@ export class Session extends EventEmitter {
     const parts = mesh?.parts?.length ? mesh.parts : [{ at: [], body: undefined } as unknown as WorldPart]
     const p = node.params as Record<string, unknown>
     const things = parts.map((pt, i) => ({ part: i, at: pt.at, bodies: i === 0 ? String(p['bodies'] ?? 'points') : pt.body?.bodies ?? 'still', sound: i === 0 ? String(p['sound'] ?? '') : pt.body?.sound ?? '' }))
-    return { hash: r.hash, revision: this.store.current.head.revision, hz, total, raw: a.raw, things, events: ev }
+    return { hash: r.hash, revision: this.store.current.head.revision, hz, total, raw: a.raw, kept_strike_energy: +a.keptEnergy.toFixed(4), reused, things, events: ev }
   }
-  private eventsMemo = new Map<string, { flat: Float32Array; bodyThing: number[]; raw: number }>()
+  private eventsMemo = new Map<string, { flat: Float32Array; bodyThing: number[]; raw: number; keptEnergy: number }>()
   private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }

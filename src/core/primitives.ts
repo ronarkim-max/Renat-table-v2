@@ -537,7 +537,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part; 0.1.40: world_field; 0.1.41: the world's own sound (sound, resonance, sound_gain, ground_sound; sounds)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part; 0.1.40: world_field; 0.1.41: the world's own sound (sound, resonance, sound_gain, ground_sound; sounds); 0.1.42: ring_field (the world's ringing as a force)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -691,6 +691,11 @@ const DEFS: Def[] = [
       { id: 'sound', type: 'string', default: '', update: 'live', modulatable: false },
       num('resonance', 1, [0.05, 8]), num('sound_gain', 1, [0, 8]),
       { id: 'ground_sound', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.42 a law no world had: what the world's ringing does to it. A force of p, v, t, s, r felt by every moving thing,
+      // r the sound field where it is — each other ringing thing's ringing (its strikes' speed², dying away as its
+      // `sound` material rings) along the way from it, over distance² — so `r * 3.0` pushes things from what rings,
+      // `-r` draws them to it, `vec3(0.0, 0.0, length(r))` lifts them. Strike → ring → push → strike: one loop, one step
+      { id: 'ring_field', type: 'string', default: '', update: 'live', modulatable: false },
       // 0.1.30: the air (studio): `fog` — the scene thickens with distance toward the air's colour (0 = clear);
       // `godrays` — the key light's shafts through the shadows (Three.js GodraysNode, fixed noise: the same frame
       // each time; 0 = none). Time ranges move them.

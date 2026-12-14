@@ -46,6 +46,8 @@ export function motionSignals(out: Record<string, unknown>, n: number, rate: num
  * force and solid, the collision values, the flags of the pinned version, the mesh at rest, dt and damping per
  * step and the steps per second (`hz`); `rigid` (mesh_view ≥ 0.1.20 bodies: pieces) moves each connected piece as one body; `soft` (≥ 0.1.28) the whole form as one soft body. Null when the node has no motion or no mesh.
  */
+/** The key of a world's simulation: its motion request without what is only asked of it (sound, events). */
+export function worldEventsKey(req: Record<string, unknown>): string { const { foley: _f, events: _e, ...rest } = req; return sha(JSON.stringify(rest)) }
 /** base64 little-endian f32 (the Rust engine's sound) */
 function f32Of(b64: string): Float32Array {
   const bin = typeof Buffer !== 'undefined' ? Buffer.from(b64, 'base64') : Uint8Array.from(atob(b64), c => c.charCodeAt(0))
@@ -71,9 +73,11 @@ export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: n
   const softWorlds = man.ports.some(q => q.id === 'with1') && !!(man.module.version && cmpVersion(man.module.version, '0.1.36') >= 0)
   // (a thing without a motion of its own still moves under the world's field if it is pieces, whole or soft; a view
   // of points stays still — a bowl is not blown away)
-  const kindOf = (b?: WorldPart['body']) => !b || (!b.motion.trim() && !field) ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : b.bodies === 'soft' && softWorlds ? 'soft' : 'still'
+  // (0.1.42: under a ring_field a thing of pieces, a whole or soft is moved by the world's ringing even without a force of its own)
+  const ring = String(p['ring_field'] ?? '').trim()
+  const kindOf = (b?: WorldPart['body']) => !b || (!b.motion.trim() && !field && !(ring && b.bodies !== 'points')) ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : b.bodies === 'soft' && softWorlds ? 'soft' : 'still'
   const parts = Array.isArray(mesh?.parts) && mesh!.parts.length > 1 && (p['bodies'] !== 'soft' || softWorlds) ? mesh!.parts : null
-  let things: Record<string, unknown>[] | undefined = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: kindOf(q.body) === 'still' ? '' : withField(q.body?.motion.trim() ?? ''), ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
+  let things: Record<string, unknown>[] | undefined = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, sound: q.body?.sound ?? '', src: kindOf(q.body) === 'still' ? '' : withField(q.body?.motion.trim() ?? ''), ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
   // 0.1.38: a soft form alone is a world of one soft thing (Jolt, the worlds' matter: limp drapes, cloth kept off thin
   // edges) — one soft path; works pinned to older versions keep the soft forms' own run
   if (!things && p['bodies'] === 'soft' && motion && mesh?.vertices?.length && man.module.version && cmpVersion(man.module.version, '0.1.38') >= 0)
@@ -85,7 +89,7 @@ export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: n
   const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60)))
   const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz)), fl = motionFlags(man)
   const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
-  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' && !softWorld ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(softWorld ? { soft_world: true, things } : p['bodies'] === 'pieces' || p['bodies'] === 'whole' || worldMoves ? { rigid: true, ...(things && worldMoves ? { things } : p['bodies'] === 'whole' ? { things: [{ from: 0, count: mesh.vertices.length, bodies: 'whole', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion }] } : {}), ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
+  return { src: motion, ...(ring ? { ring_field: ring } : {}), ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' && !softWorld ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(softWorld ? { soft_world: true, things } : p['bodies'] === 'pieces' || p['bodies'] === 'whole' || worldMoves ? { rigid: true, ...(things && worldMoves ? { things } : p['bodies'] === 'whole' ? { things: [{ from: 0, count: mesh.vertices.length, bodies: 'whole', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion }] } : {}), ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
 }
 
 export interface NodeResult {
@@ -233,6 +237,8 @@ export class Engine {
    * synchronously). Set by the host; without it a view whose motion has a solid fails (it needs Rust anyway).
    */
   motionProbe: ((req: Record<string, unknown>) => { hits: number[]; impact: number[] }) | null = null
+  /** the contacts of the worlds the last renders simulated, by their motion request (worldEventsKey) */
+  worldEvents = new Map<string, { events: string; body_thing: number[]; raw_events: number; kept_strike_energy: number }>()
   private motionMemo = new Map<string, { hits: number[]; impact: number[] }>()  // also field_mesh (any synchronous Rust engine call)
 
   /** mesh_view ≥ 0.1.7 (motion.collisions): hits and impact from the same steps the view draws. */
@@ -270,7 +276,11 @@ export class Engine {
     const foley = wantSound && (own.sound || mesh.parts?.some(q => q.body?.sound)) ? { foley: {
       things: Array.isArray(mesh.parts) && mesh.parts.length > 1 ? mesh.parts.map((q, i) => i === 0 ? { material: own.sound, resonance: own.resonance, gain: own.sound_gain } : sounding(q.body)) : [{ material: own.sound, resonance: own.resonance, gain: own.sound_gain }],
       ground: String(p['ground_sound'] ?? '').trim(), rate: AUDIO, n: na, forward: [-Math.cos(yaw), -Math.sin(yaw)] } } : {}
-    const req = { cmd: 'motion_probe', ...motionRequest(man, node, mesh)!, ...foley, from: 0, sig }
+    const mreq = motionRequest(man, node, mesh)!
+    // a world that moves as bodies also keeps its contacts one by one (V2-IMPL-48): the observation reads them from
+    // this same simulation (Session.worldEvents), not from a second one
+    const isWorld = !!(mreq['rigid'] || mreq['soft'] || mreq['soft_world'])
+    const req = { cmd: 'motion_probe', ...mreq, ...foley, ...(isWorld ? { events: true } : {}), from: 0, sig }
     const rk = sha(JSON.stringify(req))
     let r = this.motionMemo.get(rk)
     if (r) { this.motionMemo.delete(rk); this.motionMemo.set(rk, r) }
@@ -299,6 +309,11 @@ export class Engine {
       for (let c = 0; c < n; c++) { if (last[c]! >= 0) at = last[c]!; if (at >= 0) { cx[c] = ce[at * 3]!; cy[c] = ce[at * 3 + 1]!; cz[c] = ce[at * 3 + 2]! } }
     }
     const fl2 = r as unknown as { foley_l?: string; foley_r?: string }
+    const ev = r as unknown as { events?: string; body_thing?: number[]; raw_events?: number; kept_strike_energy?: number }
+    if (isWorld && typeof ev.events === 'string') {
+      this.worldEvents.set(worldEventsKey({ cmd: 'motion_probe', ...mreq, from: 0, sig }), { events: ev.events, body_thing: ev.body_thing ?? [], raw_events: ev.raw_events ?? 0, kept_strike_energy: ev.kept_strike_energy ?? 1 })
+      while (this.worldEvents.size > 8) this.worldEvents.delete(this.worldEvents.keys().next().value!)
+    }
     if (wantSound) (centre as Record<string, unknown>)['sounds'] = { rate: AUDIO, left: fl2.foley_l ? f32Of(fl2.foley_l) : new Float32Array(0), right: fl2.foley_r ? f32Of(fl2.foley_r) : new Float32Array(0) }
     return { hits, impact, ...centre }
   }

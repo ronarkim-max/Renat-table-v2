@@ -42,6 +42,15 @@ fn surface_of(material: usize) -> usize {
     SURFACES.iter().position(|x| *x == s).unwrap_or(0)
 }
 
+/// How long a thing of this material and size rings (s): its modes' 60 dB decay times, weighted by their onset power
+/// (the ring a strike leaves in it; mesh_view 0.1.42 `ring_field` lets that ringing push the world)
+pub fn ring_time(material: usize, extent: f32) -> f32 {
+    let m = &MODES[material.min(MODES.len() - 1)][size_class(extent)];
+    let (mut w, mut s) = (0f64, 0f64);
+    for (_, op, rt) in m { let p = 10f64.powf(*op as f64 / 10.0); w += p; s += p * *rt as f64 }
+    if w > 0.0 { (s / w) as f32 } else { 0.1 }
+}
+
 /// a small deterministic generator (xorshift64*), and normal variates (Box–Muller)
 struct Rng(u64);
 impl Rng {

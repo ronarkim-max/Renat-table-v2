@@ -280,6 +280,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let (things, forces) = things_of(&req, &e)?;
                 let mut rg = renat_dsp::rigid::Rigid::world(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt, joints_of(&req), &things)?;
                 rg.record = req["foley"].is_object() || req["events"].as_bool() == Some(true);
+                if let Some(src) = req["ring_field"].as_str().filter(|x| !x.trim().is_empty()) { rg.ring = Some(ring_of(src, &req, &rg.owner, &rest, &things)?) }
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
                 let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
@@ -463,6 +464,25 @@ fn foley_into(out: &mut Value, req: &Value, events: &[renat_dsp::rigid::Event], 
     out["contacts"] = json!([contacts.iter().filter(|e| !e.slide).count(), contacts.iter().filter(|e| e.slide).count(), events.len()]);
     Ok(())
 }
+/// The world's ringing as a force (mesh_view 0.1.42): the law, and how long each body rings (its thing's `sound`
+/// material at its size; a body of no material rings a tenth of a second)
+fn ring_of(src: &str, req: &Value, owner: &[u32], rest: &[f32], things: &[renat_dsp::rigid::Thing]) -> Result<renat_dsp::rigid::Ring, String> {
+    let law = renat_ir::compile_motion(src).map_err(|e| format!("ring_field at {}: {}", e.at, e.message))?;
+    if renat_ir::uses_neighbours(&law) { return Err("ring_field is a force of p, v, t, s, r (not l)".into()) }
+    let spec = req["things"].as_array().cloned().unwrap_or_default();
+    let nb = owner.iter().map(|&b| b as usize + 1).max().unwrap_or(0);
+    let (mut lo, mut hi, mut tk) = (vec![[f32::MAX; 3]; nb], vec![[f32::MIN; 3]; nb], vec![usize::MAX; nb]);
+    for (i, &b) in owner.iter().enumerate() {
+        let b = b as usize;
+        if tk[b] == usize::MAX { tk[b] = things.iter().position(|t| i >= t.from && i < t.from + t.count).unwrap_or(0) }
+        for j in 0..3 { lo[b][j] = lo[b][j].min(rest[3 * i + j]); hi[b][j] = hi[b][j].max(rest[3 * i + j]) }
+    }
+    let t60 = (0..nb).map(|b| {
+        let m = spec.get(tk[b]).and_then(|t| t["sound"].as_str()).and_then(renat_dsp::foley::material);
+        m.map(|m| renat_dsp::foley::ring_time(m, (0..3).map(|j| (hi[b][j] - lo[b][j]).max(0.0)).sum())).unwrap_or(0.1)
+    }).collect();
+    Ok(renat_dsp::rigid::Ring { law, t60, energy: vec![0.0; nb] })
+}
 /// One contact per pair, kind and step (a manifold's points, a soft thing's many touches: the hardest of them), in
 /// time order
 fn merged(events: &[renat_dsp::rigid::Event]) -> Vec<renat_dsp::rigid::Event> {
@@ -486,6 +506,11 @@ fn events_into(out: &mut Value, events: &[renat_dsp::rigid::Event], owner: &[u32
     out["events"] = json!(b64_f32(&flat));
     out["body_thing"] = json!(thing);
     out["raw_events"] = json!(events.len());
+    // what merging keeps: the share of the raw contacts' summed speed² (strikes) that the kept ones carry
+    let e2 = |v: &mut dyn Iterator<Item = f32>| v.map(|x| (x * x) as f64).sum::<f64>();
+    let raw2 = e2(&mut events.iter().filter(|e| !e.slide).map(|e| e.speed));
+    let kept2 = e2(&mut m.iter().filter(|e| !e.slide).map(|e| e.speed));
+    out["kept_strike_energy"] = json!(if raw2 > 0.0 { kept2 / raw2 } else { 1.0 });
 }
 fn b64_f32(x: &[f32]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
