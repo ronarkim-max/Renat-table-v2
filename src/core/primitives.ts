@@ -506,7 +506,9 @@ const DEFS: Def[] = [
   {
     // Plaits (Mutable Instruments, Emilie Gillet, MIT): 24 synthesis engines in one voice — each with three timbre
     // controls (harmonics, timbre, morph), a strike (trigger) through its own low-pass gate (decay, colour) or a level
-    // (a VCA), an out and an aux (each engine's second voice: a sub, a variant, a raw signal). Rendered by the Rust
+    // (a VCA), an out and an aux (each engine's second voice: a sub, a variant, a raw signal). The six-operator FM
+    // engines read the trigger as a gate — a key held down (their DX envelopes release when it falls: a one-sample
+    // pulse is all but silent); the others strike on its rising edge. Rendered by the Rust
     // engine at 48 kHz: the whole piece at once in a batch render, block by block in its realtime plan (export, the
     // native player); the browser's own audio thread cannot run it
     name: 'macro_voice', title: 'Macro voice (Plaits)', kernel: MacroVoice, capabilities: ['signal.generate', 'dsp.native'], stateful: false,
