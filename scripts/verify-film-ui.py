@@ -32,7 +32,7 @@ try:
         pg = b.new_page(viewport={"width": 1500, "height": 1100})
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(launch); pg.wait_for_selector(".lane.mesh .film-button", timeout=60000)
+        pg.goto(launch); pg.wait_for_selector(".lane.mesh .film-button", timeout=int(arg("--wait-ms", "60000")))
         before = head(); time.sleep(3)
         t0 = time.time()
         node = arg("--node", "show")

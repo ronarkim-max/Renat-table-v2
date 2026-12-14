@@ -1399,7 +1399,10 @@ function paintLane(el: HTMLElement) {
         const c = viewControls(w.node)
         const shape = shapeOf(w.node), f = shape ? fieldFor(shape, () => paintLane(el)) : null
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
-        const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', (mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}${mo.friction > 0 ? `&friction=${mo.friction}` : ''}` : '') + (mo.spacing > 0 ? `&spacing=${mo.spacing}${mo.moving && !mo.solid ? '&moving=1' : ''}` : '') + (mo.rev ? `&rev=${mo.rev}` : '')) : null
+        // (0.1.43 bodies = field: `motion` is the field's law, not a force — the surface is drawn from the host's frames,
+        // never pushed by the GPU motion kernel)
+        const livingField = view?.surfaces[w.node]?.controls.find(x => x.id === 'bodies')?.value === 'field'
+        const mo = motionOf(w.node), fm = mo && !livingField ? fieldFor(mo.src, () => paintLane(el), 'motion', (mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}${mo.friction > 0 ? `&friction=${mo.friction}` : ''}` : '') + (mo.spacing > 0 ? `&spacing=${mo.spacing}${mo.moving && !mo.solid ? '&moving=1' : ''}` : '') + (mo.rev ? `&rev=${mo.rev}` : '')) : null
         const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
         let sw = f && 'wgsl' in f ? f.wgsl : ''
         const cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
@@ -1408,7 +1411,8 @@ function paintLane(el: HTMLElement) {
         sw = worldShape(w.node, m as unknown as { parts?: { at: number[]; from: number; count: number }[] }, sw, () => paintLane(el))
         // a crowd's size bound (rust/renat-ir motion.rs CROWD_MAX): larger forms do not move
         const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
-        if (mo && mw && !tooMany) { if (mo.pieces) poseLaneMotion(el, st, w.node, mo.hz, m); else stepLaneMotion(el, st, w.node, mw, mo, m) }
+        if (mo && livingField) poseLaneMotion(el, st, w.node, mo.hz, m)
+        else if (mo && mw && !tooMany) { if (mo.pieces) poseLaneMotion(el, st, w.node, mo.hz, m); else stepLaneMotion(el, st, w.node, mw, mo, m) }
         const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw + c.turn * 2 * Math.PI + (c.orbit * Math.PI) / 180, camPitch(v.pitch, c.tilt), hueTint(c.hue), c.scale, field)
         else st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)

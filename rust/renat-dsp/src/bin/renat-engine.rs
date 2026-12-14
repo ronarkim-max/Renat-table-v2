@@ -272,7 +272,8 @@ fn handle(req: &Value) -> Result<Value, String> {
                 }
                 let z = vec![0u32; sig.len()];
                 let mut out = json!({ "hits": z, "impact": vec![0f32; sig.len()], "centre": means.iter().flatten().collect::<Vec<_>>(), "field_means": means.iter().flatten().collect::<Vec<_>>() });
-                if want { out["soft_frames"] = json!(frames); out["every"] = json!(every) }
+                // (binary: a field's frames are vertices × frames — 10k × 600 as JSON numbers ran the host out of memory)
+                if want { out["soft_frames_b64"] = json!(b64_f32(&frames)); out["every"] = json!(every) }
                 return Ok(out)
             }
             if req["soft"].as_bool() == Some(true) {

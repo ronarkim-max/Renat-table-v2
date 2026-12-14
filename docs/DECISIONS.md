@@ -818,3 +818,11 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   Stitch learned `(union torus ?)`, a habit of the failures. Abstraction quality is bounded by the wake solutions; the
   promotion gate kept the library empty, as it should. Next: wake solutions good enough to learn from (subtractions
   found from where the normals point inward), more shapes per concept, concepts with parameters shared across parts.
+- (Same day, found by filming Living Skin) A field's per-vertex frames went as JSON numbers: 12,944 vertices × 600
+  frames ran the host out of memory, and the film drew a stretched skin; they now go as base64 f32 (`soft_frames_b64`)
+  into one Float32Array. And the studio compiled the view's `motion` into its GPU force kernel — for a field that is the
+  state's law (×480), so the GPU pushed every vertex as by a force and the skin flew off; a field is drawn from the
+  host's frames only. scripts/trials/living-skin.ts (an experimental work): falling stones' strikes, heard as stone
+  on slate, feed a Gray–Scott skin on a second form (feed rises with the strikes); its living matter is heard as a drone
+  that thickens as it fills — physics → sound → field → form → sound through the graph's own edges. The field moves the
+  surface (relief), not yet its colour.
