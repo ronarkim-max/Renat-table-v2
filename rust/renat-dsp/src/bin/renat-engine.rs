@@ -451,14 +451,20 @@ fn foley_into(out: &mut Value, req: &Value, events: &[renat_dsp::rigid::Event], 
         Some(Sounding { material: m, extent: ext.iter().sum(), mass, resonance: t["resonance"].as_f64().unwrap_or(1.0) as f32, gain: 0.05 * t["gain"].as_f64().unwrap_or(1.0) as f32 })
     }).collect();
     let ground = material(f["ground"].as_str().unwrap_or("")).map(|m| Sounding { material: m, extent: 5.0, mass: 1e4, resonance: 1.0, gain: 0.05 });
-    let contacts: Vec<Contact> = events.iter().map(|e| Contact { t: e.step as f64 * dt as f64, a: e.a, b: e.b, slide: e.slide, speed: e.speed, dur: dt, p: e.p }).collect();
+    // one contact per pair, kind and step (a manifold's points, a soft thing's many touches: the hardest of them)
+    let mut one = std::collections::BTreeMap::<(u32, i32, i32, bool), &renat_dsp::rigid::Event>::new();
+    for e in events {
+        let k = (e.step as u32, e.a.min(e.b), e.a.max(e.b), e.slide);
+        match one.get(&k) { Some(o) if o.speed >= e.speed => {}, _ => { one.insert(k, e); } }
+    }
+    let contacts: Vec<Contact> = one.values().map(|e| Contact { t: e.step as f64 * dt as f64, a: e.a, b: e.b, slide: e.slide, speed: e.speed, dur: dt, p: e.p }).collect();
     let rate = f["rate"].as_f64().unwrap_or(48000.0);
     let n = f["n"].as_u64().unwrap_or(0) as usize;
     let fw = f["forward"].as_array().map(|a| [a.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, a.get(1).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32]).unwrap_or([0.0, 1.0]);
     let (l, r) = render(&bodies, ground.as_ref(), &contacts, rate, n, fw);
     out["foley_l"] = json!(b64_f32(&l));
     out["foley_r"] = json!(b64_f32(&r));
-    out["contacts"] = json!([events.iter().filter(|e| !e.slide).count(), events.iter().filter(|e| e.slide).count()]);
+    out["contacts"] = json!([contacts.iter().filter(|e| !e.slide).count(), contacts.iter().filter(|e| e.slide).count(), events.len()]);
     Ok(())
 }
 fn b64_f32(x: &[f32]) -> String {

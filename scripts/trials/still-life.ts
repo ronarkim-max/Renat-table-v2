@@ -13,8 +13,8 @@
  * Made with: field-language forms (a rounded slab, a hemispherical shell, five spheres), `sheet` for the silk,
  * forces written per thing (each marble released at its own moment by its rest height; the silk released at 6.5 s
  * into a slow fall with air drag), brass and silk as surface laws (hammer dents from Worley cells, a satin weave),
- * glass matter (transmission, ior 1.5), a photographer's dark-field stage, Faust (glass and brass modes rung by the
- * marble struck; the silk's hush), a slow orbit, path traced frames (three-gpu-pathtracer + Open Image Denoise).
+ * glass matter (transmission, ior 1.5), a photographer's dark-field stage, each thing's own sound (every contact rung
+ * through its material's measured modes: mesh_view 0.1.41) and a Faust hush under the silk, a slow orbit, path traced frames (three-gpu-pathtracer + Open Image Denoise).
  *   node scripts/trials/still-life.ts <dir>        RENAT_PATH_SAMPLES (default 0: raster) for a traced film
  */
 import { lowerAct, lowerActReady } from '../../src/core/act.ts'
@@ -45,23 +45,17 @@ const DRAPE = 'vec3(0.8 * sin(1.3 * t + p.y * 2.0), 0.3, -9.8) * step(5.0, t) - 
 const CRIMSON = 'vec3(0.13, 0.004, 0.012) * (0.85 + 0.15 * fbm(p * 7.0))'
 const FLOOR = 'vec3(0.006, 0.006, 0.007) * (0.8 + 0.2 * fbm(p * 1.5))'
 
-// each thing its own voice (struck_part, mesh_view 0.1.39): a marble struck rings as glass (pitch from the body) in
-// a brass bowl (the bowl's low modes with it); the silk's touches are a hush of filtered noise
-const RING = `import("stdfaust.lib");
-piece = hslider("piece",0,0,4000,1);
+// each thing its own sound (mesh_view 0.1.41): every strike and every slide of every thing rung through the measured
+// modes of what it is made of (brass bowl, glass marbles, slate plinth; the silk's touches as fabric) — not one signal
+// voiced by hand. A hush of air under the silk's fall (the silk's touches, struck_part 3) stays a Faust voice, laid over the world's sound.
+const HUSH = `import("stdfaust.lib");
 part = hslider("part",0,0,8,1);
 d = hslider("density",0,0,100000,0.01);
 v = hslider("vel",0.5,0,1,0.001);
-f = 1500 * pow(2, (piece % 7) / 7);
-strike = (no.noise : abs) > (1 - min(d, 3) * ${CR / AR});
-glassy = strike * v * (part == 2);
-glass = glassy : pm.modalModel(4, (f, f*2.32, f*4.25, f*6.63), (1.6, 0.9, 0.5, 0.3), (1, 0.5, 0.3, 0.15)) * 0.03;
-brass = glassy : pm.modalModel(5, (392, 392*2.71, 392*5.15, 392*8.2, 392*11.6), (6.0, 4.0, 2.6, 1.6, 1.0), (1, 0.7, 0.45, 0.3, 0.2)) * 0.02;
-hush = no.noise * (d * 0.002 * (part == 3) : min(1) : si.smooth(0.9992)) : fi.resonbp(700 + 1400 * v, 0.8, 1) * 2.4;
-process = glass + brass + hush <: _, _;`
+hush = no.noise * (d * 0.002 * (part == 3) : min(1) : si.smooth(0.9992)) : fi.resonbp(700 + 1400 * v, 0.8, 1) * 1.2;
+process = _, _, (hush <: _, _) :> _, _;`
 const ROOM = `import("stdfaust.lib");
-process = _,_ <: (*(0.7),*(0.7)), (re.zita_rev1_stereo(40, 200, 6000, 3.4, 2.8, 48000) : *(0.32),*(0.32)) :> _,_;`
-
+process = _,_ <: (*(0.75),*(0.75)), (re.zita_rev1_stereo(40, 200, 6000, 3.4, 2.8, 48000) : *(0.3),*(0.3)) :> _,_;`
 const SAMPLES = Number(process.env.RENAT_PATH_SAMPLES ?? 0)
 const PIECE = `title "Still Life with Veil"
 clock rate=${CR} duration=${DUR} audio=${AR}
@@ -69,23 +63,26 @@ slab = field_mesh(field=${JSON.stringify(PLINTH)}, size=0.5, res=96, simplify=0.
 bowlm = field_mesh(field=${JSON.stringify(BOWL)}, size=0.26, res=112, simplify=0.0003)
 marblesm = field_mesh(field=${JSON.stringify(MARBLES)}, size=1.4, res=128, simplify=0.0004)
 silkm = sheet(width=1.5, length=1.5, cells=60, height=2.2)
-bowl = mesh_view(render="studio", roughness=0.24, metalness=1, clearcoat=0, surface=${JSON.stringify(BRASS)}, bump=${JSON.stringify(DENTS)}, bounce=0.25, friction=0.4)
+bowl = mesh_view(render="studio", roughness=0.24, metalness=1, clearcoat=0, surface=${JSON.stringify(BRASS)}, bump=${JSON.stringify(DENTS)}, bounce=0.25, friction=0.4, sound="brass", resonance=1.6)
 bowlm -> bowl.mesh
-marbles = mesh_view(motion=${JSON.stringify(DROP)}, bodies=pieces, bounce=0.35, friction=0.3, render="studio", roughness=0.02, metalness=0, clearcoat=0, transmission=1, ior=1.5, thickness=0.06, surface=${JSON.stringify(GLASS_TINT)})
+marbles = mesh_view(motion=${JSON.stringify(DROP)}, bodies=pieces, bounce=0.35, friction=0.3, render="studio", roughness=0.02, metalness=0, clearcoat=0, transmission=1, ior=1.5, thickness=0.06, surface=${JSON.stringify(GLASS_TINT)}, sound="glass")
 marblesm -> marbles.mesh
-silk = mesh_view(motion=${JSON.stringify(DRAPE)}, bodies=soft, limp=12, stretch=0.3, bounce=0, friction=0.7, render="studio", roughness=0.5, metalness=0, clearcoat=0, sheen=0.12, surface=${JSON.stringify(CRIMSON)})
+silk = mesh_view(motion=${JSON.stringify(DRAPE)}, bodies=soft, limp=12, stretch=0.3, bounce=0, friction=0.7, render="studio", roughness=0.5, metalness=0, clearcoat=0, sheen=0.12, surface=${JSON.stringify(CRIMSON)}, sound="silk", sound_gain=0.5)
 silkm -> silk.mesh
-show = mesh_view(solid="p.z + 0.3", damping=0.05, motion_hz=120, render="studio", environment=stage, roughness=0.7, metalness=0, clearcoat=0.1, surface=${JSON.stringify(SLATE)}, bump=${JSON.stringify(SLATE_B)}, floor_surface=${JSON.stringify(FLOOR)}, exposure=1.15, gi=4, reflect=1, tilt=-16, orbit=-30, vignette=0.55, film_grain=0.1, bloom=0.12, path_samples=${SAMPLES})
+show = mesh_view(solid="p.z + 0.3", damping=0.05, motion_hz=120, render="studio", environment=stage, roughness=0.7, metalness=0, clearcoat=0.1, surface=${JSON.stringify(SLATE)}, bump=${JSON.stringify(SLATE_B)}, floor_surface=${JSON.stringify(FLOOR)}, exposure=1.15, gi=4, reflect=1, tilt=-16, orbit=-30, vignette=0.55, film_grain=0.1, bloom=0.12, path_samples=${SAMPLES}, sound="slate", ground_sound="stone")
 slab -> show.mesh
 bowl.thing -> show.with1
 marbles.thing -> show.with2
 silk.thing -> show.with3
-ring = faust(code=${JSON.stringify(RING)})
+hush = faust(code=${JSON.stringify(HUSH)})
 hard = map_range(in_min=0, in_max=2.5, out_min=0.05, out_max=1, clamp=true)
-show.struck -> ring.piece; show.struck_part -> ring.part; show.hits -> ring.density
-show.impact -> hard.in; hard -> ring.vel
+show.struck_part -> hush.part; show.hits -> hush.density
+show.impact -> hard.in; hard -> hush.vel
+world = world_sound(gain=1)
+show.sounds -> world.sounds
 room = faust(code=${JSON.stringify(ROOM)})
-ring.out1 -> room.in1; ring.out2 -> room.in2
+world.left -> hush.in1; world.right -> hush.in2
+hush.out1 -> room.in1; hush.out2 -> room.in2
 spk = audio_out(gain=0.9)
 room.out1 -> spk.left; room.out2 -> spk.right
 show.orbit @ 0..12 ramp -30..12
