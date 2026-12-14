@@ -799,3 +799,22 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   nothing happens.
 - Not yet: GPU stepping (CPU now: 2,304 vertices × 8 substeps × 240 steps in well under a second), the state as
   colour (it moves the surface only), neural cellular automata (learned update rules), fields in 3D volumes.
+
+### V2-IMPL-55 (2026-12-14) — Library learning (wake–sleep with Stitch): the gate works; no concept earned promotion yet
+
+- scripts/research/library_learning.py: DreamCoder's loop with Stitch (stitch_core, MIT) as the abstraction learner,
+  on programs of the field language. Wake 1: 12 training shapes (three recurring objects — a block with a hole, a pin,
+  a ring on a post — with random sizes; the Table polygonizes hidden laws, only the mesh is observed) solved by beam
+  search over primitives × union/intersect/subtract with gradient fits (a compiled loss reused per structure: 314–360
+  compiles for 834–870 fitted programs). Sleep: Stitch compresses the solved structures. Wake 2: 6 held-out shapes
+  that need three primitives (two objects joined), equal wall time, base grammar depth 3 vs base + concepts depth 2. A
+  concept is written to the library only if the library arm is better on most held-out shapes.
+- Runs: parts started from halves of the bounds — library better 2/6 (pin+pin 23.8 → 11.8 mm, ringpost+pin 33.6 → 19.6),
+  mean 32.1 → 30.1 mm: not promoted. (That run fed Stitch's curried abstractions — `(union torus)`, `(fn_0 torus)` —
+  to a parser that did not know currying; corrected: references expanded, applications flattened, missing arguments as
+  holes.) Parts started from 2-means clusters of the observed points (as sound fits start from observed peaks): the
+  base search itself improved (mean 32.1 → 19.5 mm), the library lost 0/6 (25.0 mm): not promoted.
+- Why: the concepts were learned from wrong solutions — every holed block was solved as `union torus torus` (17 mm), so
+  Stitch learned `(union torus ?)`, a habit of the failures. Abstraction quality is bounded by the wake solutions; the
+  promotion gate kept the library empty, as it should. Next: wake solutions good enough to learn from (subtractions
+  found from where the normals point inward), more shapes per concept, concepts with parameters shared across parts.

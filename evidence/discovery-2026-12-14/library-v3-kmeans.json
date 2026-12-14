@@ -1,0 +1,279 @@
+{
+ "train": {
+  "holed0": {
+   "tree": "(union torus torus)",
+   "loss": 0.001677967607975006,
+   "law": "min((length(vec3((length(vec3((p.x - (-(-0.072269))), (p.y - 0.072175), 0.0)) - 0.129073), (p.z - (-(-0.004381))), 0.0)) - 0.081557), (length(vec3((length(vec3((p.x - 0.067955), (p.y - 0.07264), 0.0)) - 0.131716), (p.z - (-0.068828)), 0.0)) - 0.079485))",
+   "programs_tried": 28,
+   "wall_s": 26.8,
+   "chamfer_m": 0.017915298443739847
+  },
+  "pin1": {
+   "tree": "(union cylinder sphere)",
+   "loss": 0.0005052376654930413,
+   "law": "min(max((length(vec3((p.x - 0.086127), (p.y - (-0.088571)), 0.0)) - 0.038545), (abs((p.z - (-0.039557))) - 0.268158)), (length((p - vec3(0.089136, (-0.085829), 0.196203))) - 0.071493))",
+   "programs_tried": 28,
+   "wall_s": 30.8,
+   "chamfer_m": 0.012100252294416428
+  },
+  "ringpost2": {
+   "tree": "(union cylinder cylinder)",
+   "loss": 0.008480220101773739,
+   "law": "min(max((length(vec3((p.x - (-0.032168)), (p.y - (-0.083384)), 0.0)) - 0.226332), (abs((p.z - 0.147283)) - 0.028746)), max((length(vec3((p.x - (-0.032386)), (p.y - (-0.082856)), 0.0)) - 0.05922), (abs((p.z - 0.003848)) - 0.097047)))",
+   "programs_tried": 28,
+   "wall_s": 31.9,
+   "chamfer_m": 0.01026455019917966
+  },
+  "holed3": {
+   "tree": "(union torus torus)",
+   "loss": 0.0015311009483411908,
+   "law": "min((length(vec3((length(vec3((p.x - (-0.00947)), (p.y - 0.002037), 0.0)) - 0.117312), (p.z - (-0.01204)), 0.0)) - 0.071274), (length(vec3((length(vec3((p.x - (-0.016376)), (p.y - 0.003391), 0.0)) - 0.116501), (p.z - (-0.077737)), 0.0)) - 0.071905))",
+   "programs_tried": 28,
+   "wall_s": 22.4,
+   "chamfer_m": 0.01586314367784573
+  },
+  "pin4": {
+   "tree": "(union cylinder torus)",
+   "loss": 0.0005315240705385804,
+   "law": "min(max((length(vec3((p.x - (-0.06553)), (p.y - (-0.038423)), 0.0)) - 0.039118), (abs((p.z - (-(-0.074097)))) - 0.202123)), (length(vec3((length(vec3((p.x - (-0.064555)), (p.y - (-0.037511)), 0.0)) - (-0.070358)), (p.z - 0.208741), 0.0)) - 0.14532))",
+   "programs_tried": 28,
+   "wall_s": 13.3,
+   "chamfer_m": 0.006432594311718448
+  },
+  "ringpost5": {
+   "tree": "(union torus cylinder)",
+   "loss": 8.651521056890488e-05,
+   "law": "min((length(vec3((length(vec3((p.x - 0.068906), (p.y - (-0.036288)), 0.0)) - 0.168996), (p.z - 0.109191), 0.0)) - 0.044174), max((length(vec3((p.x - 0.067119), (p.y - (-0.036392)), 0.0)) - 0.051157), (abs((p.z - 0.010069)) - 0.122215)))",
+   "programs_tried": 28,
+   "wall_s": 10.2,
+   "chamfer_m": 0.0015179195913648641
+  },
+  "holed6": {
+   "tree": "(union torus torus)",
+   "loss": 0.0017523826099932194,
+   "law": "min((length(vec3((length(vec3((p.x - (-(-0.05108))), (p.y - 0.069127), 0.0)) - 0.132528), (p.z - 0.077711), 0.0)) - 0.0753), (length(vec3((length(vec3((p.x - 0.049128), (p.y - 0.074175), 0.0)) - 0.126243), (p.z - (-0.01471)), 0.0)) - 0.086658))",
+   "programs_tried": 28,
+   "wall_s": 28.0,
+   "chamfer_m": 0.017379105046220356
+  },
+  "pin7": {
+   "tree": "(union cylinder sphere)",
+   "loss": 0.00015874329255893826,
+   "law": "min(max((length(vec3((p.x - 0.063772), (p.y - (-0.090334)), 0.0)) - 0.048953), (abs((p.z - (-0.004184))) - 0.173767)), (length((p - vec3(0.064344, (-0.089872), 0.161682))) - 0.076525))",
+   "programs_tried": 28,
+   "wall_s": 3.9,
+   "chamfer_m": 0.0017327390702924737
+  },
+  "ringpost8": {
+   "tree": "(union torus sphere)",
+   "loss": 0.00090271100634709,
+   "law": "min((length(vec3((length(vec3((p.x - (-(-0.026374))), (p.y - 0.092536), 0.0)) - 0.212102), (p.z - (-(-0.079172))), 0.0)) - 0.044182), (length((p - vec3(0.028118, 0.094556, (-0.024221)))) - 0.09212))",
+   "programs_tried": 28,
+   "wall_s": 3.7,
+   "chamfer_m": 0.00658967917521408
+  },
+  "holed9": {
+   "tree": "(union torus torus)",
+   "loss": 0.0016522007063031197,
+   "law": "min((length(vec3((length(vec3((p.x - (-(-0.076114))), (p.y - (-0.002031)), 0.0)) - 0.149207), (p.z - (-0.013249)), 0.0)) - 0.099611), (length(vec3((length(vec3((p.x - 0.026331), (p.y - (-0.002658)), 0.0)) - 0.148683), (p.z - (-0.015911)), 0.0)) - 0.100353))",
+   "programs_tried": 28,
+   "wall_s": 28.9,
+   "chamfer_m": 0.016088474816637697
+  },
+  "pin10": {
+   "tree": "(subtract torus torus)",
+   "loss": 0.00048345280811190605,
+   "law": "max((length(vec3((length(vec3((p.x - (-0.06108)), (p.y - (-0.084321)), 0.0)) - (-0.207808)), (p.z - 0.092442), 0.0)) - 0.324535), (-(length(vec3((length(vec3((p.x - (-0.060458)), (p.y - (-0.084234)), 0.0)) - 0.250876), (p.z - 0.037601), 0.0)) - 0.217112)))",
+   "programs_tried": 28,
+   "wall_s": 3.5,
+   "chamfer_m": 0.007570518400841433
+  },
+  "ringpost11": {
+   "tree": "(union torus sphere)",
+   "loss": 0.0021764333359897137,
+   "law": "min((length(vec3((length(vec3((p.x - (-(-0.012043))), (p.y - (-0.098081)), 0.0)) - 0.199571), (p.z - 0.139559), 0.0)) - 0.028542), (length((p - vec3(0.015536, (-0.100887), 0.036857))) - 0.088361))",
+   "programs_tried": 28,
+   "wall_s": 3.6,
+   "chamfer_m": 0.010417378128816364
+  }
+ },
+ "holdout": {
+  "holed+pin": {
+   "base": {
+    "tree": "(union (union cylinder cylinder) cylinder)",
+    "loss": 0.0071656228974461555,
+    "law": "min(min(max((length(vec3((p.x - (-0.37066)), (p.y - 0.006917), 0.0)) - 0.19183), (abs((p.z - (-0.002927))) - 0.086159)), max((length(vec3((p.x - (-0.144939)), (p.y - (-0.005422)), 0.0)) - 0.198354), (abs((p.z - 0.001822)) - 0.086587))), max((length(vec3((p.x - 0.250401), (p.y - 0.000793), 0.0)) - 0.061221), (abs((p.z - 0.048713)) - 0.218294)))",
+    "programs_tried": 52,
+    "wall_s": 57.6,
+    "chamfer_m": 0.013957099602827932
+   },
+   "library": {
+    "tree": "(intersect (union torus torus) cylinder)",
+    "loss": 0.009094336070120335,
+    "law": "max(min((length(vec3((length(vec3((p.x - (-0.271855)), (p.y - 0.012367), 0.0)) - 0.146371), (p.z - 0.002559), 0.0)) - 0.109636), (length(vec3((length(vec3((p.x - 0.089767), (p.y - (-0.006677)), 0.0)) - 0.178541), (p.z - 0.020297), 0.0)) - 0.127135)), max((length(vec3((p.x - (-0.198278)), (p.y - (-0.438771)), 0.0)) - 0.642319), (abs((p.z - 0.053)) - 0.222)))",
+    "programs_tried": 37,
+    "wall_s": 5.4,
+    "chamfer_m": 0.03621882679122116
+   }
+  },
+  "pin+ringpost": {
+   "base": {
+    "tree": "(subtract (union torus cylinder) cylinder)",
+    "loss": 0.01638110727071762,
+    "law": "max(min((length(vec3((length(vec3((p.x - (-0.249962)), (p.y - 0.00037), 0.0)) - (-0.217935)), (p.z - 0.084064), 0.0)) - 0.325174), max((length(vec3((p.x - 0.250421), (p.y - (-0.000346)), 0.0)) - 0.215047), (abs((p.z - 0.007876)) - 0.120802))), (-max((length(vec3((p.x - 0.197822), (p.y - 0.095303), 0.0)) - 0.494604), (abs((p.z - 0.02225)) - 0.045056))))",
+    "programs_tried": 52,
+    "wall_s": 59.8,
+    "chamfer_m": 0.030778356830437024
+   },
+   "library": {
+    "tree": "(subtract (union torus cylinder) cylinder)",
+    "loss": 0.01638110727071762,
+    "law": "max(min((length(vec3((length(vec3((p.x - (-0.249962)), (p.y - 0.00037), 0.0)) - (-0.217935)), (p.z - 0.084064), 0.0)) - 0.325174), max((length(vec3((p.x - 0.250421), (p.y - (-0.000346)), 0.0)) - 0.215047), (abs((p.z - 0.007876)) - 0.120802))), (-max((length(vec3((p.x - 0.197822), (p.y - 0.095303), 0.0)) - 0.494604), (abs((p.z - 0.02225)) - 0.045056))))",
+    "programs_tried": 37,
+    "wall_s": 23.9,
+    "chamfer_m": 0.030778356830437024
+   }
+  },
+  "holed+ringpost": {
+   "base": {
+    "tree": "(intersect (union torus torus) sphere)",
+    "loss": 0.018540270626544952,
+    "law": "max(min((length(vec3((length(vec3((p.x - (-0.260154)), (p.y - 0.00112), 0.0)) - 0.140732), (p.z - 0.000877), 0.0)) - 0.112856), (length(vec3((length(vec3((p.x - 0.142377), (p.y - (-0.015925)), 0.0)) - 0.147369), (p.z - 0.086216), 0.0)) - 0.099654)), (length((p - vec3((-0.051934), 0.117906, 0.459853))) - 0.714528))",
+    "programs_tried": 52,
+    "wall_s": 26.7,
+    "chamfer_m": 0.031989873840867586
+   },
+   "library": {
+    "tree": "(intersect (union torus torus) sphere)",
+    "loss": 0.018540270626544952,
+    "law": "max(min((length(vec3((length(vec3((p.x - (-0.260154)), (p.y - 0.00112), 0.0)) - 0.140732), (p.z - 0.000877), 0.0)) - 0.112856), (length(vec3((length(vec3((p.x - 0.142377), (p.y - (-0.015925)), 0.0)) - 0.147369), (p.z - 0.086216), 0.0)) - 0.099654)), (length((p - vec3((-0.051934), 0.117906, 0.459853))) - 0.714528))",
+    "programs_tried": 37,
+    "wall_s": 6.0,
+    "chamfer_m": 0.031989873840867586
+   }
+  },
+  "pin+pin": {
+   "base": {
+    "tree": "(union (union torus torus) torus)",
+    "loss": 0.001498501398600638,
+    "law": "min(min((length(vec3((length(vec3((p.x - (-0.249914)), (p.y - (-0.000599)), 0.0)) - (-0.160418)), (p.z - (-0.050239)), 0.0)) - 0.219095), (length(vec3((length(vec3((p.x - (-0.250904)), (p.y - 0.001314), 0.0)) - (-0.115859)), (p.z - 0.181496), 0.0)) - 0.210866)), (length(vec3((length(vec3((p.x - 0.250983), (p.y - 0.001072), 0.0)) - (-0.243669)), (p.z - 0.10751), 0.0)) - 0.321811))",
+    "programs_tried": 52,
+    "wall_s": 33.6,
+    "chamfer_m": 0.017760296112729668
+   },
+   "library": {
+    "tree": "(union (union torus torus) torus)",
+    "loss": 0.001498501398600638,
+    "law": "min(min((length(vec3((length(vec3((p.x - (-0.249914)), (p.y - (-0.000599)), 0.0)) - (-0.160418)), (p.z - (-0.050239)), 0.0)) - 0.219095), (length(vec3((length(vec3((p.x - (-0.250904)), (p.y - 0.001314), 0.0)) - (-0.115859)), (p.z - 0.181496), 0.0)) - 0.210866)), (length(vec3((length(vec3((p.x - 0.250983), (p.y - 0.001072), 0.0)) - (-0.243669)), (p.z - 0.10751), 0.0)) - 0.321811))",
+    "programs_tried": 37,
+    "wall_s": 5.5,
+    "chamfer_m": 0.017760296112729668
+   }
+  },
+  "holed+holed": {
+   "base": {
+    "tree": "(union (union torus torus) torus)",
+    "loss": 0.0014345509698614478,
+    "law": "min(min((length(vec3((length(vec3((p.x - (-0.226498)), (p.y - (-0.00176)), 0.0)) - 0.135418), (p.z - 0.000134), 0.0)) - 0.080196), (length(vec3((length(vec3((p.x - (-0.274554)), (p.y - (-0.001381)), 0.0)) - 0.136416), (p.z - 0.001019), 0.0)) - 0.078443)), (length(vec3((length(vec3((p.x - 0.250616), (p.y - (-0.001649)), 0.0)) - 0.136997), (p.z - 0.000796), 0.0)) - 0.0794))",
+    "programs_tried": 52,
+    "wall_s": 27.2,
+    "chamfer_m": 0.01345388127864379
+   },
+   "library": {
+    "tree": "(union (union torus torus) torus)",
+    "loss": 0.0014345509698614478,
+    "law": "min(min((length(vec3((length(vec3((p.x - (-0.226498)), (p.y - (-0.00176)), 0.0)) - 0.135418), (p.z - 0.000134), 0.0)) - 0.080196), (length(vec3((length(vec3((p.x - (-0.274554)), (p.y - (-0.001381)), 0.0)) - 0.136416), (p.z - 0.001019), 0.0)) - 0.078443)), (length(vec3((length(vec3((p.x - 0.250616), (p.y - (-0.001649)), 0.0)) - 0.136997), (p.z - 0.000796), 0.0)) - 0.0794))",
+    "programs_tried": 37,
+    "wall_s": 6.2,
+    "chamfer_m": 0.01345388127864379
+   }
+  },
+  "ringpost+pin": {
+   "base": {
+    "tree": "(union (union torus cylinder) torus)",
+    "loss": 0.001139748259447515,
+    "law": "min(min((length(vec3((length(vec3((p.x - (-0.249124)), (p.y - (-(-0.001637))), 0.0)) - 0.182832), (p.z - 0.099915), 0.0)) - 0.045484), max((length(vec3((p.x - (-0.246488)), (p.y - 0.001203), 0.0)) - 0.038151), (abs((p.z - 0.007963)) - 0.184453))), (length(vec3((length(vec3((p.x - 0.249867), (p.y - 0.000802), 0.0)) - (-0.205516)), (p.z - 0.140347), 0.0)) - 0.297031))",
+    "programs_tried": 52,
+    "wall_s": 19.8,
+    "chamfer_m": 0.009320149283498246
+   },
+   "library": {
+    "tree": "(union (union torus torus) torus)",
+    "loss": 0.006217304151505232,
+    "law": "min(min((length(vec3((length(vec3((p.x - (-0.248533)), (p.y - (-(-0.002101))), 0.0)) - 0.183155), (p.z - 0.09934), 0.0)) - 0.045577), (length(vec3((length(vec3((p.x - (-0.191106)), (p.y - 0.084044), 0.0)) - 0.113043), (p.z - 0.094205), 0.0)) - 0.066859)), (length(vec3((length(vec3((p.x - 0.249867), (p.y - 0.000802), 0.0)) - (-0.205516)), (p.z - 0.140347), 0.0)) - 0.297031))",
+    "programs_tried": 37,
+    "wall_s": 4.9,
+    "chamfer_m": 0.019787723741512685
+   }
+  }
+ },
+ "sleep": {
+  "corpus": [
+   "(union torus torus)",
+   "(union cylinder sphere)",
+   "(union cylinder cylinder)",
+   "(union torus torus)",
+   "(union cylinder torus)",
+   "(union torus cylinder)",
+   "(union torus torus)",
+   "(union cylinder sphere)",
+   "(union torus sphere)",
+   "(union torus torus)",
+   "(subtract torus torus)",
+   "(union torus sphere)"
+  ],
+  "abstractions": [
+   {
+    "name": "fn_0",
+    "body": "(union torus)",
+    "arity": 0
+   },
+   {
+    "name": "fn_1",
+    "body": "(fn_0 torus)",
+    "arity": 0
+   },
+   {
+    "name": "fn_2",
+    "body": "(union cylinder)",
+    "arity": 0
+   }
+  ],
+  "rewritten": [
+   "fn_1",
+   "(fn_2 sphere)",
+   "(fn_2 cylinder)",
+   "fn_1",
+   "(fn_2 torus)",
+   "(fn_0 cylinder)",
+   "fn_1",
+   "(fn_2 sphere)",
+   "(fn_0 sphere)",
+   "fn_1",
+   "(subtract torus torus)",
+   "(fn_0 sphere)"
+  ],
+  "concept_programs": [
+   "(union torus sphere)",
+   "(union torus box)",
+   "(union torus torus)",
+   "(union torus cylinder)",
+   "(union torus torus)",
+   "(union cylinder sphere)",
+   "(union cylinder box)",
+   "(union cylinder torus)",
+   "(union cylinder cylinder)"
+  ]
+ },
+ "summary": {
+  "mean_chamfer_mm": {
+   "base": 19.54,
+   "library": 25.0
+  },
+  "library_better": 0,
+  "of": 6,
+  "compiles": 314,
+  "programs_fitted": 870
+ },
+ "promoted": []
+}
