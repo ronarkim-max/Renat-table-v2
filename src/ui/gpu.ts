@@ -105,7 +105,7 @@ ${colour ? `@group(0) @binding(5) var<storage, read_write> cout: array<vec4f>;\n
   let n = vec3f(nrm0[3u * i], nrm0[3u * i + 1u], nrm0[3u * i + 2u]);
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
   let p0 = ${motion ? 'st[2u * i].xyz' : 'vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u])'};
-  pout[i] = vec4f(field(p0, nn, u.ft.x, u.fs), 1.0);
+  pout[i] = vec4f(${field?.includes('fn field_at(') ? 'field_at(i, p0, nn, u.ft.x, u.fs)' : 'field(p0, nn, u.ft.x, u.fs)'}, 1.0);
   ${colour ? 'cout[i] = vec4f(clamp(colour(p0, nn, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)), 1.0); // as the plain view: at the rest/motion position, the original normal' : ''}
 }`
 

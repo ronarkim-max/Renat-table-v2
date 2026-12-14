@@ -563,3 +563,12 @@ A force written once, on the view that holds the world, acting on every thing of
 soft) in addition to each thing's own motion; still things (views of points without a motion) stay. It is joined
 into each thing's force expression (`(own) + (field)`), so the engines need nothing new. Test: a push along +y moves
 the box and leaves the bowl.
+
+### V2-IMPL-44 (2026-12-14) — Each joined view deforms by its own shape; the denoiser's tiles back to its own
+
+- A world's deformation is one kernel: `field_at(i, …)` gives each vertex the `shape` of the view whose part it is in
+  (gpu.ts deform pass; the part's field compiled as `field_p<k>`, the noise helper once). The view's own `shape`
+  deforms only its own form.
+- Measured on the PC (Still Life, 1280×720): fixed 2048-px denoiser tiles took the 6 GB GPU's memory from the tracer
+  — a frame went from 3.5 s of samples and 0.3 s of denoising to 158 s and 7.9 s. Back to the denoiser's own adaptive
+  tiles (the container's software-WebGPU gain was not the GPU's).

@@ -820,7 +820,7 @@ export class Session extends EventEmitter {
   }
 
   /** A field expression (mesh_view `shape`, rust/renat-ir) compiled to WGSL by the Rust engine. */
-  async compileField(src: string, type: 'v3' | 'f' = 'v3', name: 'field' | 'colour' | 'light' | 'surface' | 'bump' = 'field'): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
+  async compileField(src: string, type: 'v3' | 'f' = 'v3', name: 'field' | 'colour' | 'light' | 'surface' | 'bump' | `field_p${number}` = 'field'): Promise<{ ok: true; wgsl: string; signals: number[]; uses_time: boolean } | { ok: false; error: string; at?: number }> {
     const rust = this.rustEngine()
     if (!rust) return { ok: false, error: `shapes need the Rust engine: ${RustEngine.whyNot ?? 'not available'}` }
     try { const r = await rust.request({ cmd: 'field', src, type, name }); return { ok: true, wgsl: r.wgsl, signals: r.signals, uses_time: r.uses_time } }

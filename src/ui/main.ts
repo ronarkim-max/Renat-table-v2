@@ -863,6 +863,32 @@ function motionOf(node: string): { src: string; hz: number; damping: number; sol
   const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
   return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0, pieces: world || ctl('bodies') === 'pieces' || ctl('bodies') === 'soft' || ctl('bodies') === 'whole' } : null
 }
+/**
+ * A world's deformation as one WGSL kernel (mesh_view 0.1.35): `field_at(i, …)` gives vertex i the `shape` of the
+ * view whose part it is in (the view's own `field` outside every joined part); the noise helper once. Without
+ * joined views with a shape: the view's own field as it is.
+ */
+function worldShape(node: string, m: { parts?: { at: number[]; from: number; count: number }[] }, own: string, ready: () => void): string {
+  const parts = m.parts
+  if (!parts || parts.length < 2) return own
+  const fns: string[] = [], branches: string[] = []
+  let helper = own.includes('fn rn_hash') ? own.slice(0, own.indexOf('fn field(')) : ''
+  parts.slice(1).forEach((q, k) => {
+    const nid = nodeAtPath(node, q.at), src = nid && isMeshView(nid) ? shapeOf(nid) : null
+    if (!src) return
+    const name = `field_p${k + 1}`, f = fieldFor(src, ready, name)
+    if (!f || !('wgsl' in f)) return
+    const at = f.wgsl.indexOf(`fn ${name}(`)
+    if (at > 0 && !helper) helper = f.wgsl.slice(0, at)
+    fns.push(f.wgsl.slice(Math.max(0, at)))
+    branches.push(`  if (i >= ${q.from}u && i < ${q.from + q.count}u) { return ${name}(p, n, t, s); }`)
+  })
+  if (!fns.length) return own
+  const base = own ? own.slice(own.indexOf('fn field(')) : 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'
+  // the view's own form: its own field; a joined part without a shape: as it is
+  const ownRange = `  if (i >= ${parts[0]!.count}u) { return p; }`
+  return `${helper}${base}\n${fns.join('\n')}\nfn field_at(i: u32, p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f {\n${branches.join('\n')}\n${ownRange}\n  return field(p, n, t, s);\n}`
+}
 /** the view joined to `node` along a world's path of `with` numbers (0.1.35: [2, 1] = with2's with1), or null */
 function nodeAtPath(node: string, at: number[]): string | null {
   let cur: string | null = node
@@ -1015,7 +1041,7 @@ function exactSignals(node: string, hz: number): Float32Array | null {
 }
 /** Compiled shapes and colours (the host's Rust engine turns the expression into WGSL), by name and text. */
 const fields = new Map<string, { wgsl: string } | { error: string } | 'pending'>()
-function fieldFor(src: string, ready: () => void, name: 'field' | 'colour' | 'motion' | 'light' | 'surface' | 'bump' = 'field', extra = ''): { wgsl: string } | { error: string } | null {
+function fieldFor(src: string, ready: () => void, name: string = 'field', extra = ''): { wgsl: string } | { error: string } | null {
   const key = `${name}\n${src}\n${extra}`, have = fields.get(key)
   if (have === 'pending') return null
   if (have) return have
@@ -1375,7 +1401,11 @@ function paintLane(el: HTMLElement) {
         const colour = colourOf(w.node), fc = colour ? fieldFor(colour, () => paintLane(el), 'colour') : null
         const mo = motionOf(w.node), fm = mo ? fieldFor(mo.src, () => paintLane(el), 'motion', (mo.solid ? `&solid=${encodeURIComponent(mo.solid)}&bounce=${mo.bounce}${mo.moving ? '&moving=1' : ''}${mo.friction > 0 ? `&friction=${mo.friction}` : ''}` : '') + (mo.spacing > 0 ? `&spacing=${mo.spacing}${mo.moving && !mo.solid ? '&moving=1' : ''}` : '') + (mo.rev ? `&rev=${mo.rev}` : '')) : null
         const li = lightOf(w.node), fl = li ? fieldFor(li, () => paintLane(el), 'light') : null
-        const sw = f && 'wgsl' in f ? f.wgsl : '', cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
+        let sw = f && 'wgsl' in f ? f.wgsl : ''
+        const cw = fc && 'wgsl' in fc ? fc.wgsl : '', mw = fm && 'wgsl' in fm ? fm.wgsl : '', lw = fl && 'wgsl' in fl ? fl.wgsl : ''
+        // one world of things (0.1.35): each joined view's form deformed by its own `shape` (one kernel: each vertex
+        // takes the field of the part it is in; the view's own form its own)
+        sw = worldShape(w.node, m as unknown as { parts?: { at: number[]; from: number; count: number }[] }, sw, () => paintLane(el))
         // a crowd's size bound (rust/renat-ir motion.rs CROWD_MAX): larger forms do not move
         const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
         if (mo && mw && !tooMany) { if (mo.pieces) poseLaneMotion(el, st, w.node, mo.hz, m); else stepLaneMotion(el, st, w.node, mw, mo, m) }

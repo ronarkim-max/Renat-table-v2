@@ -62,10 +62,10 @@ export class StudioTracer {
     this.pt.filterGlossyFactor = 0.25   // fewer fireflies from sharp highlights seen in rough surfaces
     // Open Image Denoise (Intel; oidn-webgpu) once the samples are in, guided by the tracer's albedo and normal: the
     // weights are served with the page (assets/oidn). 'complete' comes after it.
-    // a film frame, not an interactive view: the denoiser in tiles of up to 2048 pixels a side, their size fixed (its
-    // adaptive tiling keeps each tile within a display frame and waits for the next frame between tiles: a 320×180
-    // frame took 37 s to denoise in the container's software WebGPU)
-    try { this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: new URL('oidn/rt_hdr_alb_nrm.tza', location.href).href, maxTileSize: 2048, dynamicTile: false } as any)) } catch { /* no denoiser: the noisy frame */ }
+    // (the denoiser's own adaptive tiles: fixed tiles of up to 2048 px were faster in the container's software WebGPU,
+    // 37 s → 22 s at 320×180, but on the PC's 6 GB GPU one 1280×720 tile pressed the tracer's memory: 0.3 s → 7.9 s
+    // to denoise and 3.5 s → 158 s to trace a frame)
+    try { this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: new URL('oidn/rt_hdr_alb_nrm.tza', location.href).href })) } catch { /* no denoiser: the noisy frame */ }
   }
 
   /** the environment as an equirect image (2048 × 1024, half float), from the PMREM, made once per environment */
