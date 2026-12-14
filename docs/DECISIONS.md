@@ -938,6 +938,14 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   0.57 / 1.18; search wins 8/8 over fixed FM, 5/8 over random, 3/8 over the largest. With a perceptual loss the
   largest structure, fitted with many restarts, is the better answer here; the search's answers are smaller programs.
   (The mel term and MFCC are related: MFCC is less independent in v2.)
+- v3 (blocks: phase distortion, wavefolder, ring modulator, filtered noise; wider ranges; structures invented by
+  one-block edits of the two best, 3 rounds; mel term and YIN kept), 8 targets, means — spectral fit / MFCC /
+  centroid: search 3.48 / 39.7 / 0.46; largest (all blocks) 3.93 / 42.6 / 0.24; random 4.47 / 77 / 0.68; fixed FM
+  5.54 / 133 / 1.30. MFCC halved from v1's search (84 → 40): the new blocks matter most (every arm improves). The
+  edits invented structures nobody wrote (wave terrain → pm0+fb+ws+rm+nz, VCF → pm2+fb+fold+rm+lp, chiptune → pm0+fb+nz)
+  — smaller than the largest structure and better on the mean, but the largest still wins 6 of 8 targets one by one
+  (and on brightness): structure search buys compact, editable answers and a few large wins, not a uniform win.
+  Memory: compiling every invented structure ran the machine out of memory — they are freed per target now.
 - Listening files: target, then search, largest, fixed, random, each loudness-matched (timbre_listen.py).
 
 ### V2-IMPL-61 (2026-12-15) — Time-axis transformation: `time_lens` (Signalsmith Stretch)
