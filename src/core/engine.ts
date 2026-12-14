@@ -59,7 +59,11 @@ export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: n
   const softWorlds = man.ports.some(q => q.id === 'with1') && !!(man.module.version && cmpVersion(man.module.version, '0.1.36') >= 0)
   const kindOf = (b?: WorldPart['body']) => !b?.motion.trim() ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : b.bodies === 'soft' && softWorlds ? 'soft' : 'still'
   const parts = Array.isArray(mesh?.parts) && mesh!.parts.length > 1 && (p['bodies'] !== 'soft' || softWorlds) ? mesh!.parts : null
-  const things = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: q.body?.motion ?? '', ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
+  let things: Record<string, unknown>[] | undefined = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: q.body?.motion ?? '', ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
+  // 0.1.38: a soft form alone is a world of one soft thing (Jolt, the worlds' matter: limp drapes, cloth kept off thin
+  // edges) — one soft path; works pinned to older versions keep the soft forms' own run
+  if (!things && p['bodies'] === 'soft' && motion && mesh?.vertices?.length && man.module.version && cmpVersion(man.module.version, '0.1.38') >= 0)
+    things = [{ from: 0, count: mesh.vertices.length, bodies: 'soft', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion, pin: String(p['pin'] ?? '').trim(), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) }]
   const worldMoves = !!things?.some(t => t.bodies !== 'still')
   const softWorld = !!things?.some(t => t.bodies === 'soft')
   if (worldMoves && !motion) motion = 'vec3(0.0, 0.0, 0.0)'

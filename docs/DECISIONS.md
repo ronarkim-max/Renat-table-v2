@@ -537,3 +537,10 @@ not put a glass on a table, balls in a bowl or a bell above stones. Removed with
   lights the others; the raster view gets it through bloom and the GI. With s1..s4 a lamp can follow the sound.
 - Fixed: a traced frame drew the form without the work's `colour` expression (grey); the colours written by the GPU
   pass are now read back with the positions and traced.
+
+### V2-IMPL-41 (2026-12-14) — One soft path (mesh_view 0.1.38)
+
+A soft form alone is now a world of one soft thing (Jolt, `jworld`), so every soft form gets the worlds' matter (limp
+that drapes, cloth kept off thin edges by its own spacing). Veil, lowered again: the silk drapes the stone and the
+stone no longer shows through it; its gusts retuned (6.5 instead of 14.5: limp silk is lifted easily — at the old
+strength it was blown out of the picture). Works pinned to 0.1.28–0.1.37 keep the soft forms' own run.

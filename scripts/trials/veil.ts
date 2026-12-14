@@ -22,7 +22,7 @@ const s = Session.create(process.argv[2] ?? 'trial-veil', 'veil', 'Veil')
 const STONE = 'min(length(vec3(p.x * 0.9, p.y, (p.z - 0.12) * 1.3)) - 0.42 + 0.035 * fbm(p * 3.0), p.z)'
 // the air: a breath from below and aside (it lifts the silk), its strength the swell s1 cubed (gusts), turbulence from
 // the work's fractal noise moving with time; gravity under it; drag toward the air's speed
-const AIR = 'vec3(0.06, 0.1, 1.0) * (14.5 * pow(s1, 3.0)) * (0.8 + 0.5 * fbm(p * 1.2 + vec3(0.0, 0.0, 0.9 * t))) - 0.8 * v + vec3(0.0, 0.0, -9.8)'
+const AIR = 'vec3(0.06, 0.1, 1.0) * (6.5 * pow(s1, 3.0)) * (0.8 + 0.5 * fbm(p * 1.2 + vec3(0.0, 0.0, 0.9 * t))) - 0.8 * v + vec3(0.0, 0.0, -9.8)'
 // silk: a fine twill (warp and weft as two crossed fine stripes), ivory with a warm cast, and the weave's relief
 const SILK = 'mix(vec3(0.62, 0.52, 0.40), vec3(0.80, 0.70, 0.56), 0.5 + 0.25 * sin(p.x * 260.0 + p.y * 40.0) * sin(p.y * 260.0)) * (0.92 + 0.08 * fbm(p * 9.0))'
 const WEAVE = '0.00015 * sin(p.x * 260.0 + p.y * 40.0) * sin(p.y * 260.0)'
