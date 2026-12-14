@@ -1,5 +1,9 @@
 # 통합 아키텍처 — 초기 가설
 
+## 2026-12-14 — 차세대 지능과 기존 실행 계약의 연결 가설
+[공동 계획](CREATIVE_INTELLIGENCE_EXECUTION.md) 및 [AI 전략](https://github.com/ronarkim-max/RENAT-AI/blob/main/research/development-plan/CREATIVE_INTELLIGENCE_REDESIGN.md). Table은 작품 정본이며 AI 내부 잠재 상태는 대체 정본이 아니다. 연속/이산·혼합 역설계, 관측 및 미분 가능 경로는 기존 typed capability/revision/clock/권한/Execution Islands 위의 검증된 파생 실행으로 연구한다. 미분 가능 여부는 실제 경로·관측·범위·시간·상태·불연속 의미에 의존한다. 기존 trial/검증/Undo/복구 및 사람의 직접 편집을 보존. 별도 정본·registry·스케줄러 금지.
+
+
 ## 2026-12-12 — 단일 창작 체계로의 구조적 융합 (사용자 재강조)
 [기술 흡수 계획 §4](UNREAL_TECHNOLOGY_ABSORPTION.md#4-단일-제품으로의-구조적-융합--필수-수용-조건)를 기존 3-Primitive Core에 적용한다. 외부 엔진의 scene/state는 기존 작품 정본에 귀속된 파생 실행 상태, 별도 프로젝트가 아니다. 공통 타입/단위/좌표/clock/revision/권한/handle 수명 및 UI/AI/CLI 명령/Undo/저장/복구를 공유한다. 외부 구현의 전문 실행 의미·격리 유지와 중복 변환·캐시·스케줄러 제거를 함께 추구. 실시간/최종/관측 품질 모드는 동일 작품의 실행 정책이지 별개 작품/편집기 아님. 직접 매체 간 영향 및 상태ful feedback 검증. 모든 전문 커널을 단일 프로세스/언어에 넣거나 기존 코어를 새로 쓰지 않는다. 외부 기술 포장만으로 채택 성공으로 세지 않는다.
 

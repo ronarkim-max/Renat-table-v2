@@ -1,5 +1,9 @@
 # Renat Table V2 — 작업 원칙
 
+## 2026-12-14 — 차세대 창작 지능과 공동 실행·관측 연구 (사용자 확정)
+[Table 공동 계획](https://github.com/ronarkim-max/Renat-table-v2/blob/main/docs/CREATIVE_INTELLIGENCE_EXECUTION.md) 및 [AI 연구 전략](https://github.com/ronarkim-max/RENAT-AI/blob/main/research/development-plan/CREATIVE_INTELLIGENCE_REDESIGN.md)을 적용한다. 기존 범용 창작 가능성·전문 품질·극한 효율·독립 편집 목표를 유지하며 그래프 정밀 관측, 연속 역설계와 이산 발명, 실제 실행 검증 및 경험 학습 연결을 발전시킨다. 검증된 외부 미분 가능 구현/통합 자산을 우선 흡수하고 좁은 서브그래프에서 실증. 전체 엔진 미분화·이중 정본·일괄 재작성·AI 전용 환경으로 축소 금지. 음향 품질 병목을 적극 개선하되 전체 매체의 발전 유지. 기존 승인·공통 계약·진행 작업 보존.
+
+
 ## 2026-12-13 — 최상위 개발·평가 원칙: 범용 창작 가능성의 확장 (사용자 확정)
 
 핵심 질문은 **이 변경이 RENAT 전체의 실제 창작 가능성 공간을 얼마나 넓히고 깊게 만드는가?** 이다. 분야별 앱·기능의 수가 아니라 사용자가 창작 대상, 표현 매체, 규칙과 도구 자체를 자유롭게 구성·변형·실행할 수 있는 능력을 최상위 제품 가치 및 기술 선정·개발 우선순위의 기준으로 삼는다.

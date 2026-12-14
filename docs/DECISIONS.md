@@ -1,5 +1,9 @@
 # 결정 기록
 
+## D-CREATIVE-INTELLIGENCE-EXECUTION-2026-12-14 — 사용자 확정
+[공동 실행·관측·역설계 계획](CREATIVE_INTELLIGENCE_EXECUTION.md) 및 [AI 전면 개편](https://github.com/ronarkim-max/RENAT-AI/blob/main/research/development-plan/CREATIVE_INTELLIGENCE_REDESIGN.md)을 채택한다. 기존 Table 정본/ABI/Execution Islands 및 범용 창작 가능성 기준을 보존하고 실제 실행에서 얻는 인과적 관측과 미분 가능 서브그래프/이산 구조 발명의 결합을 검증한다. 외부 통합 구현 우선, 음향 전문 품질 및 전체 매체의 발전 유지. 기술 성능 입증, 새 설치/비용/권한/구현 병합 승인은 아님.
+
+
 ## 2026-12-13 — 범용 창작 가능성 확장을 최상위 개발·평가 기준으로 확정
 사용자는 분야별 기능을 하나씩 개발하는 대신 모든 창작을 가능하게 하는 근본 능력을 우선 확보하고, 전체 창작 가능성 공간의 확장을 최상위 개발·평가 기준으로 기록하도록 명시적으로 요청했다. [AGENTS](../AGENTS.md)를 실행 원칙의 정본으로, [VISION](VISION.md)/[UCE](UNIVERSAL_CREATIVE_ENVIRONMENT.md)를 제품 범위, [TECHNOLOGY_PORTFOLIO](TECHNOLOGY_PORTFOLIO.md)/[ROADMAP](ROADMAP.md)/[NEXT](../NEXT.md)를 기술 선택·실행의 연결점으로 한다. 외부 성과 최대 흡수 및 독립 제품, 3-Primitive Core, LCE/ACS, ICP/VEP, AQB와 P0~P5 유지. 분야별 전문 품질·직접 편집·안전·재현·독립 실행·실제 증거를 범용성으로 대체하지 않는다. 문서 결정이며 구현·성능 검증 또는 새로운 설치/비용/권한/코드 병합 승인 아님.
 
