@@ -1,0 +1,240 @@
+{
+ "modes": 12,
+ "budget": 300,
+ "compile_s": {
+  "0": 0.1,
+  "1": 0.1,
+  "2": 0.12
+ },
+ "targets": {
+  "brass-glass": {
+   "strikes": 2,
+   "slide_segments": 27,
+   "arms": {
+    "S0": {
+     "jit_s": 22.2,
+     "s": 10.5,
+     "evals": 300,
+     "jax": 0.2052,
+     "table": 0.2053,
+     "kept": "12/16"
+    },
+    "S1": {
+     "jit_s": 36.3,
+     "s": 16.9,
+     "evals": 300,
+     "jax": 0.9108,
+     "table": 0.9109,
+     "kept": "12/16"
+    },
+    "S2": {
+     "jit_s": 37.0,
+     "s": 12.2,
+     "evals": 300,
+     "jax": 0.9121,
+     "table": 0.9122,
+     "kept": "12/16"
+    },
+    "C2": {
+     "s": 12.3,
+     "evals": 1960,
+     "jax": 1.5419,
+     "table": 1.5419,
+     "kept": "6/16"
+    }
+   },
+   "structure_kept": "S0"
+  },
+  "wood_hard-metal": {
+   "strikes": 2,
+   "slide_segments": 27,
+   "arms": {
+    "S0": {
+     "jit_s": 0.0,
+     "s": 10.9,
+     "evals": 300,
+     "jax": 8.5012,
+     "table": 8.5163,
+     "kept": "14/16"
+    },
+    "S1": {
+     "jit_s": 0.0,
+     "s": 11.3,
+     "evals": 300,
+     "jax": 3.0874,
+     "table": 3.0874,
+     "kept": "14/16"
+    },
+    "S2": {
+     "jit_s": 0.0,
+     "s": 11.1,
+     "evals": 300,
+     "jax": 3.02,
+     "table": 3.0201,
+     "kept": "15/16"
+    },
+    "C2": {
+     "s": 11.1,
+     "evals": 2464,
+     "jax": 3.2484,
+     "table": 3.2484,
+     "kept": "10/16"
+    }
+   },
+   "structure_kept": "S2"
+  },
+  "porcelain-stone": {
+   "strikes": 2,
+   "slide_segments": 27,
+   "arms": {
+    "S0": {
+     "jit_s": 0.0,
+     "s": 8.9,
+     "evals": 300,
+     "jax": 7.6621,
+     "table": 7.6631,
+     "kept": "12/16"
+    },
+    "S1": {
+     "jit_s": 0.0,
+     "s": 11.1,
+     "evals": 300,
+     "jax": 3.0529,
+     "table": 3.0529,
+     "kept": "12/16"
+    },
+    "S2": {
+     "jit_s": 0.0,
+     "s": 12.8,
+     "evals": 300,
+     "jax": 3.0447,
+     "table": 3.0447,
+     "kept": "12/16"
+    },
+    "C2": {
+     "s": 12.8,
+     "evals": 1946,
+     "jax": 3.3836,
+     "table": 3.3836,
+     "kept": "9/16"
+    }
+   },
+   "structure_kept": "S2"
+  },
+  "glass-glass": {
+   "strikes": 2,
+   "slide_segments": 27,
+   "arms": {
+    "S0": {
+     "jit_s": 0.0,
+     "s": 11.8,
+     "evals": 300,
+     "jax": 6.1247,
+     "table": 6.1248,
+     "kept": "15/16"
+    },
+    "S1": {
+     "jit_s": 0.0,
+     "s": 12.1,
+     "evals": 300,
+     "jax": 2.5095,
+     "table": 2.5095,
+     "kept": "14/16"
+    },
+    "S2": {
+     "jit_s": 0.0,
+     "s": 12.8,
+     "evals": 300,
+     "jax": 2.4287,
+     "table": 2.4287,
+     "kept": "14/16"
+    },
+    "C2": {
+     "s": 12.8,
+     "evals": 1792,
+     "jax": 3.0977,
+     "table": 3.0977,
+     "kept": "7/16"
+    }
+   },
+   "structure_kept": "S2"
+  },
+  "slate-brass": {
+   "strikes": 2,
+   "slide_segments": 27,
+   "arms": {
+    "S0": {
+     "jit_s": 0.0,
+     "s": 12.0,
+     "evals": 300,
+     "jax": 7.6765,
+     "table": 7.6795,
+     "kept": "16/16"
+    },
+    "S1": {
+     "jit_s": 0.0,
+     "s": 11.9,
+     "evals": 300,
+     "jax": 3.2078,
+     "table": 3.2078,
+     "kept": "15/16"
+    },
+    "S2": {
+     "jit_s": 0.0,
+     "s": 11.8,
+     "evals": 300,
+     "jax": 3.1917,
+     "table": 3.1917,
+     "kept": "15/16"
+    },
+    "C2": {
+     "s": 11.9,
+     "evals": 1918,
+     "jax": 3.3856,
+     "table": 3.3856,
+     "kept": "10/16"
+    }
+   },
+   "structure_kept": "S2"
+  },
+  "cardboard-wood": {
+   "strikes": 2,
+   "slide_segments": 27,
+   "arms": {
+    "S0": {
+     "jit_s": 0.0,
+     "s": 11.3,
+     "evals": 300,
+     "jax": 8.9371,
+     "table": 8.9378,
+     "kept": "12/16"
+    },
+    "S1": {
+     "jit_s": 0.0,
+     "s": 11.3,
+     "evals": 300,
+     "jax": 3.1589,
+     "table": 3.1589,
+     "kept": "12/16"
+    },
+    "S2": {
+     "jit_s": 0.0,
+     "s": 11.7,
+     "evals": 300,
+     "jax": 3.0995,
+     "table": 3.0995,
+     "kept": "13/16"
+    },
+    "C2": {
+     "s": 11.7,
+     "evals": 1736,
+     "jax": 3.4802,
+     "table": 3.4802,
+     "kept": "9/16"
+    }
+   },
+   "structure_kept": "S2"
+  }
+ },
+ "total_s": 474.4
+}

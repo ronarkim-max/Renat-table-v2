@@ -629,3 +629,55 @@ the box and leaves the bowl.
   through contact itself (the physics stays the observed, non-differentiable part).
 - Reuse: the fitted program, played by the Table with a new rhythm and three edits (transpose, stretch decays, pull
   toward harmonic) — evidence/invdesign-2026-12-14/played.dsp. A sound a world made → an instrument a person plays.
+
+### V2-IMPL-48 (2026-12-14) — Inverse design, limits checked: structure from observation wins; the joint fine-tune does not
+
+Correction first: V2-IMPL-47's best fit kept **12 of the target's 16** strongest peaks (not "all 12"). Details and every
+number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradcheck.json.
+- Ablation (v2, six Table-made targets, strikes only): frequencies held with decay and gain fitted (H1) is the
+  effect; the joint fine-tune after it (H) helped only on brass-glass (0.2053 → 0.2023) and was worse on the other
+  five (e.g. glass-glass 6.12 → 6.84, peaks 15 → 8/16). H1 is the method; the fine-tune is dropped.
+- Strong baselines at the same wall time (after JIT): CMA-ES (pycma) is the strongest gradient-free one, random
+  search and Nelder–Mead weaker. Where the structure fits the target (brass-glass) H1 beats CMA-ES 4× (0.205 vs best
+  of 3 seeds 0.825) and keeps 12 vs 7 peaks; where it does not, nothing wins clearly (CMA-ES 7.61 vs H1 7.68 on
+  slate-brass) — all scores 6–10.
+- The cause was the structure, found by looking: the five failing targets have rolling (the world's slides) — a
+  strikes-only program cannot make it. (Our own bug hid it at first: the target script asked the observation for
+  strikes only.) v3 searches structures built from the observed causes — S0 strikes→modes, S1 + slides×noise→modes,
+  S2 + a direct rolling band — each fitted the same way: rolling targets 6.1–8.9 → 2.4–3.2; brass-glass keeps S0
+  (the simplest adequate structure); CMA-ES on S2 at equal time 3.1–3.5 (worse on all six). Mixed discrete–continuous
+  is what works: observed causes decide the structure, gradients the values.
+- The frequency-gradient mismatch, explained: the analytic gradient is right — central differences converge to it as
+  h shrinks (−13.83 at h = 1e-5 vs −13.74); the log-magnitude loss is rugged in frequency (26 local extrema within
+  ±7.5 Hz), so an h of 1e-3 (≈ 2.5 Hz) steps across ripples. A linear-magnitude loss is smooth there (1 extremum, FD
+  agrees). Gradients are local in frequency; the discrete choice (peaks) must place them.
+- Full cost (container CPU, 2 shared cores): Faust → JAX compile 0.14 s; first JIT 14.6 s (forward) + 29.3 s
+  (gradient), paid once per structure (the excitation is an input, so one compile serves every target); then 6 ms a
+  forward, 24 ms a forward+backward, 300 steps ≈ 11 s; v2 whole run 816 s, v3 474 s.
+- Observation measured (scripts/research/observe-cost.ts, observe-revision.ts; Still Life): the observation now reads
+  the render's own simulation (the engine keeps each world's contacts by its motion request): 42–108 ms vs 102–106 s
+  re-simulated, identical results. A filtered read 9–19 ms; 8,459 contacts are 217 KB of JSON. Time resolution is one
+  physics step (8.3 ms at 120 Hz) — sub-step impact times are not recovered yet. Merging (one per pair, kind and step)
+  keeps 20 % of the raw strikes' summed speed² (Rapier reports several manifold points per contact; how much of the
+  rest is real is not yet separated). Revision: an edit changes hash and contacts (907 → 1,068 strikes); undo gives
+  the same hash and the identical contacts; an AI may not undo a person's step (refused: forbidden).
+- For RENAT AI: the 108 runs as experience records in its registry's own shape (evidence/.../experience.jsonl; all
+  108 append and the chain verifies with genesis/experience.py of genesis/integration-01 a6e4b2f; glass-glass and
+  cardboard-wood held out), `Table.world_events` in table_link and a proposal note on RENAT-AI
+  `claude/table-act-faust-2026-12-12` (198603f) — no change to the AI team's branches or locked sets.
+
+### V2-IMPL-49 (2026-12-14) — A law no world had: the world's ringing as a force (mesh_view 0.1.42 `ring_field`)
+
+- A force written by a person — of p, v, t, s, r — felt by every moving thing, with r the sound field where it is:
+  every other thing's ringing (each strike adds its speed² to both bodies; it dies away at the body's material ring
+  time, the power-weighted 60 dB decay of its measured modes) along the way from it, over distance². Sound and motion
+  are one loop inside one physics step (Rapier): strike → ring → push → strike. `r * k` pushes from what rings, `-r`
+  draws to it, `vec3(0, 0, length(r))` lifts. Things of pieces/whole move under it even without a force of their own.
+- test/ring.test.ts: a resting brass ball stays without the law and is pushed away by a glass ball's strike with it.
+- Resonant Bowl (scripts/trials/resonant-bowl.ts, an experimental work): nine spheres (glass, brass, porcelain) in a
+  stone dish. Without the law the world is silent after 1 s (23 strikes); at k = 600 the clatter lasts 6 s (37); a
+  sweep found k = 1500, bounce 0.6, a deeper dish: the opening dies away, the bowl is nearly still for seven seconds,
+  then the ringing gathers the spheres into a clatter that grows to the end (54 strikes, 8–9 a second at 11–13 s) —
+  a form nobody wrote. Stronger laws throw the spheres out (k = 4000: 12 strikes).
+- Limits: rigid worlds only (not yet in Jolt soft worlds); the field is instant (no propagation delay); energy is
+  speed² (no mass, no material loudness).

@@ -1,0 +1,73 @@
+/**
+ * Resonant Bowl — an experimental work (not a test): a law no world has. Eight spheres — glass, brass, porcelain — lie
+ * still in a shallow stone dish; a ninth, of glass, falls into its middle. Here what rings pushes: every strike leaves
+ * its ringing in both things (dying as each one's material rings — glass short and bright, brass long), and the
+ * ringing pushes every other thing away from it (mesh_view 0.1.42 `ring_field = r * k`). The dish brings them back;
+ * they strike again; the strikes ring again. A rhythm nobody wrote comes out of the law and the matter, and every
+ * strike is heard as its own material (0.1.41: each contact rung through measured modes), placed where it is.
+ *
+ * What it needs that did not exist before: a force made of sound (two-way causality between sound and motion in one
+ * physical step), materials that decide both how a thing sounds and how long it pushes, and the world's contacts as
+ * an observation (`/api/world-events`) to read the rhythm that came out.
+ *   node scripts/trials/resonant-bowl.ts <dir>    RING (default 1500: the law's strength; 0 = an ordinary world), BOUNCE (0.6), DISHR (the dish's radius of curvature, 0.5 m)
+ *   RENAT_PATH_SAMPLES for a traced film (resonant-bowl-pt.ts: 64)
+ * Found by a sweep (V2-IMPL-49): at 1500 / 0.6 / 0.5 the opening strikes die away, the bowl is nearly still for seven
+ * seconds, then the ringing gathers the spheres into a clatter that grows to the end — nobody wrote that crescendo
+ */
+import { lowerAct, lowerActReady } from '../../src/core/act.ts'
+import { Session } from '../../src/host/session.ts'
+
+const DUR = 16, CR = 200, AR = 48000
+const K = Number(process.env.RING ?? 1500), BOUNCE = Number(process.env.BOUNCE ?? 0.6), RD = Number(process.env.DISHR ?? 0.5)
+const SAMPLES = Number(process.env.RENAT_PATH_SAMPLES ?? 0)
+const s = Session.create(process.argv[2] ?? 'trial-resonant-bowl', 'resonant-bowl', 'Resonant Bowl')
+// a shallow dish of stone: a spherical shell (radius 0.9 m, 2 cm thick) cut 13 cm above its lowest point, on a floor
+const DISH = `max(abs(length(p - vec3(0.0, 0.0, ${RD})) - ${RD}) - 0.01, p.z - 0.13)`
+const ring = Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * 2 * Math.PI; return [0.2 * Math.cos(a), 0.2 * Math.sin(a)] })
+const sphere = (x: number, y: number, z: number, r: number) => `length(p - vec3(${x.toFixed(4)}, ${y.toFixed(4)}, ${z.toFixed(4)})) - ${r}`
+// the dish's surface at radius ρ: z = 0.9 − √(0.81 − ρ²) (+1 cm shell); spheres of 3 cm just above it
+const zAt = (x: number, y: number, r: number) => RD - Math.sqrt(RD * RD - x * x - y * y) + 0.012 + r
+const group = (ids: number[]) => ids.map(i => sphere(ring[i]![0]!, ring[i]![1]!, zAt(ring[i]![0]!, ring[i]![1]!, 0.03), 0.03)).reduce((a, b) => `min(${a}, ${b})`)
+const GLASS = group([0, 3, 6]), BRASS = group([1, 4, 7]), PORC = group([2, 5])
+const FALL = sphere(0.01, -0.01, 0.75, 0.035)
+const G = 'vec3(0.0, 0.0, -9.8) - 0.02 * v'
+const PIECE = `title "Resonant Bowl"
+clock rate=${CR} duration=${DUR} audio=${AR}
+dishm = field_mesh(field=${JSON.stringify(DISH)}, size=0.5, res=96, simplify=0.0003)
+glassm = field_mesh(field=${JSON.stringify(GLASS)}, size=0.3, res=96)
+brassm = field_mesh(field=${JSON.stringify(BRASS)}, size=0.3, res=96)
+porcm = field_mesh(field=${JSON.stringify(PORC)}, size=0.3, res=96)
+fallm = field_mesh(field=${JSON.stringify(FALL)}, size=0.8, res=96)
+glass = mesh_view(motion=${JSON.stringify(G)}, bodies=pieces, bounce=${BOUNCE}, friction=0.2, sound="glass", render="studio", transmission=1, ior=1.5, thickness=0.06, roughness=0.03, metalness=0)
+glassm -> glass.mesh
+brass = mesh_view(motion=${JSON.stringify(G)}, bodies=pieces, bounce=${BOUNCE}, friction=0.2, sound="brass", resonance=1.5, render="studio", metalness=1, roughness=0.25, surface="vec3(0.78, 0.58, 0.26)")
+brassm -> brass.mesh
+porc = mesh_view(motion=${JSON.stringify(G)}, bodies=pieces, bounce=${BOUNCE}, friction=0.2, sound="porcelain", render="studio", roughness=0.15, clearcoat=1, surface="vec3(0.92, 0.92, 0.88)")
+porcm -> porc.mesh
+fall = mesh_view(motion=${JSON.stringify(G)}, bodies=pieces, bounce=${BOUNCE}, friction=0.2, sound="glass", render="studio", transmission=1, ior=1.5, thickness=0.07, roughness=0.03, metalness=0)
+fallm -> fall.mesh
+show = mesh_view(solid="p.z + 0.02", motion_hz=240, sound="stone", ground_sound="stone", ring_field=${JSON.stringify(K > 0 ? `r * ${K.toFixed(1)}` : '')}, render="studio", environment=stage, roughness=0.8, surface="vec3(0.10, 0.10, 0.11) * (0.8 + 0.2 * fbm(p * 9.0))", exposure=1.1, gi=4, reflect=1, tilt=-28, orbit=20, vignette=0.5, bloom=0.1, film_grain=0.08, path_samples=${SAMPLES})
+dishm -> show.mesh
+glass.thing -> show.with1
+brass.thing -> show.with2
+porc.thing -> show.with3
+fall.thing -> show.with4
+world = world_sound(gain=1)
+show.sounds -> world.sounds
+room = faust(code=${JSON.stringify('import("stdfaust.lib");\nprocess = _,_ <: (*(0.8),*(0.8)), (re.zita_rev1_stereo(30, 200, 7000, 2.6, 2.2, 48000) : *(0.25),*(0.25)) :> _,_;')})
+world.left -> room.in1; world.right -> room.in2
+spk = audio_out(gain=0.4)
+room.out1 -> spk.left; room.out2 -> spk.right
+show.orbit @ 0..16 ramp 20..70`
+const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
+if (!low.ok) { console.log(JSON.stringify(low.errors, null, 1)); process.exit(1) }
+const h = s.store.current.head
+const r = s.commit({ commandId: 'piece', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'act: resonant bowl', ops: low.ops }) as any
+if (!r.ok) { console.log(JSON.stringify(r)); process.exit(1) }
+const out = await s.render()
+const failed = Object.entries(out.nodes).filter(([, n]) => n.status !== 'ok' && n.status !== 'cached').map(([id, n]) => `${id}: ${n.error}`)
+const ev = await s.worldEvents('show', { kind: 'strike', limit: 1e9 })
+const perSec = Array.from({ length: DUR }, (_, k) => ev?.events.filter(e => e.t >= k && e.t < k + 1 && e.speed > 0.1).length ?? 0)
+console.log(JSON.stringify({ failed, ms: Math.round(out.ms), strikes: ev?.total, strikes_over_0_1_per_s: perSec, spk: (await s.probe('spk', 'out_left', 8) as any).line }, null, 1))
+console.log('ok', s.store.current.head.hash)
+s.close()
