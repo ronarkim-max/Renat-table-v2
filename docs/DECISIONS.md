@@ -905,3 +905,32 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   clock. Trigger timing: Faust and the plan's kernels are sample-exact; Plaits and Rings act per 24-sample block
   (0.5 ms; a pulse anywhere in a block strikes at its start); a spectral field reads its signals once per hop
   (size/4: 5.3 ms at 1024).
+
+### V2-IMPL-59 (2026-12-15) — Timbre inverse design: from a sound to an editable synthesis structure
+
+- Why (the user, 12-15): sound inverse design beyond imitating strikes — complex electronic timbres, and the structure
+  as well as the numbers. Targets: eight one-shots of macro_voice engines (Plaits: two six-operator FM banks,
+  wavefolding, phase distortion, wave terrain, VCF, two-operator FM, chiptune; scripts/research/voice-targets.ts via
+  kernel_render) — algorithms outside the search's grammar; the search sees only the sound.
+- The grammar (timbre_grammar.py) is a family of Faust programs whose numbers are sliders: PM depth 0–2 × self-feedback
+  × waveshaper × resonant low-pass (v1: 24 structures); v3 adds a phase-distorted carrier, a wavefolder, a ring
+  modulator, filtered noise and wider ranges (v1's answers sat on their bounds), and invents structures by one-block
+  edits (add, remove, switch) of the best ones. Oscillators are phase accumulators, so every frequency and ratio has a
+  gradient (faustax: Faust → JAX). Every answer is written into its program, played by the Table and scored there, by
+  the fit's metric and by ones it never optimised (MFCC distance, spectral-centroid track).
+- Method: all structures briefly fitted (observed start + random), the 4 best fitted fully. Arms at equal wall time per
+  target: random structures and values (forward only), one fixed structure (two-operator FM) and the largest structure
+  alone (both with restarts until the time is used). STFT framing by one gather: the list-of-slices form ran the
+  compiler out of memory.
+- v1 (log-spectral loss, harmonic-product pitch), 8 targets, means — spectral fit / MFCC / centroid error (octaves):
+  search 3.95 / 84 / 0.75; largest 4.41 / 80 / 0.95; random 4.47 / 99 / 0.83; fixed FM 6.37 / 142 / 1.41. Search beats
+  the fixed FM on MFCC 7/8, random 5/8, the largest structure 4/8: it wins the metric it fits and ties on the one it
+  does not — the log-magnitude loss spends itself on near-silent bins. The pitch estimate was wrong on 4/5 checked
+  (octaves, a partial: 736 Hz for 146.8 Hz).
+- v2 (+ a mel-band term with a floor 80 dB under the loudest band, YIN pitch — right on the targets with a pitch;
+  six-op patches with 0.5 ratios have a true period an octave down; two-op FM with an inharmonic ratio and an arpeggio
+  are ambiguous): every arm better on MFCC (search 64, largest 55, random 78, fixed 130), centroid 0.54 / 0.37 /
+  0.57 / 1.18; search wins 8/8 over fixed FM, 5/8 over random, 3/8 over the largest. With a perceptual loss the
+  largest structure, fitted with many restarts, is the better answer here; the search's answers are smaller programs.
+  (The mel term and MFCC are related: MFCC is less independent in v2.)
+- Listening files: target, then search, largest, fixed, random, each loudness-matched (timbre_listen.py).
