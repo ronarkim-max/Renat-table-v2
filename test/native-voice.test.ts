@@ -92,3 +92,43 @@ test('a spectral field (a freeze and a cross-synthesis) plays the same samples i
 test('encodeWav refuses bit depths it cannot write', () => {
   assert.throws(() => encodeWav([new Float32Array(4)], 48000, 24 as any))
 })
+
+test('latency compensation: a sound and its copy through a spectral field meet as one moment, in both engines',
+  { skip: !built && 'renat-engine not built' }, async t => {
+    const once = async (rust: boolean) => {
+      const was = process.env.RENAT_RUST
+      process.env.RENAT_RUST = rust ? '1' : '0'
+      try {
+        const s = Session.create(tmp(t), 'pdc')
+        try {
+          const reg = s.store.registry
+          const pin = (key: string) => reg.pinOf(reg.native('renat.prim.' + key).manifest.module.hash)
+          const osc = pin('oscillator'), spec = pin('spectral_field'), math = pin('math'), speaker = pin('audio_out')
+          const ops: Op[] = [{ op: 'pinModule', pin: osc }, { op: 'pinModule', pin: spec }, { op: 'pinModule', pin: math }, { op: 'pinModule', pin: speaker },
+            { op: 'setClock', rate_hz: 100, duration_s: .5, audio_hz: 48000 }]
+          const base = (id: string) => ({ id, label: id, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } })
+          ops.push({ op: 'addNode', node: { ...base('o'), module: osc.hash, domain: 'audio', params: { freq: 440, amp: 0.4 } } })
+          ops.push({ op: 'addNode', node: { ...base('f'), module: spec.hash, params: { law: 'vec3(p.x, p.x, 0.0)', size: 1024 } } })
+          ops.push({ op: 'addNode', node: { ...base('m'), module: math.hash, domain: 'audio', params: { op: 'add' } } })
+          ops.push({ op: 'addNode', node: { ...base('spk'), module: speaker.hash, params: { gain: 1 } } })
+          const wire = (id: string, a: string, ap: string, b: string, bp: string) => ops.push({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+          wire('e1', 'o', 'out', 'f', 'in1'); wire('e2', 'f', 'out', 'm', 'a'); wire('e3', 'o', 'out', 'm', 'b'); wire('e4', 'm', 'out', 'spk', 'left'); wire('e5', 'o', 'out', 'spk', 'right')
+          const made = s.commit({ commandId: 'a', expectedRevision: 0, expectedHash: s.store.current.head.hash, label: 'pdc', origin: 'human', ops })
+          assert.ok(made.ok, JSON.stringify(made))
+          const w = await s.exportWav({ bits: 32 })
+          assert.ok(w.ok, (w as any).message)
+          return samples(Buffer.from(w.bytes))
+        } finally { s.close() }
+      } finally { if (was === undefined) delete process.env.RENAT_RUST; else process.env.RENAT_RUST = was }
+    }
+    const a = await once(true), b = await once(false)
+    let d = 0; for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i]! - b[i]!))
+    assert.ok(d < 1e-6, `plan and batch differ by ${d}`)
+    // left = the dry sine delayed 1024 + the field's copy (1024 late): in phase, twice the sine; right = the sine
+    // alone, delayed to the speaker's latest input (1024)
+    const L = (i: number) => a[2 * i]!, R = (i: number) => a[2 * i + 1]!
+    let e = 0, n = 0, eR = 0
+    for (let i = 8000; i < 20000; i++) { const ref = 0.4 * Math.sin(2 * Math.PI * 440 * (i - 1024) / 48000); e += (L(i) - 2 * ref) ** 2; eR += (R(i) - ref) ** 2; n++ }
+    assert.ok(Math.sqrt(e / n) < 0.05, `left is the aligned sum: residual ${Math.sqrt(e / n)}`)
+    assert.ok(Math.sqrt(eR / n) < 1e-3, `right waits for left: residual ${Math.sqrt(eR / n)}`)
+  })

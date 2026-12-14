@@ -889,3 +889,16 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   in the plan's own 128-sample blocks, so the TypeScript batch render hears exactly what the realtime plan plays — a
   voice through a resonator through a spectral field differs by < 1e-6 between the two (test/native-voice). It
   replaces `voice_render` (one day old): no second per-kernel protocol.
+
+### V2-IMPL-60 (2026-12-15) — Latency compensation (derived execution)
+
+- Why: a spectral field answers `size` samples late (43 ms at 2048), the Mutable Instruments voices 24; summed beside
+  a dry path that is a flam or a comb filter nobody wrote, and a modulation arrives before the sound it shapes.
+- src/core/latency.ts: per node, when its audio inputs arrive (each path's kernel latencies and explicit delays); every
+  earlier input is delayed to the latest — a mixing desk's delay compensation. Never inside a feedback loop (Tarjan
+  components: a loop's timing is its own explicit delays), audio-rate edges only. The work is not changed: the batch
+  render applies it where it reads an input (and in the cache key), the Rust plan carries it as the edge's delay (an
+  acyclic delayed edge keeps its producer first). Test: a sine and its copy through an identity spectral field, summed —
+  the sum is twice the sine, aligned (residual < 0.05), the speaker's other side waits 1024 samples (< 1e-3), and the
+  two engines agree to 1e-6. Not yet: an exported file starts at the speaker's own lateness (the whole piece is late
+  by its longest path; trimming the start is the next step, with the film's clock).

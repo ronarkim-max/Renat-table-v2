@@ -5,6 +5,7 @@
  */
 import { FAUST, FAUST_ERRORS, faustKey } from './kernels.ts'
 import { domainRate, effectiveManifest, nodeDomain, nodeParams, paramBreaks } from './contract.ts'
+import { latencyAlign } from './latency.ts'
 import { topoOrder, type RenderResult } from './engine.ts'
 import type { Registry } from './registry.ts'
 import type { RtPlan } from './rtgraph.ts'
@@ -70,9 +71,11 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       }
     }
   }
+  // latency compensation (V2-IMPL-60): the same alignment as the batch render, carried as the edge's delay
+  const { align } = latencyAlign(c, reg, topoOrder(c))
   for (const e of Object.values(c.edges)) {
     if (!native.has(e.to.node)) continue
-    plan.edges.push({ from: e.from.node, fromPort: e.from.port, to: e.to.node, toPort: e.to.port, delay: e.delay ?? 0 })
+    plan.edges.push({ from: e.from.node, fromPort: e.from.port, to: e.to.node, toPort: e.to.port, delay: (e.delay ?? 0) + (align.get(e.id) ?? 0) })
     if (!native.has(e.from.node)) {
       const out = rendered?.nodes[e.from.node]?.outputs[e.from.port]
       const src = c.nodes[e.from.node]!, m = reg.get(src.module)

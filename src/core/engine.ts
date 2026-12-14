@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CLOCK_HINT } from './primitives.ts'
 import { domainRate, effectiveManifest, motionFlags, nodeDomain, nodeParams, paramBreaks, restorable } from './contract.ts'
+import { latencyAlign } from './latency.ts'
 import { canonical } from './jcs.ts'
 import { KernelInstance, type Instance } from './primitives.ts'
 import { PythonWorker, WorkerError } from './python-worker.ts'
@@ -412,12 +413,19 @@ export class Engine {
     try { for (let t = this.tasks.shift(); t; t = this.tasks.shift()) await t.run() } finally { this.running = false }
   }
 
+  /** per edge: the latency compensation of the render in progress (edge id → samples) */
+  private align = new Map<string, number>()
+  /** an edge's delay as rendered: its own (a loop's) plus its compensation */
+  private lag(e: { id: string; delay?: number }): number { return (e.delay ?? 0) + (this.align.get(e.id) ?? 0) }
+
   private async renderNow(c: WorkContent, opts: RenderOptions, urgent = false): Promise<RenderResult> {
     const t0 = performance.now()
     CLOCK_HINT.audio = domainRate(c.clock, 'audio')
     CLOCK_HINT.control = c.clock.rate_hz
     const units = executionUnits(c)
     const order = units.flat()
+    // latency compensation (V2-IMPL-60): the samples each edge is delayed by beyond its own delay
+    this.align = latencyAlign(c, this.registry, order).align
     const nControl = Math.round(c.clock.rate_hz * c.clock.duration_s)
     const nodes: Record<string, NodeResult> = {}
     const manOf = (id: string) => {
@@ -452,8 +460,8 @@ export class Engine {
         if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) { blockedBy = e.from.node; continue }
         if (r.stale) upstreamStale = true
         const v = r.outputs[e.from.port]
-        inputs[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
-        upstream[e.to.port] = `${r.key}:${e.from.port}${e.delay ? `@${e.delay}` : ''}`
+        inputs[e.to.port] = this.lag(e) && v instanceof Float64Array ? delayed(v, this.lag(e)) : v
+        upstream[e.to.port] = `${r.key}:${e.from.port}${this.lag(e) ? `@${this.lag(e)}` : ''}`
       }
       if (!entry) {
         nodes[id] = { status: 'failed', outputs: {}, stale: false, error: 'module missing from registry', ms: 0, runtime, isolation: 'n/a', key: '' }
@@ -543,8 +551,8 @@ export class Engine {
       if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) return fail(`waiting for ${e.from.node}`, 'blocked')
       stale ||= r.stale
       const v = r.outputs[e.from.port]
-      ;(extIn[e.to.node] ??= {})[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
-      up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${e.delay ?? 0}`
+      ;(extIn[e.to.node] ??= {})[e.to.port] = this.lag(e) && v instanceof Float64Array ? delayed(v, this.lag(e)) : v
+      up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${this.lag(e)}`
     }
     const key = sha(canonical({ mixed: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, o: x.overrides ?? null, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
     const prev = this.cache.get(unit[0]!)
@@ -652,8 +660,8 @@ export class Engine {
       if (!r || r.status === 'blocked' || (r.status === 'failed' && !r.stale)) return fail(`waiting for ${e.from.node}`, 'blocked')
       stale ||= r.stale
       const v = r.outputs[e.from.port]
-      ;(extIn[e.to.node] ??= {})[e.to.port] = e.delay && v instanceof Float64Array ? delayed(v, e.delay) : v
-      up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${e.delay ?? 0}`
+      ;(extIn[e.to.node] ??= {})[e.to.port] = this.lag(e) && v instanceof Float64Array ? delayed(v, this.lag(e)) : v
+      up[`${e.to.node}.${e.to.port}`] = `${r.key}:${e.from.port}@${this.lag(e)}`
     }
     const key = sha(canonical({ loop: unit.map(id => { const x = c.nodes[id]!; return { id, m: x.module, p: x.params, o: x.overrides ?? null, r: x.regions ?? null, s: x.seed, st: x.state, d: x.domain ?? null } }), inner, clk: c.clock, up }))
     const prev = this.cache.get(unit[0]!)
