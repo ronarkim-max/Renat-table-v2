@@ -46,9 +46,15 @@ export function motionSignals(out: Record<string, unknown>, n: number, rate: num
  * force and solid, the collision values, the flags of the pinned version, the mesh at rest, dt and damping per
  * step and the steps per second (`hz`); `rigid` (mesh_view ≥ 0.1.20 bodies: pieces) moves each connected piece as one body; `soft` (≥ 0.1.28) the whole form as one soft body. Null when the node has no motion or no mesh.
  */
+/** base64 little-endian f32 (the Rust engine's sound) */
+function f32Of(b64: string): Float32Array {
+  const bin = typeof Buffer !== 'undefined' ? Buffer.from(b64, 'base64') : Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+  const u = new Uint8Array(bin.byteLength); u.set(bin)
+  return new Float32Array(u.buffer, 0, u.byteLength >> 2)
+}
 function cmpVersion(a: string, b: string): number { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0 }
 /** a world's part (mesh_view ≥ 0.1.35): whose vertices and faces, and how that view's form moves */
-export interface WorldPart { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { bodies: string; motion: string; bounce: number; friction: number; pin?: string; stretch?: number; limp?: number; pressure?: number } }
+export interface WorldPart { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { bodies: string; motion: string; bounce: number; friction: number; pin?: string; stretch?: number; limp?: number; pressure?: number; sound?: string; resonance?: number; sound_gain?: number } }
 export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined): (Record<string, unknown> & { hz: number }) | null {
   const p = nodeParams(man, node)
   let motion = String(p['motion'] ?? '').trim()
@@ -247,14 +253,24 @@ export class Engine {
     // 0.1.39: the world part of the body struck (held, as struck)
     const partOut = man.ports.some(q => q.id === 'struck_part') ? new Float64Array(n) : null
     if (partOut) centre['struck_part'] = partOut
-    if ((!motion && !motionRequest(man, node, mesh)) || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre }
+    if ((!motion && !motionRequest(man, node, mesh)) || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre, ...(man.ports.some(q => q.id === 'sounds') ? { sounds: { rate: 48000, left: new Float32Array(0), right: new Float32Array(0) } as unknown as Float64Array } : {}) }
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
     const fl = motionFlags(man)
     const sig = Array.from(motionSignals(out, n, rate, hz, fl.moving))
     // the same steps asked twice (a view and a points_motion part of the same form and forces: what is seen is
     // what sounds) are computed once: the request is the whole input of a pure function
-    const req = { cmd: 'motion_probe', ...motionRequest(man, node, mesh)!, from: 0, sig }
+    // 0.1.41: the world's own sound — each thing's material, how long it rings and how loud (in the world's order:
+    // this view's own form, then the joined things), what the floor is, heard from where the camera looks
+    const wantSound = man.ports.some(q => q.id === 'sounds')
+    const own = { sound: String(p['sound'] ?? '').trim(), resonance: Number(p['resonance'] ?? 1), sound_gain: Number(p['sound_gain'] ?? 1) }
+    const sounding = (b?: WorldPart['body']) => ({ material: b?.sound ?? '', resonance: b?.resonance ?? 1, gain: b?.sound_gain ?? 1 })
+    const yaw = 0.6 + (Number(p['orbit'] ?? 0) * Math.PI) / 180
+    const AUDIO = 48000, na = Math.ceil((n / rate) * AUDIO)
+    const foley = wantSound && (own.sound || mesh.parts?.some(q => q.body?.sound)) ? { foley: {
+      things: Array.isArray(mesh.parts) && mesh.parts.length > 1 ? mesh.parts.map((q, i) => i === 0 ? { material: own.sound, resonance: own.resonance, gain: own.sound_gain } : sounding(q.body)) : [{ material: own.sound, resonance: own.resonance, gain: own.sound_gain }],
+      ground: String(p['ground_sound'] ?? '').trim(), rate: AUDIO, n: na, forward: [-Math.cos(yaw), -Math.sin(yaw)] } } : {}
+    const req = { cmd: 'motion_probe', ...motionRequest(man, node, mesh)!, ...foley, from: 0, sig }
     const rk = sha(JSON.stringify(req))
     let r = this.motionMemo.get(rk)
     if (r) { this.motionMemo.delete(rk); this.motionMemo.set(rk, r) }
@@ -282,6 +298,8 @@ export class Engine {
       let at = -1
       for (let c = 0; c < n; c++) { if (last[c]! >= 0) at = last[c]!; if (at >= 0) { cx[c] = ce[at * 3]!; cy[c] = ce[at * 3 + 1]!; cz[c] = ce[at * 3 + 2]! } }
     }
+    const fl2 = r as unknown as { foley_l?: string; foley_r?: string }
+    if (wantSound) (centre as Record<string, unknown>)['sounds'] = { rate: AUDIO, left: fl2.foley_l ? f32Of(fl2.foley_l) : new Float32Array(0), right: fl2.foley_r ? f32Of(fl2.foley_r) : new Float32Array(0) }
     return { hits, impact, ...centre }
   }
 

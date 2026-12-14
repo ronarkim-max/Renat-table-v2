@@ -19,6 +19,8 @@ extern "C" {
     fn rj_rigid_push(w: *mut c_void, k: c_int, ax: f32, ay: f32, az: f32, px: f32, py: f32, pz: f32);
     fn rj_rigid_read(w: *mut c_void, k: c_int, out: *mut f32);
     fn rj_rigid_strikes(w: *mut c_void, impact: *mut f32, struck: *mut c_int) -> u32;
+    fn rj_rigid_events(w: *mut c_void, out: *mut f32, max: u32) -> u32;
+    fn rj_soft_touching(w: *mut c_void, k: c_int, out: *mut u8);
 }
 
 /// A rigid body now (mesh_view 0.1.36 worlds): pose (position, rotation x y z w), centre of mass, velocity, turning.
@@ -47,8 +49,11 @@ impl World {
         if unsafe { rj_add_plane(self.w, n[0], n[1], n[2], d, friction, restitution) } < 0 { Err("plane: bad normal".into()) } else { Ok(()) }
     }
     /// a still triangle mesh (3 floats per vertex, 3 indices per triangle)
-    pub fn mesh(&mut self, v: &[f32], t: &[u32], friction: f32, restitution: f32) -> Result<(), String> {
-        if unsafe { rj_add_mesh(self.w, v.as_ptr(), (v.len() / 3) as u32, t.as_ptr(), (t.len() / 3) as u32, friction, restitution) } < 0 { Err("solid mesh refused".into()) } else { Ok(()) }
+    pub fn mesh(&mut self, v: &[f32], t: &[u32], friction: f32, restitution: f32) -> Result<(), String> { self.mesh_still(v, t, friction, restitution).map(|_| ()) }
+    /// a still mesh; its still index (contact events name it −2 − index)
+    pub fn mesh_still(&mut self, v: &[f32], t: &[u32], friction: f32, restitution: f32) -> Result<usize, String> {
+        let k = unsafe { rj_add_mesh(self.w, v.as_ptr(), (v.len() / 3) as u32, t.as_ptr(), (t.len() / 3) as u32, friction, restitution) };
+        if k < 0 { Err("solid mesh refused".into()) } else { Ok(k as usize) }
     }
     /// a soft body; `inv_mass` per vertex (0 = held in place). Returns its index.
     pub fn soft(&mut self, v: &[f32], t: &[u32], inv_mass: &[f32], s: Stuff) -> Result<usize, String> {
@@ -86,6 +91,19 @@ impl World {
     }
     /// the rigid strikes of the last step: (count, fastest speed, the body struck by it)
     pub fn rigid_strikes(&self) -> (u32, f32, i32) { let (mut im, mut st) = (0f32, -1 as c_int); let h = unsafe { rj_rigid_strikes(self.w, &mut im, &mut st) }; (h, im, st as i32) }
+    /// the last step's rigid contacts: (a, b, sliding, speed, point); a, b: rigid index or −1 (still)
+    pub fn rigid_events(&self) -> Vec<(i32, i32, bool, f32, [f32; 3])> {
+        let mut buf = vec![0f32; 7 * 256];
+        let n = unsafe { rj_rigid_events(self.w, buf.as_mut_ptr(), 256) } as usize;
+        if n > 256 { buf.resize(7 * n, 0.0); unsafe { rj_rigid_events(self.w, buf.as_mut_ptr(), n as u32) }; }
+        buf.chunks_exact(7).take(n).map(|e| (e[0] as i32, e[1] as i32, e[2] > 0.5, e[3], [e[4], e[5], e[6]])).collect()
+    }
+    /// which of soft body k's vertices touched something in the last step
+    pub fn soft_touching(&self, k: usize) -> Vec<bool> {
+        let mut out = vec![0u8; self.counts[k]];
+        unsafe { rj_soft_touching(self.w, k as c_int, out.as_mut_ptr()) }
+        out.into_iter().map(|x| x != 0).collect()
+    }
     /// one step: (new contacts, the fastest of them coming in)
     pub fn step(&mut self, dt: f32, substeps: u32) -> (u32, f32) { let mut im = 0f32; let h = unsafe { rj_step(self.w, dt, substeps.max(1) as c_int, &mut im) }; (h, im) }
 }

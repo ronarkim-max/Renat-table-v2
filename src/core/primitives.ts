@@ -193,6 +193,7 @@ class MeshView implements Instance {
   private body() {
     const p = this.p
     return { bodies: String(p.bodies ?? 'points'), motion: String(p.motion ?? ''), bounce: Number(p.bounce ?? 0.5), friction: Number(p.friction ?? 0),
+      ...(String(p.sound ?? '').trim() ? { sound: String(p.sound).trim(), resonance: Number(p.resonance ?? 1), sound_gain: Number(p.sound_gain ?? 1) } : {}),
       ...(p.bodies === 'soft' ? { pin: String(p.pin ?? ''), stretch: Number(p.stretch ?? 0), limp: Number(p.limp ?? 0.5), pressure: Number(p.pressure ?? 0) } : {}) }
   }
   private world(inputs: any): any {
@@ -268,6 +269,30 @@ class Take implements Instance {
     }
     this.k += n
     return { out: o }
+  }
+  snapshot() { return { k: this.k } }
+  restore(s: any) { this.k = Number(s?.k ?? 0); return { restored: true } }
+  reset() { this.k = 0; return { reset: true } }
+}
+
+/** a world's sounds (mesh_view `sounds`: rate, left, right), played from the start of the piece */
+class WorldSound implements Instance {
+  p: any = {}
+  k = 0
+  init(params: any) { this.p = params; this.k = 0; return { ready: true } }
+  setParam(id: string, v: unknown) { this.p = { ...this.p, [id]: v } }
+  step(inputs: any, n: number, rate_hz: number) {
+    const l = new Float64Array(n), r = new Float64Array(n), w = inputs.sounds, g = Number(this.p.gain ?? 1)
+    if (w && w.left && w.right) {
+      const sr = Number(w.rate), a: ArrayLike<number> = w.left, b: ArrayLike<number> = w.right
+      for (let i = 0; i < n; i++) {
+        const x = ((this.k + i) / rate_hz) * sr, j = Math.floor(x), f = x - j
+        if (j + 1 >= a.length) break
+        l[i] = g * (a[j]! + (a[j + 1]! - a[j]!) * f); r[i] = g * (b[j]! + (b[j + 1]! - b[j]!) * f)
+      }
+    }
+    this.k += n
+    return { left: l, right: r }
   }
   snapshot() { return { k: this.k } }
   restore(s: any) { this.k = Number(s?.k ?? 0); return { restored: true } }
@@ -467,6 +492,14 @@ const DEFS: Def[] = [
       num('spacing', 0, [0, 100], 'm')],
   },
   {
+    // a world's own sound (mesh_view ≥ 0.1.41 `sounds`): its strikes and slides as they were rung, left and right
+    name: 'world_sound', title: 'World sound', kernel: WorldSound, capabilities: ['signal.source', POLY], stateful: true,
+    state_schema: { k: 'samples played' },
+    ports: [{ id: 'sounds', direction: 'in', type: 'world.sound', unit: '1', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
+      sig('left', 'out'), sig('right', 'out')],
+    parameters: [num('gain', 1, [0, 16])],
+  },
+  {
     // sensor: a recorded take (microphone today); the data lives beside the work, the node holds its hash
     name: 'take', title: 'Recorded take', kernel: Take, capabilities: ['signal.asset', 'signal.source', POLY], stateful: true,
     state_schema: { k: 'samples played' },
@@ -504,7 +537,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part; 0.1.40: world_field
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part; 0.1.40: world_field; 0.1.41: the world's own sound (sound, resonance, sound_gain, ground_sound; sounds)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -536,6 +569,10 @@ const DEFS: Def[] = [
       // 0.1.39: in a world, which thing the struck body belongs to (0 = this view's own form, then the parts in order:
       // with1's, …): each thing its own voice — glass, brass, silk. Held like struck
       sig('struck_part', 'out'),
+      // 0.1.41: the world's own sound — every strike and every slide of every thing that has a `sound`, rung through
+      // the measured modes of its material (ThreeDWorld PyImpact's mode tables and surface scans, BSD-2) at its size,
+      // mass and speed, from the same steps the view draws; for `world_sound` (left and right, placed by the camera)
+      { id: 'sounds', direction: 'out', type: 'world.sound', unit: '1', time_domain: 'static', latency_s: 0, buffering: 'whole' },
     ],
     parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),
@@ -647,6 +684,13 @@ const DEFS: Def[] = [
       // 0.1.40 the world's own field: a force of p, v, t, s, r on every thing of this view's world (its own form and every
       // joined view that moves as pieces, a whole or soft), added to each thing's own motion — a wind through the room
       { id: 'world_field', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.41 the thing's own sound: what it is made of when it strikes and slides (glass, metal, brass, ceramic,
+      // porcelain, stone, marble, wood, wood_hard, wood_soft, fabric, silk, leather, plastic, foam, rubber, paper,
+      // cardboard; empty = silent), how long it rings (resonance: × its material's decay) and how loud (sound_gain);
+      // `ground_sound`: what the world's floor and still things are made of where nothing else says
+      { id: 'sound', type: 'string', default: '', update: 'live', modulatable: false },
+      num('resonance', 1, [0.05, 8]), num('sound_gain', 1, [0, 8]),
+      { id: 'ground_sound', type: 'string', default: '', update: 'live', modulatable: false },
       // 0.1.30: the air (studio): `fog` — the scene thickens with distance toward the air's colour (0 = clear);
       // `godrays` — the key light's shafts through the shadows (Three.js GodraysNode, fixed noise: the same frame
       // each time; 0 = none). Time ranges move them.

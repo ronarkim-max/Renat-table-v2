@@ -8,7 +8,7 @@
 //! a shape on a floor), still things are their own triangles. The answers are those of the other motions: new contacts
 //! per step, the fastest of them, the body struck, the centre, and the poses the view draws (a rigid body's pose; each
 //! soft vertex a body of its own, at its position, unturned — the same pose pass and film as soft forms).
-use crate::rigid::{pieces, Thing, ThingKind};
+use crate::rigid::{pieces, Event, Thing, ThingKind};
 use renat_ir::{Expr, Inputs};
 use renat_jolt::{Stuff, World};
 #[allow(unused_imports)]
@@ -35,6 +35,12 @@ pub struct JWorld {
     dt: f32,
     /// the body of the first soft thing's first vertex (−1: none)
     first_soft_body: i32,
+    /// record each contact (mesh_view 0.1.41): strikes and sliding between bodies; a soft thing's touches as
+    /// one sliding contact a step (its first vertex's body, at the middle of what touched, at their mean speed)
+    pub record: bool,
+    pub events: Vec<Event>,
+    /// each still mesh's body (its still index in Jolt)
+    still_body: Vec<usize>,
 }
 
 /// at most this many soft vertices in a world (a step must fit a frame on the CPU)
@@ -78,6 +84,10 @@ impl JWorld {
         let rigid_n = (0..count).filter(|b| { let t = key_of[*b].0; soft_of.get(t).is_none_or(|s| s.is_none()) }).count();
         if rigid_n > crate::rigid::BODIES_MAX { return Err(format!("a world moves up to {} bodies (this one has {rigid_n})", crate::rigid::BODIES_MAX)) }
         let mut bodies = Vec::with_capacity(count);
+        let mut still_body: Vec<usize> = Vec::new();
+        // (the root's solid made still meshes first: they are no body)
+        let pre = 0usize;
+        let _ = pre;
         let mut origin = Vec::with_capacity(count);
         let mut softs = Vec::new();
         // each soft thing's Jolt index (they are made after the still and rigid bodies, in thing order: a soft body
@@ -106,7 +116,7 @@ impl JWorld {
                 let at = |i: u32| [v[3 * i as usize] as f64, v[3 * i as usize + 1] as f64, v[3 * i as usize + 2] as f64];
                 let vol: f64 = tris.chunks_exact(3).map(|t| { let (a, b, c) = (at(t[0]), at(t[1]), at(t[2])); a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]) }).sum();
                 if vol < 0.0 { for t in tris.chunks_exact_mut(3) { t.swap(1, 2) } }
-                if !tris.is_empty() { w.mesh(&v, &tris, th.friction, th.bounce)? }
+                if !tris.is_empty() { let k = w.mesh_still(&v, &tris, th.friction, th.bounce)?; if still_body.len() <= k { still_body.resize(k + 1, usize::MAX) } still_body[k] = bodies.len() }
                 bodies.push(Body::Still);
                 origin.push(o);
                 continue;
@@ -147,7 +157,7 @@ impl JWorld {
             softs.push((k, th.from, th.count, th.force, v.to_vec(), vec![0.0; v.len()], held));
         }
         let first_soft_body = bodies.iter().position(|b| matches!(b, Body::Soft { .. })).map(|b| b as i32).unwrap_or(-1);
-        Ok(JWorld { w, bodies, softs, rest: rest.to_vec(), owner, origin, solid_mesh, plane, at: 0, dt, first_soft_body })
+        Ok(JWorld { w, bodies, softs, rest: rest.to_vec(), owner, origin, solid_mesh, plane, at: 0, dt, first_soft_body, record: false, events: Vec::new(), still_body })
     }
 
     pub fn count(&self) -> usize { self.bodies.len() }
@@ -180,15 +190,30 @@ impl JWorld {
             }
             let (sh, sim) = self.w.step(self.dt, SUBSTEPS);
             let (rh, rim, rk) = self.w.rigid_strikes();
+            if self.record {
+                let body_of = |x: i32| -> i32 { if x >= 0 { rigid_body.iter().find(|(k, _)| *k == x as usize).map(|(_, b)| *b as i32).unwrap_or(-1) } else if x <= -2 { self.still_body.get((-2 - x) as usize).filter(|b| **b != usize::MAX).map(|b| *b as i32).unwrap_or(-1) } else { -1 } };
+                for (a, b, slide, speed, p) in self.w.rigid_events() { self.events.push(Event { step: self.at as u32, a: body_of(a), b: body_of(b), slide, speed, p }) }
+            }
             self.at += 1;
             let mut c = [0f64; 3];
             let mut wsum = 0f64;
+            let (record, first_soft, step_now) = (self.record, self.first_soft_body, self.at as u32 - 1);
+            let mut soft_events = Vec::new();
             for (k, _, count, _, pos, vel, _) in &mut self.softs {
                 self.w.read(*k, pos, vel);
+                if record {
+                    // the cloth's touches this step: at the middle of what touched, at its mean speed
+                    let touch = self.w.soft_touching(*k);
+                    let (mut c3, mut sp, mut m) = ([0f64; 3], 0f64, 0usize);
+                    for (i, t) in touch.iter().enumerate() { if *t { for j in 0..3 { c3[j] += pos[3 * i + j] as f64 } sp += ((vel[3 * i] as f64).powi(2) + (vel[3 * i + 1] as f64).powi(2) + (vel[3 * i + 2] as f64).powi(2)).sqrt(); m += 1 } }
+                    if m > 0 { let mf = m as f64; let speed = (sp / mf) as f32; if speed > crate::rigid::MIN_SLIDE { soft_events.push(Event { step: step_now, a: first_soft, b: -1, slide: true, speed, p: c3.map(|x| (x / mf) as f32) }) } }
+                }
                 for p in pos.chunks_exact(3) { for j in 0..3 { c[j] += p[j] as f64 } }
                 wsum += *count as f64;
             }
             for (k, _) in &rigid_body { let now = self.w.rigid_read(*k); for j in 0..3 { c[j] += now.com[j] as f64 } wsum += 1.0 }
+            self.events.extend(soft_events);
+            if self.record && sh > 0 && first_soft >= 0 { self.events.push(Event { step: step_now, a: first_soft, b: -1, slide: false, speed: sim, p: centre_soft(&self.softs) }) }
             centre.push(if wsum > 0.0 { c.map(|x| (x / wsum) as f32) } else { [0.0; 3] });
             hits.push(sh + rh); impact.push(sim.max(rim));
             // the body struck: a rigid one's strike first; else, when cloth touched something this step, the cloth (its
@@ -211,6 +236,15 @@ impl JWorld {
         }
         (hits, impact, centre, struck)
     }
+}
+
+/// the middle of the first soft thing now
+fn centre_soft(softs: &[(usize, usize, usize, usize, Vec<f32>, Vec<f32>, Vec<bool>)]) -> [f32; 3] {
+    let Some(s) = softs.first() else { return [0.0; 3] };
+    let mut c = [0f64; 3];
+    for p in s.4.chunks_exact(3) { for j in 0..3 { c[j] += p[j] as f64 } }
+    let n = (s.4.len() / 3).max(1) as f64;
+    c.map(|x| (x / n) as f32)
 }
 
 #[cfg(test)]

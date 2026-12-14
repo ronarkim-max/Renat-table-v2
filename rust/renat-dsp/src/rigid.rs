@@ -42,6 +42,13 @@ pub enum ThingKind { Pieces, Whole, Still }
 #[derive(Clone, Copy, Debug)]
 pub struct Thing { pub from: usize, pub count: usize, pub kind: ThingKind, pub bounce: f32, pub friction: f32, pub force: usize }
 
+/// A contact as it happened (mesh_view 0.1.41): at a step, between bodies a and b (−1: the solid or the ground), a
+/// strike (its speed into each other) or a step of sliding (its speed along each other), where
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Event { pub step: u32, pub a: i32, pub b: i32, pub slide: bool, pub speed: f32, pub p: [f32; 3] }
+/// sliding slower than this (m/s) is resting, not scraping
+pub const MIN_SLIDE: f32 = 0.01;
+
 /// A run of rigid pieces from rest (step 0), stepped forward with the signals per step.
 pub struct Rigid {
     bodies: RigidBodySet,
@@ -77,6 +84,9 @@ pub struct Rigid {
     dt: f32,
     /// each body's force (an index into step_world's forces; 0 = the view's own)
     force_of: Vec<usize>,
+    /// record each contact (strikes and sliding) in `events`
+    pub record: bool,
+    pub events: Vec<Event>,
 }
 
 /// A solid that moves: a plane (its normal at the start), or a shape carried by a pose fitted each step.
@@ -494,7 +504,7 @@ impl Rigid {
         let params = IntegrationParameters { dt, ..Default::default() };
         Ok(Rigid { bodies, colliders, pipeline: PhysicsPipeline::new(), islands: IslandManager::new(), broad: DefaultBroadPhase::new(), narrow: NarrowPhase::new(),
             ij, mj: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), params, handles, owner, origin,
-            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt, force_of })
+            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt, force_of, record: false, events: Vec::new() })
     }
 
     /// The number of pieces.
@@ -579,14 +589,28 @@ impl Rigid {
                 let (c1, c2) = (&self.colliders[pair.collider1], &self.colliders[pair.collider2]);
                 let (a, b) = (c1.user_data as u32, c2.user_data as u32);
                 let key = (a.min(b), a.max(b));
-                if !now.insert(key) || self.touching.contains(&key) { continue }
-                // the speed into each other at the deepest contact, from their motion before the step
                 let vel = |u: u32, p: Vector| if u == 0 { Vector::ZERO } else { let (l, w, c) = before[u as usize - 1]; l + w.cross(p - c) };
+                if !now.insert(key) { continue }
+                if self.touching.contains(&key) {
+                    // still touching: sliding along each other (mesh_view 0.1.41 contact events: a scrape step)
+                    if self.record {
+                        let (mut slide, mut at) = (0f32, Vector::ZERO);
+                        for m in pair.manifolds() {
+                            let nrm = m.data.normal;
+                            for c in &m.points { let w = c1.position().transform_point(c.local_p1); let rv = vel(a, w) - vel(b, w); let t = rv - nrm * rv.dot(nrm); if t.length() > slide { slide = t.length(); at = w } }
+                        }
+                        if slide > MIN_SLIDE { self.events.push(Event { step: self.at as u32, a: a as i32 - 1, b: b as i32 - 1, slide: true, speed: slide, p: [at.x, at.y, at.z] }) }
+                    }
+                    continue
+                }
+                // the speed into each other at the deepest contact, from their motion before the step
                 let mut sp = 0f32;
+                let mut at = Vector::ZERO;
                 for m in pair.manifolds() {
                     let nrm = m.data.normal;
-                    for c in &m.points { let w = c1.position().transform_point(c.local_p1); sp = sp.max((vel(a, w) - vel(b, w)).dot(nrm)) }
+                    for c in &m.points { let w = c1.position().transform_point(c.local_p1); let v = (vel(a, w) - vel(b, w)).dot(nrm); if v > sp { sp = v; at = w } }
                 }
+                if self.record && sp >= MIN_STRIKE { self.events.push(Event { step: self.at as u32, a: a as i32 - 1, b: b as i32 - 1, slide: false, speed: sp, p: [at.x, at.y, at.z] }) }
                 // pieces lying against each other touch and part from step to step: only a contact that comes with
                 // some speed (5 cm/s) is a strike; a slower one stays touching without sounding
                 if sp < MIN_STRIKE { now.remove(&key); continue }

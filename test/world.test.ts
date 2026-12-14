@@ -64,4 +64,22 @@ test('mesh_view with1..with4 — a world of things: parts, one physical world, e
   const qk = Q!.steps - 1, qat = (b: number) => [0, 1, 2].map(j => Q!.poses[(qk * Q!.bodies + b) * 7 + j]!)
   assert.deepEqual(qat(bowl), at(bowl), 'the bowl stays still under the field')
   assert.ok(qat(box)[1]! > at(box)[1]! + 0.05, `the box is pushed +y by the world's field: ${qat(box)[1]} vs ${at(box)[1]}`)
+  // the world's own sound (0.1.41): the balls glass, the box wood, the bowl ceramic — every strike and slide rung
+  // through its material's measured modes, heard by world_sound
+  const h3 = s.store.current.head
+  const r3 = s.commit({ commandId: 'c3', expectedRevision: h3.revision, expectedHash: h3.hash, origin: 'human', label: 'sound', ops: [
+    { op: 'pinModule', pin: s.store.registry.pinOf(H('world_sound')) } as Op,
+    { op: 'setParam', node: 'bowl', param: 'sound', value: 'porcelain' } as Op, { op: 'setParam', node: 'balls', param: 'sound', value: 'glass' } as Op,
+    { op: 'setParam', node: 'box', param: 'sound', value: 'wood' } as Op, { op: 'setParam', node: 'bowl', param: 'ground_sound', value: 'stone' } as Op,
+    { op: 'addNode', node: { id: 'ws', module: H('world_sound'), label: 'ws', params: {} as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 }, domain: 'audio' } } as Op,
+    edge('s1', 'bowl', 'sounds', 'ws', 'sounds')] })
+  assert.ok(r3.ok, JSON.stringify(r3))
+  const r4 = await s.render()
+  for (const [id, n] of Object.entries(r4.nodes)) assert.ok(n.status === 'ok' || n.status === 'cached', `${id}: ${n.error}`)
+  const L = r4.nodes['ws']!.outputs['left'] as Float64Array, R = r4.nodes['ws']!.outputs['right'] as Float64Array
+  const rms = (x: Float64Array) => Math.sqrt(x.reduce((a, v) => a + v * v, 0) / x.length)
+  console.log('world sound', L.length, rms(L), rms(R), L.reduce((a, v) => Math.max(a, Math.abs(v)), 0))
+  if (process.env.FOLEY_WAV) (await import('node:fs')).writeFileSync(process.env.FOLEY_WAV, Buffer.from(Float32Array.from(Array.from(L).flatMap((v, i) => [v, R[i]!])).buffer))
+  assert.ok(L.length > 3 * 40000 && rms(L) > 1e-4 && rms(R) > 1e-4, `the world sounds: ${L.length} ${rms(L)} ${rms(R)}`)
+  assert.ok(L.every(Number.isFinite) && L.reduce((a, v) => Math.max(a, Math.abs(v)), 0) < 4, 'finite and bounded')
 })

@@ -244,6 +244,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let softs = soft_things_of(&req)?;
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.05 };
                 let mut jw = renat_dsp::jworld::JWorld::new(&rest, &faces, solid_e.as_ref(), prev, damping, dt, &things, &softs)?;
+                jw.record = req["foley"].is_object();
                 let every = ((1.0 / (30.0 * dt)).round() as usize).max(1);
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
@@ -251,6 +252,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let (hits, impact, centre, struck) = jw.step(&fr, &sig, every, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Err("a world with soft things is drawn from its poses (motion_probe)".into()) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "struck_part": struck_parts(&struck, &jw.owner, &things) });
+                if jw.record { foley_into(&mut out, &req, &jw.events, &jw.owner, &rest, &things, dt)? }
                 if want { out["poses"] = json!(poses); out["every"] = json!(every); out["owner"] = json!(jw.owner); out["origin"] = json!(jw.origin.iter().flatten().collect::<Vec<_>>()); if let Some((v, f)) = &jw.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = jw.plane { out["floor"] = json!(pl) } }
                 return Ok(out)
             }
@@ -276,12 +278,14 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.0 };
                 let (things, forces) = things_of(&req, &e)?;
                 let mut rg = renat_dsp::rigid::Rigid::world(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt, joints_of(&req), &things)?;
+                rg.record = req["foley"].is_object();
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
                 let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
                 let (hits, impact, centre, struck) = rg.step_world(&fr, &sig, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Ok(json!({ "state": rg.state() })) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "struck_part": struck_parts(&struck, &rg.owner, &things) });
+                if rg.record { foley_into(&mut out, &req, &rg.events, &rg.owner, &rest, &things, dt)? }
                 if want { out["poses"] = json!(poses); out["owner"] = json!(rg.owner); out["origin"] = json!(rg.origin.iter().flatten().collect::<Vec<_>>()); if !rg.planes.is_empty() { out["planes"] = json!(rg.planes) } if !rg.solid_poses.is_empty() { out["solid_poses"] = json!(rg.solid_poses) } if let Some((v, f)) = &rg.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = rg.floor { out["floor"] = json!(pl) } }
                 return Ok(out)
             }
@@ -420,6 +424,53 @@ fn things_of(req: &Value, own: &renat_ir::Expr) -> Result<(Vec<renat_dsp::rigid:
             bounce: t["bounce"].as_f64().unwrap_or(0.5) as f32, friction: t["friction"].as_f64().unwrap_or(0.0) as f32, force });
     }
     Ok((things, forces))
+}
+
+/// The sound of a world's contacts (mesh_view ≥ 0.1.41, `world_sound`): each body sounds as its thing's `sound`
+/// material ("foley": {"things": [{"material","resonance","gain"}], "ground", "rate", "n", "forward": [x, y]}), its
+/// size and mass from its own points (an extent's box, half filled, at the material's density); "foley_l",
+/// "foley_r": base64 little-endian f32 at "rate"; "contacts": how many strikes and sliding steps sounded.
+fn foley_into(out: &mut Value, req: &Value, events: &[renat_dsp::rigid::Event], owner: &[u32], rest: &[f32], things: &[renat_dsp::rigid::Thing], dt: f32) -> Result<(), String> {
+    use renat_dsp::foley::{material, render, Contact, Sounding};
+    let f = &req["foley"];
+    let spec = f["things"].as_array().cloned().unwrap_or_default();
+    let thing_of = |i: usize| things.iter().position(|t| i >= t.from && i < t.from + t.count).unwrap_or(0);
+    let nb = owner.iter().map(|&b| b as usize + 1).max().unwrap_or(0);
+    let (mut lo, mut hi, mut tk) = (vec![[f32::MAX; 3]; nb], vec![[f32::MIN; 3]; nb], vec![usize::MAX; nb]);
+    for (i, &b) in owner.iter().enumerate() {
+        let b = b as usize;
+        if tk[b] == usize::MAX { tk[b] = thing_of(i) }
+        for j in 0..3 { lo[b][j] = lo[b][j].min(rest[3 * i + j]); hi[b][j] = hi[b][j].max(rest[3 * i + j]) }
+    }
+    let density = |m: usize| renat_dsp::foley_data::DENSITY[m];
+    let bodies: Vec<Option<Sounding>> = (0..nb).map(|b| {
+        let t = &spec.get(tk[b]).cloned().unwrap_or(Value::Null);
+        let m = material(t["material"].as_str().unwrap_or(""))?;
+        let ext: Vec<f32> = (0..3).map(|j| (hi[b][j] - lo[b][j]).max(0.002)).collect();
+        let mass = density(m) * ext[0] * ext[1] * ext[2] * 0.5;
+        Some(Sounding { material: m, extent: ext.iter().sum(), mass, resonance: t["resonance"].as_f64().unwrap_or(1.0) as f32, gain: 0.05 * t["gain"].as_f64().unwrap_or(1.0) as f32 })
+    }).collect();
+    let ground = material(f["ground"].as_str().unwrap_or("")).map(|m| Sounding { material: m, extent: 5.0, mass: 1e4, resonance: 1.0, gain: 0.05 });
+    let contacts: Vec<Contact> = events.iter().map(|e| Contact { t: e.step as f64 * dt as f64, a: e.a, b: e.b, slide: e.slide, speed: e.speed, dur: dt, p: e.p }).collect();
+    let rate = f["rate"].as_f64().unwrap_or(48000.0);
+    let n = f["n"].as_u64().unwrap_or(0) as usize;
+    let fw = f["forward"].as_array().map(|a| [a.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, a.get(1).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32]).unwrap_or([0.0, 1.0]);
+    let (l, r) = render(&bodies, ground.as_ref(), &contacts, rate, n, fw);
+    out["foley_l"] = json!(b64_f32(&l));
+    out["foley_r"] = json!(b64_f32(&r));
+    out["contacts"] = json!([events.iter().filter(|e| !e.slide).count(), events.iter().filter(|e| e.slide).count()]);
+    Ok(())
+}
+fn b64_f32(x: &[f32]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = x.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mut o = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        o.push(T[(n >> 18) as usize & 63] as char); o.push(T[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' }); o.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    o
 }
 
 /// Per step, the world part (thing) of the body struck (−1: none; mesh_view ≥ 0.1.39 `struck_part`): a sound can give

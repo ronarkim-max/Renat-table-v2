@@ -10,6 +10,8 @@ pub mod rigid;
 pub mod soft;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jworld;
+pub mod foley;
+pub mod foley_data;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lighten;
 pub use graph::Graph;

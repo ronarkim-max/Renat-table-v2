@@ -58,12 +58,17 @@ class Strike final : public ContactListener {
 public:
   World *w = nullptr;
   void OnContactAdded(const Body &a, const Body &b, const ContactManifold &m, ContactSettings &) override;
+  void OnContactPersisted(const Body &a, const Body &b, const ContactManifold &m, ContactSettings &) override;
 };
 
 struct World {
   BPInterface bp; ObjVsBP ovb; ObjPair op; Touch touch; Strike strike;
   std::vector<BodyID> rigid;
+  std::vector<BodyID> still; // still meshes, in the order made
   uint32_t hits = 0; float most = 0; int struck = -1;
+  // this step's contacts between rigid bodies (and the still ones), as they happened: a, b (rigid index or -1),
+  // slide (0 strike, 1 sliding), speed, point
+  std::vector<float> events;
   PhysicsSystem sys;
   TempAllocatorImpl temp { 32 * 1024 * 1024 };
   JobSystemSingleThreaded jobs { cMaxPhysicsJobs };
@@ -79,7 +84,8 @@ void Touch::OnSoftBodyContactAdded(const Body &inSoftBody, const SoftBodyManifol
   }
 }
 
-int rigid_index(World *w, BodyID id) { for (size_t k = 0; k < w->rigid.size(); k++) if (w->rigid[k] == id) return int(k); return -1; }
+// a body as contact events name it: its rigid index, −2 − its still index, or −1 (a plane, a soft body)
+int rigid_index(World *w, BodyID id) { for (size_t k = 0; k < w->rigid.size(); k++) if (w->rigid[k] == id) return int(k); for (size_t k = 0; k < w->still.size(); k++) if (w->still[k] == id) return -2 - int(k); return -1; }
 
 void Strike::OnContactAdded(const Body &a, const Body &b, const ContactManifold &m, ContactSettings &) {
   if (a.IsSoftBody() || b.IsSoftBody()) return; // soft contacts: the soft listener, per vertex
@@ -88,12 +94,27 @@ void Strike::OnContactAdded(const Body &a, const Body &b, const ContactManifold 
   float sp = (va - vb).Dot(m.mWorldSpaceNormal);
   if (sp < 0.05f) return; // as Rapier's world: a meeting of 5 cm/s or more is a strike
   w->hits++;
+  { int ia = rigid_index(w, a.GetID()), ib = rigid_index(w, b.GetID());
+    float e[7] = { float(ia), float(ib), 0.0f, sp, float(p.GetX()), float(p.GetY()), float(p.GetZ()) };
+    w->events.insert(w->events.end(), e, e + 7); }
   if (sp > w->most) {
     w->most = sp;
     int ia = rigid_index(w, a.GetID()), ib = rigid_index(w, b.GetID());
     float sa = a.IsStatic() ? 1e30f : a.GetLinearVelocity().Length(), sb = b.IsStatic() ? 1e30f : b.GetLinearVelocity().Length();
     w->struck = ia < 0 ? ib : ib < 0 ? ia : (sa <= sb ? ia : ib);
   }
+}
+
+void Strike::OnContactPersisted(const Body &a, const Body &b, const ContactManifold &m, ContactSettings &) {
+  if (a.IsSoftBody() || b.IsSoftBody()) return;
+  RVec3 p = m.GetWorldSpaceContactPointOn1(0);
+  Vec3 va = a.IsStatic() ? Vec3::sZero() : a.GetPointVelocity(p), vb = b.IsStatic() ? Vec3::sZero() : b.GetPointVelocity(p);
+  Vec3 rv = va - vb, n = m.mWorldSpaceNormal;
+  float t = (rv - n * rv.Dot(n)).Length();
+  if (t < 0.01f) return; // resting, not sliding
+  int ia = rigid_index(w, a.GetID()), ib = rigid_index(w, b.GetID());
+  float e[7] = { float(ia), float(ib), 1.0f, t, float(p.GetX()), float(p.GetY()), float(p.GetZ()) };
+  w->events.insert(w->events.end(), e, e + 7);
 }
 
 std::once_flag g_once;
@@ -127,7 +148,10 @@ int rj_add_plane(void *wp, float nx, float ny, float nz, float d, float friction
   auto r = ps.Create(); if (r.HasError()) return -1;
   BodyCreationSettings bs(r.Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, Layers::STILL);
   bs.mFriction = friction; bs.mRestitution = restitution;
-  return w->sys.GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate).IsInvalid() ? -1 : 0;
+  BodyID id = w->sys.GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate);
+  if (id.IsInvalid()) return -1;
+  w->still.push_back(id);
+  return int(w->still.size() - 1); // (its still index: contact events name it −2 − index)
 }
 
 /// A still triangle mesh (the solid's surface).
@@ -225,6 +249,19 @@ uint32_t rj_rigid_strikes(void *wp, float *impact, int *struck) {
   return w->hits;
 }
 
+/// The last step's rigid contacts (7 floats each: a, b, slide, speed, x, y, z) into out (at most max); their count.
+uint32_t rj_rigid_events(void *wp, float *out, uint32_t max) {
+  World *w = static_cast<World *>(wp);
+  uint32_t n = uint32_t(w->events.size() / 7);
+  std::copy(w->events.begin(), w->events.begin() + 7 * std::min(n, max), out);
+  return n;
+}
+/// Which of soft body k's vertices touched something in the last step (one byte each, into out).
+void rj_soft_touching(void *wp, int k, uint8_t *out) {
+  World *w = static_cast<World *>(wp);
+  std::copy(w->now[k].begin(), w->now[k].end(), out);
+}
+
 /// The vertex order inside Jolt after Optimize() is the order given (Optimize reorders constraints, not vertices).
 static SoftBodyMotionProperties *props(Body &b) { return static_cast<SoftBodyMotionProperties *>(b.GetMotionProperties()); }
 
@@ -266,7 +303,7 @@ uint32_t rj_step(void *wp, float dt, int substeps, float *impact) {
     for (size_t i = 0; i < vs.size(); i++) before[k][i] = vs[i].mVelocity.Length();
   }
   for (auto &n : w->now) std::fill(n.begin(), n.end(), 0);
-  w->hits = 0; w->most = 0; w->struck = -1;
+  w->hits = 0; w->most = 0; w->struck = -1; w->events.clear();
   w->sys.Update(dt, substeps, &w->temp, &w->jobs);
   uint32_t hits = 0; float most = 0;
   for (size_t k = 0; k < w->soft.size(); k++) {

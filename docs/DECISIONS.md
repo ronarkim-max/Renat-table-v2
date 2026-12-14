@@ -575,3 +575,19 @@ the box and leaves the bowl.
 - Correction, measured after: the slow frames were not ours. With our Chrome stopped the PC's GPU stayed at 100 % and
   4.6 GB of its 6 GB were held by another process (a `python.exe` compute job, not this work's); Shards, 4 s a frame the
   day before, took 149 s while it ran. Films wait for the GPU to be free; the tile setting stays at the denoiser's own.
+
+### V2-IMPL-45 (2026-12-14) — Each contact its own sound: a world rings through the measured modes of its materials
+
+- The bottleneck: a world's sound was one signal per control sample (`hits`, `impact`, `struck_part`) — every contact
+  of every thing summed into one number, then voiced by hand. Now the physics records each contact as its own event
+  (Rapier: new contacts above 0.05 m/s and every step a pair keeps sliding faster than 1 cm/s; Jolt: its contact
+  listener's added and persisted contacts, a soft thing's touches as one slide per step and one strike when it hits),
+  with the two bodies, the speed into the surface or along it, and where.
+- Each event is rung by `renat_dsp::foley` (Rust): ThreeDWorld PyImpact's measured material modes (14 materials × 6
+  sizes × 10 modes: frequency, onset power, decay; BSD-2, THIRD_PARTY.md) as complex one-pole resonators per body,
+  struck with a half-sine force of the body's mass and speed; slides as its 12 measured surface scans (reduced to 32
+  band powers each, re-made deterministically) through the surface's slope and curvature at PyImpact's gains. Each
+  body pans where it is, seen from the camera. Clatter (Hippocratic licence) was not used.
+- mesh_view 0.1.41: `sound` (what a thing is made of; aliases: porcelain, marble, brass, silk…), `resonance`,
+  `sound_gain`, `ground_sound`, output `sounds`; new primitive `world_sound` (left, right). The test world (porcelain
+  bowl, glass balls, a wooden box on stone) rings at −32 dB RMS, peak −6 dBFS: strikes, then rolling.
