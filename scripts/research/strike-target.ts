@@ -37,4 +37,5 @@ writeFileSync(outPath!, Buffer.from(Float32Array.from(L).buffer))
 const ev = await s.worldEvents('plate')
 writeFileSync(outPath!.replace(/\.f32$/, '') + '.events.json', JSON.stringify(ev?.events ?? []))
 console.log(JSON.stringify({ samples: L.length, strikes: ev?.events.filter(e => e.kind === 'strike').slice(0, 4) }))
+if (process.env.TRACE) { const P = (await s.motionPoses('plate'))!; const z: number[] = []; for (let k = 0; k < Math.min(P.steps, 120); k++) z.push(+P.poses[(k * P.bodies + 1) * 7 + 2]!.toFixed(4)); console.log('hz', P.hz, 'z', JSON.stringify(z.slice(0, 24))) }
 s.close()

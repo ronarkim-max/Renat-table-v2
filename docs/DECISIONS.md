@@ -697,3 +697,17 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   strikes a second, every sphere inside (c = 30 / 22 throws one out at 2 s). Without the law: 38 strikes, silent
   after 1 s. The work's law breathes its ceiling with time — `4 + 18·sin(πt/16)` — a swell, a long middle and a
   settling at 15–16 s (263 strikes, contained). A ceiling that starts at zero fails: the first ringing dies first.
+
+### V2-IMPL-50 (2026-12-14) — A strike's moment inside its physics step (time of impact), and still things ring the law too
+
+- The observation's time resolution was one physics step (8.3 ms at 120 Hz, 16.7 ms at the default 60 Hz), and the
+  sound's onsets were put on step boundaries. Penetration depth cannot place them: Rapier finds contacts before they
+  touch (the depth is 0; an attempt put the first strike at the step's end, 0.25 s). Now, when contacts are recorded,
+  each collider's pose before the step is kept and a strike's moment is the time of impact of the two shapes cast
+  from there with their speeds (parry `cast_shapes`, Rapier's own geometry): strike-target's first strike 0.2333 →
+  0.2358 s, inside step 14 at 15 %, matching the ball's trajectory (3 mm above the plate at 0.2333 s). Contacts that
+  start already touching keep the step's start. Events and the world's sound use it; Jolt worlds not yet.
+- Found on the way: against analytic free fall (first touch 0.214 s) the step-based simulation itself is 20 ms later
+  at 60 Hz — what is drawn and what sounds agree with each other (step 14), the time step is the limit; a work that
+  needs tighter timing raises `motion_hz`.
+- ring_field: still things ring and push too (the struck stone plate pushes what is above it); ring.test.ts says so.

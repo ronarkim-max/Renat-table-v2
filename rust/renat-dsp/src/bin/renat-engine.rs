@@ -454,7 +454,7 @@ fn foley_into(out: &mut Value, req: &Value, events: &[renat_dsp::rigid::Event], 
         Some(Sounding { material: m, extent: ext.iter().sum(), mass, resonance: t["resonance"].as_f64().unwrap_or(1.0) as f32, gain: 0.05 * t["gain"].as_f64().unwrap_or(1.0) as f32 })
     }).collect();
     let ground = material(f["ground"].as_str().unwrap_or("")).map(|m| Sounding { material: m, extent: 5.0, mass: 1e4, resonance: 1.0, gain: 0.05 });
-    let contacts: Vec<Contact> = merged(events).iter().map(|e| Contact { t: e.step as f64 * dt as f64, a: e.a, b: e.b, slide: e.slide, speed: e.speed, dur: dt, p: e.p }).collect();
+    let contacts: Vec<Contact> = merged(events).iter().map(|e| Contact { t: (e.step as f64 + e.frac as f64) * dt as f64, a: e.a, b: e.b, slide: e.slide, speed: e.speed, dur: dt, p: e.p }).collect();
     let rate = f["rate"].as_f64().unwrap_or(48000.0);
     let n = f["n"].as_u64().unwrap_or(0) as usize;
     let fw = f["forward"].as_array().map(|a| [a.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, a.get(1).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32]).unwrap_or([0.0, 1.0]);
@@ -499,7 +499,7 @@ fn merged(events: &[renat_dsp::rigid::Event]) -> Vec<renat_dsp::rigid::Event> {
 fn events_into(out: &mut Value, events: &[renat_dsp::rigid::Event], owner: &[u32], things: &[renat_dsp::rigid::Thing]) {
     let m = merged(events);
     let mut flat: Vec<f32> = Vec::with_capacity(m.len() * 8);
-    for e in &m { flat.extend_from_slice(&[e.step as f32, e.a as f32, e.b as f32, if e.slide { 1.0 } else { 0.0 }, e.speed, e.p[0], e.p[1], e.p[2]]) }
+    for e in &m { flat.extend_from_slice(&[e.step as f32 + e.frac, e.a as f32, e.b as f32, if e.slide { 1.0 } else { 0.0 }, e.speed, e.p[0], e.p[1], e.p[2]]) }
     let nb = owner.iter().map(|&b| b as usize + 1).max().unwrap_or(0);
     let mut thing = vec![-1i32; nb];
     for (i, &b) in owner.iter().enumerate() { if thing[b as usize] < 0 { thing[b as usize] = things.iter().position(|t| i >= t.from && i < t.from + t.count).map(|k| k as i32).unwrap_or(0) } }

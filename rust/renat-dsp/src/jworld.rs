@@ -192,7 +192,7 @@ impl JWorld {
             let (rh, rim, rk) = self.w.rigid_strikes();
             if self.record {
                 let body_of = |x: i32| -> i32 { if x >= 0 { rigid_body.iter().find(|(k, _)| *k == x as usize).map(|(_, b)| *b as i32).unwrap_or(-1) } else if x <= -2 { self.still_body.get((-2 - x) as usize).filter(|b| **b != usize::MAX).map(|b| *b as i32).unwrap_or(-1) } else { -1 } };
-                for (a, b, slide, speed, p) in self.w.rigid_events() { self.events.push(Event { step: self.at as u32, a: body_of(a), b: body_of(b), slide, speed, p }) }
+                for (a, b, slide, speed, p) in self.w.rigid_events() { self.events.push(Event { step: self.at as u32, a: body_of(a), b: body_of(b), slide, speed, p, frac: 0.0 }) }
             }
             self.at += 1;
             let mut c = [0f64; 3];
@@ -206,14 +206,14 @@ impl JWorld {
                     let touch = self.w.soft_touching(*k);
                     let (mut c3, mut sp, mut m) = ([0f64; 3], 0f64, 0usize);
                     for (i, t) in touch.iter().enumerate() { if *t { for j in 0..3 { c3[j] += pos[3 * i + j] as f64 } sp += ((vel[3 * i] as f64).powi(2) + (vel[3 * i + 1] as f64).powi(2) + (vel[3 * i + 2] as f64).powi(2)).sqrt(); m += 1 } }
-                    if m > 0 { let mf = m as f64; let speed = (sp / mf) as f32; if speed > crate::rigid::MIN_SLIDE { soft_events.push(Event { step: step_now, a: first_soft, b: -1, slide: true, speed, p: c3.map(|x| (x / mf) as f32) }) } }
+                    if m > 0 { let mf = m as f64; let speed = (sp / mf) as f32; if speed > crate::rigid::MIN_SLIDE { soft_events.push(Event { step: step_now, a: first_soft, b: -1, slide: true, speed, p: c3.map(|x| (x / mf) as f32), frac: 0.0 }) } }
                 }
                 for p in pos.chunks_exact(3) { for j in 0..3 { c[j] += p[j] as f64 } }
                 wsum += *count as f64;
             }
             for (k, _) in &rigid_body { let now = self.w.rigid_read(*k); for j in 0..3 { c[j] += now.com[j] as f64 } wsum += 1.0 }
             self.events.extend(soft_events);
-            if self.record && sh > 0 && first_soft >= 0 { self.events.push(Event { step: step_now, a: first_soft, b: -1, slide: false, speed: sim, p: centre_soft(&self.softs) }) }
+            if self.record && sh > 0 && first_soft >= 0 { self.events.push(Event { step: step_now, a: first_soft, b: -1, slide: false, speed: sim, p: centre_soft(&self.softs), frac: 0.0 }) }
             centre.push(if wsum > 0.0 { c.map(|x| (x / wsum) as f32) } else { [0.0; 3] });
             hits.push(sh + rh); impact.push(sim.max(rim));
             // the body struck: a rigid one's strike first; else, when cloth touched something this step, the cloth (its

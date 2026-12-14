@@ -54,7 +54,10 @@ pub const RING_SOFT: f32 = 0.05;
 /// A contact as it happened (mesh_view 0.1.41): at a step, between bodies a and b (−1: the solid or the ground), a
 /// strike (its speed into each other) or a step of sliding (its speed along each other), where
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Event { pub step: u32, pub a: i32, pub b: i32, pub slide: bool, pub speed: f32, pub p: [f32; 3] }
+pub struct Event { pub step: u32, pub a: i32, pub b: i32, pub slide: bool, pub speed: f32, pub p: [f32; 3], pub frac: f32 }
+// `frac` (0..1): when in its step the contact happened — for a strike, the end of the step less the time its approach
+// speed takes to make the depth it is found at (V2-IMPL-50: the step alone is 4–8 ms, audible as a smeared onset); 0
+// where it is not known (sliding steps, Jolt worlds)
 /// sliding slower than this (m/s) is resting, not scraping
 pub const MIN_SLIDE: f32 = 0.01;
 
@@ -613,6 +616,9 @@ impl Rigid {
             }
             // each piece's motion before the step: the speed of a new contact is the one it came in with
             let before: Vec<(Vector, Vector, Vector)> = self.handles.iter().map(|h| { let b = &self.bodies[*h]; (b.linvel(), b.angvel(), b.center_of_mass()) }).collect();
+            // where each collider was before the step (recording only): a strike's moment inside the step is the time of
+            // impact of the two shapes cast from there with their speeds (parry's cast_shapes)
+            let pre: std::collections::HashMap<ColliderHandle, Pose> = if self.record { self.colliders.iter().map(|(h, c)| (h, *c.position())).collect() } else { Default::default() };
             self.pipeline.step(gravity, &self.params, &mut self.islands, &mut self.broad, &mut self.narrow, &mut self.bodies, &mut self.colliders,
                 &mut self.ij, &mut self.mj, &mut self.soft, &mut self.ccd, &(), &());
             let mut now = BTreeSet::new();
@@ -631,18 +637,33 @@ impl Rigid {
                             let nrm = m.data.normal;
                             for c in &m.points { let w = c1.position().transform_point(c.local_p1); let rv = vel(a, w) - vel(b, w); let t = rv - nrm * rv.dot(nrm); if t.length() > slide { slide = t.length(); at = w } }
                         }
-                        if slide > MIN_SLIDE { self.events.push(Event { step: self.at as u32, a: a as i32 - 1, b: b as i32 - 1, slide: true, speed: slide, p: [at.x, at.y, at.z] }) }
+                        if slide > MIN_SLIDE { self.events.push(Event { step: self.at as u32, a: a as i32 - 1, b: b as i32 - 1, slide: true, speed: slide, p: [at.x, at.y, at.z], frac: 0.0 }) }
                     }
                     continue
                 }
                 // the speed into each other at the deepest contact, from their motion before the step
                 let mut sp = 0f32;
                 let mut at = Vector::ZERO;
+                let mut depth = 0f32;
                 for m in pair.manifolds() {
                     let nrm = m.data.normal;
-                    for c in &m.points { let w = c1.position().transform_point(c.local_p1); let v = (vel(a, w) - vel(b, w)).dot(nrm); if v > sp { sp = v; at = w } }
+                    for c in &m.points { let w = c1.position().transform_point(c.local_p1); let v = (vel(a, w) - vel(b, w)).dot(nrm); if v > sp { sp = v; at = w; depth = (-c.dist).max(0.0) } }
                 }
-                if self.record && sp >= MIN_STRIKE { self.events.push(Event { step: self.at as u32, a: a as i32 - 1, b: b as i32 - 1, slide: false, speed: sp, p: [at.x, at.y, at.z] }) }
+                let _ = depth;
+                let frac = if self.record && sp >= MIN_STRIKE {
+                    let lin = |u: u32| if u == 0 { Vector::ZERO } else { before[u as usize - 1].0 };
+                    match (pre.get(&pair.collider1), pre.get(&pair.collider2)) {
+                        (Some(p1), Some(p2)) => {
+                            let opts = rapier3d::parry::query::ShapeCastOptions { max_time_of_impact: self.dt, target_distance: 0.0, stop_at_penetration: true, compute_impact_geometry_on_penetration: false };
+                            match rapier3d::parry::query::cast_shapes(p1, lin(a), c1.shape(), p2, lin(b), c2.shape(), opts) {
+                                Ok(Some(hit)) => (hit.time_of_impact / self.dt).clamp(0.0, 1.0),
+                                _ => 0.0,
+                            }
+                        }
+                        _ => 0.0,
+                    }
+                } else { 0.0 };
+                if self.record && sp >= MIN_STRIKE { self.events.push(Event { step: self.at as u32, a: a as i32 - 1, b: b as i32 - 1, slide: false, speed: sp, p: [at.x, at.y, at.z], frac }) }
                 // pieces lying against each other touch and part from step to step: only a contact that comes with
                 // some speed (5 cm/s) is a strike; a slower one stays touching without sounding
                 if sp < MIN_STRIKE { now.remove(&key); continue }
