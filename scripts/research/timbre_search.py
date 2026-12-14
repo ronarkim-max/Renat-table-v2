@@ -151,13 +151,23 @@ def main() -> None:
 
     mods = {}
     t0 = time.time()
-    for s in G.STRUCTURES:
-        mod = compile_dsp(G.jax_program(s), "T" + G.name(s).replace("+", "_"))(sample_rate=SR)
-        pm = {m["shortname"]: m for m in mod.get_parameter_metadata().values()}
-        lf = jax.jit(lambda th, tgt, mod=mod: spec_loss(mod(X, normalized_params=th)[0], tgt))
-        vg = jax.jit(jax.value_and_grad(lambda th, tgt, mod=mod: spec_loss(mod(X, normalized_params=th)[0], tgt)))
-        mods[G.name(s)] = dict(s=s, mod=mod, meta=pm, lf=lf, vg=vg)
-    report = {"steps": STEPS, "random_starts": RSTARTS, "mel": MEL, "pitch": os.environ.get("PITCH", "yin"), "compile_s": round(time.time() - t0, 1), "targets": {}}
+
+    def get(s_):
+        """a structure's compiled module and jitted loss / gradient (compiled the first time it is asked for)"""
+        nm_ = G.name(s_)
+        if nm_ not in mods:
+            mod = compile_dsp(G.jax_program(s_), "T" + nm_.replace("+", "_"))(sample_rate=SR)
+            pm = {m["shortname"]: m for m in mod.get_parameter_metadata().values()}
+            lf = jax.jit(lambda th, tgt, mod=mod: spec_loss(mod(X, normalized_params=th)[0], tgt))
+            vg = jax.jit(jax.value_and_grad(lambda th, tgt, mod=mod: spec_loss(mod(X, normalized_params=th)[0], tgt)))
+            mods[nm_] = dict(s=s_, mod=mod, meta=pm, lf=lf, vg=vg)
+        return nm_
+    for s_ in G.STRUCTURES: get(s_)
+    V3 = os.environ.get("GRAMMAR", "v1") == "v3"
+    EDIT_ROUNDS = int(os.environ.get("ROUNDS", "3"))
+    FULL = dict(d=2, f=1, w=1, r=1, pd=1, rm=1, nz=1) if V3 else G.STRUCTURES[-1]
+    get(FULL)
+    report = {"grammar": os.environ.get("GRAMMAR", "v1"), "rounds": EDIT_ROUNDS, "steps": STEPS, "random_starts": RSTARTS, "mel": MEL, "pitch": os.environ.get("PITCH", "yin"), "compile_s": round(time.time() - t0, 1), "targets": {}}
 
     def norm(m, k, x):
         q = m["meta"][k]; lo, hi = q["min"], q["max"]
@@ -225,10 +235,17 @@ def main() -> None:
         # the method: a short fit of every structure (observed start + one random), then the best BEAM structures fitted
         # fully from their short fit's best and from more starts
         t1 = time.time(); short = {}
-        for nm, m in mods.items():
-            for st in starts(m)[:2]:
-                v, th = fit(m, st, tgt, SHORT)
+        def brief(nm):
+            for st in starts(mods[nm])[:2]:
+                v, th = fit(mods[nm], st, tgt, SHORT)
                 if v < short.get(nm, (np.inf,))[0]: short[nm] = (v, th)
+        for s_ in G.STRUCTURES: brief(G.name(s_))
+        # v3: discrete invention by edits — the two best structures' every one-edit neighbour, briefly fitted, rounds
+        for _ in range(EDIT_ROUNDS if V3 else 0):
+            for nm in sorted(short, key=lambda k: short[k][0])[:2]:
+                for e_ in G.edits(mods[nm]["s"]):
+                    n2 = get(e_)
+                    if n2 not in short: brief(n2)
         beam = sorted(short, key=lambda k: short[k][0])[:BEAM]
         best = (np.inf, None, None); per = {k: round(v[0], 4) for k, v in short.items()}
         for nm in beam:
@@ -237,14 +254,17 @@ def main() -> None:
                 if v < best[0]: best = (v, nm, th)
         (v, nm, th), secs = best, time.time() - t1
         rec["arms"]["search"] = {"fit": v, "structure": nm, "values": phys(mods[nm], th), "s": round(secs, 1), "short_fit": dict(sorted(per.items(), key=lambda kv: kv[1])), "beam": beam}
-        for arm, names in (("fixed", ["pm1"]), ("full", ["pm2+fb+ws+lp"])):
+        for arm, names in (("fixed", ["pm1"]), ("full", [G.name(FULL)])):
             (v2, nm2, th2), s2, _ = run_arm(names, secs)
             rec["arms"][arm] = {"fit": v2, "structure": nm2, "values": phys(mods[nm2], th2), "s": round(s2, 1)}
         # random: structures and values at random, forward only, for the search's wall time
         t1 = time.time(); bestr = (np.inf, None, None); evals = 0
-        keys = list(mods)
         while time.time() - t1 < secs:
-            nm3 = keys[int(rng.integers(len(keys)))]; m = mods[nm3]
+            if V3:
+                nm3 = get(dict(d=int(rng.integers(3)), f=int(rng.integers(2)), w=int(rng.integers(3)), r=int(rng.integers(2)), pd=int(rng.integers(2)), rm=int(rng.integers(2)), nz=int(rng.integers(2))))
+            else:
+                keys = [G.name(x) for x in G.STRUCTURES]; nm3 = keys[int(rng.integers(len(keys)))]
+            m = mods[nm3]
             th3 = {k: float(rng.uniform(0, 1)) for k in m["meta"]}
             if rng.uniform() < 0.5: th3["f0"] = norm(m, "f0", ob["f0"])
             v3 = float(m["lf"]({k: jnp.array(x, jnp.float32) for k, x in th3.items()}, tgt)); evals += 1
