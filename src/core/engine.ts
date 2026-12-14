@@ -236,6 +236,9 @@ export class Engine {
     // 0.1.21: the piece struck (held between contacts)
     const struckOut = man.ports.some(q => q.id === 'struck') ? new Float64Array(n) : null
     if (struckOut) centre['struck'] = struckOut
+    // 0.1.39: the world part of the body struck (held, as struck)
+    const partOut = man.ports.some(q => q.id === 'struck_part') ? new Float64Array(n) : null
+    if (partOut) centre['struck_part'] = partOut
     if ((!motion && !motionRequest(man, node, mesh)) || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre }
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
@@ -256,6 +259,13 @@ export class Engine {
       for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); if (st[k]! >= 0 && (r.impact[k] ?? 0) > best[c]!) { best[c] = r.impact[k] ?? 0; at[c] = st[k]! } }
       let held = 0
       for (let c = 0; c < n; c++) { if (at[c]! >= 0) held = at[c]!; struckOut[c] = held }
+      const sp = (r as unknown as { struck_part?: number[] }).struck_part
+      if (partOut && sp) {
+        const best2 = new Float64Array(n).fill(-1), at2 = new Float64Array(n).fill(-1)
+        for (let k = 0; k < steps; k++) { const c = Math.min(n - 1, Math.floor((k / hz) * rate + 1e-9)); if (sp[k]! >= 0 && (r.impact[k] ?? 0) > best2[c]!) { best2[c] = r.impact[k] ?? 0; at2[c] = sp[k]! } }
+        let h2 = 0
+        for (let c = 0; c < n; c++) { if (at2[c]! >= 0) h2 = at2[c]!; partOut[c] = h2 }
+      }
     }
     if (wantCentre) {
       // each control sample: the centre after the last step in it (held until the next step)

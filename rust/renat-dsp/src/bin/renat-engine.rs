@@ -250,7 +250,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
                 let (hits, impact, centre, struck) = jw.step(&fr, &sig, every, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Err("a world with soft things is drawn from its poses (motion_probe)".into()) }
-                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck });
+                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "struck_part": struck_parts(&struck, &jw.owner, &things) });
                 if want { out["poses"] = json!(poses); out["every"] = json!(every); out["owner"] = json!(jw.owner); out["origin"] = json!(jw.origin.iter().flatten().collect::<Vec<_>>()); if let Some((v, f)) = &jw.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = jw.plane { out["floor"] = json!(pl) } }
                 return Ok(out)
             }
@@ -281,7 +281,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
                 let (hits, impact, centre, struck) = rg.step_world(&fr, &sig, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Ok(json!({ "state": rg.state() })) }
-                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck });
+                let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "struck_part": struck_parts(&struck, &rg.owner, &things) });
                 if want { out["poses"] = json!(poses); out["owner"] = json!(rg.owner); out["origin"] = json!(rg.origin.iter().flatten().collect::<Vec<_>>()); if !rg.planes.is_empty() { out["planes"] = json!(rg.planes) } if !rg.solid_poses.is_empty() { out["solid_poses"] = json!(rg.solid_poses) } if let Some((v, f)) = &rg.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = rg.floor { out["floor"] = json!(pl) } }
                 return Ok(out)
             }
@@ -420,6 +420,18 @@ fn things_of(req: &Value, own: &renat_ir::Expr) -> Result<(Vec<renat_dsp::rigid:
             bounce: t["bounce"].as_f64().unwrap_or(0.5) as f32, friction: t["friction"].as_f64().unwrap_or(0.0) as f32, force });
     }
     Ok((things, forces))
+}
+
+/// Per step, the world part (thing) of the body struck (−1: none; mesh_view ≥ 0.1.39 `struck_part`): a sound can give
+/// each thing its own voice (glass, brass, silk). Without things: 0 for every strike.
+fn struck_parts(struck: &[i32], owner: &[u32], things: &[renat_dsp::rigid::Thing]) -> Vec<i32> {
+    let mut first = std::collections::BTreeMap::new();
+    for (i, &b) in owner.iter().enumerate() { first.entry(b).or_insert(i); }
+    struck.iter().map(|&b| {
+        if b < 0 { return -1 }
+        let i = first.get(&(b as u32)).copied().unwrap_or(0);
+        things.iter().position(|t| i >= t.from && i < t.from + t.count).map(|k| k as i32).unwrap_or(0)
+    }).collect()
 }
 
 /// A world's soft things (mesh_view ≥ 0.1.36: "things"[k] with "bodies": "soft", its "pin", "stretch", "limp",

@@ -33,6 +33,8 @@ pub struct JWorld {
     pub plane: Option<[f32; 4]>,
     pub at: u64,
     dt: f32,
+    /// the body of the first soft thing's first vertex (−1: none)
+    first_soft_body: i32,
 }
 
 /// at most this many soft vertices in a world (a step must fit a frame on the CPU)
@@ -144,7 +146,8 @@ impl JWorld {
             debug_assert_eq!(soft_k.get(&t), Some(&k));
             softs.push((k, th.from, th.count, th.force, v.to_vec(), vec![0.0; v.len()], held));
         }
-        Ok(JWorld { w, bodies, softs, rest: rest.to_vec(), owner, origin, solid_mesh, plane, at: 0, dt })
+        let first_soft_body = bodies.iter().position(|b| matches!(b, Body::Soft { .. })).map(|b| b as i32).unwrap_or(-1);
+        Ok(JWorld { w, bodies, softs, rest: rest.to_vec(), owner, origin, solid_mesh, plane, at: 0, dt, first_soft_body })
     }
 
     pub fn count(&self) -> usize { self.bodies.len() }
@@ -188,7 +191,9 @@ impl JWorld {
             for (k, _) in &rigid_body { let now = self.w.rigid_read(*k); for j in 0..3 { c[j] += now.com[j] as f64 } wsum += 1.0 }
             centre.push(if wsum > 0.0 { c.map(|x| (x / wsum) as f32) } else { [0.0; 3] });
             hits.push(sh + rh); impact.push(sim.max(rim));
-            struck.push(if rk >= 0 { rigid_body.iter().find(|(k, _)| *k == rk as usize).map(|(_, b)| *b as i32).unwrap_or(-1) } else { -1 });
+            // the body struck: a rigid one's strike first; else, when cloth touched something this step, the cloth (its
+            // first vertex's body: struck_part then names the soft thing, so a sound can tell silk from glass)
+            struck.push(if rk >= 0 { rigid_body.iter().find(|(k, _)| *k == rk as usize).map(|(_, b)| *b as i32).unwrap_or(-1) } else if sh > 0 { self.first_soft_body } else { -1 });
             if let Some(ps) = poses.as_deref_mut() {
                 if every > 0 && (self.at as usize) % every == 0 {
                     for (b, x) in self.bodies.iter().enumerate() {

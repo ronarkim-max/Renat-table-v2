@@ -504,7 +504,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -533,6 +533,9 @@ const DEFS: Def[] = [
       // hardest by a new contact — of two that meet, the one moving slower before — held until the next contact.
       // A sound can give each piece its own voice (a chime its pitch). Points: 0
       sig('struck', 'out'),
+      // 0.1.39: in a world, which thing the struck body belongs to (0 = this view's own form, then the parts in order:
+      // with1's, …): each thing its own voice — glass, brass, silk. Held like struck
+      sig('struck_part', 'out'),
     ],
     parameters: [num('turn', 0, [null, null], 'turn'), num('scale', 1, [0, 100]), num('swell', 0, [-10, 10]), num('hue', 0.47, [null, null]),
       ...[1, 2, 3, 4].map(k => num(`s${k}`, 0, [null, null])),

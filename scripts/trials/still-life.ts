@@ -44,17 +44,19 @@ const DRAPE = 'vec3(0.8 * sin(1.3 * t + p.y * 2.0), 0.3, -9.8) * step(5.0, t) - 
 const CRIMSON = 'vec3(0.30, 0.016, 0.030) * (0.85 + 0.15 * fbm(p * 7.0))'
 const FLOOR = 'vec3(0.006, 0.006, 0.007) * (0.8 + 0.2 * fbm(p * 1.5))'
 
-// glass struck in a brass bowl: a marble's bright modes (pitch from the body struck) and the bowl's low ones, both
-// rung by each strike as hard as it met; the silk's touches a hush of filtered noise
+// each thing its own voice (struck_part, mesh_view 0.1.39): a marble struck rings as glass (pitch from the body) in
+// a brass bowl (the bowl's low modes with it); the silk's touches are a hush of filtered noise
 const RING = `import("stdfaust.lib");
 piece = hslider("piece",0,0,4000,1);
+part = hslider("part",0,0,8,1);
 d = hslider("density",0,0,100000,0.01);
 v = hslider("vel",0.5,0,1,0.001);
 f = 1500 * pow(2, (piece % 7) / 7);
 strike = (no.noise : abs) > (1 - min(d, 3) * ${CR / AR});
-glass = strike * v : pm.modalModel(4, (f, f*2.32, f*4.25, f*6.63), (1.6, 0.9, 0.5, 0.3), (1, 0.5, 0.3, 0.15)) * 0.004;
-brass = strike * v : pm.modalModel(5, (392, 392*2.71, 392*5.15, 392*8.2, 392*11.6), (6.0, 4.0, 2.6, 1.6, 1.0), (1, 0.7, 0.45, 0.3, 0.2)) * 0.0025;
-hush = no.noise * (d * 0.004 : min(1) : si.smooth(0.9985)) : fi.resonbp(900 + 1800 * v, 0.9, 1) * 0.5;
+glassy = strike * v * (part == 2);
+glass = glassy : pm.modalModel(4, (f, f*2.32, f*4.25, f*6.63), (1.6, 0.9, 0.5, 0.3), (1, 0.5, 0.3, 0.15)) * 0.03;
+brass = glassy : pm.modalModel(5, (392, 392*2.71, 392*5.15, 392*8.2, 392*11.6), (6.0, 4.0, 2.6, 1.6, 1.0), (1, 0.7, 0.45, 0.3, 0.2)) * 0.02;
+hush = no.noise * (d * 0.002 * (part == 3) : min(1) : si.smooth(0.9992)) : fi.resonbp(700 + 1400 * v, 0.8, 1) * 2.4;
 process = glass + brass + hush <: _, _;`
 const ROOM = `import("stdfaust.lib");
 process = _,_ <: (*(0.7),*(0.7)), (re.zita_rev1_stereo(40, 200, 6000, 3.4, 2.8, 48000) : *(0.32),*(0.32)) :> _,_;`
@@ -79,7 +81,7 @@ marbles.thing -> show.with2
 silk.thing -> show.with3
 ring = faust(code=${JSON.stringify(RING)})
 hard = map_range(in_min=0, in_max=2.5, out_min=0.05, out_max=1, clamp=true)
-show.struck -> ring.piece; show.hits -> ring.density
+show.struck -> ring.piece; show.struck_part -> ring.part; show.hits -> ring.density
 show.impact -> hard.in; hard -> ring.vel
 room = faust(code=${JSON.stringify(ROOM)})
 ring.out1 -> room.in1; ring.out2 -> room.in2
