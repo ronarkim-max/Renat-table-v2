@@ -10,7 +10,7 @@ const built = RustEngine.locate()
 
 // A Plaits voice struck by a pulse, rung through a Rings body, exported by both paths: the Rust realtime plan and
 // the TypeScript batch (which asks the Rust engine for the whole piece). Both must sound, repeat, and agree in level.
-async function render(dir: string, rust: boolean) {
+async function render(dir: string, rust: boolean, spectral = '') {
   const was = process.env.RENAT_RUST
   process.env.RENAT_RUST = rust ? '1' : '0'
   try {
@@ -18,9 +18,9 @@ async function render(dir: string, rust: boolean) {
     try {
       const reg = s.store.registry
       const pin = (key: string) => reg.pinOf(reg.native('renat.prim.' + key).manifest.module.hash)
-      const voice = pin('macro_voice'), body = pin('resonator'), speaker = pin('audio_out')
+      const voice = pin('macro_voice'), body = pin('resonator'), speaker = pin('audio_out'), spec = pin('spectral_field')
       const ops: Op[] = [
-        { op: 'pinModule', pin: voice }, { op: 'pinModule', pin: body }, { op: 'pinModule', pin: speaker },
+        { op: 'pinModule', pin: voice }, { op: 'pinModule', pin: body }, { op: 'pinModule', pin: speaker }, { op: 'pinModule', pin: spec },
         { op: 'setClock', rate_hz: 100, duration_s: .5, audio_hz: 48000 },
       ]
       const base = (id: string) => ({ id, label: id, seed: 3, protected: [], state: null, at: { x: 0, y: 0 } })
@@ -31,7 +31,12 @@ async function render(dir: string, rust: boolean) {
       ops.push({ op: 'addNode', node: { ...base('spk'), module: speaker.hash, params: { gain: 1 } } })
       const wire = (id: string, a: string, ap: string, b: string, bp: string) =>
         ops.push({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
-      wire('e1', 'v', 'out', 'r', 'in'); wire('e2', 'r', 'out', 'spk', 'left'); wire('e3', 'v', 'out', 'spk', 'right')
+      wire('e1', 'v', 'out', 'r', 'in')
+      if (spectral) {
+        // the resonator's sound through a spectral field, its two channels to the two sides
+        ops.push({ op: 'addNode', node: { ...base('f'), module: spec.hash, params: { law: spectral, size: 1024 } } })
+        wire('e4', 'r', 'out', 'f', 'in1'); wire('e5', 'v', 'out', 'f', 'in2'); wire('e2', 'f', 'out', 'spk', 'left'); wire('e3', 'f', 'aux', 'spk', 'right')
+      } else { wire('e2', 'r', 'out', 'spk', 'left'); wire('e3', 'v', 'out', 'spk', 'right') }
       const made = s.commit({ commandId: 'a', expectedRevision: 0, expectedHash: s.store.current.head.hash,
         label: 'voice', origin: 'human', ops })
       assert.ok(made.ok, JSON.stringify(made))
@@ -40,6 +45,12 @@ async function render(dir: string, rust: boolean) {
       return { bytes: Buffer.from(w.bytes), engine: s.lastAudioEngine.engine }
     } finally { s.close() }
   } finally { if (was === undefined) delete process.env.RENAT_RUST; else process.env.RENAT_RUST = was }
+}
+
+function samples(wav: Buffer) {
+  let at = 12
+  while (wav.toString('ascii', at, at + 4) !== 'data') at += 8 + wav.readUInt32LE(at + 4)
+  return new Float32Array(wav.buffer.slice(wav.byteOffset + at + 8, wav.byteOffset + at + 8 + wav.readUInt32LE(at + 4)))
 }
 
 function rms(wav: Buffer, ch: number) {
@@ -63,6 +74,19 @@ test('macro_voice and resonator sound, repeat and agree between the realtime pla
       assert.ok(rc > 1e-3, `channel ${ch} silent in the batch: ${rc}`)
       assert.ok(Math.abs(20 * Math.log10(ra / rc)) < 0.05, `plan ${ra} vs batch ${rc}`)
     }
+  })
+
+test('a spectral field (a freeze and a cross-synthesis) plays the same samples in the realtime plan and the batch path',
+  { skip: !built && 'renat-engine not built' }, async t => {
+    // out: what the resonator rang, held after it fades; aux: the resonator's spectrum with the voice's magnitudes
+    const law = 'vec3(max(p.x, r.x * 0.995), sqrt(p.x * p.y), 0.0)'
+    const a = await render(tmp(t), true, law), c = await render(tmp(t), false, law)
+    const x = samples(a.bytes), y = samples(c.bytes)
+    assert.equal(x.length, y.length)
+    let d = 0
+    for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(x[i]! - y[i]!))
+    assert.ok(d < 1e-6, `plan and batch differ by ${d}`)
+    for (const ch of [0, 1]) assert.ok(rms(a.bytes, ch) > 1e-3, `channel ${ch}: ${rms(a.bytes, ch)}`)
   })
 
 test('encodeWav refuses bit depths it cannot write', () => {

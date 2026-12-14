@@ -336,20 +336,17 @@ export class Engine {
   }
 
   /** Plaits / Rings (renat-mi, capability dsp.native): the Rust engine renders the whole piece at 48 kHz */
+  /** A node whose kernel lives only in the Rust plan (capability dsp.native: macro_voice, resonator, spectral_field):
+   *  the Rust engine runs that same kernel over the whole render in the plan's own blocks (kernel_render), so a batch
+   *  render hears what the realtime plan plays (V2-IMPL-58). */
   private nativeVoice(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
     if (!this.motionProbe) throw new Error(`${man.module.title} needs the Rust engine`)
     if (rate !== 48000) throw new Error(`${man.module.title} runs at 48 kHz (this work's audio is ${rate} Hz)`)
-    const p = nodeParams(man, node), name = man.module.id.replace('renat.prim.', '')
-    const enumIndex = (id: string) => { const spec = man.parameters.find(q => q.id === id) as { choices?: string[] } | undefined; return Math.max(0, spec?.choices?.indexOf(String(p[id])) ?? 0) }
-    const b64 = (v: unknown) => v instanceof Float64Array && v.length >= n ? Buffer.from(Float32Array.from(v.subarray(0, n)).buffer).toString('base64') : undefined
-    const ins: Record<string, string> = {}
-
-    for (const q of man.ports) if (q.direction === 'in') { const x = b64(inputs[q.id]); if (x) ins[q.id] = x }
-    const req = name === 'macro_voice'
-      ? { cmd: 'voice_render', kind: 'plaits', k: [enumIndex('engine'), +p['note']!, +p['harmonics']!, +p['timbre']!, +p['morph']!, +p['decay']!, +p['colour']!, +p['fm_amount']!, +p['timbre_amount']!, +p['morph_amount']!] }
-      : { cmd: 'voice_render', kind: 'rings', model: enumIndex('model'), polyphony: Number(p['polyphony'] ?? 2), k: [+p['tonic']!, +p['structure']!, +p['brightness']!, +p['damping']!, +p['position']!, Number(p['chord'] ?? 0)] }
-    const r = this.motionProbe({ ...req, seed: node.seed ?? 0, n, inputs: ins }) as unknown as { out: string; aux: string }
-    return { out: Float64Array.from(f32Of(r.out)), aux: Float64Array.from(f32Of(r.aux)) }
+    const b64 = (v: unknown) => v instanceof Float64Array && v.length >= n ? Buffer.from(Float32Array.from(v.subarray(0, n)).buffer).toString('base64') : null
+    const ins = man.ports.filter(q => q.direction === 'in'), outs = man.ports.filter(q => q.direction === 'out')
+    const r = this.motionProbe({ cmd: 'kernel_render', kernel: man.source.entrypoint.replace(/^native:/, ''), params: nodeParams(man, node),
+      seed: node.seed ?? 0, rate, n, inputs: ins.map(q => b64(inputs[q.id])), outputs: outs.length }) as unknown as { outs: string[] }
+    return Object.fromEntries(outs.map((q, j) => [q.id, Float64Array.from(f32Of(r.outs[j]!))]))
   }
 
   constructor(registry: Registry) {

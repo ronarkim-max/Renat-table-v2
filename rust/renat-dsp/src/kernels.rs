@@ -809,6 +809,28 @@ impl Kernel for RingsVoice {
 fn obj(v: Value) -> Map<String, Value> { match v { Value::Object(m) => m, _ => Map::new() } }
 
 /// Build a kernel by its plan key (`Oscillator`, `Oscillator@0.1.0`, …). `in_rate`: the other side's rate for converters.
+/// spectral_field: params law, start (field language), size (frame); ins in1, in2, s1..s4; outs out, aux (V2-IMPL-58)
+pub struct SpectralField { sp: crate::spectral::Spectral }
+impl SpectralField {
+    pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
+        let size = p_num(p, "size"); let size = if size.is_finite() && size > 0.0 { size as usize } else { 2048 };
+        SpectralField { sp: crate::spectral::Spectral::new(p_str(p, "law"), p_str(p, "start"), size, rate) }
+    }
+}
+impl Kernel for SpectralField {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, _id: &str, _v: &Value) {}
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let get = |j: usize, i: usize| ins.get(j).copied().flatten().map_or(0.0, |v| v[i] as f32);
+        for i in 0..n {
+            let s = [get(2, i), get(3, i), get(4, i), get(5, i)];
+            let (o, a) = self.sp.tick(get(0, i), get(1, i), &s);
+            outs[0][i] = o as f64; outs[1][i] = a as f64;
+        }
+    }
+    fn error(&self) -> Option<String> { self.sp.error.clone() }
+}
+
 pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Option<f64>) -> Option<Box<dyn Kernel>> {
     let (base, version) = match key.split_once('@') { Some((b, v)) => (b, v), None => (key, "") };
     Some(match base {
@@ -833,6 +855,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Faust" => Box::new(Faust::new(p, rate, in_rate)),
         "MacroVoice" => Box::new(MacroVoice::new(p, seed)),
         "RingsVoice" => Box::new(RingsVoice::new(p, seed)),
+        "SpectralField" => Box::new(SpectralField::new(p, rate)),
         _ => return None,
     })
 }

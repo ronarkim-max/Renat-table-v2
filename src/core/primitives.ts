@@ -285,6 +285,7 @@ class NativeVoice implements Instance {
 /** (the Rust plan's kernels are named by these: renat-dsp kernels.rs MacroVoice / RingsVoice, block by block) */
 class MacroVoice extends NativeVoice {}
 class RingsVoice extends NativeVoice {}
+class SpectralField extends NativeVoice {}
 
 /** a world's sounds (mesh_view `sounds`: rate, left, right), played from the start of the piece */
 class WorldSound implements Instance {
@@ -532,6 +533,21 @@ const DEFS: Def[] = [
       { id: 'polyphony', type: 'integer', default: 2, range: [1, 4], update: 'rebuild', modulatable: false },
       num('tonic', 40, [0, 120], 'semitone'), num('structure', 0.4, [0, 1]), num('brightness', 0.6, [0, 1]), num('damping', 0.6, [0, 1]), num('position', 0.3, [0, 1]),
       { id: 'chord', type: 'integer', default: 0, range: [0, 10], update: 'live', modulatable: false }],
+  },
+  {
+    // the spectrum of a sound as a field (V2-IMPL-58, renat-dsp spectral.rs): every frequency bin keeps a state of three
+    // channels that a law in the field language rewrites each frame — r' = law(p, n, t, s, r, l) with p = (|in1|, |in2|,
+    // f / nyquist) at the bin, n = (r.x below, r.x above, in1's frequency deviation in bins), l = the neighbours' mean
+    // state minus its own, t, s = s1..s4. r.x is heard as out, r.y as aux (phase-vocoded: a held spectrum keeps its
+    // pitch). Cross-synthesis, freezes, blur and drift, gates, reaction–diffusion on a spectrum fed by a sound. Frames of
+    // `size` samples at 4× overlap; out and aux are `size` samples late. Rendered by the Rust engine at 48 kHz
+    name: 'spectral_field', title: 'Spectral field', kernel: SpectralField, capabilities: ['signal.process', 'dsp.native'], stateful: false,
+    ports: [audio('in1', 'in', '1', { optional: true }), audio('in2', 'in', '1', { optional: true }),
+      audio('s1', 'in', '1', { optional: true }), audio('s2', 'in', '1', { optional: true }), audio('s3', 'in', '1', { optional: true }), audio('s4', 'in', '1', { optional: true }),
+      audio('out', 'out', '1', { latency_s: 2048 / 48000 }), audio('aux', 'out', '1', { latency_s: 2048 / 48000 })],
+    parameters: [{ id: 'law', type: 'string', default: 'vec3(p.x, p.x, 0.0)', update: 'rebuild', modulatable: false },
+      { id: 'start', type: 'string', default: 'vec3(0.0, 0.0, 0.0)', update: 'rebuild', modulatable: false },
+      { id: 'size', type: 'integer', default: 2048, range: [256, 16384], update: 'rebuild', modulatable: false }],
   },
   {
     // a world's own sound (mesh_view ≥ 0.1.41 `sounds`): its strikes and slides as they were rung, left and right

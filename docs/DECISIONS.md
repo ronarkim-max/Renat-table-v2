@@ -869,3 +869,23 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   layer; master compression flattened what was left. Resonant Bowl's second sound (SOUND=2): the strikes plus
   sympathetic strings struck by their onsets, breathing with the law; at equal loudness against the first sound. The
   first try put the strings an octave low (a 100–350 Hz wall 10 dB over the strikes): moved up and high-passed.
+
+### V2-IMPL-58 (2026-12-15) — The spectrum as a field: `spectral_field`, and one batch path for every native kernel
+
+- Why (the user, 12-15 02:04): professional engines are not professional sound-making; what is missing is timbre
+  itself — spectral processing, fusion of algorithms at the level of signals and state, laws nobody has named. The
+  Table's own answer is the field language: the same law that moves a body (V2-IMPL-26…) and grows a surface
+  (V2-IMPL-56) now rewrites a spectrum. Each STFT bin keeps three channels of state; per frame r' = law(p, n, t, s, r, l)
+  with p = (|in1|, |in2|, f/nyquist), n = (r.x below, r.x above, in1's phase-vocoder deviation), l = the mean of the
+  neighbours minus itself, s the four signals; r.x is heard as out, r.y as aux, each phase-vocoded (a frozen bin keeps
+  the deviation it last measured, so a held sound keeps its pitch — without that a freeze of a 660 Hz tone lost 70 % of
+  its level to incoherent phases). One law gives cross-synthesis (`sqrt(p.x * p.y)`), freezes (`max(p.x, r.x * 0.995)`),
+  blur (`r.x + 0.5 * l.x`), drift (`n.x`), gates, and reaction–diffusion or cellular rules over frequency fed by a
+  sound — written, edited and fitted like every other law (literal_info, source_with, the JAX backend apply).
+- Absorbed: realfft (MIT/Apache-2.0, pure Rust, so the kernel also builds for wasm32); the analysis/resynthesis is the
+  standard phase vocoder (Hann, 4× overlap, Flanagan–Golden/Dolson deviation). `size` samples of latency, declared on
+  its ports (the graph does not yet compensate latency: next).
+- One batch path: the engine command `kernel_render` runs any Rust-plan kernel by its manifest name over a whole render
+  in the plan's own 128-sample blocks, so the TypeScript batch render hears exactly what the realtime plan plays — a
+  voice through a resonator through a spectral field differs by < 1e-6 between the two (test/native-voice). It
+  replaces `voice_render` (one day old): no second per-kernel protocol.

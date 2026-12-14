@@ -1,0 +1,187 @@
+//! A spectral field (`spectral_field`, V2-IMPL-58): the short-time spectrum of a sound as a field whose state a law in
+//! the field language rewrites every frame — the same language and signature as a force or a living surface (p, n, t,
+//! s, r, l), here over frequency instead of space. Each bin keeps three channels of state `r`; per frame
+//!
+//!   r' = law(p, n, t, s, r, l)
+//!
+//! with p = (|X₁|, |X₂|, f / nyquist) the two inputs' magnitudes at the bin and its frequency, n = (r.x of the bin below,
+//! r.x of the bin above, the first input's frequency deviation in bins — what a phase vocoder measures), l = the mean
+//! of the two neighbouring bins' state minus its own (diffusion across frequency), t the time, s the four signals. The
+//! state's first channel is heard as out, its second as aux: each resynthesised by a phase vocoder — the phase of a bin
+//! advances by its own frequency plus the first input's deviation there, so a frozen or reshaped spectrum keeps the
+//! pitch of what it heard. Cross-synthesis, freezing, spectral blur and drift, gates, and reaction–diffusion or
+//! cellular rules on the spectrum itself (a spectrum that grows patterns while a sound feeds it) are all such laws.
+//!
+//! Frames of `size` samples (Hann), 4× overlap; out and aux come `size` samples late (the port's latency). Blocks of
+//! any length give the same samples (all work is in whole hops): the realtime plan and a whole render agree.
+//! Deterministic: the same law, inputs and signals give the same bits.
+
+use realfft::{num_complex::Complex, ComplexToReal, RealFftPlanner, RealToComplex};
+use renat_ir::{Expr, Inputs};
+use std::sync::Arc;
+
+pub struct Spectral {
+    pub size: usize,
+    hop: usize,
+    law: Option<Expr>,
+    fwd: Arc<dyn RealToComplex<f32>>,
+    inv: Arc<dyn ComplexToReal<f32>>,
+    win: Vec<f32>,
+    /// the last `size` input samples of each input (a ring written at `pos`)
+    hist: [Vec<f32>; 2],
+    /// overlap-add accumulators of out and aux, `size` long; the head plays out one hop at a time
+    acc: [Vec<f32>; 2],
+    /// output samples ready to play (one hop), read from `rd`
+    ready: [Vec<f32>; 2],
+    rd: usize,
+    /// samples gathered toward the next hop
+    fill: usize,
+    pub state: Vec<[f32; 3]>,
+    next: Vec<[f32; 3]>,
+    last_phase: Vec<f32>,
+    /// each bin's last measured deviation (held while the first input is silent there: a frozen sound keeps its pitch)
+    dev: Vec<f32>,
+    phase: [Vec<f32>; 2],
+    frames: u64,
+    rate: f32,
+    /// work buffers (no allocation in process)
+    tin: Vec<f32>,
+    spec: [Vec<Complex<f32>>; 2],
+    scratch_f: Vec<Complex<f32>>,
+    scratch_i: Vec<Complex<f32>>,
+    tout: Vec<f32>,
+    pub bound: f32,
+    pub error: Option<String>,
+}
+
+impl Spectral {
+    pub fn new(law: &str, start: &str, size: usize, rate: f64) -> Spectral {
+        let size = size.clamp(256, 16384).next_power_of_two();
+        let hop = size / 4;
+        let mut planner = RealFftPlanner::<f32>::new();
+        let (fwd, inv) = (planner.plan_fft_forward(size), planner.plan_fft_inverse(size));
+        let bins = size / 2 + 1;
+        let win: Vec<f32> = (0..size).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / size as f32).cos()).collect();
+        let mut error = None;
+        let law = match renat_ir::compile_motion(law) { Ok(e) => Some(e), Err(e) => { error = Some(format!("law at {}: {}", e.at, e.message)); None } };
+        // the starting state: `start` at each bin with p = (0, 0, f / nyquist)
+        let st = renat_ir::compile_motion(if start.trim().is_empty() { "vec3(0.0, 0.0, 0.0)" } else { start });
+        let state: Vec<[f32; 3]> = match st {
+            Ok(e) => (0..bins).map(|k| e.eval(&Inputs { p: [0.0, 0.0, k as f32 / (bins - 1) as f32], n: [0.0; 3], t: 0.0, s: [0.0; 4], r: [0.0; 3], l: [0.0; 3] }).as_v3()).collect(),
+            Err(e) => { error.get_or_insert(format!("start at {}: {}", e.at, e.message)); vec![[0.0; 3]; bins] }
+        };
+        let (sf, si) = (fwd.make_scratch_vec(), inv.make_scratch_vec());
+        Spectral {
+            size, hop, law, win, hist: [vec![0.0; size], vec![0.0; size]], acc: [vec![0.0; size], vec![0.0; size]],
+            ready: [vec![0.0; hop], vec![0.0; hop]], rd: 0, fill: 0, next: state.clone(), state,
+            last_phase: vec![0.0; bins], dev: vec![0.0; bins], phase: [vec![0.0; bins], vec![0.0; bins]], frames: 0, rate: rate as f32,
+            tin: vec![0.0; size], spec: [vec![Complex::new(0.0, 0.0); bins], vec![Complex::new(0.0, 0.0); bins]],
+            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv,
+        }
+    }
+
+    pub fn latency(&self) -> usize { self.size }
+
+    /// One sample of each input in, one of out and aux back (the work happens once per hop).
+    #[inline]
+    pub fn tick(&mut self, a: f32, b: f32, s: &[f32; 4]) -> (f32, f32) {
+        // the newest sample sits at index size − hop + fill of the history (the history shifts once per hop)
+        let at = self.size - self.hop + self.fill;
+        self.hist[0][at] = a;
+        self.hist[1][at] = b;
+        let o = (self.ready[0][self.rd], self.ready[1][self.rd]);
+        self.rd += 1;
+        self.fill += 1;
+        if self.fill == self.hop { self.frame(s); self.fill = 0; self.rd = 0 }
+        o
+    }
+
+    fn frame(&mut self, s: &[f32; 4]) {
+        let (size, hop, bins) = (self.size, self.hop, self.size / 2 + 1);
+        // analyse both inputs
+        for c in 0..2 {
+            for i in 0..size { self.tin[i] = self.hist[c][i] * self.win[i] }
+            let _ = self.fwd.process_with_scratch(&mut self.tin, &mut self.spec[c], &mut self.scratch_f);
+        }
+        let norm = 2.0 / (size as f32 * 0.5);   // a full-scale sine reads about 1 at its bin
+        let two_pi = 2.0 * std::f32::consts::PI;
+        let expect = |k: usize| two_pi * hop as f32 * k as f32 / size as f32;
+        let t = self.frames as f32 * hop as f32 / self.rate;
+        // the law over every bin (reads the old state, writes the new)
+        for k in 0..bins {
+            let (x1, x2) = (self.spec[0][k], self.spec[1][k]);
+            let ph = x1.im.atan2(x1.re);
+            let mut d = ph - self.last_phase[k] - expect(k);
+            d -= two_pi * (d / two_pi).round();
+            if x1.norm() * norm > 1e-5 { self.dev[k] = d * size as f32 / (two_pi * hop as f32) }
+            let devk = self.dev[k];
+            self.last_phase[k] = ph;
+            let r = self.state[k];
+            let lo = if k > 0 { self.state[k - 1] } else { r };
+            let hi = if k + 1 < bins { self.state[k + 1] } else { r };
+            let l = [0.5 * (lo[0] + hi[0]) - r[0], 0.5 * (lo[1] + hi[1]) - r[1], 0.5 * (lo[2] + hi[2]) - r[2]];
+            let p = [x1.norm() * norm, x2.norm() * norm, k as f32 / (bins - 1) as f32];
+            let nx = [lo[0], hi[0], devk];
+            let v = match &self.law { Some(e) => e.eval(&Inputs { p, n: nx, t, s: *s, r, l }).as_v3(), None => [0.0; 3] };
+            self.next[k] = v.map(|x| if x.is_finite() { x.clamp(-self.bound, self.bound) } else { 0.0 });
+            // resynthesis: each channel's phase advances by the bin's frequency plus the first input's deviation
+            for c in 0..2 {
+                self.phase[c][k] = (self.phase[c][k] + expect(k) + two_pi * hop as f32 * devk / size as f32) % two_pi;
+                let m = self.next[k][c].abs() / norm;
+                self.spec[c][k] = Complex::from_polar(m, self.phase[c][k]);
+            }
+        }
+        std::mem::swap(&mut self.state, &mut self.next);
+        // the edge bins carry no phase
+        for c in 0..2 { self.spec[c][0].im = 0.0; self.spec[c][bins - 1].im = 0.0 }
+        // synthesis: windowed inverse, overlap-added; Hann² at 4× overlap sums to 1.5
+        let g = 1.0 / (size as f32 * 1.5);
+        for c in 0..2 {
+            let _ = self.inv.process_with_scratch(&mut self.spec[c], &mut self.tout, &mut self.scratch_i);
+            for i in 0..size { self.acc[c][i] += self.tout[i] * self.win[i] * g }
+            self.ready[c].copy_from_slice(&self.acc[c][..hop]);
+            self.acc[c].copy_within(hop.., 0);
+            for x in self.acc[c][size - hop..].iter_mut() { *x = 0.0 }
+            self.hist[c].copy_within(hop.., 0);
+        }
+        self.frames += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sine(n: usize, f: f32) -> Vec<f32> { (0..n).map(|i| (2.0 * std::f32::consts::PI * f * i as f32 / 48000.0).sin() * 0.5).collect() }
+    fn run(sp: &mut Spectral, a: &[f32], b: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let mut o = (vec![0f32; a.len()], vec![0f32; a.len()]);
+        for i in 0..a.len() { let (x, y) = sp.tick(a[i], b[i], &[0.0; 4]); o.0[i] = x; o.1[i] = y }
+        o
+    }
+    fn rms(x: &[f32]) -> f32 { (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt() }
+    /// `vec3(p.x, p.x, 0)` passes a sound through (late by the frame size), at its level, in both outputs
+    #[test]
+    fn identity_law_passes_sound_through() {
+        let n = 48000; let a = sine(n, 440.0); let z = vec![0f32; n];
+        let mut sp = Spectral::new("vec3(p.x, p.x, 0.0)", "", 2048, 48000.0);
+        assert!(sp.error.is_none(), "{:?}", sp.error);
+        let (o, x) = run(&mut sp, &a, &z);
+        let lat = sp.latency();
+        let (ra, ro) = (rms(&a[4000..n - lat]), rms(&o[4000 + lat..]));
+        assert!((20.0 * (ro / ra).log10()).abs() < 1.0, "level {ra} → {ro}");
+        let err: f32 = (4000..n - lat).map(|i| (o[i + lat] - a[i]).powi(2)).sum::<f32>() / (n - lat - 4000) as f32;
+        assert!(err.sqrt() < 0.05 * ra, "close to the input, {} late: {}", lat, err.sqrt());
+        assert_eq!(o, x);
+    }
+    /// any block length: the same samples (a tick at a time vs whole hops is the same code; check determinism)
+    #[test]
+    fn repeats_and_freezes() {
+        let n = 48000; let a: Vec<f32> = (0..n).map(|i| if i < 12000 { sine(1, 0.0)[0] + (2.0 * std::f32::consts::PI * 660.0 * i as f32 / 48000.0).sin() * 0.5 } else { 0.0 }).collect();
+        let z = vec![0f32; n];
+        // a freeze: hold what was heard (state follows the input while it sounds, keeps it after)
+        let law = "vec3(max(p.x, r.x * 0.999), 0.0, 0.0)";
+        let (o1, _) = run(&mut Spectral::new(law, "", 2048, 48000.0), &a, &z);
+        let (o2, _) = run(&mut Spectral::new(law, "", 2048, 48000.0), &a, &z);
+        assert_eq!(o1, o2);
+        assert!(rms(&o1[40000..]) > 0.1, "rings on after the input stopped: {}", rms(&o1[40000..]));
+    }
+}

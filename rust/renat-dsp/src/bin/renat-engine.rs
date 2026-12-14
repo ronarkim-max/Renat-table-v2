@@ -400,31 +400,32 @@ fn handle(req: &Value) -> Result<Value, String> {
             RUNS.with(|r| { let mut r = r.borrow_mut(); r.push((id, live)); while r.len() > 8 { r.remove(0); } });
             Ok(json!({ "live": id }))
         }
-        "voice_render" => {
-            // Mutable Instruments' Plaits ("plaits") or Rings ("rings") over a whole render (renat-mi, V2-IMPL-57):
-            // "k" the constants, "inputs" {name: base64 f32} per-sample signals (absent = the constant), "n" samples at
-            // 48 kHz, "seed"; → "out", "aux" (base64 f32)
+        "kernel_render" => {
+            // one of the Rust plan's kernels (by its name, as a primitive's manifest names it) over a whole render, in the
+            // plan's own 128-sample blocks: the batch path hears exactly what the realtime plan plays (V2-IMPL-58).
+            // "kernel", "params", "seed", "rate", "n", "inputs" [base64 f32 | null] in the kernel's input order,
+            // "outputs" (how many) → "outs" [base64 f32]
             let n = req["n"].as_u64().unwrap_or(0) as usize;
-            if n > 48000 * 3600 { return Err("at most an hour of sound".into()) }
-            let seed = req["seed"].as_u64().unwrap_or(0) as u32;
-            let k: Vec<f32> = req["k"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
-            let get = |name: &str| -> Option<Vec<f32>> { req["inputs"][name].as_str().map(f32_of_b64).filter(|v| v.len() >= n) };
-            let (mut out, mut aux) = (vec![0f32; n], vec![0f32; n]);
-            match req["kind"].as_str() {
-                Some("plaits") => {
-                    let mut kk = [0f32; 10]; for (i, x) in k.iter().take(10).enumerate() { kk[i] = *x }
-                    let (note, harm, timbre, morph, trig, level) = (get("note"), get("harmonics"), get("timbre"), get("morph"), get("trigger"), get("level"));
-                    renat_mi::Plaits::new(seed).render(&kk, note.as_deref(), harm.as_deref(), timbre.as_deref(), morph.as_deref(), trig.as_deref(), level.as_deref(), &mut out, &mut aux);
-                }
-                Some("rings") => {
-                    let mut kk = [0f32; 6]; for (i, x) in k.iter().take(6).enumerate() { kk[i] = *x }
-                    let (inp, strum, note, st, br, da, po) = (get("in"), get("strum"), get("note"), get("structure"), get("brightness"), get("damping"), get("position"));
-                    renat_mi::Rings::new(req["polyphony"].as_i64().unwrap_or(2) as i32, req["model"].as_i64().unwrap_or(0) as i32, seed)
-                        .process(&kk, inp.as_deref(), strum.as_deref(), note.as_deref(), st.as_deref(), br.as_deref(), da.as_deref(), po.as_deref(), &mut out, &mut aux);
-                }
-                _ => return Err("kind: plaits or rings".into()),
+            let rate = req["rate"].as_f64().unwrap_or(48000.0);
+            if n as f64 > rate * 3600.0 { return Err("at most an hour of sound".into()) }
+            let p = req["params"].as_object().cloned().unwrap_or_default();
+            let key = req["kernel"].as_str().unwrap_or("");
+            let mut k = renat_dsp::kernels::make(key, &p, req["seed"].as_f64().unwrap_or(0.0), rate, None).ok_or_else(|| format!("no kernel {key}"))?;
+            if let Some(e) = k.error() { return Err(e) }
+            let ins: Vec<Option<Vec<f64>>> = req["inputs"].as_array().map(|a| a.iter().map(|x| x.as_str().map(|b| f32_of_b64(b).into_iter().map(|v| v as f64).collect::<Vec<f64>>()).filter(|v| v.len() >= n)).collect()).unwrap_or_default();
+            let m = req["outputs"].as_u64().unwrap_or(2) as usize;
+            let mut outs: Vec<Vec<f64>> = vec![vec![0.0; n]; m];
+            let mut blk: Vec<Vec<f64>> = vec![vec![0.0; 128]; m];
+            let mut i0 = 0;
+            while i0 < n {
+                let b = (n - i0).min(128);
+                let slices: Vec<Option<&[f64]>> = ins.iter().map(|v| v.as_ref().map(|v| &v[i0..i0 + b])).collect();
+                let in_n: Vec<usize> = slices.iter().map(|s| s.map_or(0, |s| s.len())).collect();
+                { let mut o: Vec<&mut [f64]> = blk.iter_mut().map(|v| &mut v[..b]).collect(); k.process(&slices, &in_n, &mut o, b); }
+                for j in 0..m { outs[j][i0..i0 + b].copy_from_slice(&blk[j][..b]) }
+                i0 += b;
             }
-            Ok(json!({ "out": b64_f32(&out), "aux": b64_f32(&aux) }))
+            Ok(json!({ "outs": outs.iter().map(|v| b64_f32(&v.iter().map(|x| *x as f32).collect::<Vec<f32>>())).collect::<Vec<String>>() }))
         }
         "field_jax" => {
             // the expression as a JAX function with its number literals as parameters (V2-IMPL-53); "values" back:

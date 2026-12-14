@@ -726,7 +726,7 @@ impl Graph {
 pub struct AdoptPlan { copies: Vec<(usize, usize)>, rings: Vec<((usize, usize), (usize, usize), usize)>, hists: Vec<((usize, usize), (usize, usize), usize)>, pub nodes: usize, pub rings_n: usize }
 
 fn has_state(key: &str) -> bool {
-    matches!(key.split('@').next().unwrap_or(""), "Oscillator" | "Noise" | "Integrator" | "Biquad" | "Delay" | "Adsr" | "Slew" | "ToAudio" | "ToControl" | "Steps" | "Chance" | "Place" | "Faust" | "MacroVoice" | "RingsVoice")
+    matches!(key.split('@').next().unwrap_or(""), "Oscillator" | "Noise" | "Integrator" | "Biquad" | "Delay" | "Adsr" | "Slew" | "ToAudio" | "ToControl" | "Steps" | "Chance" | "Place" | "Faust" | "MacroVoice" | "RingsVoice" | "SpectralField")
 }
 fn js_round(x: f64) -> f64 { kernels::js_round(x) }
 #[allow(dead_code)]
