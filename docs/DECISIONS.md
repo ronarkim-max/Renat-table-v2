@@ -860,3 +860,12 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   whole output kept as f64); the Rust plan streams it in 0.8 GB. Faust's greyhole asserts in this Faust (2.95.5) at a
   damping of exactly 0 (jpverb asserts too). A 24-bit WAV request (not supported: 16 or 32) wrote a mismatched header
   and a channel of noise — encodeWav now refuses it.
+- The works (numbers only; the judgement is the listener's): Glass Tide (scripts/trials/glass-tide.ts, 185 s) went from
+  a first version measured at −17.1 LUFS, LRA 1.9 LU, a bed at a constant −11 dB from the first second and 76 % of the
+  energy in 120–500 Hz, to LRA 12 LU, near-silence opening (−41 dB) and a tail, a chord progression every 25 s, energy
+  spread 120 Hz–16 kHz by section, L/R correlation 0.59 (an all-layers mid/side fix: the first stereo had 0.07 — out and
+  aux of a voice are different sounds, not a stereo pair). Causes found on the way: Plaits' level goes through its
+  low-pass gate (compresses: 0.05 → −33 dB, 0.2 → −23 dB) so it cannot shape a form — the form is now a VCA after each
+  layer; master compression flattened what was left. Resonant Bowl's second sound (SOUND=2): the strikes plus
+  sympathetic strings struck by their onsets, breathing with the law; at equal loudness against the first sound. The
+  first try put the strings an octave low (a 100–350 Hz wall 10 dB over the strikes): moved up and high-passed.
