@@ -536,8 +536,8 @@ const DEFS: Def[] = [
   },
   {
     // the spectrum of a sound as a field (V2-IMPL-58, renat-dsp spectral.rs): every frequency bin keeps a state of three
-    // channels that a law in the field language rewrites each frame — r' = law(p, n, t, s, r, l) with p = (|in1|, |in2|,
-    // f / nyquist) at the bin, n = (r.x below, r.x above, in1's frequency deviation in bins), l = the neighbours' mean
+    // channels that a law in the field language rewrites each frame — r' = law(p, v, t, s, r, l) with p = (|in1|, |in2|,
+    // f / nyquist) at the bin, v = (r.x below, r.x above, in1's frequency deviation in bins), l = the neighbours' mean
     // state minus its own, t, s = s1..s4. r.x is heard as out, r.y as aux (phase-vocoded: a held spectrum keeps its
     // pitch). Cross-synthesis, freezes, blur and drift, gates, reaction–diffusion on a spectrum fed by a sound. Frames of
     // `size` samples at 4× overlap; out and aux are `size` samples late. Rendered by the Rust engine at 48 kHz

@@ -875,12 +875,12 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - Why (the user, 12-15 02:04): professional engines are not professional sound-making; what is missing is timbre
   itself — spectral processing, fusion of algorithms at the level of signals and state, laws nobody has named. The
   Table's own answer is the field language: the same law that moves a body (V2-IMPL-26…) and grows a surface
-  (V2-IMPL-56) now rewrites a spectrum. Each STFT bin keeps three channels of state; per frame r' = law(p, n, t, s, r, l)
-  with p = (|in1|, |in2|, f/nyquist), n = (r.x below, r.x above, in1's phase-vocoder deviation), l = the mean of the
+  (V2-IMPL-56) now rewrites a spectrum. Each STFT bin keeps three channels of state; per frame r' = law(p, v, t, s, r, l)
+  with p = (|in1|, |in2|, f/nyquist), v = (r.x below, r.x above, in1's phase-vocoder deviation), l = the mean of the
   neighbours minus itself, s the four signals; r.x is heard as out, r.y as aux, each phase-vocoded (a frozen bin keeps
   the deviation it last measured, so a held sound keeps its pitch — without that a freeze of a 660 Hz tone lost 70 % of
   its level to incoherent phases). One law gives cross-synthesis (`sqrt(p.x * p.y)`), freezes (`max(p.x, r.x * 0.995)`),
-  blur (`r.x + 0.5 * l.x`), drift (`n.x`), gates, and reaction–diffusion or cellular rules over frequency fed by a
+  blur (`r.x + 0.5 * l.x`), drift (`v.x`), gates, and reaction–diffusion or cellular rules over frequency fed by a
   sound — written, edited and fitted like every other law (literal_info, source_with, the JAX backend apply).
 - Absorbed: realfft (MIT/Apache-2.0, pure Rust, so the kernel also builds for wasm32); the analysis/resynthesis is the
   standard phase vocoder (Hann, 4× overlap, Flanagan–Golden/Dolson deviation). `size` samples of latency, declared on

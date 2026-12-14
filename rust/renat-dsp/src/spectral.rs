@@ -1,10 +1,10 @@
 //! A spectral field (`spectral_field`, V2-IMPL-58): the short-time spectrum of a sound as a field whose state a law in
-//! the field language rewrites every frame — the same language and signature as a force or a living surface (p, n, t,
+//! the field language rewrites every frame — the same language and signature as a force or a living surface (p, v, t,
 //! s, r, l), here over frequency instead of space. Each bin keeps three channels of state `r`; per frame
 //!
-//!   r' = law(p, n, t, s, r, l)
+//!   r' = law(p, v, t, s, r, l)
 //!
-//! with p = (|X₁|, |X₂|, f / nyquist) the two inputs' magnitudes at the bin and its frequency, n = (r.x of the bin below,
+//! with p = (|X₁|, |X₂|, f / nyquist) the two inputs' magnitudes at the bin and its frequency, v = (r.x of the bin below,
 //! r.x of the bin above, the first input's frequency deviation in bins — what a phase vocoder measures), l = the mean
 //! of the two neighbouring bins' state minus its own (diffusion across frequency), t the time, s the four signals. The
 //! state's first channel is heard as out, its second as aux: each resynthesised by a phase vocoder — the phase of a bin
