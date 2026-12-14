@@ -946,3 +946,24 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   formants apart from it; rate and pitch can be signals. Seeded (Signalsmith's random phase is otherwise from
   std::random_device): the same samples every time. Latency 0.12 s at any rate (asserted), compensated (V2-IMPL-60).
 - Tests: half speed keeps 440 Hz; +12 semitones gives 880; plan and batch agree to 1e-6; the stretcher repeats.
+
+### V2-IMPL-62 (2026-12-15) — Three works where algorithms meet at signal and state level (numbers only; the listener judges)
+
+- Turing Static (scripts/trials/turing-static.ts, 96 s; glitch, complex rhythm, micro-sound): two Euclidean rhythms on
+  a breathing tempo (its integral written out), accelerating ratchets; a feedback-PM network new at every hit (pitch,
+  ratio, decay, sample-rate and bit crush), its feedback rising into chaos; Plaits hats, kick, particles; `erode`, a
+  spectral field running Gray–Scott over frequency fed by the percussion (fronts branch and wander through 2–8 kHz —
+  heard once the injection was cut 7.5×: at 0.6 the field was only a filtered copy); `hold`, freezes that drift up and
+  down. −20 LUFS, LRA 6.2, L/R correlation 0.52.
+- Scree (scree.ts, 64 s): forty glass, brass and porcelain pieces in an amphitheatre of terraces, the world's gravity
+  leaning ±7 m/s² with a breathing swing — 732 strikes in avalanche waves (the rhythm nobody wrote); `crystal`, a
+  spectral field with lateral inhibition across frequency, sharpens the clatter into the frequencies its strikes share
+  (ringing chords tuned by the avalanches); a quantised sympathetic-string resonator struck by the clatter's onsets.
+  First version: a dead lull of 10 s (the swing's floor at 10 %): floor raised to 40 %, the crystal sustained longer.
+  −23 LUFS (strike-led: matched without a limiter), LRA 10.2.
+- Recall (recall.ts, 90 s): one line, three time lenses reading its own past — ¾ speed a fourth down, ½ speed an
+  octave down (mensuration canons: 22 and 45 s behind by the end), and a rewind running back and catching up a fifth
+  up; a spectral haze of the canons. The present falls silent at 40–54 s and ends at 78 s while its memory plays on.
+  First version was a wall (LRA 3.4, −15 LUFS); now LRA 8.8.
+- Each is delivered as a loudness-matched mix beside its first version, its stems (before the master) and its state
+  (the work's revision hash: the script and that hash reproduce it bit for bit).
