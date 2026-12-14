@@ -1003,3 +1003,17 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   for bodies under ~60 g it was 2 samples long and sampled at its ends — all zeros: light things struck silently
   (the old test compared two near-zero levels and passed). Now sampled at the middles of its samples; a 40 g glass
   on brass is asserted to sound. Every world with light pieces now sounds them.
+
+### V2-IMPL-63 (2026-12-15) — Library learning for synthesis structures: learned, tested on held-out timbres, not promoted
+
+- Concepts = pairs of blocks recurring in the v3 search's answers on the learning set (8 targets, V2-IMPL-59), at
+  least 3 of 8: fb+ws (5), fb+nz (4), fb+rm, nz+ws, fb+lp (3 each); each becomes a compound edit (one move adds the
+  pair). Judged on a held-out set of 8 other macro_voice engines (additive, wavetable, grain, swarm, string, modal,
+  virtual analog, phase distortion at other settings), the same search with and without the library, the edit phase
+  given the same time (150 s) — scripts/research/timbre_library.py, timbre_search.py LIB / EDIT_S / ARMS.
+- Result, means (Table-played, MFCC / spectral fit): without 40.0 / 3.50, with 43.4 / 3.91; the library better on 4
+  of 8 targets (3 of them ties, the same structure found). Not promoted. Why, from the answers: every learned concept
+  contains self-feedback — the learning set's answers were FM-like — and the compound moves pulled the search toward
+  feedback structures where additive, grain and modal targets wanted noise, folding or no feedback. The library
+  learned the learning set's bias. Next: learn from a diverse set (and from wake solutions judged good on the
+  independent metric, not the fit), and let concepts carry values as well as blocks.
