@@ -572,3 +572,6 @@ the box and leaves the bowl.
 - Measured on the PC (Still Life, 1280×720): fixed 2048-px denoiser tiles took the 6 GB GPU's memory from the tracer
   — a frame went from 3.5 s of samples and 0.3 s of denoising to 158 s and 7.9 s. Back to the denoiser's own adaptive
   tiles (the container's software-WebGPU gain was not the GPU's).
+- Correction, measured after: the slow frames were not ours. With our Chrome stopped the PC's GPU stayed at 100 % and
+  4.6 GB of its 6 GB were held by another process (a `python.exe` compute job, not this work's); Shards, 4 s a frame the
+  day before, took 149 s while it ran. Films wait for the GPU to be free; the tile setting stays at the denoiser's own.
