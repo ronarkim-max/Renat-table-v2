@@ -104,30 +104,30 @@ bed1.out -> bedmix.a; bed2.out -> bedmix.b
 strings = resonator(model=sympathetic_strings, polyphony=4, tonic=45, structure=0.55, brightness=0.45, damping=0.82, position=0.35, chord=3)
 bedmix -> strings.in
 prog.out1 -> strings.note
-bedsp = faust(code=${Q(SPACE(0.55, 2.5, 0.05, 110, 4500, 1.4, 0.32, FORM.bed, true))})
+bedsp = faust(code=${Q(SPACE(0.5, 2.5, 0.05, 110, 4500, 0.6, 0.32, FORM.bed, true))})
 strings.out -> bedsp.in1; strings.aux -> bedsp.in2
 dustctl = faust(code=${Q(DUST_CTL)})
 dustlv = faust(code=${Q(DUST_LEVEL)})
 dust = macro_voice(engine=particle, note=88, harmonics=0.6, decay=0.5, colour=0.4)
 dustctl.out1 -> dust.morph; dustctl.out2 -> dust.timbre; dustlv.out1 -> dust.level; dustlv.out2 -> dust.note
-dustsp = faust(code=${Q(SPACE(0.8, 3.0, 0.1, 500, 16000, 1.8, 0.9, FORM.dust))})
+dustsp = faust(code=${Q(SPACE(0.7, 3.0, 0.1, 500, 16000, 0.7, 0.9, FORM.dust, true))})
 dust.out -> dustsp.in1; dust.aux -> dustsp.in2
 strike = faust(code=${Q(STRIKE)})
 strikectl = faust(code=${Q(STRIKE_CTL)})
 body = resonator(model=modal, polyphony=4, tonic=69, structure=0.35, brightness=0.5, damping=0.55, position=0.25)
 strike.out1 -> body.strum; strike.out2 -> body.note; strikectl.out1 -> body.structure; strikectl.out2 -> body.brightness
-bodysp = faust(code=${Q(SPACE(0.45, 1.6, 0.2, 200, 16000, 1.3, 1.1, FORM.strike, true))})
+bodysp = faust(code=${Q(SPACE(0.4, 1.6, 0.2, 200, 16000, 0.6, 1.1, FORM.strike, true))})
 body.out -> bodysp.in1; body.aux -> bodysp.in2
 pulse = faust(code=${Q(PULSE)})
 drum = macro_voice(engine=bass_drum, note=33, harmonics=0.35, timbre=0.25, morph=0.7, decay=0.65)
 pulse.out1 -> drum.trigger
-pulsesp = faust(code=${Q(SPACE(0.15, 1.0, 0.4, 30, 3000, 0.4, 0.9, FORM.pulse))})
+pulsesp = faust(code=${Q(SPACE(0.15, 1.0, 0.4, 30, 3000, 0.15, 0.9, FORM.pulse, true))})
 drum.out -> pulsesp.in1; drum.aux -> pulsesp.in2
 swellctl = faust(code=${Q(SWELL_CTL)})
 swelllv = faust(code=${Q(SWELL_LEVEL)})
 chords = macro_voice(engine=chord, note=45, harmonics=0.3, decay=0.8, colour=0.5)
 swellctl.out1 -> chords.morph; swellctl.out2 -> chords.timbre; swelllv.out1 -> chords.level
-swellsp = faust(code=${Q(SPACE(0.7, 4.0, 0.05, 150, 9000, 1.6, 0.5, FORM.swell))})
+swellsp = faust(code=${Q(SPACE(0.6, 4.0, 0.05, 150, 9000, 0.5, 0.5, FORM.swell, true))})
 chords.out -> swellsp.in1; chords.aux -> swellsp.in2
 l1 = math(op=add)
 l2 = math(op=add)
