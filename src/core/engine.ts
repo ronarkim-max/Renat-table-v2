@@ -532,12 +532,15 @@ export class Engine {
         const { rate } = span(id), m = len(id)
         if (!man.capabilities.includes('motion.collisions')) { steppers.set(id, ins => inst.step(ins, m, rate) as Record<string, Float64Array>); continue }
         // a part that moves points: its motion steps as the loop goes
-        const mesh = extIn[id]?.['mesh'] as { vertices?: number[][]; faces?: number[][] } | undefined
+        // (a world, 0.1.35: its form and the things joined to it, as the view itself makes it — V2-IMPL-51: a world in a loop)
+        const shown = man.ports.some(q => q.id === 'with1') ? (inst.step({ ...(extIn[id] ?? {}) }, 1, span(id).rate) as Record<string, unknown>)['shown'] : undefined
+        if (shown) { inst.init(this.initParams(man, node), node.seed); if (node.state) inst.restore?.(structuredClone(node.state.value)) }
+        const mesh = (shown ?? extIn[id]?.['mesh']) as { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined
         const p = nodeParams(man, node), req = motionRequest(man, node, mesh)
         const wantCentre = man.ports.some(q => q.id === 'centre_x'), solid = String(p['solid'] ?? '').trim()
         const rest = [0, 1, 2].map(j => (mesh?.vertices?.length ? mesh.vertices.reduce((a, v) => a + v[j]!, 0) / mesh.vertices.length : 0))
-        const centre = [...rest], wantStruck = man.ports.some(q => q.id === 'struck')
-        let live = -1, hz = 1, steps = 0, struck = 0
+        const centre = [...rest], wantStruck = man.ports.some(q => q.id === 'struck'), wantPart = man.ports.some(q => q.id === 'struck_part')
+        let live = -1, hz = 1, steps = 0, struck = 0, part = 0
         if (req && (solid || wantCentre)) {
           if (!this.motionProbe) throw new Error('motion needs the Rust engine')
           const { hz: h, ...open } = req
@@ -553,14 +556,14 @@ export class Engine {
             const sig: number[] = []
             while (k < steps && Math.floor((k / hz) * cr + 1e-9) <= b) { for (let j = 1; j <= 4; j++) sig.push(o[`s${j}_now`]?.[0] ?? 0); k++ }
             if (sig.length) {
-              const r = this.motionProbe!({ cmd: 'motion_live_step', live, sig }) as unknown as { hits: number[]; impact: number[]; centre: number[]; struck?: number[] }
+              const r = this.motionProbe!({ cmd: 'motion_live_step', live, sig }) as unknown as { hits: number[]; impact: number[]; centre: number[]; struck?: number[]; struck_part?: number[] }
               for (const x of r.hits) hits[0]! += x
               for (const x of r.impact) impact[0]! += x
-              if (r.struck) { let best = -1; r.struck.forEach((x, j) => { if (x >= 0 && (r.impact[j] ?? 0) > best) { best = r.impact[j] ?? 0; struck = x } }) }
+              if (r.struck) { let best = -1; r.struck.forEach((x, j) => { if (x >= 0 && (r.impact[j] ?? 0) > best) { best = r.impact[j] ?? 0; struck = x; part = r.struck_part?.[j] ?? part } }) }
               const q = r.centre.length - 3; if (q >= 0) { centre[0] = r.centre[q]!; centre[1] = r.centre[q + 1]!; centre[2] = r.centre[q + 2]! }
             }
           }
-          return { ...o, hits, impact, ...(wantCentre ? { centre_x: Float64Array.of(centre[0]!), centre_y: Float64Array.of(centre[1]!), centre_z: Float64Array.of(centre[2]!) } : {}), ...(wantStruck ? { struck: Float64Array.of(struck) } : {}) }
+          return { ...o, hits, impact, ...(wantCentre ? { centre_x: Float64Array.of(centre[0]!), centre_y: Float64Array.of(centre[1]!), centre_z: Float64Array.of(centre[2]!) } : {}), ...(wantStruck ? { struck: Float64Array.of(struck) } : {}), ...(wantPart ? { struck_part: Float64Array.of(part) } : {}) }
         })
       }
       const full = (id: string) => span(id).n

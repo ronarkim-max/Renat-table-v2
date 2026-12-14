@@ -711,3 +711,22 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   at 60 Hz — what is drawn and what sounds agree with each other (step 14), the time step is the limit; a work that
   needs tighter timing raises `motion_hz`.
 - ring_field: still things ring and push too (the struck stone plate pushes what is above it); ring.test.ts says so.
+
+### V2-IMPL-51 (2026-12-14) — A world of things inside any feedback loop of the graph (two-way causality, no new system)
+
+- The graph already closes loops with delayed edges, block by block, across audio and control (V2-IMPL-26: a pile of
+  points lifted by its own sound). What was missing for two-way causality between *any* medium and a world was the
+  world itself: the live run (motion_live_open/step) knew one form of points, one rigid form or one soft form, not a
+  world of things. Now it builds the same world motion_probe builds — the things, each its own force, the ring law,
+  Rapier or Jolt — and steps it with the signals as the loop gives them; the loop's world view builds its world from
+  its form and the joined things, and also answers `struck_part` there.
+- So any signal the graph can make — a Faust voice, a filter, a sensor, a take, another world's centre, a light's
+  daylight signal — can drive a world's things through s1..s4, and the world's hits, impact, centre, struck,
+  struck_part drive it back, one control sample later (`a -> world.s2 delay=1`). The law is the person's: a force
+  written of p, v, t, s, r. ring_field is one law inside the physics step; this is the general one, through the graph.
+- test/world-loop.test.ts: a plate world with two balls whose strikes ring a Faust voice; its loudness back into the
+  balls' force. With the gain at 0 the world in the loop is the world without it, sample for sample; at 100 the
+  sound keeps the balls striking after the first second (none without); at 200–300 it throws them out (no strikes).
+- Limits: one control sample of delay at least; inside a loop the world reads its signals held per control sample;
+  the world's static outputs (sounds, the observation) are not yet stepped live — the loop's sound comes from parts
+  that step (Faust), not from world_sound.
