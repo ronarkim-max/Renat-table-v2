@@ -980,3 +980,23 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   First version was a wall (LRA 3.4, −15 LUFS); now LRA 8.8.
 - Each is delivered as a loudness-matched mix beside its first version, its stems (before the master) and its state
   (the work's revision hash: the script and that hash reproduce it bit for bit).
+
+### V2-IMPL-64 (2026-12-15) — Binaural space for the world's sound; light things now sound
+
+- Why (the user, 12-15: spatial audio): the world already knows where every strike is in three dimensions, but heard
+  it as a left–right pan. mesh_view 0.1.44 `sound_space = binaural`: each sounding thing is encoded into third-order
+  ambisonics (16 channels, real spherical harmonics, ACN/N3D) from its direction around the listener (the camera's
+  forward, z up) and distance, and the sum is decoded once to two ears through 16 × 2 filters fitted by least squares
+  to measured head-related impulse responses — MIT KEMAR (Gardner & Martin 1994, "provided without any usage
+  restrictions", the authors cited), 710 directions at 48 kHz via mit-hrtf-lib (MIT), extracted to
+  rust/renat-dsp/data/kemar48.bin by data/kemar48-dump.c with the library's own lookup (its sign checked: +90° is
+  louder in the right ear). Cost does not grow with the number of things: 16 gains a thing a sample, one 16-channel
+  FFT convolution per block. Default stays stereo (existing works unchanged; 0.1.43 archived).
+- Tests: right/left level difference > 6 dB, front balanced, the near ear earlier by ≥ 20 samples where time
+  differences are heard (below ~1.5 kHz; broadband only 5 — third order smears the highs, MagLS would be the next
+  step); in front and behind are the same in stereo and differ in colour through ears; in front as loud as stereo
+  (−0.7 dB), to the side louder as the near ear is (+7 dB).
+- Found on the way, a bug older than this: a strike's force is a half-sine as long as the lighter body's mass in ms;
+  for bodies under ~60 g it was 2 samples long and sampled at its ends — all zeros: light things struck silently
+  (the old test compared two near-zero levels and passed). Now sampled at the middles of its samples; a 40 g glass
+  on brass is asserted to sound. Every world with light pieces now sounds them.

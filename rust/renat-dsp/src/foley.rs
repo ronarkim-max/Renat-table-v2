@@ -152,6 +152,12 @@ fn surface(k: usize) -> Surface {
 /// Renders the contacts: `n` samples a channel at `rate`, the listener looking along `forward` (its right is the
 /// world's z-up cross forward). Bodies without a material (None) do not sound; the ground sounds as `ground`.
 pub fn render(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: &[Contact], rate: f64, n: usize, forward: [f32; 2]) -> (Vec<f32>, Vec<f32>) {
+    render_in(bodies, ground, contacts, rate, n, forward, false)
+}
+
+/// As `render`; `binaural`: each body heard through measured ears from where it is (crate::binaural, V2-IMPL-64) —
+/// in front or behind, above or below, not only left or right
+pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: &[Contact], rate: f64, n: usize, forward: [f32; 2], binaural: bool) -> (Vec<f32>, Vec<f32>) {
     let (mut left, mut right) = (vec![0f32; n], vec![0f32; n]);
     let mut banks: Vec<Option<Bank>> = bodies.iter().enumerate().map(|(i, s)| s.as_ref().map(|s| Bank::new(s, rate, 0x51ed_5eed ^ (i as u64 * 7919)))).collect();
     let mut ground_bank = ground.map(|g| Bank::new(g, rate, 0x6a0d_7e11));
@@ -164,6 +170,8 @@ pub fn render(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: 
     let mut force: Vec<Vec<f32>> = vec![Vec::new(); nb];
     // where each body was touched, from which sample on
     let mut marks: Vec<Vec<(usize, (f64, f64))>> = vec![Vec::new(); nb];
+    // binaural: where each body was touched as ambisonic gains (its direction around the listener, 1/distance)
+    let mut dirs: Vec<Vec<[f64; crate::binaural::CH]>> = vec![Vec::new(); nb];
     let gidx = nb - 1;
     let mut order: Vec<&Contact> = contacts.iter().collect();
     order.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
@@ -181,6 +189,11 @@ pub fn render(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: 
         let th = (side + 1.0) * std::f64::consts::FRAC_PI_4;
         let d = ((c.p[0] as f64).powi(2) + (c.p[1] as f64).powi(2) + (c.p[2] as f64).powi(2)).sqrt().max(1.0);
         let pan = (th.cos() / d, th.sin() / d);
+        let dir = if binaural {
+            let (pf, pr) = (c.p[0] as f64 * fx + c.p[1] as f64 * fy, c.p[0] as f64 * fy - c.p[1] as f64 * fx);
+            let az = pr.atan2(pf); let el = (c.p[2] as f64).atan2(pf.hypot(pr));
+            crate::binaural::sh(-az, el).map(|g| g / d)
+        } else { [0.0; crate::binaural::CH] };
         let mass = |k: usize| if k == gidx { ground_bank.as_ref().map(|b| b.mass).unwrap_or(1e3) } else { banks[k].as_ref().map(|b| b.mass).unwrap_or(1.0) };
         let lighter = who.iter().map(|&k| mass(k)).fold(f32::MAX, f32::min).max(1e-4);
         let key = (c.a.min(c.b), c.a.max(c.b));
@@ -190,7 +203,9 @@ pub fn render(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: 
             if !seen.insert(key) { for &k in &who { if k == gidx { if let Some(b) = ground_bank.as_mut() { b.vary(&mut rng) } } else if let Some(b) = banks[k].as_mut() { b.vary(&mut rng) } } }
             let len = ((0.001 * lighter as f64).min(0.002) * rate).ceil().max(2.0) as usize;
             let v = c.speed.max(0.0) as f64;
-            pulse = (0..len).map(|i| ((std::f64::consts::PI * i as f64 / (len - 1) as f64).sin() * v) as f32).collect();
+            // sampled at the middles of its samples: at the ends a 2-sample pulse (bodies under ~60 g) was all zeros, and
+            // light things struck silently (found 2026-12-15 by the binaural test)
+            pulse = (0..len).map(|i| ((std::f64::consts::PI * (i as f64 + 0.5) / len as f64).sin() * v) as f32).collect();
         } else {
             // a step of sliding: the surface under the contact at the sliding speed (the stiller body's material)
             let still = *who.iter().max_by(|&&x, &&y| mass(x).partial_cmp(&mass(y)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
@@ -221,9 +236,11 @@ pub fn render(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: 
             for (j, x) in pulse.iter().enumerate() { if i0 + j < n { f[i0 + j] += x } }
             // a body is heard where it was last touched
             marks[k].push((i0, pan));
+            if binaural { dirs[k].push(dir) }
         }
     }
     // ring: each bank through its force, panned where it was touched last
+    let mut ambi: Vec<Vec<f32>> = if binaural { vec![vec![0f32; n]; crate::binaural::CH] } else { Vec::new() };
     for (k, f) in force.iter().enumerate() {
         if f.is_empty() { continue }
         let bank = if k == gidx { ground_bank.as_mut() } else { banks[k].as_mut() };
@@ -233,15 +250,21 @@ pub fn render(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contacts: 
         let (mut pl, mut pr) = b.pan;
         // a smoothed pan (no clicks when the body moves across)
         let (mut sl, mut sr) = (pl, pr);
+        let ds = &dirs[k];
+        let mut gt = ds.first().copied().unwrap_or([0.0; crate::binaural::CH]);
+        let mut gs = gt;
         for i in 0..n {
-            while mi < marks.len() && marks[mi].0 <= i { pl = marks[mi].1 .0; pr = marks[mi].1 .1; mi += 1 }
+            while mi < marks.len() && marks[mi].0 <= i { pl = marks[mi].1 .0; pr = marks[mi].1 .1; if binaural { gt = ds[mi] } mi += 1 }
             sl += (pl - sl) * 0.002; sr += (pr - sr) * 0.002;
             let x = f.get(i).copied().unwrap_or(0.0) as f64;
             let y = b.tick(x);
-            left[i] += (y * sl) as f32; right[i] += (y * sr) as f32;
+            if binaural {
+                for c in 0..crate::binaural::CH { gs[c] += (gt[c] - gs[c]) * 0.002; ambi[c][i] += (y * gs[c]) as f32 }
+            } else { left[i] += (y * sl) as f32; right[i] += (y * sr) as f32 }
         }
         b.pan = (pl, pr);
     }
+    if binaural { return crate::binaural::decode(&ambi, rate) }
     (left, right)
 }
 
@@ -263,6 +286,7 @@ mod tests {
         let (l1, _) = render(&bodies, None, &soft, rate, n, [0.0, 1.0]);
         let (l2, r2) = render(&bodies, None, &hard, rate, n, [0.0, 1.0]);
         assert!(rms(&l1[..4800]) < 1e-12, "silent before the strike");
+        assert!(rms(&l1) > 1e-4, "a 40 g glass on brass sounds: {}", rms(&l1));
         assert!(rms(&l2) > 4.0 * rms(&l1), "harder is louder: {} {}", rms(&l2), rms(&l1));
         assert!(l2.iter().all(|v| v.is_finite()) && l2.iter().map(|v| v.abs()).fold(0.0, f32::max) < 1.0);
         assert!((rms(&l2) - rms(&r2)).abs() < 1e-6, "in the middle: both sides");
@@ -274,5 +298,35 @@ mod tests {
         let (s2, _) = render(&bodies, None, &slide(0.6), rate, n, [0.0, 1.0]);
         assert!(rms(&s2) > 3.0 * rms(&s1) && rms(&s1) > 0.0, "faster sliding is louder: {} {}", rms(&s2), rms(&s1));
         assert!(rms(&s1r) > rms(&s1), "to the right of a listener looking along +y: louder on the right");
+    }
+    /// binaural: a strike to the right is louder in the right ear; in front and behind sound alike in stereo but not
+    /// through ears (the pinnae colour what is behind); the overall level stays near the stereo render's
+    #[test]
+    fn binaural_places_strikes_around_the_listener() {
+        let glass = material("glass").unwrap();
+        let bodies = vec![Some(Sounding { material: glass, extent: 0.09, mass: 0.04, resonance: 1.0, gain: 0.2 })];
+        let at = |p: [f32; 3]| [Contact { t: 0.05, a: 0, b: -1, slide: false, speed: 2.0, dur: 0.0, p }];
+        let g = Sounding { material: material("stone").unwrap(), extent: 1.0, mass: 100.0, resonance: 1.0, gain: 0.0 };
+        let r = |p: [f32; 3], b: bool| render_in(&bodies, Some(&g), &at(p), 48000.0, 24000, [0.0, 1.0], b);
+        // the listener looks along +y: +x is to its right
+        let (rl, rr) = r([0.5, 0.0, 0.0], true);
+        assert!(rms(&rr) > 2.0 * rms(&rl), "right: {} {}", rms(&rr), rms(&rl));
+        let (fl, _) = r([0.0, 0.5, 0.0], true);
+        let (bl, _) = r([0.0, -0.5, 0.0], true);
+        let (sfl, _) = r([0.0, 0.5, 0.0], false);
+        let (sbl, _) = r([0.0, -0.5, 0.0], false);
+        assert_eq!(sfl, sbl, "stereo: front and back are the same");
+        let spec = |x: &[f32]| { let m = 1024; let mut e = vec![0f64; 8]; for k in 0..8 { let f = 1500.0 * (k + 1) as f64; let (mut c, mut s) = (0.0, 0.0); for i in 0..m.min(x.len()) { let ph = 2.0 * std::f64::consts::PI * f * i as f64 / 48000.0; c += x[2400 + i] as f64 * ph.cos(); s += x[2400 + i] as f64 * ph.sin() } e[k] = (c * c + s * s).sqrt() } e };
+        assert!(rms(&fl) > 1e-4, "a 40 g glass struck sounds: {}", rms(&fl));
+        let (a, b) = (spec(&fl), spec(&bl));
+        let diff = a.iter().zip(&b).map(|(x, y)| (20.0 * ((x + 1e-12) / (y + 1e-12)).log10()).abs()).fold(0.0, f64::max);
+        assert!(diff > 3.0, "front and back differ in colour through ears: {diff:.1} dB");
+        let (sl, sr) = r([0.5, 0.0, 0.0], false);
+        let lb = 10.0 * ((rms(&rl).powi(2) + rms(&rr).powi(2)) / (rms(&sl).powi(2) + rms(&sr).powi(2))).log10();
+        assert!(lb > 0.0 && lb < 9.0, "to the side: louder, as the near ear hears it: {lb:.1} dB");
+        let (fr, _) = (r([0.0, 0.5, 0.0], true).1, ());
+        let (sfr, _) = (r([0.0, 0.5, 0.0], false).1, ());
+        let lf = 10.0 * ((rms(&fl).powi(2) + rms(&fr).powi(2)) / (rms(&sfl).powi(2) + rms(&sfr).powi(2))).log10();
+        assert!(lf.abs() < 2.0, "in front as loud as stereo: {lf:.1} dB");
     }
 }

@@ -293,7 +293,7 @@ export class Engine {
     const AUDIO = 48000, na = Math.ceil((n / rate) * AUDIO)
     const foley = wantSound && (own.sound || mesh.parts?.some(q => q.body?.sound)) ? { foley: {
       things: Array.isArray(mesh.parts) && mesh.parts.length > 1 ? mesh.parts.map((q, i) => i === 0 ? { material: own.sound, resonance: own.resonance, gain: own.sound_gain } : sounding(q.body)) : [{ material: own.sound, resonance: own.resonance, gain: own.sound_gain }],
-      ground: String(p['ground_sound'] ?? '').trim(), rate: AUDIO, n: na, forward: [-Math.cos(yaw), -Math.sin(yaw)] } } : {}
+      ground: String(p['ground_sound'] ?? '').trim(), rate: AUDIO, n: na, forward: [-Math.cos(yaw), -Math.sin(yaw)], space: String(p['sound_space'] ?? 'stereo') } } : {}
     const mreq = motionRequest(man, node, mesh)!
     // a world that moves as bodies also keeps its contacts one by one (V2-IMPL-48): the observation reads them from
     // this same simulation (Session.worldEvents), not from a second one

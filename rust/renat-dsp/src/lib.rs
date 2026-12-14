@@ -13,6 +13,7 @@ pub mod jworld;
 pub mod foley;
 pub mod grow;
 pub mod spectral;
+pub mod binaural;
 pub mod foley_data;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lighten;
