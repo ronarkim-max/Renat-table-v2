@@ -168,3 +168,34 @@ test('time_lens: half speed keeps the pitch, +12 semitones doubles it; the plan 
     const up = await once(true, 1, 12)
     assert.ok(Math.abs(hz(up) - 880) < 10, `an octave up: ${hz(up)}`)
   })
+
+test('a Faust program that calls the double-precision math (pow of integers) starts in both engines and agrees',
+  { skip: !built && 'renat-engine not built' }, async t => {
+    const once = async (rust: boolean) => {
+      const was = process.env.RENAT_RUST
+      process.env.RENAT_RUST = rust ? '1' : '0'
+      try {
+        const s = Session.create(tmp(t), 'f64')
+        try {
+          const reg = s.store.registry
+          const pin = (key: string) => reg.pinOf(reg.native('renat.prim.' + key).manifest.module.hash)
+          const fa = pin('faust'), speaker = pin('audio_out')
+          const ops: Op[] = [{ op: 'pinModule', pin: fa }, { op: 'pinModule', pin: speaker }, { op: 'setClock', rate_hz: 100, duration_s: .2, audio_hz: 48000 }]
+          const base = (id: string) => ({ id, label: id, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } })
+          const code = 'import("stdfaust.lib");\nq = pow(2, 3 + int(ba.time / 2400) % 5);\nprocess = floor(os.osc(220) * q) / q, sin(os.osc(330) * 2);'
+          ops.push({ op: 'addNode', node: { ...base('f'), module: fa.hash, params: { code } } })
+          ops.push({ op: 'addNode', node: { ...base('spk'), module: speaker.hash, params: { gain: 1 } } })
+          ops.push({ op: 'connect', edge: { id: 'a', from: { node: 'f', port: 'out1' }, to: { node: 'spk', port: 'left' } } })
+          ops.push({ op: 'connect', edge: { id: 'b', from: { node: 'f', port: 'out2' }, to: { node: 'spk', port: 'right' } } })
+          assert.ok(s.commit({ commandId: 'a', expectedRevision: 0, expectedHash: s.store.current.head.hash, label: 'f64', origin: 'human', ops }).ok)
+          const w = await s.exportWav({ bits: 32 })
+          assert.ok(w.ok, (w as any).message)
+          return samples(Buffer.from(w.bytes))
+        } finally { s.close() }
+      } finally { if (was === undefined) delete process.env.RENAT_RUST; else process.env.RENAT_RUST = was }
+    }
+    const a = await once(true), b = await once(false)
+    assert.deepEqual(a, b)
+    let e = 0; for (const v of a) e += v * v
+    assert.ok(Math.sqrt(e / a.length) > 0.1)
+  })

@@ -7,7 +7,8 @@
 import { FMATH_WASM } from './fmath-wasm.ts'
 
 export const FMATH_NAMES = ['_acosf', '_acoshf', '_asinf', '_asinhf', '_atan2f', '_atanf', '_atanhf', '_cosf', '_coshf', '_expf',
-  '_fmodf', '_log10f', '_logf', '_powf', '_remainderf', '_roundf', '_sinf', '_sinhf', '_tanf', '_tanhf'] as const
+  '_fmodf', '_log10f', '_logf', '_powf', '_remainderf', '_roundf', '_sinf', '_sinhf', '_tanf', '_tanhf',
+  '_acos', '_acosh', '_asin', '_asinh', '_atan', '_atan2', '_atanh', '_cos', '_cosh', '_exp', '_fmod', '_log', '_log10', '_pow', '_remainder', '_round', '_sin', '_sinh', '_tan', '_tanh'] as const
 
 function bytes(b64: string): Uint8Array {
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', v = new Uint8Array(128)

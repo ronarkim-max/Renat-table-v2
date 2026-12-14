@@ -973,8 +973,9 @@ fn wrt_module(engine: &wrt::Engine, key: &str, bytes: &[u8]) -> Result<wrt::Modu
 fn wrt_module(engine: &wrt::Engine, _key: &str, bytes: &[u8]) -> Result<wrt::Module, String> { wrt::Module::new(engine, bytes).map_err(|e| e.to_string()) }
 /// rust/renat-fmath built for wasm32 (Rust libm); src/core/fmath-wasm.ts holds the same bytes for the TS host.
 static FMATH: &[u8] = include_bytes!("../../renat-fmath/fmath.wasm");
-const FMATH_NAMES: [&str; 20] = ["_acosf", "_acoshf", "_asinf", "_asinhf", "_atan2f", "_atanf", "_atanhf", "_cosf", "_coshf", "_expf",
-    "_fmodf", "_log10f", "_logf", "_powf", "_remainderf", "_roundf", "_sinf", "_sinhf", "_tanf", "_tanhf"];
+const FMATH_NAMES: [&str; 40] = ["_acosf", "_acoshf", "_asinf", "_asinhf", "_atan2f", "_atanf", "_atanhf", "_cosf", "_coshf", "_expf",
+    "_fmodf", "_log10f", "_logf", "_powf", "_remainderf", "_roundf", "_sinf", "_sinhf", "_tanf", "_tanhf",
+    "_acos", "_acosh", "_asin", "_asinh", "_atan", "_atan2", "_atanh", "_cos", "_cosh", "_exp", "_fmod", "_log", "_log10", "_pow", "_remainder", "_round", "_sin", "_sinh", "_tan", "_tanh"];
 pub struct Faust {
     store: Option<wrt::Store<()>>, mem: Option<wrt::Memory>,
     compute: Option<wrt::TypedFunc<(i32, i32, i32, i32), ()>>, set_param: Option<wrt::TypedFunc<(i32, i32, f32), ()>>,

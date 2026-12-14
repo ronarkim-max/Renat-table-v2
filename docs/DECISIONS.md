@@ -889,6 +889,11 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   in the plan's own 128-sample blocks, so the TypeScript batch render hears exactly what the realtime plan plays — a
   voice through a resonator through a spectral field differs by < 1e-6 between the two (test/native-voice). It
   replaces `voice_render` (one day old): no second per-kernel protocol.
+- Found by a work (Turing Static): a Faust program giving `pow` integer arguments imports the double-precision `_pow`
+  even in a float program, and neither host had it — the program did not start, in either engine. rust/renat-fmath
+  now exports the double-precision set too (built on the PC — this workspace cannot reach the wasm32 standard library —
+  36,662 bytes, sha256 3087859f…, the float functions' source unchanged), both hosts link all 40 names; a test plays
+  such a program in both engines, sample for sample.
 
 ### V2-IMPL-60 (2026-12-15) — Latency compensation (derived execution)
 
