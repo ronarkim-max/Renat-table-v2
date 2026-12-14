@@ -1,0 +1,8 @@
+s0 wood_hard brass 0.366 0.026 0
+s1 metal brass 0.377 0.016 0
+s2 porcelain wood 0.243 0.012 0.4
+s3 brass stone 0.139 0.017 0
+s4 slate slate 0.236 0.036 0
+s5 glass plastic 0.231 0.037 0.6
+s6 porcelain metal 0.266 0.027 0
+s7 wood porcelain 0.34 0.024 0.538

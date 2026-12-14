@@ -730,3 +730,45 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - Limits: one control sample of delay at least; inside a loop the world reads its signals held per control sample;
   the world's static outputs (sounds, the observation) are not yet stepped live — the loop's sound comes from parts
   that step (Faust), not from world_sound.
+
+### V2-IMPL-52 (2026-12-14) — Structure search and gradients separated (factorial, 8 independent scenes); experience records corrected
+
+- Factorial (scripts/research/invdesign_v4.py; evidence/invdesign-2026-12-14/report-v4.json): optimizer {Adam with
+  frequencies held at the observed peaks, CMA-ES from the same start} × structure {searched over S0..S2, S0 only}, on
+  eight scenes that differ in drop height, ball size, sideways speed (rolling) and material pair (scenes-v4.txt,
+  240 Hz physics, sub-step strike times). Both optimizers get the same structures, start and wall time per structure
+  (CMA-ES: Adam's fitting time + Adam's extra gradient JIT, shared over the targets); CMA-ES 2 seeds, mean reported;
+  the structure is chosen the same way for both (the lowest score of the played program on the target).
+  Mean scores: Adam + search 1.72, CMA-ES + search 2.01, Adam S0 3.59, CMA-ES S0 3.74. Structure search is the main
+  effect (≈ 2×; better on 7/8 scenes for both optimizers); the optimizer matters once the structure fits (Adam beats
+  CMA-ES on 7/8 with search, and keeps far more of the target's 16 peaks: e.g. 15 vs 10.5, 14 vs 5.5); on the
+  strikes-only structure they tie (4/8). One scene (s3, a hard short click) is matched by everything (0.05) while
+  keeping few peaks — score and peaks disagree there. Whole run 1,221 s (3 compiles, 3 JITs, 8 scenes × 9 fits,
+  Table playback of 72 programs).
+- Experience records (the export of V2-IMPL-48) corrected: v3 `C2` is CMA-ES (seed 1) on structure 2, not
+  "strikes→modes, seed 2"; v3 S0..S2 are structures, not seeds; `structure_kept` (an outcome of all of a target's arms)
+  is out of the inputs — each record has `input` and `outcome`, the choice is its own `evidence` record marked derived
+  from outcomes; the six v2/v3 targets are stated as ONE physics scene with six material pairs; v2's observation lacked
+  the slides (our bug); observation resolution, merging and derivation (PyImpact BSD-2 data, Faust library programs,
+  faustax) are written in. 114 records, registry-checked; the note on RENAT-AI `claude/table-act-faust-2026-12-12`
+  says what changed.
+
+### V2-IMPL-53 (2026-12-14) — The field language gets a JAX backend: every law differentiable; shapes discovered as programs
+
+- renat_ir now has three backends for one language: the CPU tape, WGSL and JAX (`jax_fn`, engine `field_jax`). Every
+  number literal of a law becomes a parameter (`k[i]`), so any law — a shape, a surface colour, a light, a
+  deformation, a force — can be differentiated and fitted, and `source_with` writes the fitted numbers back as the
+  law's text (negative numbers parenthesised). The JAX functions match the CPU reference to ≤ 5e-7 on seven laws,
+  noise, fbm and cells included (the same integer hash). No second law system: the fitted law is the law the Table
+  runs. Python binding: scripts/research/fieldjax.py.
+- Shape discovery (scripts/research/shape_discovery.py; evidence/discovery-2026-12-14/shape.json): only the mesh the
+  Table polygonizes from a hidden law is observed (points, normals); programs are enumerated from the grammar (4
+  primitives, pairs by union / intersection / subtraction: 52 programs), started from the observed bounds and a 2-means
+  split, fitted (surface value² + normal alignment), chosen by fit + description length; the found law is polygonized by
+  the same engine and compared to the target (chamfer). Gradient (Adam, 150 steps) vs CMA-ES at the same wall time per
+  program (JIT included): CMA-ES better on 4 of 6 (snowman 1.9 vs 5.0 mm — CMA-ES found sphere ∪ sphere, the true
+  structure; lens 5.6 vs 12.7 mm — sphere ∩ sphere, true; holed block 13.3 vs 30.3; rounded slab 0.6 vs 7.2), Adam on 2
+  (capsule 4.2 vs 44 mm; ring on post 0.7 vs 1.6). Unlike sound, here the gradient arm under-fits at this budget
+  and chooses wrong structures more often: no general winner — the method is chosen by measuring, per medium.
+- Not yet: image-based (rendered) targets, light and material laws fitted from pictures, library learning (reusing
+  found sub-programs as new primitives), programs beyond two primitives.

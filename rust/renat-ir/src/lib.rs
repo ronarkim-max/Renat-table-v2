@@ -564,7 +564,7 @@ fn jx(n: &Node, lits: &mut Vec<f32>) -> String {
 }
 fn src(n: &Node, lits: &[f32], i: &mut usize, motion: bool) -> String {
     match n {
-        Node::Num(v) => { let x = lits.get(*i).copied().unwrap_or(*v); *i += 1; let s = format!("{:.6}", x); let s = s.trim_end_matches('0').to_string(); if s.ends_with('.') { format!("{s}0") } else { s } }
+        Node::Num(v) => { let x = lits.get(*i).copied().unwrap_or(*v); *i += 1; let s = format!("{:.6}", x); let s = s.trim_end_matches('0').to_string(); let s = if s.ends_with('.') { format!("{s}0") } else { s }; if x < 0.0 { format!("({s})") } else { s } }
         Node::Var(v) => match v { Var::P => "p".into(), Var::N => if motion { "v".into() } else { "n".into() }, Var::T => "t".into(), Var::S(k) => format!("s{}", k + 1), Var::Pi => "pi".into(), Var::R => "r".into(), Var::L => "l".into() },
         Node::Neg(a) => format!("(-{})", src(a, lits, i, motion)),
         Node::Swz(a, k) => format!("{}.{}", src(a, lits, i, motion), ["x", "y", "z"][*k as usize]),
