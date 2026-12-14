@@ -681,3 +681,19 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   a form nobody wrote. Stronger laws throw the spheres out (k = 4000: 12 strikes).
 - Limits: rigid worlds only (not yet in Jolt soft worlds); the field is instant (no propagation delay); energy is
   speed² (no mass, no material loudness).
+
+### V2-IMPL-49a (2026-12-14) — Correction to V2-IMPL-49: the "crescendo" was spheres thrown out of the world
+
+- V2-IMPL-49 said that at k = 1500 "the ringing gathers the spheres into a clatter that grows to the end". Wrong: the
+  poses show every sphere 40–50 m from the dish within 0.5 s; the silence was their flight, the late clatter their
+  landing on the floor far away. The strike count alone was read as form. Every Resonant Bowl result is now checked
+  with where the things are (`farthest_per_s`, `contained` in the trial's output).
+- Measured instead: a plain `r * k` is ill-conditioned — no visible effect up to k = 0.03, spheres metres away at
+  0.1 (1/d² at touching distance). The field is now softened over 5 cm (RING_SOFT: r = Σ e·d / (|d|² + 0.05²)^1.5).
+  A shallow dish (rim 13 cm) lets pushed spheres out at any k that matters; a deep bowl (radius 0.35 m, rim 30 cm)
+  holds them up to k = 0.3, but the motion still dies in 3 s.
+- What sustains it is a law that saturates, written as a law (no new code): `r * c / (1 + length(r) * c / ceiling)`.
+  With c = 10 and a ceiling of 16–22 m/s², or c = 30 and 16, the clatter goes on by itself for all 16 s, 10–17
+  strikes a second, every sphere inside (c = 30 / 22 throws one out at 2 s). Without the law: 38 strikes, silent
+  after 1 s. The work's law breathes its ceiling with time — `4 + 18·sin(πt/16)` — a swell, a long middle and a
+  settling at 15–16 s (263 strikes, contained). A ceiling that starts at zero fails: the first ringing dies first.

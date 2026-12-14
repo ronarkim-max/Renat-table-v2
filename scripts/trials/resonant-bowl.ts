@@ -9,20 +9,24 @@
  * What it needs that did not exist before: a force made of sound (two-way causality between sound and motion in one
  * physical step), materials that decide both how a thing sounds and how long it pushes, and the world's contacts as
  * an observation (`/api/world-events`) to read the rhythm that came out.
- *   node scripts/trials/resonant-bowl.ts <dir>    RING (default 1500: the law's strength; 0 = an ordinary world), BOUNCE (0.6), DISHR (the dish's radius of curvature, 0.5 m)
- *   RENAT_PATH_SAMPLES for a traced film (resonant-bowl-pt.ts: 64)
- * Found by a sweep (V2-IMPL-49): at 1500 / 0.6 / 0.5 the opening strikes die away, the bowl is nearly still for seven
- * seconds, then the ringing gathers the spheres into a clatter that grows to the end — nobody wrote that crescendo
+ *   node scripts/trials/resonant-bowl.ts <dir>     NOLAW=1 (an ordinary world), LAW (a law of your own), RING=k (r·k),
+ *   BOUNCE (0.6), DISHR (the bowl's radius of curvature, 0.35 m), DISHH (its rim height, 0.3 m); resonant-bowl-pt.ts traced
+ * Found by measuring (V2-IMPL-49): a plain r·k is ill-conditioned (nothing, then spheres thrown metres away within 0.5 s);
+ * a shallow dish lets them out; a push that saturates — r·c / (1 + |r|·c / ceiling) — in a deep bowl keeps the
+ * clatter going by itself for the whole piece, 10–17 strikes a second, every sphere inside (without the law: silent
+ * after 1 s). The ceiling breathing with t gives the form: a swell, a long middle, a settling.
  */
 import { lowerAct, lowerActReady } from '../../src/core/act.ts'
 import { Session } from '../../src/host/session.ts'
 
 const DUR = 16, CR = 200, AR = 48000
-const K = Number(process.env.RING ?? 1500), BOUNCE = Number(process.env.BOUNCE ?? 0.6), RD = Number(process.env.DISHR ?? 0.5)
+const K = Number(process.env.RING ?? 0), BOUNCE = Number(process.env.BOUNCE ?? 0.6), RD = Number(process.env.DISHR ?? 0.35), DH = Number(process.env.DISHH ?? 0.3)
+// the law of this work: the push saturates (a limit cycle, not an explosion), its ceiling breathing over the piece
+const LAW = process.env.LAW ?? (K > 0 ? `r * ${K}` : 'r * 10.0 / (1.0 + length(r) * 10.0 / (4.0 + 18.0 * sin(3.1416 * t / 16.0)))')
 const SAMPLES = Number(process.env.RENAT_PATH_SAMPLES ?? 0)
 const s = Session.create(process.argv[2] ?? 'trial-resonant-bowl', 'resonant-bowl', 'Resonant Bowl')
 // a shallow dish of stone: a spherical shell (radius 0.9 m, 2 cm thick) cut 13 cm above its lowest point, on a floor
-const DISH = `max(abs(length(p - vec3(0.0, 0.0, ${RD})) - ${RD}) - 0.01, p.z - 0.13)`
+const DISH = `max(abs(length(p - vec3(0.0, 0.0, ${RD})) - ${RD}) - 0.01, p.z - ${DH})`
 const ring = Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * 2 * Math.PI; return [0.2 * Math.cos(a), 0.2 * Math.sin(a)] })
 const sphere = (x: number, y: number, z: number, r: number) => `length(p - vec3(${x.toFixed(4)}, ${y.toFixed(4)}, ${z.toFixed(4)})) - ${r}`
 // the dish's surface at radius ρ: z = 0.9 − √(0.81 − ρ²) (+1 cm shell); spheres of 3 cm just above it
@@ -33,7 +37,7 @@ const FALL = sphere(0.01, -0.01, 0.75, 0.035)
 const G = 'vec3(0.0, 0.0, -9.8) - 0.02 * v'
 const PIECE = `title "Resonant Bowl"
 clock rate=${CR} duration=${DUR} audio=${AR}
-dishm = field_mesh(field=${JSON.stringify(DISH)}, size=0.5, res=96, simplify=0.0003)
+dishm = field_mesh(field=${JSON.stringify(DISH)}, size=${Math.max(0.5, RD + 0.05)}, res=96, simplify=0.0003)
 glassm = field_mesh(field=${JSON.stringify(GLASS)}, size=0.3, res=96)
 brassm = field_mesh(field=${JSON.stringify(BRASS)}, size=0.3, res=96)
 porcm = field_mesh(field=${JSON.stringify(PORC)}, size=0.3, res=96)
@@ -46,7 +50,7 @@ porc = mesh_view(motion=${JSON.stringify(G)}, bodies=pieces, bounce=${BOUNCE}, f
 porcm -> porc.mesh
 fall = mesh_view(motion=${JSON.stringify(G)}, bodies=pieces, bounce=${BOUNCE}, friction=0.2, sound="glass", render="studio", transmission=1, ior=1.5, thickness=0.07, roughness=0.03, metalness=0)
 fallm -> fall.mesh
-show = mesh_view(solid="p.z + 0.02", motion_hz=240, sound="stone", ground_sound="stone", ring_field=${JSON.stringify(K > 0 ? `r * ${K.toFixed(1)}` : '')}, render="studio", environment=stage, roughness=0.8, surface="vec3(0.10, 0.10, 0.11) * (0.8 + 0.2 * fbm(p * 9.0))", exposure=1.1, gi=4, reflect=1, tilt=-28, orbit=20, vignette=0.5, bloom=0.1, film_grain=0.08, path_samples=${SAMPLES})
+show = mesh_view(solid="p.z + 0.02", motion_hz=240, sound="stone", ground_sound="stone", ring_field=${JSON.stringify(process.env.NOLAW ? '' : LAW)}, render="studio", environment=stage, roughness=0.8, surface="vec3(0.10, 0.10, 0.11) * (0.8 + 0.2 * fbm(p * 9.0))", exposure=1.1, gi=4, reflect=1, tilt=18, zoom=1.3, orbit=20, vignette=0.5, bloom=0.1, film_grain=0.08, path_samples=${SAMPLES})
 dishm -> show.mesh
 glass.thing -> show.with1
 brass.thing -> show.with2
@@ -68,6 +72,10 @@ const out = await s.render()
 const failed = Object.entries(out.nodes).filter(([, n]) => n.status !== 'ok' && n.status !== 'cached').map(([id, n]) => `${id}: ${n.error}`)
 const ev = await s.worldEvents('show', { kind: 'strike', limit: 1e9 })
 const perSec = Array.from({ length: DUR }, (_, k) => ev?.events.filter(e => e.t >= k && e.t < k + 1 && e.speed > 0.1).length ?? 0)
-console.log(JSON.stringify({ failed, ms: Math.round(out.ms), strikes: ev?.total, strikes_over_0_1_per_s: perSec, spk: (await s.probe('spk', 'out_left', 8) as any).line }, null, 1))
+// where the spheres went: the farthest any is from the dish's middle (the dish is RD·sin(acos(1 − 0.13/RD)) wide), per second
+const P = await s.motionPoses('show')
+const far = P ? Array.from({ length: DUR }, (_, sec) => { let m = 0; for (let k = Math.round(sec * P.hz); k < Math.min(P.steps, Math.round((sec + 1) * P.hz)); k++) for (let b = 1; b < P.bodies; b++) { const o = (k * P.bodies + b) * 7; m = Math.max(m, Math.hypot(P.poses[o]!, P.poses[o + 1]!)) } return +m.toFixed(2) }) : []
+const rim = +(RD * Math.sin(Math.acos(1 - DH / RD))).toFixed(2)
+console.log(JSON.stringify({ failed, ms: Math.round(out.ms), strikes: ev?.total, strikes_over_0_1_per_s: perSec, farthest_per_s: far, rim, contained: far.every(m => m < rim), spk: (await s.probe('spk', 'out_left', 8) as any).line }, null, 1))
 console.log('ok', s.store.current.head.hash)
 s.close()

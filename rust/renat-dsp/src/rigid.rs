@@ -45,9 +45,11 @@ pub struct Thing { pub from: usize, pub count: usize, pub kind: ThingKind, pub b
 /// A world whose ringing moves it (mesh_view 0.1.42 `ring_field`): every strike leaves its speed² as ringing in both
 /// bodies, which dies away as each one's material rings (`t60`, per body); the law — a force of p, v, t, s, r — is felt
 /// by every moving body with r the sound field where it is: Σ over the other ringing bodies of energy × the direction
-/// away from them / distance². Sound and motion are one loop in one step: a strike rings, the ringing pushes, the push
+/// away from them / (distance² + RING_SOFT²). Sound and motion are one loop in one step: a strike rings, the ringing pushes, the push
 /// strikes again.
 pub struct Ring { pub law: Expr, pub t60: Vec<f32>, pub energy: Vec<f32> }
+/// the ring field's softening (m): r = Σ e·d / (|d|² + RING_SOFT²)^(3/2)
+pub const RING_SOFT: f32 = 0.05;
 
 /// A contact as it happened (mesh_view 0.1.41): at a step, between bodies a and b (−1: the solid or the ground), a
 /// strike (its speed into each other) or a step of sliding (its speed along each other), where
@@ -581,7 +583,9 @@ impl Rigid {
                         let e = ring.energy.get(i).copied().unwrap_or(0.0);
                         if i == b || e <= 0.0 { continue }
                         let d = cs[b] - *c;
-                        let l2 = d.length_squared().max(1e-4);
+                        // softened over 5 cm (a thing's own size): at touching distance 1/d² would throw a neighbour
+                        // across the room (measured: the law went from no effect to spheres 4.5 m away between k = 0.03 and 0.1)
+                        let l2 = d.length_squared() + RING_SOFT * RING_SOFT;
                         r += d * (e / (l2 * l2.sqrt()));
                     }
                     let body = &mut self.bodies[*h];
