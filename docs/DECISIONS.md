@@ -993,9 +993,12 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   louder in the right ear). Cost does not grow with the number of things: 16 gains a thing a sample, one 16-channel
   FFT convolution per block. Default stays stereo (existing works unchanged; 0.1.43 archived).
 - Tests: right/left level difference > 6 dB, front balanced, the near ear earlier by ≥ 20 samples where time
-  differences are heard (below ~1.5 kHz; broadband only 5 — third order smears the highs, MagLS would be the next
-  step); in front and behind are the same in stereo and differ in colour through ears; in front as loud as stereo
-  (−0.7 dB), to the side louder as the near ear is (+7 dB).
+  differences are heard (below ~1.5 kHz; broadband only 5 — third order smears the highs); the decoder is MagLS
+  (Schörkhuber, Zaunschirm & Höldrich 2018: complex least squares below 1.5 kHz, magnitudes only above, each bin's
+  phase from the bin below; 512 taps): 1/3-octave colour deviation from the measured ears, 4–16 kHz at six
+  directions, mean / worst 3.8 / 5.9 dB against plain least squares 4.6 / 5.8 (the crossover measured: 2 kHz gave
+  3.4 / 7.2, 3 kHz 3.7 / 6.2); output × 1/√2 so a source in front is as loud as in stereo; in front and behind are the same in stereo and differ in colour through ears; in front as loud as stereo, to
+  the side louder as the near ear is.
 - Found on the way, a bug older than this: a strike's force is a half-sine as long as the lighter body's mass in ms;
   for bodies under ~60 g it was 2 samples long and sampled at its ends — all zeros: light things struck silently
   (the old test compared two near-zero levels and passed). Now sampled at the middles of its samples; a 40 g glass
