@@ -1036,4 +1036,7 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
     would cover freeze/scrub with one STFT and leave the stretcher for what it does best;
   - the field language now runs over space (motion), surfaces (living fields) and frequency (spectral fields) with
     one evaluator; the binaural encoder places world sounds, not yet a spectral field's bins (spatial spectra: each
-    bin placed by a law — a next fusion).
+    bin placed by a law): done — `space = binaural`: r.x heard through the measured ears from the azimuth r.y, each
+    bin from its own place (the ears' responses sampled at the STFT's bins, cached per size): a sound whose partials
+    sit or fly around the head as a law says. Test: a noise's lows placed right and highs left — each ear hears its
+    half > 3 dB louder.

@@ -553,7 +553,10 @@ const DEFS: Def[] = [
       { id: 'size', type: 'integer', default: 2048, range: [256, 16384], update: 'rebuild', modulatable: false },
       // 0.1.1 (V2-IMPL-65): `law` — the state's third channel moves each bin in frequency, r.z bins (shifting,
       // inharmonic stretching, detuning, spectral vibrato as laws); `kept` — r.z is only state (as 0.1.0)
-      ENUM('frequency', 'kept', ['kept', 'law'])],
+      ENUM('frequency', 'kept', ['kept', 'law']),
+      // 0.1.1: `binaural` — spatial spectra: r.x heard through measured ears (MIT KEMAR) from the azimuth r.y (−1…1:
+      // −180°…180°, positive right), each bin from its own place; out = left ear, aux = right ear
+      ENUM('space', 'stereo', ['stereo', 'binaural'])],
   },
   {
     // a lens on a sound's own past (V2-IMPL-61, Signalsmith Stretch, MIT): a read head moving at `rate` through what

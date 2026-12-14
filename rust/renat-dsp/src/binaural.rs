@@ -95,6 +95,28 @@ pub fn filters() -> &'static Vec<[Vec<f64>; 2]> {
     })
 }
 
+/// The measured ears as spectra at an STFT's bins (V2-IMPL-65 spatial spectra): for each of the horizontal plane's
+/// measured azimuths (elevation 0, every 5°, −180…180, positive to the right), the left and right responses at the
+/// `size`-point FFT's bins. Cached per size.
+pub fn ear_spectra(size: usize) -> std::sync::Arc<(Vec<f32>, Vec<[Vec<Complex<f32>>; 2]>)> {
+    use std::collections::HashMap; use std::sync::{Arc, Mutex};
+    static C: OnceLock<Mutex<HashMap<usize, Arc<(Vec<f32>, Vec<[Vec<Complex<f32>>; 2]>)>>>> = OnceLock::new();
+    let m = C.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = m.lock().unwrap().get(&size) { return v.clone() }
+    let rec = 8 + 2 * TAPS * 2;
+    let mut pl = RealFftPlanner::<f32>::new(); let fw = pl.plan_fft_forward(size);
+    let mut az = Vec::new(); let mut sp = Vec::new();
+    for i in 0..DATA.len() / rec {
+        let b = &DATA[i * rec..(i + 1) * rec];
+        if f32::from_le_bytes(b[0..4].try_into().unwrap()) != 0.0 { continue }
+        az.push(f32::from_le_bytes(b[4..8].try_into().unwrap()));
+        sp.push([0, 1].map(|e| { let mut x = vec![0f32; size]; for k in 0..TAPS.min(size) { x[k] = i16::from_le_bytes([b[8 + 2 * (e * TAPS + k)], b[9 + 2 * (e * TAPS + k)]]) as f32 / 32768.0 } let mut o = fw.make_output_vec(); fw.process(&mut x, &mut o).unwrap(); o }));
+    }
+    let v = Arc::new((az, sp));
+    m.lock().unwrap().insert(size, v.clone());
+    v
+}
+
 /// 16 ambisonic channels → two ears (FFT convolution, overlap-add); `rate` other than 48 kHz: the filters are
 /// resampled linearly
 pub fn decode(ambi: &[Vec<f32>], rate: f64) -> (Vec<f32>, Vec<f32>) {

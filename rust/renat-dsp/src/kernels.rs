@@ -814,7 +814,7 @@ pub struct SpectralField { sp: crate::spectral::Spectral }
 impl SpectralField {
     pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
         let size = p_num(p, "size"); let size = if size.is_finite() && size > 0.0 { size as usize } else { 2048 };
-        { let mut sp = crate::spectral::Spectral::new(p_str(p, "law"), p_str(p, "start"), size, rate); sp.moves = p_str(p, "frequency") == "law"; SpectralField { sp } }
+        { let mut sp = crate::spectral::Spectral::new(p_str(p, "law"), p_str(p, "start"), size, rate); sp.moves = p_str(p, "frequency") == "law"; if p_str(p, "space") == "binaural" { sp.ears = Some(crate::binaural::ear_spectra(sp.size)) } SpectralField { sp } }
     }
 }
 impl Kernel for SpectralField {

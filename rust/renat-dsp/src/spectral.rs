@@ -56,6 +56,10 @@ pub struct Spectral {
     pub error: Option<String>,
     /// r.z moves each bin in frequency (spectral_field 0.1.1 `frequency = law`); otherwise r.z is only state
     pub moves: bool,
+    /// spatial spectra (`space = binaural`): r.x is heard through the ears from the azimuth r.y (−1…1: −180°…180°,
+    /// positive to the right), each bin from its own place; out = left ear, aux = right ear
+    pub ears: Option<std::sync::Arc<(Vec<f32>, Vec<[Vec<Complex<f32>>; 2]>)>>,
+    azi: Vec<f32>,
 }
 
 impl Spectral {
@@ -80,7 +84,7 @@ impl Spectral {
             ready: [vec![0.0; hop], vec![0.0; hop]], rd: 0, fill: 0, next: state.clone(), state,
             last_phase: vec![0.0; bins], dev: vec![0.0; bins], phase: [vec![0.0; bins], vec![0.0; bins]], mag: [vec![0.0; bins], vec![0.0; bins]], freq: [vec![0.0; bins], vec![0.0; bins]], top: [vec![0.0; bins], vec![0.0; bins]], frames: 0, rate: rate as f32,
             tin: vec![0.0; size], spec: [vec![Complex::new(0.0, 0.0); bins], vec![Complex::new(0.0, 0.0); bins]],
-            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv, moves: false,
+            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv, moves: false, ears: None, azi: vec![0.0; bins],
         }
     }
 
@@ -144,16 +148,29 @@ impl Spectral {
             let j = j as usize;
             for c in 0..2 {
                 let m = self.next[k][c].abs();
-                if m > self.top[c][j] { self.top[c][j] = m; self.freq[c][j] = f }
+                if m > self.top[c][j] { self.top[c][j] = m; self.freq[c][j] = f; if c == 0 { self.azi[j] = self.next[k][1] } }
                 self.mag[c][j] += m;
             }
         }
+        if let Some(e) = self.ears.clone() {
+            // each bin of r.x at its own place: the ears' responses for the nearest measured azimuth, at this bin
+            let (az, sp) = (&e.0, &e.1);
+            for j in 0..bins {
+                self.top[0][j] = 0.0; self.top[1][j] = 0.0;
+                self.phase[0][j] = (self.phase[0][j] + two_pi * hop as f32 * self.freq[0][j] / size as f32) % two_pi;
+                let want = (self.azi[j].clamp(-1.0, 1.0)) * 180.0;
+                let d = (0..az.len()).min_by(|&a, &b| (az[a] - want).abs().partial_cmp(&(az[b] - want).abs()).unwrap()).unwrap_or(0);
+                let x = Complex::from_polar(self.mag[0][j] / norm, self.phase[0][j]);
+                self.spec[0][j] = x * sp[d][0][j]; self.spec[1][j] = x * sp[d][1][j];
+            }
+        } else {
         for c in 0..2 {
             for j in 0..bins {
                 self.top[c][j] = 0.0;
                 self.phase[c][j] = (self.phase[c][j] + two_pi * hop as f32 * self.freq[c][j] / size as f32) % two_pi;
                 self.spec[c][j] = Complex::from_polar(self.mag[c][j] / norm, self.phase[c][j]);
             }
+        }
         }
         std::mem::swap(&mut self.state, &mut self.next);
         // the edge bins carry no phase
@@ -220,5 +237,21 @@ mod tests {
         let want = 440.0 + 20.0 * 48000.0 / 2048.0;
         assert!((zc - want).abs() < 10.0, "shifted to {zc} Hz, wanted {want}");
         assert!(rms(seg) > 0.2, "level kept: {}", rms(seg));
+    }
+    /// spatial spectra: the low half of a noise placed right (r.y = 0.5) and the high half left (−0.5): the right ear
+    /// hears the lows louder, the left ear the highs
+    #[test]
+    fn places_each_bin_where_its_law_says() {
+        let n = 48000; let mut a = vec![0f32; n]; let mut s = 7u32;
+        for v in a.iter_mut() { s = s.wrapping_mul(1664525).wrapping_add(1013904223); *v = ((s >> 9) as f32 / (1 << 23) as f32 - 0.5) * 0.4 }
+        let z = vec![0f32; n];
+        let mut sp = Spectral::new("vec3(p.x, 0.5 - step(0.25, p.z), 0.0)", "", 2048, 48000.0);
+        sp.ears = Some(crate::binaural::ear_spectra(2048));
+        let (l, r) = run(&mut sp, &a, &z);
+        let band = |x: &[f32], lo: f32, hi: f32| { let (mut e, m) = (0f64, 8192); for f in (lo as usize..hi as usize).step_by(250) { let (mut c, mut q) = (0f64, 0f64); for i in 0..m { let ph = 2.0 * std::f64::consts::PI * f as f64 * i as f64 / 48000.0; c += x[20000 + i] as f64 * ph.cos(); q += x[20000 + i] as f64 * ph.sin() } e += c * c + q * q } e };
+        let (ll, rl) = (band(&l, 500.0, 4000.0), band(&r, 500.0, 4000.0));
+        let (lh, rh) = (band(&l, 8000.0, 11000.0), band(&r, 8000.0, 11000.0));
+        assert!(rl > 2.0 * ll, "lows to the right: R {rl:.3e} L {ll:.3e}");
+        assert!(lh > 2.0 * rh, "highs to the left: L {lh:.3e} R {rh:.3e}");
     }
 }
