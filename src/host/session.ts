@@ -17,7 +17,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, normalize, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tableConformance, type ConformanceReport } from '../core/conformance.ts'
-import { Engine, motionRequest, motionSignals, worldEventsKey, type RenderResult, type WorldPart } from '../core/engine.ts'
+import { Engine, motionRequest, motionSignals, topoOrder, worldEventsKey, type RenderResult, type WorldPart } from '../core/engine.ts'
+import { latencyAlign } from '../core/latency.ts'
 import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
 import { appendLine, atomicWrite, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
@@ -1037,9 +1038,22 @@ export class Session extends EventEmitter {
       const a = await this.completeAudio(o.hash)
       const from = Math.max(0, Math.round((o.from_s ?? 0) * a.rate)), to = Math.min(a.left.length, Math.round((o.to_s ?? Infinity) * a.rate))
       if (!(to > from)) return { ok: false, message: 'empty interval' }
-      const w = encodeWav([a.left.subarray(from, to), a.right.subarray(from, to)], a.rate, o.bits ?? 32)
+      // the speakers' own lateness (latency compensation delays everything to the latest path, V2-IMPL-60): the file
+      // starts where the work's time 0 is heard; its last moments are the clock's end (silence after)
+      const lat = this.outputLatency(o.hash)
+      const cut = (x: Float32Array | Float64Array) => { const y = new (x.constructor as Float64ArrayConstructor)(to - from); const s = x.subarray(Math.min(x.length, from + lat), Math.min(x.length, to + lat)); y.set(s as any); return y }
+      const w = encodeWav([cut(a.left), cut(a.right)], a.rate, o.bits ?? 32)
       return { ok: true, bytes: w.bytes, clipped: w.clipped, seconds: (to - from) / a.rate, revisionHash: a.revisionHash, problems: a.problems }
     } catch (e) { return { ok: false, message: (e as Error).message } }
+  }
+
+  /** samples by which the work's speakers hear time 0 late (the latest path into them; 0 without latent kernels) */
+  outputLatency(hash?: string): number {
+    const c = hash && hash !== this.store.current.head.hash ? this.store.load(hash) : this.store.current.content
+    const { arrival } = latencyAlign(c, this.store.registry, topoOrder(c))
+    let m = 0
+    for (const [id, n] of Object.entries(c.nodes)) if (this.store.registry.get(n.module)?.manifest.module.id === 'renat.prim.audio_out') m = Math.max(m, arrival.get(id) ?? 0)
+    return m
   }
 
   private get captureLog(): string { return join(this.store.dir, 'captures.jsonl') }

@@ -900,5 +900,8 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   render applies it where it reads an input (and in the cache key), the Rust plan carries it as the edge's delay (an
   acyclic delayed edge keeps its producer first). Test: a sine and its copy through an identity spectral field, summed —
   the sum is twice the sine, aligned (residual < 0.05), the speaker's other side waits 1024 samples (< 1e-3), and the
-  two engines agree to 1e-6. Not yet: an exported file starts at the speaker's own lateness (the whole piece is late
-  by its longest path; trimming the start is the next step, with the film's clock).
+  two engines agree to 1e-6. An exported file starts where the work's time 0 is heard (Session.outputLatency: the
+  speakers' own lateness is cut from the start; the last moments are the clock's end), so a sound stays on the film's
+  clock. Trigger timing: Faust and the plan's kernels are sample-exact; Plaits and Rings act per 24-sample block
+  (0.5 ms; a pulse anywhere in a block strikes at its start); a spectral field reads its signals once per hop
+  (size/4: 5.3 ms at 1024).

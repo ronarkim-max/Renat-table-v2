@@ -124,11 +124,11 @@ test('latency compensation: a sound and its copy through a spectral field meet a
     const a = await once(true), b = await once(false)
     let d = 0; for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i]! - b[i]!))
     assert.ok(d < 1e-6, `plan and batch differ by ${d}`)
-    // left = the dry sine delayed 1024 + the field's copy (1024 late): in phase, twice the sine; right = the sine
-    // alone, delayed to the speaker's latest input (1024)
+    // the file starts where time 0 is heard (the speaker's own lateness, 1024, cut off): left = the dry sine + the
+    // field's copy, in phase, twice the sine; right = the sine alone, waiting for left
     const L = (i: number) => a[2 * i]!, R = (i: number) => a[2 * i + 1]!
     let e = 0, n = 0, eR = 0
-    for (let i = 8000; i < 20000; i++) { const ref = 0.4 * Math.sin(2 * Math.PI * 440 * (i - 1024) / 48000); e += (L(i) - 2 * ref) ** 2; eR += (R(i) - ref) ** 2; n++ }
+    for (let i = 8000; i < 20000; i++) { const ref = 0.4 * Math.sin(2 * Math.PI * 440 * i / 48000); e += (L(i) - 2 * ref) ** 2; eR += (R(i) - ref) ** 2; n++ }
     assert.ok(Math.sqrt(e / n) < 0.05, `left is the aligned sum: residual ${Math.sqrt(e / n)}`)
     assert.ok(Math.sqrt(eR / n) < 1e-3, `right waits for left: residual ${Math.sqrt(eR / n)}`)
   })
