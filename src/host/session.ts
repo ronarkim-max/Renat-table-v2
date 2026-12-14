@@ -110,7 +110,7 @@ export const WARM_MIN_S = 30
 installFaust()
 
 /** mesh_view 0.1.26 surface laws (field expressions run per pixel in the studio) */
-const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', 'floor_surface', 'floor_bump']
+const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', 'floor_surface', 'floor_bump', 'emission']
 
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore

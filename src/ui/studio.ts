@@ -563,20 +563,22 @@ export class StudioRenderer {
    * laws — one mesh, one draw call per part, no second scene. Part 0 is this view's own form (its material as
    * before); `parts` are the others, by their faces. null: the form alone.
    */
-  setParts(parts: { faces_from: number; faces_count: number; look: Partial<StudioLook>; tint: number[]; colour: string | null; bump: string | null }[] | null): void {
+  setParts(parts: { faces_from: number; faces_count: number; look: Partial<StudioLook>; tint: number[]; colour: string | null; bump: string | null; emission?: string | null }[] | null): void {
     const list = parts ?? []
     while (this.partMats.length > list.length) this.partMats.pop()!.mat.dispose()
     list.forEach((q, k) => {
       let pm = this.partMats[k]
-      if (!pm) { pm = { mat: new THREE.MeshPhysicalNodeMaterial({ side: THREE.DoubleSide, clearcoatRoughness: 0.25 }), key: '', law: { colour: null, bump: null }, range: [0, 0] }; this.partMats[k] = pm }
+      if (!pm) { pm = { mat: new THREE.MeshPhysicalNodeMaterial({ side: THREE.DoubleSide, clearcoatRoughness: 0.25 }), key: '', law: { colour: null, bump: null, emission: null }, range: [0, 0] }; this.partMats[k] = pm }
       const m = pm.mat as any
       applyLook(m, q.look)
       m.color.setRGB(q.tint[0]!, q.tint[1]!, q.tint[2]!, THREE.SRGBColorSpace)
-      const key = `${q.colour}\n${q.bump}`
+      const key = `${q.colour}\n${q.bump}\n${q.emission ?? null}`
       if (pm.key !== key && (this.renderer.backend as any).isWebGPUBackend) {
-        pm.key = key; pm.law = { colour: q.colour, bump: q.bump }
+        pm.key = key; pm.law = { colour: q.colour, bump: q.bump, emission: q.emission ?? null }
         const nodes = this.lawNodes(`part${k + 1}`, q.colour, q.bump, attribute('restp', 'vec3'), attribute('restn', 'vec3'), normalLocal, false)
-        m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.needsUpdate = true
+        m.colorNode = nodes.colour; m.normalNode = nodes.normal
+        m.emissiveNode = q.emission ? this.lawNodes(`emit${k + 1}`, q.emission, null, attribute('restp', 'vec3'), attribute('restn', 'vec3'), normalLocal, false).colour.xyz : null
+        m.needsUpdate = true
       }
       pm.range = [q.faces_from, q.faces_count]
     })
@@ -599,7 +601,7 @@ export class StudioRenderer {
     this.frameShot()
   }
   private frameKey = 'null'
-  private partMats: { mat: any; key: string; law: { colour: string | null; bump: string | null }; range: [number, number] }[] = []
+  private partMats: { mat: any; key: string; law: { colour: string | null; bump: string | null; emission: string | null }; range: [number, number] }[] = []
   private partsKey = '[]'
   private triStart: Uint32Array | null = null
   /** the parts as groups of the geometry, one material each (the view's own first) */
@@ -612,6 +614,20 @@ export class StudioRenderer {
     this.partMats.forEach((pm, k) => { const [f0, fc] = pm.range; g.addGroup(at(f0), at(f0 + fc) - at(f0), k + 1) })
     this.mesh.material = [this.mat, ...this.partMats.map(pm => pm.mat)]
   }
+  /**
+   * The form's light (mesh_view 0.1.37 `emission`): a law in the field language giving the light the surface sends
+   * out (linear rgb radiance, per pixel, of the rest position p, n, t and s1..s4) — any thing of a world can be a lamp,
+   * a glowing coal, a screen; its light reaches the others in the path tracer (sampled as a light), in the raster view
+   * through bloom and the GI. null: none.
+   */
+  setEmission(wgsl: string | null): void {
+    if (this.formEmit === wgsl) return
+    this.formEmit = wgsl
+    if (!(this.renderer.backend as any).isWebGPUBackend) return
+    this.mat.emissiveNode = wgsl ? this.lawNodes('emit', wgsl, null, attribute('restp', 'vec3'), attribute('restn', 'vec3'), normalLocal, false).colour.xyz : null
+    this.mat.needsUpdate = true
+  }
+  private formEmit: string | null = null
   setSurface(target: 'form' | 'solid' | 'floor', colour: string | null, bump: string | null): void {
     // the floor (0.1.29): with a law it is a material of its own, read where it is in the world; without, only the
     // shadows it catches over the background, as before
@@ -742,7 +758,7 @@ export class StudioRenderer {
   private tracing = false
   private compiledKey = ''
   private shaderKey(): string {
-    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, (this.mat as any).transmission > 0, (this.mat as any).sheen > 0, (this.mat as any).iridescence > 0, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible, this.partsKey, this.partMats.map(pm => [pm.key, pm.mat.transmission > 0, pm.mat.metalness > 0, pm.mat.clearcoat > 0, pm.mat.sheen > 0].join(':')).join(',')].join('|')
+    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, (this.mat as any).transmission > 0, (this.mat as any).sheen > 0, (this.mat as any).iridescence > 0, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible, this.formEmit, this.partsKey, this.partMats.map(pm => [pm.key, pm.mat.transmission > 0, pm.mat.metalness > 0, pm.mat.clearcoat > 0, pm.mat.sheen > 0].join(':')).join(',')].join('|')
   }
   /**
    * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its
@@ -806,12 +822,14 @@ export class StudioRenderer {
       // (made once per law and kept: a new material is a new graph, and every new graph recompiles the tracer's
       // kernels — a film frame each)
       let material: THREE.Material = this.mat
-      if (this.formLaw.colour || this.formLaw.bump) {
-        const key = `${this.formLaw.colour}\n${this.formLaw.bump}`
+      if (this.formLaw.colour || this.formLaw.bump || this.formEmit) {
+        const key = `${this.formLaw.colour}\n${this.formLaw.bump}\n${this.formEmit}`
         if (this.traceMatKey !== key) {
           const m = (this.mat as any).clone() as any
-          const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, vec3(uv().x, uv().y, uv(1).x), normalLocal, normalLocal, false)
+          const rp = vec3(uv().x, uv().y, uv(1).x)
+          const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, rp, normalLocal, normalLocal, false)
           m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.vertexColors = false
+          m.emissiveNode = this.formEmit ? this.lawNodes('traceemit', this.formEmit, null, rp, normalLocal, normalLocal, false).colour.xyz : null
           this.traceMat?.dispose(); this.traceMat = m; this.traceMatKey = key
         }
         for (const k of ['roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) (this.traceMat as any)[k] = (this.mat as any)[k]
@@ -820,7 +838,10 @@ export class StudioRenderer {
       // a world's parts (0.1.35): each its own material, its laws reading the rest position from the uv channels too
       const groups = this.geo.groups.length ? this.geo.groups.map(g => ({ start: g.start, count: g.count, materialIndex: g.materialIndex ?? 0 })) : null
       const materials = groups ? [material, ...this.partMats.map((pm, k) => this.traceMaterialOf(pm, k + 1))] : material
-      form = { positions, normals, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material: materials, groups }
+      // the work's colour per vertex (its `colour` expression, written by the GPU pass): traced as drawn (a traced
+      // frame showed the form grey)
+      const colours = !this.vertexColours ? null : this.boundCol ? await this.readBack(this.boundCol, count) : ((this.geo.getAttribute('color') as THREE.BufferAttribute | undefined)?.array as Float32Array | undefined)?.slice() ?? null
+      form = { positions, normals, colours, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material: materials, groups }
     }
     const meshes: THREE.Mesh[] = []
     if (this.solid) meshes.push(this.solid)
@@ -841,14 +862,16 @@ export class StudioRenderer {
   }
   /** a part's material for the tracer: itself, or (with a law) a copy whose law reads the rest position from the uv
    *  channels — kept per law, as the form's is (a new graph recompiles the tracer's kernels) */
-  private traceMaterialOf(pm: { mat: any; key: string; law: { colour: string | null; bump: string | null } }, k: number): THREE.Material {
-    if (!pm.law.colour && !pm.law.bump) return pm.mat
+  private traceMaterialOf(pm: { mat: any; key: string; law: { colour: string | null; bump: string | null; emission: string | null } }, k: number): THREE.Material {
+    if (!pm.law.colour && !pm.law.bump && !pm.law.emission) return pm.mat
     let t = this.partTrace.get(k)
     if (!t || t.key !== pm.key) {
       t?.mat.dispose()
       const m = pm.mat.clone()
-      const nodes = this.lawNodes(`tracepart${k}`, pm.law.colour, pm.law.bump, vec3(uv().x, uv().y, uv(1).x), normalLocal, normalLocal, false)
+      const rp = vec3(uv().x, uv().y, uv(1).x)
+      const nodes = this.lawNodes(`tracepart${k}`, pm.law.colour, pm.law.bump, rp, normalLocal, normalLocal, false)
       m.colorNode = nodes.colour; m.normalNode = nodes.normal
+      m.emissiveNode = pm.law.emission ? this.lawNodes(`traceemit${k}`, pm.law.emission, null, rp, normalLocal, normalLocal, false).colour.xyz : null
       t = { key: pm.key, mat: m }; this.partTrace.set(k, t)
     }
     for (const q of ['color', 'roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) { const v = pm.mat[q]; if (v?.isColor) (t.mat as any)[q].copy(v); else if (v !== undefined) (t.mat as any)[q] = v }

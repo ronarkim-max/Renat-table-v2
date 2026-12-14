@@ -528,3 +528,12 @@ not put a glass on a table, balls in a bowl or a bell above stones. Removed with
 - Work: `scripts/trials/still-life.ts` (Still Life with Veil): a slate plinth, a hammered brass bowl, five glass
   marbles dropped into it, crimson silk falling over all of it; glass and brass modes rung by the marble struck, the
   silk's hush. SOFT_WORLD_DIGEST pinned on Linux.
+
+### V2-IMPL-40 (2026-12-14) — Any thing can be a light (mesh_view 0.1.37 `emission`); traced vertex colours
+
+- `emission`: a law in the field language (linear rgb radiance of the rest position, n, t, s1..s4) bound to the
+  material's `emissiveNode` — on a view's own form and on every part of a world. The path tracer samples it as a light
+  (three-gpu-pathtracer's emissive-triangle light tree takes a node-built emission, weighted 1), so a glowing thing
+  lights the others; the raster view gets it through bloom and the GI. With s1..s4 a lamp can follow the sound.
+- Fixed: a traced frame drew the form without the work's `colour` expression (grey); the colours written by the GPU
+  pass are now read back with the positions and traced.

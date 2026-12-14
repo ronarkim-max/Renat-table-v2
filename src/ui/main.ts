@@ -1159,6 +1159,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     sr.setSurface('form', law('surface', 'surface'), law('bump', 'bump'))
     sr.setSurface('solid', law('solid_surface', 'surface'), law('solid_bump', 'bump'))
     sr.setSurface('floor', law('floor_surface', 'surface'), law('floor_bump', 'bump'))
+    sr.setEmission(law('emission', 'surface'))
     // one world of things (0.1.35): each joined view's part of the form drawn with that view's own matter, colour
     // (its hue, or its colour expression as a surface law) and surface laws, read from that node as it is now
     const parts = (m as unknown as { parts?: { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { motion: string } }[] }).parts
@@ -1170,7 +1171,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
         const nid = nodeAtPath(wd.node, q.at)
         if (!nid || !isMeshView(nid)) return { faces_from: q.faces_from, faces_count: q.faces_count, look: {}, tint: tint ?? [0.5, 0.82, 0.78], colour: null, bump: null }
         const vc = viewControls(nid)
-        return { faces_from: q.faces_from, faces_count: q.faces_count, look: studioLookOf(nid), tint: hueTint(vc.hue), colour: lawOf(nid, 'surface', 'surface') ?? lawOf(nid, 'colour', 'surface'), bump: lawOf(nid, 'bump', 'bump') }
+        return { faces_from: q.faces_from, faces_count: q.faces_count, look: studioLookOf(nid), tint: hueTint(vc.hue), colour: lawOf(nid, 'surface', 'surface') ?? lawOf(nid, 'colour', 'surface'), bump: lawOf(nid, 'bump', 'bump'), emission: lawOf(nid, 'emission', 'surface') }
       }))
     } else sr.setParts(null)
   }
@@ -1789,13 +1790,13 @@ function exprEditor(node: string, c: ControlSpec): HTMLElement {
   ta.setAttribute('aria-label', c.label)
   const note = document.createElement('div')
   note.className = 'expr-note'
-  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'field' ? 'p 위치 → 0인 곳이 표면(안쪽은 음수), 예: length(p) - 1 = 공, min(…, …) = 합치기' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : c.id === 'floor_surface' ? 'p 바닥 위의 자리(m) · t · s1..s4 · noise fbm cells → 화소마다 색' : c.id === 'floor_bump' ? 'p 바닥 위의 자리(m) · t · s1..s4 → 높이(m)' : c.id === 'surface' || c.id === 'solid_surface' ? 'p 재질 속 위치 · n 법선 · t 시간 · s1..s4 신호 · noise fbm cells → 화소마다 색(선형 rgb)' : c.id === 'pin' ? 'p 쉬는 자리 → 0보다 크면 그 꼭짓점을 그 자리에 붙잡음, 예: p.y - 0.49 = 한 끝' : c.id === 'bump' || c.id === 'solid_bump' ? 'p 재질 속 위치 · n 법선 · t · s1..s4 · noise fbm cells → 높이(m), 기울기가 음영을 바꿈' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
+  const names = c.id === 'motion' ? 'p 위치 · v 속도 · r 쉬는 자리 · l 이웃 · t 시간 · s1..s4 신호' : c.id === 'solid' ? 'p 위치 · t 시간 · s1..s4 신호 → 표면까지 거리(안쪽은 음수), 예: p.z + 1 = z −1의 바닥' : c.id === 'field' ? 'p 위치 → 0인 곳이 표면(안쪽은 음수), 예: length(p) - 1 = 공, min(…, …) = 합치기' : c.id === 'light' ? 'p 그려진 위치 · n 그려진 법선 · t 시간 · s1..s4 신호 → 빛 쪽 벡터(길이 = 세기)' : c.id === 'floor_surface' ? 'p 바닥 위의 자리(m) · t · s1..s4 · noise fbm cells → 화소마다 색' : c.id === 'floor_bump' ? 'p 바닥 위의 자리(m) · t · s1..s4 → 높이(m)' : c.id === 'surface' || c.id === 'solid_surface' ? 'p 재질 속 위치 · n 법선 · t 시간 · s1..s4 신호 · noise fbm cells → 화소마다 색(선형 rgb)' : c.id === 'emission' ? 'p 재질 속 위치 · n 법선 · t 시간 · s1..s4 신호 · noise fbm cells → 표면이 내는 빛(선형 rgb, 1 = 흰 종이 밝기)' : c.id === 'pin' ? 'p 쉬는 자리 → 0보다 크면 그 꼭짓점을 그 자리에 붙잡음, 예: p.y - 0.49 = 한 끝' : c.id === 'bump' || c.id === 'solid_bump' ? 'p 재질 속 위치 · n 법선 · t · s1..s4 · noise fbm cells → 높이(m), 기울기가 음영을 바꿈' : 'p 위치 · n 법선 · t 시간 · s1..s4 신호'
   const empty = c.id === 'shape' ? 'p = 그대로' : c.id === 'colour' ? '비우면 색조' : c.id === 'surface' || c.id === 'solid_surface' ? '비우면 고른 재질' : c.id === 'bump' || c.id === 'solid_bump' ? '비우면 매끈함' : c.id === 'pin' ? '비우면 붙잡지 않음' : c.id === 'light' ? '비우면 고정된 빛' : c.id === 'solid' ? '비우면 부딪칠 것 없음(움직임 식과 함께 씀)' : '비우면 멈춤'
   let seq = 0, timer: ReturnType<typeof setTimeout> | undefined
   const check = () => {
     const src = ta.value.trim(), my = ++seq
     if (!src || (c.id === 'shape' && src === 'p')) { note.textContent = `${empty} · ${names}`; note.classList.remove('bad'); return }
-    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' || c.id === 'field' || c.id === 'pin' ? '&type=f' : c.id === 'bump' || c.id === 'solid_bump' || c.id === 'floor_bump' ? '&type=f&name=bump' : c.id === 'surface' || c.id === 'solid_surface' || c.id === 'floor_surface' ? '&name=surface' : `&name=${c.id}`}`).then((r: any) => {
+    api(`/api/field?src=${encodeURIComponent(src)}${c.id === 'shape' ? '' : c.id === 'solid' || c.id === 'field' || c.id === 'pin' ? '&type=f' : c.id === 'bump' || c.id === 'solid_bump' || c.id === 'floor_bump' ? '&type=f&name=bump' : c.id === 'surface' || c.id === 'solid_surface' || c.id === 'floor_surface' || c.id === 'emission' ? '&name=surface' : `&name=${c.id}`}`).then((r: any) => {
       if (my !== seq) return
       if (r.ok) { note.textContent = `식 맞음${r.signals?.length ? ` · 신호 s${r.signals.join(', s')}` : ''}${r.uses_time ? ' · 시간' : ''} · ${names}`; note.classList.remove('bad') }
       else {
@@ -1999,7 +2000,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     return row
   }
   const fieldShape = c.id === 'field' && view?.content.modules[view?.content.nodes[node]?.module ?? '']?.id === 'renat.prim.field_mesh'
-  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid' || c.id === 'surface' || c.id === 'bump' || c.id === 'solid_surface' || c.id === 'solid_bump' || c.id === 'pin' || c.id === 'floor_surface' || c.id === 'floor_bump'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid' || c.id === 'surface' || c.id === 'bump' || c.id === 'solid_surface' || c.id === 'solid_bump' || c.id === 'pin' || c.id === 'floor_surface' || c.id === 'floor_bump' || c.id === 'emission'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
   if (c.id === 'code' && view?.content.modules[view.content.nodes[node]?.module ?? '']?.id === 'renat.prim.faust') { row.append(label, faustEditor(node, c), lock); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
