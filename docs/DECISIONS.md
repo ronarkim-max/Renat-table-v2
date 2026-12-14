@@ -605,3 +605,27 @@ the box and leaves the bowl.
 - Still Life with Veil, final film (PC, 140cb48, 1280×720, 288 frames, 64 spp): 43.5 min, median 3.9 s a frame; one frame
   336 s. At 18:17 the GPU was held at 100 % and 5.9 GB by another process (python.exe, not this work) — Lanterns waits
   for it; nothing was stopped. The film's sound re-made from 4d14a50 (each contact rung, −20 LUFS for delivery).
+
+### V2-IMPL-47 (2026-12-14) — Differentiable inverse design, narrow and checked: a physics sound becomes an editable Faust instrument
+
+- Joint plan §4 (docs/CREATIVE_INTELLIGENCE_EXECUTION.md, main), first narrow proof. Reused, not rebuilt: Faust's own
+  NNX backend (master-dev e141f80f2, built locally; not in a tagged release yet) through faustax 343be21 (MIT /
+  Apache-2.0) — the same `pm.modeFilter` the Table plays, compiled to JAX. ADAC (MIT) goes the other way (a
+  differentiable model → Faust) and was not needed here. The Table's own runtime path is unchanged: the fit only
+  writes slider values into a Faust program, a revision a person can read, edit and undo.
+- Mixed discrete–continuous: the excitation is observed (strike times and speeds from Session.worldEvents), the modes'
+  number and starting frequencies are discrete choices (spectral peaks), frequency/decay/gain are fitted by Adam. Every
+  arm's program is played by the Table (`scripts/research/faust-render.ts`) and scored there.
+- Measured (evidence/invdesign-2026-12-14/SUMMARY.md, 3 seeds, 300 steps; R/N given the same wall time ≈ 1.2–1.5k
+  forwards): with 12 modes, structure held + gradient (H) 0.203 and all 12 peaks kept; plain gradient from the peaks
+  (G) 0.540 (8 kept); gradient from a uniform start 0.75–1.03; random search 1.40–1.48; Nelder–Mead 2.01. JAX forward vs
+  Table: 6.5e-4 relative RMS. Gradients match central differences for decay and gain; for frequency they do not
+  (−13.7 vs −4.0: the log-spectral loss is rugged in frequency) — which is why holding frequencies from observation
+  first wins. Costs: compile 0.16 s, first jit 15–20 s, then 2.7 ms a forward and 12 ms a forward+backward (CPU).
+- Failures kept: (1) gains on a linear 0..1 slider were driven to 0 in the first Adam steps (12 modes: every arm with a
+  gradient fell silent, score 3.52) — log-scaled gain sliders fixed it, and are the better slider for a person too;
+  (2) with 8 modes the lowest loss was reached by switching high modes off: a lower loss is not a more complete sound;
+  "peaks kept" is reported beside the loss. Not shown yet: perceptual or blind comparison, other targets, gradients
+  through contact itself (the physics stays the observed, non-differentiable part).
+- Reuse: the fitted program, played by the Table with a new rhythm and three edits (transpose, stretch decays, pull
+  toward harmonic) — evidence/invdesign-2026-12-14/played.dsp. A sound a world made → an instrument a person plays.

@@ -29,6 +29,12 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 | `POST /api/sweep`, `POST /api/sensitivity` | 값 하나(또는 둘의 격자)를 바꿔 가며 렌더하고 특징을 잰다(커밋하지 않음) |
 | `GET /api/export.wav` | 스피커 출력 WAV |
 | `GET /api/loudness?target=-16` | 스피커 출력의 BS.1770 음량(LUFS), 표본 사이 최댓값(dBTP), 좌우 상관, 목표 음량으로 가는 출력 이득 제안(최댓값 −1 dBTP 안) |
+| `GET /api/world-events?node=&from=&to=&min_speed=&kind=strike\|slide&thing=&limit=` | 물체로 움직이는 세계(`mesh_view`의 `with1..4`, `bodies`)의 접촉 하나하나: 시각(초, 움직임 시계), 두 물체(세계의 부분 번호: 0 = 그 보기의 형상, 이어서 붙은 것 순서, −1 = 바닥·고정 고체), 부딪힘/미끄러짐, 속력(m/s), 위치(m), 물체별 움직임 방식·재질(`sound`). 같은 단계가 그려지고 울린다. 요청한 것만 돌려준다(시간·속력·종류·물체; `limit`을 넘으면 가장 센 것부터, 시간순). `raw`는 합치기 전 수, `total`은 거른 뒤 수. 응답의 `hash`·`revision`에 귀속(V2-IMPL-46). |
+
+## 세계의 소리와 접촉 (`mesh_view` 0.1.41)
+
+- 물체마다 `sound`(무엇으로 만들어졌나: glass, metal/brass, ceramic/porcelain, stone/marble/slate, wood, fabric/silk, leather, plastic, foam, rubber, paper, cardboard; 비면 소리 없음), `resonance`(울림 길이 배수), `sound_gain`. 세계의 보기에 `ground_sound`(바닥·고정 물체).
+- 출력 `sounds` → `world_sound`(left, right): 모든 부딪힘과 미끄러짐이 그 재질의 측정된 모드(ThreeDWorld PyImpact, BSD-2)로 울린다. 같은 접촉은 위의 `/api/world-events`로 관측한다.
 
 ## 고치기
 
