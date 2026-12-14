@@ -1,0 +1,9 @@
+# Signalsmith Stretch (MIT, vendored): time-stretching and pitch-shifting for the time_lens kernel (V2-IMPL-61)
+[package]
+name = "renat-stretch"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+cc = "1"

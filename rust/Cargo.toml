@@ -1,5 +1,6 @@
 [workspace]
-members = ["renat-dsp", "renat-ir", "renat-core", "renat-jolt", "renat-mi"]
+members = [
+  "renat-stretch","renat-dsp", "renat-ir", "renat-core", "renat-jolt", "renat-mi"]
 resolver = "2"
 
 [profile.release]

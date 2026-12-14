@@ -91,6 +91,10 @@
   "version": "0.1.0",
   "sha256": "4eb8def62d95c7fb205c0e46bfbbae804b786790a3781ef1959b8f0bdce59f18"
  },
+ "time_lens": {
+  "version": "0.1.0",
+  "sha256": "2116f1fbba79c7149f0f72d80edbd5754d8ba97bb740bb193b83d6ffdf5db60b"
+ },
  "world_sound": {
   "version": "0.1.0",
   "sha256": "e01eae687950b363ab22d0d394fba7c1b9836b8cf614fbaa6f58132de57cbe09"

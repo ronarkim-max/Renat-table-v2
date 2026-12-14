@@ -16,6 +16,7 @@ import { nodeParams } from './contract.ts'
 function portLatency(kernel: string, man: Manifest, node: NodeDoc, port: string, rate: number): number {
   if (kernel === 'SpectralField') { const s = Number(nodeParams(man, node)['size'] ?? 2048); return Math.min(16384, 2 ** Math.ceil(Math.log2(Math.max(256, s)))) }
   if (kernel === 'MacroVoice' || kernel === 'RingsVoice') return 24
+  if (kernel === 'TimeLens') return Math.round(0.12 * rate)   // Signalsmith Stretch's default preset (asserted in renat-stretch)
   const p = man.ports.find(q => q.id === port && q.direction === 'out')
   return p ? Math.round((p.latency_s ?? 0) * rate) : 0
 }

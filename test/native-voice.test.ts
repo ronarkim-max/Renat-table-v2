@@ -132,3 +132,39 @@ test('latency compensation: a sound and its copy through a spectral field meet a
     assert.ok(Math.sqrt(e / n) < 0.05, `left is the aligned sum: residual ${Math.sqrt(e / n)}`)
     assert.ok(Math.sqrt(eR / n) < 1e-3, `right waits for left: residual ${Math.sqrt(eR / n)}`)
   })
+
+test('time_lens: half speed keeps the pitch, +12 semitones doubles it; the plan and the batch agree',
+  { skip: !built && 'renat-engine not built' }, async t => {
+    const once = async (rust: boolean, rate: number, pitch: number) => {
+      const was = process.env.RENAT_RUST
+      process.env.RENAT_RUST = rust ? '1' : '0'
+      try {
+        const s = Session.create(tmp(t), 'lens')
+        try {
+          const reg = s.store.registry
+          const pin = (key: string) => reg.pinOf(reg.native('renat.prim.' + key).manifest.module.hash)
+          const osc = pin('oscillator'), lens = pin('time_lens'), speaker = pin('audio_out')
+          const ops: Op[] = [{ op: 'pinModule', pin: osc }, { op: 'pinModule', pin: lens }, { op: 'pinModule', pin: speaker },
+            { op: 'setClock', rate_hz: 100, duration_s: 1.5, audio_hz: 48000 }]
+          const base = (id: string) => ({ id, label: id, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } })
+          ops.push({ op: 'addNode', node: { ...base('o'), module: osc.hash, domain: 'audio', params: { freq: 440, amp: 0.4 } } })
+          ops.push({ op: 'addNode', node: { ...base('l'), module: lens.hash, params: { rate, pitch, memory_s: 5 } } })
+          ops.push({ op: 'addNode', node: { ...base('spk'), module: speaker.hash, params: { gain: 1 } } })
+          const wire = (id: string, a: string, ap: string, b: string, bp: string) => ops.push({ op: 'connect', edge: { id, from: { node: a, port: ap }, to: { node: b, port: bp } } })
+          wire('e1', 'o', 'out', 'l', 'in1'); wire('e2', 'o', 'out', 'l', 'in2'); wire('e3', 'l', 'out1', 'spk', 'left'); wire('e4', 'l', 'out2', 'spk', 'right')
+          const made = s.commit({ commandId: 'a', expectedRevision: 0, expectedHash: s.store.current.head.hash, label: 'lens', origin: 'human', ops })
+          assert.ok(made.ok, JSON.stringify(made))
+          const w = await s.exportWav({ bits: 32 })
+          assert.ok(w.ok, (w as any).message)
+          return samples(Buffer.from(w.bytes))
+        } finally { s.close() }
+      } finally { if (was === undefined) delete process.env.RENAT_RUST; else process.env.RENAT_RUST = was }
+    }
+    const hz = (x: Float32Array) => { let c = 0; for (let i = 2 * 24000; i < 2 * 66000; i += 2) if (x[i - 2]! <= 0 && x[i]! > 0) c++; return c / (42000 / 48000) }
+    const a = await once(true, 0.5, 0), b = await once(false, 0.5, 0)
+    let d = 0; for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i]! - b[i]!))
+    assert.ok(d < 1e-6, `plan and batch differ by ${d}`)
+    assert.ok(Math.abs(hz(a) - 440) < 6, `half speed, the pitch kept: ${hz(a)}`)
+    const up = await once(true, 1, 12)
+    assert.ok(Math.abs(hz(up) - 880) < 10, `an octave up: ${hz(up)}`)
+  })

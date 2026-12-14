@@ -286,6 +286,7 @@ class NativeVoice implements Instance {
 class MacroVoice extends NativeVoice {}
 class RingsVoice extends NativeVoice {}
 class SpectralField extends NativeVoice {}
+class TimeLens extends NativeVoice {}
 
 /** a world's sounds (mesh_view `sounds`: rate, left, right), played from the start of the piece */
 class WorldSound implements Instance {
@@ -550,6 +551,19 @@ const DEFS: Def[] = [
     parameters: [{ id: 'law', type: 'string', default: 'vec3(p.x, p.x, 0.0)', update: 'rebuild', modulatable: false },
       { id: 'start', type: 'string', default: 'vec3(0.0, 0.0, 0.0)', update: 'rebuild', modulatable: false },
       { id: 'size', type: 'integer', default: 2048, range: [256, 16384], update: 'rebuild', modulatable: false }],
+  },
+  {
+    // a lens on a sound's own past (V2-IMPL-61, Signalsmith Stretch, MIT): a read head moving at `rate` through what
+    // has sounded — slower, held at 0, backwards below 0, never ahead of the present, at most `memory_s` back — heard
+    // at its own pitch (`pitch` semitones; `formant` moves the formants apart from it). Time-stretch, freeze, reverse,
+    // scrub and pitch from one control; the rate and pitch inputs (read per block) override the values. Two channels,
+    // 0.12 s late (compensated). Rendered by the Rust engine
+    name: 'time_lens', title: 'Time lens', kernel: TimeLens, capabilities: ['signal.process', 'dsp.native'], stateful: false,
+    ports: [audio('in1', 'in', '1', { optional: true }), audio('in2', 'in', '1', { optional: true }),
+      audio('rate', 'in', '1', { optional: true }), audio('pitch', 'in', 'semitone', { optional: true }),
+      audio('out1', 'out', '1', { latency_s: 0.12 }), audio('out2', 'out', '1', { latency_s: 0.12 })],
+    parameters: [num('rate', 1, [-8, 8]), num('pitch', 0, [-48, 48], 'semitone'), num('formant', 0, [-24, 24], 'semitone'),
+      { id: 'memory_s', type: 'number', default: 60, range: [1, 600], unit: 's', update: 'rebuild', modulatable: false, smoothing_s: 0 }],
   },
   {
     // a world's own sound (mesh_view ≥ 0.1.41 `sounds`): its strikes and slides as they were rung, left and right

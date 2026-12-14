@@ -1485,6 +1485,7 @@ dependencies = [
  "renat-ir",
  "renat-jolt",
  "renat-mi",
+ "renat-stretch",
  "serde",
  "serde_json",
  "wasmi",
@@ -1509,6 +1510,13 @@ dependencies = [
 
 [[package]]
 name = "renat-mi"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "renat-stretch"
 version = "0.1.0"
 dependencies = [
  "cc",

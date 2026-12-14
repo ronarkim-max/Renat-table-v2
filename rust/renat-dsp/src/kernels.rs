@@ -840,6 +840,54 @@ impl Kernel for Refuse {
     fn error(&self) -> Option<String> { Some(self.0.clone()) }
 }
 
+/// time_lens (V2-IMPL-61): a lens on a sound's own past — a read head that moves at `rate` through what has sounded
+/// (slower, held at 0, backwards below 0, never ahead of the present), heard through Signalsmith Stretch at its own
+/// pitch (`pitch` semitones, `formant` semitones apart). params rate, pitch, formant, memory_s; ins in1, in2, rate,
+/// pitch; outs out1, out2
+pub struct TimeLens { st: renat_stretch::Stretch, hist: [Vec<f32>; 2], w: u64, pos: f64, rate: f64, pitch: f64, formant: f64, last_pitch: f32, ia: Vec<f32>, ib: Vec<f32>, oa: Vec<f32>, ob: Vec<f32> }
+impl TimeLens {
+    pub fn new(p: &Map<String, Value>, seed: f64, rate: f64) -> Self {
+        let mem = p_num(p, "memory_s"); let mem = if mem.is_finite() && mem > 0.0 { mem.min(600.0) } else { 60.0 };
+        let cap = (mem * rate) as usize;
+        let g = |k: &str, d: f64| { let v = p_num(p, k); if v.is_finite() { v } else { d } };
+        let mut st = renat_stretch::Stretch::new(rate as f32, seed as i64);
+        st.formant(g("formant", 0.0) as f32);
+        TimeLens { st, hist: [vec![0.0; cap.max(4096)], vec![0.0; cap.max(4096)]], w: 0, pos: 0.0, rate: g("rate", 1.0), pitch: g("pitch", 0.0), formant: g("formant", 0.0), last_pitch: f32::NAN,
+            ia: vec![0.0; 1 << 16], ib: vec![0.0; 1 << 16], oa: vec![0.0; 4096], ob: vec![0.0; 4096] }
+    }
+}
+impl Kernel for TimeLens {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, id: &str, v: &Value) {
+        match id { "rate" => self.rate = num(v), "pitch" => self.pitch = num(v), "formant" => { self.formant = num(v); self.st.formant(self.formant as f32) } _ => {} }
+    }
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let n = n.min(4096);
+        let cap = self.hist[0].len() as u64;
+        let at = |j: usize, i: usize| ins.get(j).copied().flatten().map(|v| v[i]);
+        // the present enters the history
+        for i in 0..n { let k = ((self.w + i as u64) % cap) as usize; self.hist[0][k] = at(0, i).unwrap_or(0.0) as f32; self.hist[1][k] = at(1, i).unwrap_or(0.0) as f32 }
+        self.w += n as u64;
+        let r = at(2, 0).unwrap_or(self.rate);
+        let p = at(3, 0).unwrap_or(self.pitch) as f32;
+        if p != self.last_pitch { self.st.transpose(p); self.last_pitch = p }
+        // the read head: never ahead of the present, never further back than the memory
+        let lo = self.w.saturating_sub(cap) as f64;
+        let next = (self.pos + r * n as f64).clamp(lo, self.w as f64);
+        let k = next - self.pos;
+        let m = (k.abs().round() as usize).min(self.ia.len());
+        for i in 0..m {
+            let x = if k >= 0.0 { self.pos + i as f64 } else { self.pos - 1.0 - i as f64 };
+            let j = ((x.max(0.0) as u64) % cap) as usize;
+            self.ia[i] = self.hist[0][j]; self.ib[i] = self.hist[1][j];
+        }
+        self.pos = next;
+        let (oa, ob) = (&mut self.oa[..n], &mut self.ob[..n]);
+        self.st.process(&self.ia[..m], &self.ib[..m], oa, ob);
+        for i in 0..n { outs[0][i] = oa[i] as f64; outs[1][i] = ob[i] as f64 }
+    }
+}
+
 pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Option<f64>) -> Option<Box<dyn Kernel>> {
     let (base, version) = match key.split_once('@') { Some((b, v)) => (b, v), None => (key, "") };
     Some(match base {
@@ -867,6 +915,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "MacroVoice" => Box::new(MacroVoice::new(p, seed)),
         "RingsVoice" => Box::new(RingsVoice::new(p, seed)),
         "SpectralField" => Box::new(SpectralField::new(p, rate)),
+        "TimeLens" => Box::new(TimeLens::new(p, seed, rate)),
         _ => return None,
     })
 }

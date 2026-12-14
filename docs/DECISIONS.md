@@ -934,3 +934,15 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   largest structure, fitted with many restarts, is the better answer here; the search's answers are smaller programs.
   (The mel term and MFCC are related: MFCC is less independent in v2.)
 - Listening files: target, then search, largest, fixed, random, each loudness-matched (timbre_listen.py).
+
+### V2-IMPL-61 (2026-12-15) — Time-axis transformation: `time_lens` (Signalsmith Stretch)
+
+- Why (the user, 12-15): time-axis transformation was missing — stretching, freezing, reversing and scrubbing a sound
+  apart from its pitch. Absorbed the strongest open implementation found: Signalsmith Stretch (Geraint Luff, MIT,
+  header-only C++ on signalsmith-linear; used in commercial products), vendored in rust/renat-stretch with a C shim.
+- Its meaning in a streaming graph: a lens on the sound's own past. A read head moves at `rate` through a history of
+  up to `memory_s` seconds — slower, held at 0, backwards below 0 — and is never ahead of the present (a stream has no
+  future), so the realtime plan and the batch render are the same program. `pitch` transposes, `formant` moves the
+  formants apart from it; rate and pitch can be signals. Seeded (Signalsmith's random phase is otherwise from
+  std::random_device): the same samples every time. Latency 0.12 s at any rate (asserted), compensated (V2-IMPL-60).
+- Tests: half speed keeps 440 Hz; +12 semitones gives 880; plan and batch agree to 1e-6; the stretcher repeats.

@@ -22,3 +22,8 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 Vendored in the sibling crate `rust/renat-mi` (see its THIRD_PARTY.md); renat-dsp links it for the `macro_voice` and
 `resonator` kernels.
+
+## Signalsmith Stretch (MIT)
+
+Vendored in the sibling crate `rust/renat-stretch` (see its THIRD_PARTY.md); renat-dsp links it for the `time_lens`
+kernel.
