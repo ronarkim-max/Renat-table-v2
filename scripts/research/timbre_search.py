@@ -194,8 +194,15 @@ def main() -> None:
         return best
 
     rng = np.random.default_rng(0)
+    base = {G.name(x) for x in G.STRUCTURES} | {G.name(FULL)}
+    if os.environ.get("RESUME") and (out / "report.json").exists():
+        report["targets"] = json.loads((out / "report.json").read_text()).get("targets", {})
     for t in meta["targets"]:
         name = t["name"]
+        if name in report["targets"]: continue
+        # a target's invented structures are freed after it (v3's edits ran the machine out of memory)
+        for k in [k for k in mods if k not in base]: del mods[k]
+        jax.clear_caches()
         y = np.fromfile(tdir / f"{name}.f32", np.float32)[:N].astype(np.float64)
         tgt = jnp.asarray(y, jnp.float32)
         ob = observed(y)
