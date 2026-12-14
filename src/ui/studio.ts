@@ -357,6 +357,9 @@ export class StudioRenderer {
   setMesh(vertices: ArrayLike<number>[] | Float32Array, faces: ArrayLike<number>[] | Uint32Array, keepShot = false): void {
     const pos = vertices instanceof Float32Array ? vertices : Float32Array.from((vertices as ArrayLike<number>[]).flatMap(v => [v[0]!, v[1]!, v[2]!]))
     const idx = faces instanceof Uint32Array ? faces : Uint32Array.from((faces as ArrayLike<number>[]).flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }))
+    // where each face's triangles start in the index (a world's parts are given in faces)
+    if (faces instanceof Uint32Array) this.triStart = null
+    else { const fs = faces as ArrayLike<number>[], st = new Uint32Array(fs.length + 1); for (let i = 0; i < fs.length; i++) st[i + 1] = st[i]! + Math.max(0, fs[i]!.length - 2) * 3; this.triStart = st }
     this.geo.dispose()
     this.boundPos = this.boundNrm = this.boundCol = this.boundLit = null; this.mesh.frustumCulled = true
     this.useWorkLight(false)
@@ -369,6 +372,7 @@ export class StudioRenderer {
     this.restAttr = new THREE.BufferAttribute(pos.slice(), 3); this.restNrm = this.geo.getAttribute('normal') as THREE.BufferAttribute
     this.geo.setAttribute('restp', this.restAttr); this.geo.setAttribute('restn', this.restNrm)
     this.mesh.geometry = this.geo
+    this.applyParts(this.geo)
     this.count = pos.length / 3
     const s = this.geo.boundingSphere!
     // a form changing over time keeps its shot (the camera does not jump with each new form)
@@ -401,6 +405,7 @@ export class StudioRenderer {
     if (lit) { const il = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('lightv', new THREE.InterleavedBufferAttribute(il, 3, 0)); be.get(il).buffer = lit }
     ;(be.get(ip) as any).version = ip.version; (be.get(inr) as any).version = inr.version
     this.geo = g; this.mesh.geometry = g
+    this.applyParts(g)
     this.mesh.frustumCulled = false // the GPU moves it: the CPU bounds would be stale
     this.boundPos = pos; this.boundNrm = nrm; this.boundCol = col; this.boundLit = lit
   }
@@ -552,6 +557,45 @@ export class StudioRenderer {
    * solid's own frame, so a pattern stays with the material as it moves; t and s1..s4 as everywhere else.
    * WebGPU only (the WGSL runs as it is); on WebGL 2 the plain material stays. null = none.
    */
+  /**
+   * One world of things (mesh_view 0.1.35): the views joined to this one are parts of its form (their vertices and
+   * faces follow its own, moved by the same poses), each drawn and traced with its own view's material and surface
+   * laws — one mesh, one draw call per part, no second scene. Part 0 is this view's own form (its material as
+   * before); `parts` are the others, by their faces. null: the form alone.
+   */
+  setParts(parts: { faces_from: number; faces_count: number; look: Partial<StudioLook>; tint: number[]; colour: string | null; bump: string | null }[] | null): void {
+    const list = parts ?? []
+    while (this.partMats.length > list.length) this.partMats.pop()!.mat.dispose()
+    list.forEach((q, k) => {
+      let pm = this.partMats[k]
+      if (!pm) { pm = { mat: new THREE.MeshPhysicalNodeMaterial({ side: THREE.DoubleSide, clearcoatRoughness: 0.25 }), key: '', law: { colour: null, bump: null }, range: [0, 0] }; this.partMats[k] = pm }
+      const m = pm.mat as any
+      applyLook(m, q.look)
+      m.color.setRGB(q.tint[0]!, q.tint[1]!, q.tint[2]!, THREE.SRGBColorSpace)
+      const key = `${q.colour}\n${q.bump}`
+      if (pm.key !== key && (this.renderer.backend as any).isWebGPUBackend) {
+        pm.key = key; pm.law = { colour: q.colour, bump: q.bump }
+        const nodes = this.lawNodes(`part${k + 1}`, q.colour, q.bump, attribute('restp', 'vec3'), attribute('restn', 'vec3'), normalLocal, false)
+        m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.needsUpdate = true
+      }
+      pm.range = [q.faces_from, q.faces_count]
+    })
+    const key = JSON.stringify(list.map(q => [q.faces_from, q.faces_count]))
+    if (key !== this.partsKey) { this.partsKey = key; this.applyParts(this.geo) }
+  }
+  private partMats: { mat: any; key: string; law: { colour: string | null; bump: string | null }; range: [number, number] }[] = []
+  private partsKey = '[]'
+  private triStart: Uint32Array | null = null
+  /** the parts as groups of the geometry, one material each (the view's own first) */
+  private applyParts(g: THREE.BufferGeometry): void {
+    g.clearGroups()
+    if (!this.partMats.length || !this.triStart) { this.mesh.material = this.mat; return }
+    const st = this.triStart, at = (f: number) => st[Math.min(f, st.length - 1)]!
+    const first = this.partMats[0]!.range[0]
+    g.addGroup(0, at(first), 0)
+    this.partMats.forEach((pm, k) => { const [f0, fc] = pm.range; g.addGroup(at(f0), at(f0 + fc) - at(f0), k + 1) })
+    this.mesh.material = [this.mat, ...this.partMats.map(pm => pm.mat)]
+  }
   setSurface(target: 'form' | 'solid' | 'floor', colour: string | null, bump: string | null): void {
     // the floor (0.1.29): with a law it is a material of its own, read where it is in the world; without, only the
     // shadows it catches over the background, as before
@@ -682,7 +726,7 @@ export class StudioRenderer {
   private tracing = false
   private compiledKey = ''
   private shaderKey(): string {
-    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, (this.mat as any).transmission > 0, (this.mat as any).sheen > 0, (this.mat as any).iridescence > 0, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible].join('|')
+    return [JSON.stringify(this.surfaceKeys), this.renderer.shadowMap.type, (this.mat as any).transmission > 0, (this.mat as any).sheen > 0, (this.mat as any).iridescence > 0, this.envKind, this.scene.environment?.uuid, this.mat.metalness > 0, this.mat.clearcoat > 0, this.vertexColours, !!this.solid, !!this.grains?.visible, this.partsKey, this.partMats.map(pm => [pm.key, pm.mat.transmission > 0, pm.mat.metalness > 0, pm.mat.clearcoat > 0, pm.mat.sheen > 0].join(':')).join(',')].join('|')
   }
   /**
    * One frame at a given size (a film's frame), read in the same task as it is drawn: a WebGPU canvas keeps its
@@ -757,7 +801,10 @@ export class StudioRenderer {
         for (const k of ['roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) (this.traceMat as any)[k] = (this.mat as any)[k]
         material = this.traceMat!
       }
-      form = { positions, normals, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material }
+      // a world's parts (0.1.35): each its own material, its laws reading the rest position from the uv channels too
+      const groups = this.geo.groups.length ? this.geo.groups.map(g => ({ start: g.start, count: g.count, materialIndex: g.materialIndex ?? 0 })) : null
+      const materials = groups ? [material, ...this.partMats.map((pm, k) => this.traceMaterialOf(pm, k + 1))] : material
+      form = { positions, normals, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material: materials, groups }
     }
     const meshes: THREE.Mesh[] = []
     if (this.solid) meshes.push(this.solid)
@@ -776,6 +823,22 @@ export class StudioRenderer {
     this.tracePipe.render()
     return this.canvas.toDataURL(type)
   }
+  /** a part's material for the tracer: itself, or (with a law) a copy whose law reads the rest position from the uv
+   *  channels — kept per law, as the form's is (a new graph recompiles the tracer's kernels) */
+  private traceMaterialOf(pm: { mat: any; key: string; law: { colour: string | null; bump: string | null } }, k: number): THREE.Material {
+    if (!pm.law.colour && !pm.law.bump) return pm.mat
+    let t = this.partTrace.get(k)
+    if (!t || t.key !== pm.key) {
+      t?.mat.dispose()
+      const m = pm.mat.clone()
+      const nodes = this.lawNodes(`tracepart${k}`, pm.law.colour, pm.law.bump, vec3(uv().x, uv().y, uv(1).x), normalLocal, normalLocal, false)
+      m.colorNode = nodes.colour; m.normalNode = nodes.normal
+      t = { key: pm.key, mat: m }; this.partTrace.set(k, t)
+    }
+    for (const q of ['color', 'roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) { const v = pm.mat[q]; if (v?.isColor) (t.mat as any)[q].copy(v); else if (v !== undefined) (t.mat as any)[q] = v }
+    return t.mat
+  }
+  private partTrace = new Map<number, { key: string; mat: any }>()
   /** for checks: one frame at the view's own size (as a lane draws), read in the same task */
   async drawAndRead(yaw: number, pitch: number): Promise<string> {
     await this.ready
@@ -814,17 +877,8 @@ export class StudioRenderer {
 
   /** The work's material values (mesh_view 0.1.14 roughness, metalness, clearcoat, exposure) for the next frame. */
   setLook(l: Partial<StudioLook>): void {
-    if (l.roughness !== undefined) this.mat.roughness = l.roughness
-    if (l.metalness !== undefined) this.mat.metalness = l.metalness
-    if (l.clearcoat !== undefined) this.mat.clearcoat = l.clearcoat
+    applyLook(this.mat, l)
     if (l.exposure !== undefined) this.renderer.toneMappingExposure = l.exposure
-    // 0.1.32 the matter of the form (MeshPhysicalMaterial, path traced as they are): glass and liquids, cloth, films
-    const m = this.mat as any
-    if (l.transmission !== undefined && m.transmission !== l.transmission) { m.transmission = l.transmission; m.needsUpdate = true }
-    if (l.ior !== undefined) m.ior = l.ior
-    if (l.thickness !== undefined) m.thickness = l.thickness
-    if (l.sheen !== undefined && m.sheen !== l.sheen) { m.sheen = l.sheen; m.sheenRoughness = 0.5; m.sheenColor = new THREE.Color(1, 1, 1); m.needsUpdate = true }
-    if (l.iridescence !== undefined && m.iridescence !== l.iridescence) { m.iridescence = l.iridescence; m.needsUpdate = true }
   }
 
   dispose(): void {
@@ -833,4 +887,17 @@ export class StudioRenderer {
     if (this.solid) { this.solid.geometry.dispose(); this.solidMat?.dispose() }
     this.geo.dispose(); this.mat.dispose(); this.renderer.dispose() // a device given to it is not destroyed (Three.js)
   }
+}
+
+/** a view's matter on a material (mesh_view 0.1.14, 0.1.32): its own form's, or a part's of a world (0.1.35) */
+function applyLook(m: any, l: Partial<StudioLook>): void {
+  if (l.roughness !== undefined) m.roughness = l.roughness
+  if (l.metalness !== undefined) m.metalness = l.metalness
+  if (l.clearcoat !== undefined) m.clearcoat = l.clearcoat
+  // 0.1.32 the matter of the form (MeshPhysicalMaterial, path traced as they are): glass and liquids, cloth, films
+  if (l.transmission !== undefined && m.transmission !== l.transmission) { m.transmission = l.transmission; m.needsUpdate = true }
+  if (l.ior !== undefined) m.ior = l.ior
+  if (l.thickness !== undefined) m.thickness = l.thickness
+  if (l.sheen !== undefined && m.sheen !== l.sheen) { m.sheen = l.sheen; m.sheenRoughness = 0.5; m.sheenColor = new THREE.Color(1, 1, 1); m.needsUpdate = true }
+  if (l.iridescence !== undefined && m.iridescence !== l.iridescence) { m.iridescence = l.iridescence; m.needsUpdate = true }
 }

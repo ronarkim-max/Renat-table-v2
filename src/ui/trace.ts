@@ -19,7 +19,7 @@ import { initUNetFromURL } from 'oidn-webgpu'
 
 export type TraceParts = {
   /** the form as drawn now: positions and normals (3 floats per vertex), faces, rest positions */
-  form: { positions: Float32Array; normals: Float32Array; index: Uint32Array | null; rest: Float32Array; material: THREE.Material } | null
+  form: { positions: Float32Array; normals: Float32Array; index: Uint32Array | null; rest: Float32Array; material: THREE.Material | THREE.Material[]; groups?: { start: number; count: number; materialIndex: number }[] | null } | null
   /** other meshes as they are (the solid, the floor with its own law) */
   meshes: THREE.Mesh[]
   lights: THREE.Light[]
@@ -101,6 +101,7 @@ export class StudioTracer {
       for (let i = 0; i < n; i++) { uv0[2 * i] = f.rest[3 * i]!; uv0[2 * i + 1] = f.rest[3 * i + 1]!; uv1[2 * i] = f.rest[3 * i + 2]! }
       g.setAttribute('uv', new THREE.BufferAttribute(uv0, 2)); g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2))
       if (f.index) g.setIndex(new THREE.BufferAttribute(f.index, 1))
+      for (const q of f.groups ?? []) g.addGroup(q.start, q.count, q.materialIndex)
       this.formMesh?.geometry.dispose()
       this.formMesh = new THREE.Mesh(g, f.material)
       s.add(this.formMesh)

@@ -504,7 +504,8 @@ export class Session extends EventEmitter {
     if (!node || !e || !e.manifest.capabilities.includes('motion.collisions')) return null
     const man = effectiveManifest(e.manifest, node)
     const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
-    const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
+    // (the view's world, 0.1.35: its own form and the views joined to it; without others, its form)
+    const mesh = (r.nodes[nodeId]?.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
     const req = motionRequest(man, node, mesh)
     if (!req) return null
     // a step inside the piece (a run restarted there first runs the rendered steps up to it)
@@ -553,7 +554,8 @@ export class Session extends EventEmitter {
     if (!node || !e || !e.manifest.capabilities.includes('motion.collisions')) return null
     const man = effectiveManifest(e.manifest, node)
     const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
-    const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
+    // (the view's world, 0.1.35: its own form and the views joined to it; without others, its form)
+    const mesh = (r.nodes[nodeId]?.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
     const req = motionRequest(man, node, mesh)
     if (!req || (!req['rigid'] && !req['soft'])) return null
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
@@ -726,7 +728,7 @@ export class Session extends EventEmitter {
     const res = r.nodes[node]
     if (!res || (res.status !== 'ok' && res.status !== 'cached')) return { ok: false, code: 'render-failed', message: res?.error ?? `${node} did not render` }
     const edge = Object.values(c.edges).find(x => x.to.node === node && x.to.port === 'mesh')
-    const mesh = edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] as { vertices?: number[][]; faces?: number[][] } | undefined : undefined
+    const mesh = (res.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
     const req = motionRequest(man, n, mesh)
     if (!req) return { ok: false, code: 'not-motion', message: `${node} has no motion or no mesh` }
     const rate = c.clock.rate_hz, nC = Math.round(c.clock.duration_s * rate), { hz, ...base } = req

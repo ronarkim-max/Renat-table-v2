@@ -481,3 +481,29 @@ Renat Table V2와 RENAT AI를 공통 모듈 계약으로 연결한다. AI는 연
   (a traced sky was turned wrongly before). Shards uses it.
 - Tracer settings are measurable on a machine: `#film=…,tracer=kernel:mega;budget:N;bounces:N`; the film title shows the
   sample rate. Container (SwiftShader) 160×90×4: wavefront 21–24 s whatever the budget, megakernel 50 s.
+
+### V2-IMPL-38 (2026-12-14) — One world of things (mesh_view 0.1.35)
+
+The largest structural limit of the studio was that a view held one form, one solid and one material: a work could
+not put a glass on a table, balls in a bowl or a bell above stones. Removed without a second scene or engine:
+
+- **Graph**: `mesh_view` gains `with1`..`with4` (in) and `thing` (out), type `world.thing`. A view joined to another is
+  a thing of its world; a view can itself be a world (nesting: a part's `at` is its path of `with` numbers). Each
+  thing stays a node with its own parameters — material, surface laws, colour, motion, bodies — edited, time-ranged
+  and versioned as before; nothing is copied into the world but the mesh and the few static values physics needs.
+- **One mesh**: the kernel concatenates the forms into the world's `shown` with `parts` (vertex and face ranges).
+  Every existing per-vertex path (GPU deformation, the pose pass, readback, the path tracer's BVH) works unchanged on
+  it; the studio draws it as one mesh with a material group per part (`setParts`), and the tracer traces the groups
+  with each part's own material (laws re-bound to the rest position in the uv channels, as the form's).
+- **One physical world**: `Rigid::world` (Rapier) takes `Thing`s — `pieces` (as before), `whole` (new `bodies`
+  value: the form one body, its convex hull) or `still` (a view without a motion of its own: its exact triangles,
+  fixed) — each with its own bounce, friction and force (`step_world`). A view whose joined views move becomes a
+  world in motion even with no motion of its own. The world's strikes are the root view's `hits`/`struck` (its sound).
+  Existing works: unchanged bits (all digests pass); new WORLD_DIGEST pinned on Linux.
+- **Absorbed, not rebuilt**: Rapier's mixed fixed/dynamic sets, Three.js geometry groups and multi-material meshes,
+  three-gpu-pathtracer's per-group materials — the world is their existing composition model, joined through the
+  graph.
+- **Next limits found** (recorded, not yet removed): a soft thing in a world is still (soft–rigid coupling needs one
+  engine: Jolt does both, the candidate for unifying the world); a joined view's `shape` field is not applied in its
+  world (the root's deformation runs over the whole mesh); the root's s1..s4 drive every thing's force; `whole` is a
+  convex hull (a concave body needs a decomposition with deterministic mass properties).

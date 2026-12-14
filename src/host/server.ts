@@ -65,7 +65,8 @@ function* renderViewSteps(r: RenderResult, maxPoints = 1500, pause = false): Gen
         if (m.vertices.length > 200_000) outputs[port] = { kind: 'mesh', vertices: [], faces: [], truncated: m.vertices.length }
         else {
           let k = meshIndex.get(m)
-          if (k === undefined) { k = meshes.length; meshes.push({ vertices: m.vertices, faces: m.faces }); meshIndex.set(m, k) }
+          // (a world's parts: whose vertices and faces are whose, mesh_view 0.1.35)
+          if (k === undefined) { k = meshes.length; meshes.push({ vertices: m.vertices, faces: m.faces, ...(Array.isArray((m as any).parts) ? { parts: (m as any).parts } : {}) }); meshIndex.set(m, k) }
           outputs[port] = { kind: 'mesh', ref: k }
         }
       } else outputs[port] = { kind: 'value', value: v }

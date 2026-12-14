@@ -456,7 +456,8 @@ function drawStage() {
     if (!n) continue
     const outs = Object.entries(n.outputs)
     if (!outs.length) want.push({ key: `${id}:`, node: id, port: '', out: null, status: n })
-    for (const [port, out] of outs) if (out.kind !== 'value') want.push({ key: `${id}:${port}`, node: id, port, out, status: n })
+    // (a view as a thing for another world, 0.1.35, is its own world again: one lane, `shown`)
+    for (const [port, out] of outs) if (out.kind !== 'value' && !(port === 'thing' && isMeshView(id))) want.push({ key: `${id}:${port}`, node: id, port, out, status: n })
   }
   want.sort((a, b) => Number(b.out?.kind === 'mesh') - Number(a.out?.kind === 'mesh'))
   // reuse lane elements (keeps canvases stable while scrubbing)
@@ -848,11 +849,26 @@ function lightOf(node: string): string | null {
 /** A mesh_view's motion (force field, mesh_view ≥ 0.1.3; "" = still) and its stepping. */
 function motionOf(node: string): { src: string; hz: number; damping: number; solid: string; bounce: number; moving: boolean; friction: number; spacing: number; rev: number; pieces: boolean } | null {
   const ctl = (k: string) => view?.surfaces[node]?.controls.find(x => x.id === k)?.value
-  const v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
+  let v = typeof ctl('motion') === 'string' ? (ctl('motion') as string).trim() : ''
+  // one world of things (0.1.35): a view whose joined views move as bodies moves as their world (poses), even if its
+  // own form stays still
+  const parts = (render?.nodes[node]?.outputs?.['shown'] as { parts?: { body?: { bodies: string; motion: string } }[] } | undefined)?.parts
+  const world = !!parts && parts.length > 1 && ctl('bodies') !== 'soft' && parts.some(q => !!q.body?.motion.trim() && (q.body.bodies === 'pieces' || q.body.bodies === 'whole'))
+  if (world && !v) v = 'vec3(0.0, 0.0, 0.0)'
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
   const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0, pieces: ctl('bodies') === 'pieces' || ctl('bodies') === 'soft' } : null
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0, pieces: world || ctl('bodies') === 'pieces' || ctl('bodies') === 'soft' || ctl('bodies') === 'whole' } : null
+}
+/** the view joined to `node` along a world's path of `with` numbers (0.1.35: [2, 1] = with2's with1), or null */
+function nodeAtPath(node: string, at: number[]): string | null {
+  let cur: string | null = node
+  for (const k of at) {
+    const e = Object.values(view?.content.edges ?? {}).find(x => x.to.node === cur && x.to.port === `with${k}`)
+    cur = e ? e.from.node : null
+    if (!cur) return null
+  }
+  return cur
 }
 /** s1..s4 of a mesh_view at time t from the batch result (what the realtime path plays): the motion's input per step. */
 function batchSignalsAt(node: string, t: number, out: Float32Array, at: number) {
@@ -1143,6 +1159,18 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
     sr.setSurface('form', law('surface', 'surface'), law('bump', 'bump'))
     sr.setSurface('solid', law('solid_surface', 'surface'), law('solid_bump', 'bump'))
     sr.setSurface('floor', law('floor_surface', 'surface'), law('floor_bump', 'bump'))
+    // one world of things (0.1.35): each joined view's part of the form drawn with that view's own matter, colour
+    // (its hue, or its colour expression as a surface law) and surface laws, read from that node as it is now
+    const parts = (m as unknown as { parts?: { at: number[]; faces_from: number; faces_count: number }[] }).parts
+    if (parts && parts.length > 1) {
+      const lawOf = (nid: string, id: string, name: 'surface' | 'bump') => { const src = stringControl(nid, id); if (!src) return null; const f = fieldFor(src, () => paintLane(el), name, name === 'bump' ? '&type=f' : ''); return f && 'wgsl' in f ? f.wgsl : null }
+      sr.setParts(parts.slice(1).map(q => {
+        const nid = nodeAtPath(wd.node, q.at)
+        if (!nid || !isMeshView(nid)) return { faces_from: q.faces_from, faces_count: q.faces_count, look: {}, tint: tint ?? [0.5, 0.82, 0.78], colour: null, bump: null }
+        const vc = viewControls(nid)
+        return { faces_from: q.faces_from, faces_count: q.faces_count, look: studioLookOf(nid), tint: hueTint(vc.hue), colour: lawOf(nid, 'surface', 'surface') ?? lawOf(nid, 'colour', 'surface'), bump: lawOf(nid, 'bump', 'bump') }
+      }))
+    } else sr.setParts(null)
   }
   // over the plain canvas, at its size (the plain one keeps taking the drags)
   const plain = el.querySelector('canvas:not(.studio-canvas)') as HTMLCanvasElement, sc = el.querySelector('.studio-canvas') as HTMLCanvasElement

@@ -22,6 +22,7 @@
 //!       those steps, continuing the run); {"cmd":"motion_live_close","live":id}
 //!   with "rigid":true (mesh_view ≥ 0.1.20 bodies: pieces) the three above move each connected piece (by "faces") as one
 //!       rigid body (renat_dsp::rigid, Rapier; "joints": "balls" | "welds" with "reach" join them); motion_probe with "poses":true adds "poses" (7 per piece per step), "owner", "origin"
+//!       "things" (mesh_view ≥ 0.1.35, one world of things): [{"from","count","bodies": "pieces"|"whole"|"still","bounce","friction","src"}]
 //!   {"id":8,"cmd":"jcs","texts":["{…}",…]} → {"results":[{"canonical":…,"sha256":…} | {"error":…,"at":…}]}
 //!   {"id":9,"cmd":"apply","content":{…work…},"ops":[…],"origin":"human"|"ai:…","registry":{hash:{manifest,native}}}
 //!       → {"hash": next content's hash, "changed": [keys]} or {"error": {code, message, at}}   (= applyOps)
@@ -253,10 +254,12 @@ fn handle(req: &Value) -> Result<Value, String> {
                 if renat_ir::uses_neighbours(&e) { return Err("pieces that move as bodies take a force of p, v, t, s, r (not l)".into()) }
                 if spacing > 0.0 { return Err("pieces that move as bodies keep apart by their own shapes (spacing is for points)".into()) }
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.0 };
-                let mut rg = renat_dsp::rigid::Rigid::with_joints(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt, joints_of(&req))?;
+                let (things, forces) = things_of(&req, &e)?;
+                let mut rg = renat_dsp::rigid::Rigid::world(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt, joints_of(&req), &things)?;
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
-                let (hits, impact, centre, struck) = rg.step_struck(&e, &sig, if want { Some(&mut poses) } else { None });
+                let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
+                let (hits, impact, centre, struck) = rg.step_world(&fr, &sig, if want { Some(&mut poses) } else { None });
                 if cmd == "motion_run" { return Ok(json!({ "state": rg.state() })) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck });
                 if want { out["poses"] = json!(poses); out["owner"] = json!(rg.owner); out["origin"] = json!(rg.origin.iter().flatten().collect::<Vec<_>>()); if !rg.planes.is_empty() { out["planes"] = json!(rg.planes) } if !rg.solid_poses.is_empty() { out["solid_poses"] = json!(rg.solid_poses) } if let Some((v, f)) = &rg.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = rg.floor { out["floor"] = json!(pl) } }
@@ -371,6 +374,31 @@ fn main() {
         };
         if writeln!(out, "{reply}").is_err() || out.flush().is_err() { break }
     }
+}
+
+/// A world's things (mesh_view ≥ 0.1.35: "things": [{"from","count","bodies": "pieces" | "whole" | "still",
+/// "bounce","friction","src"}], thing 0 the view's own form) and their forces (thing k's "src", the view's own for
+/// thing 0 or an empty one). No "things": one thing of pieces, the view's force.
+fn things_of(req: &Value, own: &renat_ir::Expr) -> Result<(Vec<renat_dsp::rigid::Thing>, Vec<renat_ir::Expr>), String> {
+    use renat_dsp::rigid::{Thing, ThingKind};
+    let Some(a) = req["things"].as_array() else { return Ok((vec![], vec![own.clone()])) };
+    let (mut things, mut forces) = (Vec::new(), vec![own.clone()]);
+    for (k, t) in a.iter().enumerate() {
+        let kind = match t["bodies"].as_str() { Some("whole") => ThingKind::Whole, Some("still") => ThingKind::Still, _ => ThingKind::Pieces };
+        let src = t["src"].as_str().unwrap_or("").trim();
+        let force = if k == 0 || src.is_empty() { 0 } else {
+            if kind == ThingKind::Still { 0 } else {
+                let e = renat_ir::compile_motion(src).map_err(|e| format!("thing {k} motion at {}: {}", e.at, e.message))?;
+                if renat_ir::uses_neighbours(&e) { return Err(format!("thing {k}: bodies take a force of p, v, t, s, r (not l)")) }
+                forces.push(e); forces.len() - 1
+            }
+        };
+        // a thing without a force of its own (and not the view's own) is moved by nothing: a zero force
+        let force = if k > 0 && src.is_empty() && kind != ThingKind::Still { forces.push(renat_ir::compile_motion("vec3(0.0, 0.0, 0.0)").map_err(|e| e.message)?); forces.len() - 1 } else { force };
+        things.push(Thing { from: t["from"].as_u64().unwrap_or(0) as usize, count: t["count"].as_u64().unwrap_or(0) as usize, kind,
+            bounce: t["bounce"].as_f64().unwrap_or(0.5) as f32, friction: t["friction"].as_f64().unwrap_or(0.0) as f32, force });
+    }
+    Ok((things, forces))
 }
 
 /// The joints of a rigid run ("joints": "balls" | "welds", "reach" in metres; mesh_view ≥ 0.1.21).

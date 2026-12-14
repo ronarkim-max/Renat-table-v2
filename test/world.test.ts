@@ -1,0 +1,57 @@
+/**
+ * One world of things (mesh_view 0.1.35, V2-IMPL-38): views joined to a view (`with1`..`with4`, each another view's
+ * `thing`) are one world — one mesh whose `parts` say whose vertices and faces are whose, each part keeping its own
+ * view's matter, laws and way of moving, and all of them in one physical world (Rapier): a still bowl (a view
+ * without a motion), balls that fall as pieces under their own force, a box that falls as one body. The world's
+ * hits are the root view's (its sound); its poses are the workspace's.
+ */
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Session } from '../src/host/session.ts'
+import { RustEngine } from '../src/host/rust-engine.ts'
+import type { Op } from '../src/core/types.ts'
+import { tmp } from './helpers.ts'
+
+test('mesh_view with1..with4 — a world of things: parts, one physical world, each its own force', { skip: RustEngine.locate() === null && 'renat-engine not built' }, async t => {
+  const s = Session.create(join(tmp(t), 'w'), 'world', 'World'); t.after(() => s.close())
+  const H = (m: string) => s.store.registry.native(`renat.prim.${m}`).manifest.module.hash
+  const node = (id: string, m: string, params: object): Op => ({ op: 'addNode', node: { id, module: H(m), label: id, params: params as any, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } })
+  const edge = (id: string, a: string, pa: string, b: string, pb: string): Op => ({ op: 'connect', edge: { id, from: { node: a, port: pa }, to: { node: b, port: pb } } })
+  const h = s.store.current.head
+  const ops: Op[] = [...['field_mesh', 'mesh_view'].map(m => ({ op: 'pinModule', pin: s.store.registry.pinOf(H(m)) }) as Op),
+    { op: 'setClock', rate_hz: 200, duration_s: 3 } as Op,
+    // a bowl (still: no motion of its own), a floor under it
+    node('bowlm', 'field_mesh', { field: 'max(abs(length(p - vec3(0.0, 0.0, 0.6)) - 0.6) - 0.03, p.z - 0.25)', size: 0.7, res: 40 }),
+    node('bowl', 'mesh_view', { solid: 'p.z + 0.05', bounce: 0.2, friction: 0.7 }),
+    // two balls, pieces, falling
+    node('ballsm', 'field_mesh', { field: 'min(length(p - vec3(0.08, 0.0, 0.2)) - 0.06, length(p - vec3(-0.08, 0.02, 0.4)) - 0.06)', size: 0.5, res: 32 }),
+    node('balls', 'mesh_view', { motion: 'vec3(0.0, 0.0, -9.8)', bodies: 'pieces', bounce: 0.3, friction: 0.5, motion_hz: 120 }),
+    // a box, one body, falling with a push sideways (its own force: the balls' does not move it)
+    node('boxm', 'field_mesh', { field: 'max(max(abs(p.x - 1.2) - 0.07, abs(p.y) - 0.07), abs(p.z - 0.5) - 0.07)', size: 1.4, res: 40 }),
+    node('box', 'mesh_view', { motion: 'vec3(-6.0, 0.0, -9.8)', bodies: 'whole', bounce: 0.1, friction: 0.6 }),
+    edge('e1', 'bowlm', 'mesh', 'bowl', 'mesh'), edge('e2', 'ballsm', 'mesh', 'balls', 'mesh'), edge('e3', 'boxm', 'mesh', 'box', 'mesh'),
+    edge('w1', 'balls', 'thing', 'bowl', 'with1'), edge('w2', 'box', 'thing', 'bowl', 'with3')]
+  const r0 = s.commit({ commandId: 'c1', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'world', ops })
+  assert.ok(r0.ok, JSON.stringify(r0))
+  const r = await s.render()
+  for (const [id, n] of Object.entries(r.nodes)) assert.equal(n.status, 'ok', `${id}: ${n.error}`)
+  const shown = r.nodes['bowl']!.outputs['shown'] as { vertices: number[][]; faces: number[][]; parts: { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body: { bodies: string } }[] }
+  const nb = (r.nodes['bowlm']!.outputs['mesh'] as { vertices: unknown[] }).vertices.length
+  const nballs = (r.nodes['ballsm']!.outputs['mesh'] as { vertices: unknown[] }).vertices.length
+  // the parts: the bowl's own, with1's, with3's (with2 empty), in that order, with each view's own way of moving
+  assert.deepEqual(shown.parts.map(q => [q.at, q.from, q.body.bodies]), [[[], 0, 'points'], [[1], nb, 'pieces'], [[3], nb + nballs, 'whole']])
+  assert.equal(shown.vertices.length, shown.parts.reduce((a, q) => a + q.count, 0))
+  // the world moves: the bowl still, the balls into it, the box one body pushed −x into the bowl's side
+  const P = await s.motionPoses('bowl')
+  assert.ok(P, 'the world has poses')
+  assert.equal(P!.bodies, 1 + 2 + 1, 'the bowl, two balls, the box')
+  const k = P!.steps - 1, at = (b: number) => [0, 1, 2].map(j => P!.poses[(k * P!.bodies + b) * 7 + j]!)
+  const bowl = 0, b1 = P!.owner[nb]!, b2 = P!.owner[nb + nballs - 1]!, box = P!.owner[shown.vertices.length - 1]!
+  assert.deepEqual(at(bowl), [0, 1, 2].map(j => P!.poses[bowl * 7 + j]!), 'the still bowl stays')
+  for (const b of [b1, b2]) assert.ok(at(b)[2]! > 0 && at(b)[2]! < 0.15 && Math.hypot(at(b)[0]!, at(b)[1]!) < 0.45, `a ball lies in the bowl: ${at(b)}`)
+  assert.ok(at(box)[0]! < 1.0, `the box went −x as its own force says: ${at(box)}`)
+  // the world's strikes are the root view's (its sound)
+  const hits = r.nodes['bowl']!.outputs['hits'] as Float64Array
+  assert.ok(hits.reduce((a, b) => a + b, 0) >= 3, 'balls and box land')
+})

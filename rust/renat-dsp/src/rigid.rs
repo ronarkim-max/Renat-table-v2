@@ -32,6 +32,16 @@ pub enum JointKind { #[default] None, Ball, Weld, /** turns only about `Joints::
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Joints { pub kind: JointKind, pub reach: f32, /** a hinge's axis at rest (unit) */ pub axis: [f32; 3] }
 
+/// How a thing of a world moves (mesh_view ≥ 0.1.35, one world of things): each connected piece a body (as
+/// before), the whole thing one body (its convex hull), or not at all — a still thing the others land on, strike
+/// and rest against (its own triangles, exactly).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ThingKind { Pieces, Whole, Still }
+/// A thing of a world: its vertices (`from`, `count` of the world's), how it moves, its own bounce and friction,
+/// and which force moves it (an index into the forces given to [`Rigid::step_world`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Thing { pub from: usize, pub count: usize, pub kind: ThingKind, pub bounce: f32, pub friction: f32, pub force: usize }
+
 /// A run of rigid pieces from rest (step 0), stepped forward with the signals per step.
 pub struct Rigid {
     bodies: RigidBodySet,
@@ -65,6 +75,8 @@ pub struct Rigid {
     /// the next step
     pub at: u32,
     dt: f32,
+    /// each body's force (an index into step_world's forces; 0 = the view's own)
+    force_of: Vec<usize>,
 }
 
 /// A solid that moves: a plane (its normal at the start), or a shape carried by a pose fitted each step.
@@ -265,10 +277,37 @@ impl Rigid {
     /// closest, and a piece within `reach` of the solid is held there (a ball turns freely about the point; a weld holds).
     #[allow(clippy::too_many_arguments)]
     pub fn with_joints(rest: &[f32], faces: &[u32], solid: Option<&Expr>, prev: [f32; 4], bounce: f32, friction: f32, damping: f32, dt: f32, joints: Joints) -> Result<Rigid, String> {
+        Rigid::world(rest, faces, solid, prev, bounce, friction, damping, dt, joints, &[])
+    }
+    /// [`Rigid::with_joints`] for one world of things (mesh_view ≥ 0.1.35): the vertices of several views, each a
+    /// [`Thing`] with its own way of moving, bounce, friction and force, all in one Rapier world (they land on,
+    /// strike and rest against each other and the solid). `things` empty: the whole form is one thing of pieces.
+    #[allow(clippy::too_many_arguments)]
+    pub fn world(rest: &[f32], faces: &[u32], solid: Option<&Expr>, prev: [f32; 4], bounce: f32, friction: f32, damping: f32, dt: f32, joints: Joints, things: &[Thing]) -> Result<Rigid, String> {
         let n = rest.len() / 3;
         if n == 0 || rest.len() % 3 != 0 { return Err("positions: 3 numbers per point".into()) }
         if !(dt > 0.0 && dt.is_finite()) { return Err("dt must be > 0".into()) }
-        let (owner, count) = pieces(n, faces);
+        let (mut owner, mut count) = pieces(n, faces);
+        // each body's thing: its way of moving, bounce, friction and force (one thing of pieces without a world)
+        let mut kind_of = vec![ThingKind::Pieces; count];
+        let mut feel = vec![(bounce, friction); count];
+        let mut force_of = vec![0usize; count];
+        if !things.is_empty() {
+            // a whole or still thing is one body; a thing of pieces keeps its pieces. Numbered by first vertex, as
+            // pieces are (a world of one thing of pieces numbers them as before)
+            let thing_of = |i: usize| things.iter().position(|t| i >= t.from && i < t.from + t.count).unwrap_or(0);
+            let mut ids: std::collections::BTreeMap<(usize, u32), u32> = std::collections::BTreeMap::new();
+            let (mut k2, mut f2, mut fo2) = (Vec::new(), Vec::new(), Vec::new());
+            for i in 0..n {
+                let t = thing_of(i);
+                let th = things[t];
+                let key = (t, if th.kind == ThingKind::Pieces { owner[i] } else { u32::MAX });
+                let next = ids.len() as u32;
+                let id = *ids.entry(key).or_insert_with(|| { k2.push(th.kind); f2.push((th.bounce.clamp(0.0, 1.0), th.friction.clamp(0.0, 1.0))); fo2.push(th.force); next });
+                owner[i] = id;
+            }
+            count = ids.len(); kind_of = k2; feel = f2; force_of = fo2;
+        }
         if count > BODIES_MAX { return Err(format!("pieces move as bodies up to {} pieces (this form has {})", BODIES_MAX, count)) }
         let mut members: Vec<Vec<u32>> = vec![Vec::new(); count];
         for (i, &b) in owner.iter().enumerate() { members[b as usize].push(i as u32) }
@@ -283,6 +322,20 @@ impl Rigid {
             let ov = Vector::new(o[0], o[1], o[2]);
             let local: Vec<Vector> = m.iter().map(|&i| at(i) - ov).collect();
             for p in &local { extent = extent.max((p + ov).abs().max_element()) }
+            let (bounce, friction) = feel[b];
+            if kind_of[b] == ThingKind::Still {
+                // a still thing: its own triangles, held where they are (exact: a bowl is a bowl, not its hull)
+                let local_of: std::collections::BTreeMap<u32, u32> = m.iter().enumerate().map(|(k, &i)| (i, k as u32)).collect();
+                let tris: Vec<[u32; 3]> = faces.chunks_exact(3).filter_map(|f| Some([*local_of.get(&f[0])?, *local_of.get(&f[1])?, *local_of.get(&f[2])?])).collect();
+                let h = bodies.insert(RigidBodyBuilder::fixed().translation(ov).build());
+                if !tris.is_empty() {
+                    let col = ColliderBuilder::trimesh(local.clone(), tris).map_err(|e| format!("still thing: {e:?}"))?;
+                    colliders.insert_with_parent(col.restitution(bounce).friction(friction).user_data(b as u128 + 1).build(), h, &mut bodies);
+                }
+                handles.push(h);
+                origin.push(o);
+                continue;
+            }
             let h = bodies.insert(RigidBodyBuilder::dynamic().translation(ov).linear_damping(damping).angular_damping(damping).ccd_enabled(true).build());
             // the piece's convex hull; a flat or single-point piece: its box (at least 1 cm thick)
             // the hull of at most HULL_POINTS of its vertices (spread evenly over them): a round piece's hull of every
@@ -441,7 +494,7 @@ impl Rigid {
         let params = IntegrationParameters { dt, ..Default::default() };
         Ok(Rigid { bodies, colliders, pipeline: PhysicsPipeline::new(), islands: IslandManager::new(), broad: DefaultBroadPhase::new(), narrow: NarrowPhase::new(),
             ij, mj: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), params, handles, owner, origin,
-            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt })
+            rest: rest.to_vec(), touching: BTreeSet::new(), mover, planes: Vec::new(), solid_poses: Vec::new(), solid_mesh, floor, at: 0, dt, force_of })
     }
 
     /// The number of pieces.
@@ -456,7 +509,11 @@ impl Rigid {
     }
     /// [`Rigid::step`] and, per step, the piece struck hardest by a new contact (−1: none): of two pieces that meet,
     /// the one that was moving slower before (the one hit); a piece landing on the solid is itself the one struck.
-    pub fn step_struck(&mut self, force: &Expr, sig: &[[f32; 4]], mut poses: Option<&mut Vec<f32>>) -> (Vec<u32>, Vec<f32>, Vec<[f32; 3]>, Vec<i32>) {
+    pub fn step_struck(&mut self, force: &Expr, sig: &[[f32; 4]], poses: Option<&mut Vec<f32>>) -> (Vec<u32>, Vec<f32>, Vec<[f32; 3]>, Vec<i32>) {
+        self.step_world(&[force], sig, poses)
+    }
+    /// [`Rigid::step_struck`] for a world: each body moved by its own thing's force (`forces[thing.force]`).
+    pub fn step_world(&mut self, forces: &[&Expr], sig: &[[f32; 4]], mut poses: Option<&mut Vec<f32>>) -> (Vec<u32>, Vec<f32>, Vec<[f32; 3]>, Vec<i32>) {
         let (mut hits, mut impact, mut centre) = (vec![0u32; sig.len()], vec![0f32; sig.len()], vec![[0f32; 3]; sig.len()]);
         let mut struck = vec![-1i32; sig.len()];
         let mut hardest = vec![0f32; sig.len()];
@@ -467,6 +524,8 @@ impl Rigid {
             // the force at each piece's sample points, applied there
             for (b, h) in self.handles.iter().enumerate() {
                 let body = &mut self.bodies[*h];
+                if body.is_fixed() { continue }
+                let force = forces.get(self.force_of[b]).copied().unwrap_or(forces[0]);
                 body.reset_forces(false);
                 let (q, mass) = (*body.rotation(), body.mass());
                 let o = self.origin[b];
@@ -591,6 +650,7 @@ mod tests {
     const CHAIN_DIGEST: u64 = 0xe100_20b8_e958_a893;
     const DISH_DIGEST: u64 = 0x7c0a_4fac_d907_6925;
     const DIGEST: u64 = 0x2df6_de64_b0e7_b09e;
+    const WORLD_DIGEST: u64 = 0x7b45_1cb5_102b_df61;
     fn run() -> (Vec<u32>, Vec<f32>, Vec<f32>) {
         let (mut v, mut f) = (Vec::new(), Vec::new());
         cube([0.0, 0.0, 1.0], 0.2, &mut v, &mut f);
@@ -729,6 +789,37 @@ mod tests {
     /// A dish turned by sin and cos of s1 (a moving shape followed by fitting), with a cube in it: the same bits on
     /// every machine (the field language's sin, cos, exp, log, pow are libm's, not the platform's: a PC film of
     /// Pebble tray struck other pebbles than Linux until they were)
+    /// One world of things (mesh_view 0.1.35): a still slab (its own triangles), a cube that moves as one body under
+    /// its own force, and two cubes of pieces under another — they land on the slab and on each other, each moved by
+    /// its own thing's force; the run pinned to the Linux digest
+    #[test]
+    fn a_world_of_things_lands_on_its_still_thing_the_same_everywhere() {
+        let (mut v, mut f) = (Vec::new(), Vec::new());
+        cube([0.0, 0.0, -0.1], 0.1, &mut v, &mut f); // the slab: 0.2 m thick (scaled flat below)
+        for c in v.chunks_exact_mut(3) { c[0] *= 8.0; c[1] *= 8.0 }
+        cube([0.0, 0.0, 0.6], 0.1, &mut v, &mut f); // a whole cube
+        cube([0.3, 0.0, 0.4], 0.05, &mut v, &mut f); cube([0.3, 0.0, 0.8], 0.05, &mut v, &mut f); // pieces
+        let things = [Thing { from: 0, count: 8, kind: ThingKind::Still, bounce: 0.2, friction: 0.8, force: 0 },
+            Thing { from: 8, count: 8, kind: ThingKind::Whole, bounce: 0.1, friction: 0.6, force: 1 },
+            Thing { from: 16, count: 16, kind: ThingKind::Pieces, bounce: 0.4, friction: 0.5, force: 2 }];
+        let none = renat_ir::compile_motion("vec3(0, 0, 0)").unwrap();
+        let fall = renat_ir::compile_motion("vec3(0, 0, -9.8)").unwrap();
+        let drift = renat_ir::compile_motion("vec3(-1.5, 0, -9.8)").unwrap();
+        let mut r = Rigid::world(&v, &f, None, [0.0; 4], 0.5, 0.5, 0.1, 1.0 / 120.0, Joints::default(), &things).unwrap();
+        assert_eq!(r.count(), 4, "a still slab, a whole cube, two pieces");
+        let mut p = Vec::new();
+        let (h, i, _, _) = r.step_world(&[&none, &fall, &drift], &vec![[0.0; 4]; 360], Some(&mut p));
+        let last = &p[p.len() - 28..];
+        assert!((last[0] - 0.0).abs() < 1e-6 && (last[2] - (-0.1)).abs() < 1e-6, "the slab stays: {:?}", &last[..3]);
+        assert!((last[7 + 2] - 0.1).abs() < 0.01, "the whole cube rests on the slab's top (z = 0): {}", last[9]);
+        assert!(last[14] < 0.25 && last[21] < 0.25, "the pieces drift (−x) as their force says: {} {}", last[14], last[21]);
+        assert!(h.iter().sum::<u32>() >= 3, "they land");
+        let mut d: u64 = 0xcbf29ce484222325;
+        for x in p.iter().chain(i.iter()) { for b in x.to_bits().to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } }
+        for x in &h { for b in x.to_le_bytes() { d = (d ^ b as u64).wrapping_mul(0x100000001b3) } }
+        eprintln!("world digest {d:016x}");
+        assert_eq!(d, WORLD_DIGEST, "a world of things differs from the Linux run");
+    }
     #[test]
     fn a_turning_dish_gives_the_same_bits_everywhere() {
         let (mut v, mut f) = (Vec::new(), Vec::new());

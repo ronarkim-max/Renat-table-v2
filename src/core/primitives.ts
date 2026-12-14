@@ -170,7 +170,47 @@ class SweepTube implements Instance {
  */
 class MeshView implements Instance {
   p: any = {}
-  init(params: any) { this.p = params; return { ready: true } }
+  init(params: any) { this.p = params; this.made = null; return { ready: true } }
+  /**
+   * 0.1.35: one world of things. A view's own form and every view joined to it (`with1`..`with4`, each another
+   * mesh_view's `thing`, itself perhaps a world) are one mesh, in that order; `parts` says which vertices and faces
+   * are whose: `at` is the path of `with` numbers from this view ([] its own form, [2, 1]: with2's with1). Each part
+   * keeps its own view's material, surface laws, motion and bodies (the workspace and the engine read them from
+   * that node), and they all move in one physical world. No other view joined: the form as it is (no `parts`).
+   */
+  private made: { key: unknown[]; mesh: any } | null = null
+  /** this view as a thing for another world: its world, and how its own form moves (when it is alone) */
+  private thingMade: { key: unknown; mesh: any } | null = null
+  private thing(inputs: any): any {
+    const w = this.world(inputs)
+    if (Array.isArray(w.parts)) return w
+    const had = this.thingMade; if (had && had.key === w) return had.mesh
+    const mesh = { vertices: w.vertices, faces: w.faces, body: { bodies: String(this.p.bodies ?? 'points'), motion: String(this.p.motion ?? ''), bounce: Number(this.p.bounce ?? 0.5), friction: Number(this.p.friction ?? 0) } }
+    this.thingMade = { key: w, mesh }
+    return mesh
+  }
+  private world(inputs: any): any {
+    const own = inputs.mesh ?? { vertices: [], faces: [] }
+    const withs = [1, 2, 3, 4].map(k => inputs[`with${k}`] as any)
+    // how this view's own form moves, for the world it is in (its own static values: what the engine needs)
+    const body = { bodies: String(this.p.bodies ?? 'points'), motion: String(this.p.motion ?? ''), bounce: Number(this.p.bounce ?? 0.5), friction: Number(this.p.friction ?? 0) }
+    if (withs.every(w => !w)) return own
+    const key = [own, ...withs]
+    if (this.made && this.made.key.every((x, i) => x === key[i])) return this.made.mesh
+    const vertices: number[][] = [...own.vertices], faces: number[][] = [...own.faces]
+    const parts: { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: typeof body }[] = [{ at: [], from: 0, count: own.vertices.length, faces_from: 0, faces_count: own.faces.length, body }]
+    withs.forEach((w, i) => {
+      if (!w?.vertices?.length) return
+      const v0 = vertices.length, f0 = faces.length
+      for (const v of w.vertices) vertices.push(v)
+      for (const f of w.faces) faces.push(f.map((j: number) => j + v0))
+      const sub = Array.isArray(w.parts) ? w.parts : [{ at: [], from: 0, count: w.vertices.length, faces_from: 0, faces_count: w.faces.length, body: w.body }]
+      for (const q of sub) parts.push({ at: [i + 1, ...q.at], from: q.from + v0, count: q.count, faces_from: q.faces_from + f0, faces_count: q.faces_count, body: q.body })
+    })
+    const mesh = { vertices, faces, parts }
+    this.made = { key, mesh }
+    return mesh
+  }
   /** 0.1.4: a view control over the timeline (time ranges, ramps): the engine sets it before each piece */
   setParam(id: string, v: unknown) { this.p = { ...this.p, [id]: v } }
   step(inputs: any, n: number) {
@@ -184,7 +224,7 @@ class MeshView implements Instance {
     // to the rest of the work (a sound follows the light); daylight = the sun's direct light, as the studio's key light
     const el = ctl('sun_elevation'), az = ctl('sun_azimuth'), day = new Float64Array(n)
     for (let i = 0; i < n; i++) day[i] = Math.max(0, Math.min(1, Math.sin((el[i]! * Math.PI) / 180) * 3))
-    return { shown: inputs.mesh ?? { vertices: [], faces: [] }, turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue'), s1_now: ctl('s1'), s2_now: ctl('s2'), s3_now: ctl('s3'), s4_now: ctl('s4'),
+    return { shown: this.world(inputs), thing: this.thing(inputs), turn_now: ctl('turn'), scale_now: ctl('scale'), swell_now: ctl('swell'), hue_now: ctl('hue'), s1_now: ctl('s1'), s2_now: ctl('s2'), s3_now: ctl('s3'), s4_now: ctl('s4'),
       sun_elevation_now: el, sun_azimuth_now: az, daylight_now: day }
   }
 }
@@ -458,7 +498,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment)
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing)
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -467,6 +507,11 @@ const DEFS: Def[] = [
       // 0.1.18: the sun moved by a signal (degrees added to sun_elevation / sun_azimuth)
       sig('sun_elevation', 'in', 'deg', { optional: true }), sig('sun_azimuth', 'in', 'deg', { optional: true }),
       { id: 'shown', direction: 'out', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' },
+      // 0.1.35: one world of things — other views joined to this one (each keeps its own material, laws, motion and
+      // bodies; all of them move in one physical world and are drawn and traced together), and this view as a thing
+      // for another world
+      ...[1, 2, 3, 4].map(k => ({ id: `with${k}`, direction: 'in' as const, type: 'world.thing', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static' as const, latency_s: 0, buffering: 'whole' as const, optional: true })),
+      { id: 'thing', direction: 'out', type: 'world.thing', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole' },
       sig('turn_now', 'out', 'turn'), sig('scale_now', 'out'), sig('swell_now', 'out'), sig('hue_now', 'out'),
       ...[1, 2, 3, 4].map(k => sig(`s${k}_now`, 'out')),
       // 0.1.18: the sun as it is at each moment, and the daylight it gives (0..1), for the rest of the work
@@ -518,7 +563,7 @@ const DEFS: Def[] = [
       // 0.1.28: 'soft' — the whole form one soft body (cloth, a membrane; closed and with `pressure`, inflated), as
       // Jolt Physics keeps it together (edges, shear, dihedral bends; XPBD), moved by the same force per vertex and
       // meeting the same still solid; `pin` (an expression of p at rest, > 0) holds those vertices where they are
-      ENUM('bodies', 'points', ['points', 'pieces', 'soft']),
+      ENUM('bodies', 'points', ['points', 'pieces', 'soft', 'whole']),
       // 0.1.21: joints between pieces (bodies: pieces): pieces that come within `reach` (m) of each other at rest are
       // joined where they come closest — 'balls' turn freely about that point (chains, pendulums, mobiles), 'welds'
       // hold (a solid of several pieces). A piece within reach of the solid is held by it there (hung from a ceiling)

@@ -46,14 +46,24 @@ export function motionSignals(out: Record<string, unknown>, n: number, rate: num
  * force and solid, the collision values, the flags of the pinned version, the mesh at rest, dt and damping per
  * step and the steps per second (`hz`); `rigid` (mesh_view ≥ 0.1.20 bodies: pieces) moves each connected piece as one body; `soft` (≥ 0.1.28) the whole form as one soft body. Null when the node has no motion or no mesh.
  */
-export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: number[][]; faces?: number[][] } | undefined): (Record<string, unknown> & { hz: number }) | null {
+/** a world's part (mesh_view ≥ 0.1.35): whose vertices and faces, and how that view's form moves */
+export interface WorldPart { at: number[]; from: number; count: number; faces_from: number; faces_count: number; body?: { bodies: string; motion: string; bounce: number; friction: number } }
+export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined): (Record<string, unknown> & { hz: number }) | null {
   const p = nodeParams(man, node)
-  const motion = String(p['motion'] ?? '').trim(), solid = String(p['solid'] ?? '').trim(), spacing = Number(p['spacing'] ?? 0)
+  let motion = String(p['motion'] ?? '').trim()
+  const solid = String(p['solid'] ?? '').trim(), spacing = Number(p['spacing'] ?? 0)
+  // one world of things (0.1.35): every part a thing of one rigid world — pieces, one whole body, or still (a view
+  // whose form does not move as bodies: points, soft or no motion: what the others land on and strike)
+  const kindOf = (b?: WorldPart['body']) => !b?.motion.trim() ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : 'still'
+  const parts = Array.isArray(mesh?.parts) && mesh!.parts.length > 1 && p['bodies'] !== 'soft' ? mesh!.parts : null
+  const things = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: q.body?.motion ?? '' }))
+  const worldMoves = !!things?.some(t => t.bodies !== 'still')
+  if (worldMoves && !motion) motion = 'vec3(0.0, 0.0, 0.0)'
   if (!motion || !mesh?.vertices?.length) return null
   const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60)))
   const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz)), fl = motionFlags(man)
   const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
-  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(p['bodies'] === 'pieces' ? { rigid: true, ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
+  return { src: motion, ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(p['bodies'] === 'pieces' || p['bodies'] === 'whole' || worldMoves ? { rigid: true, ...(things && worldMoves ? { things } : p['bodies'] === 'whole' ? { things: [{ from: 0, count: mesh.vertices.length, bodies: 'whole', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion }] } : {}), ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
 }
 
 export interface NodeResult {
@@ -207,7 +217,8 @@ export class Engine {
   private collisions(man: Manifest, node: NodeDoc, inputs: Record<string, unknown>, out: Record<string, unknown>, rate: number, n: number): Record<string, Float64Array> {
     const hits = new Float64Array(n), impact = new Float64Array(n), p = nodeParams(man, node)
     const motion = String(p['motion'] ?? '').trim(), solid = String(p['solid'] ?? '').trim()
-    const mesh = inputs['mesh'] as { vertices?: number[][]; faces?: number[][] } | undefined
+    // (0.1.35: the view's world — its own form and the views joined to it — is what moves; without one, its form)
+    const mesh = (out['shown'] ?? inputs['mesh']) as { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined
     // 0.1.10: the points' centre too (with or without a solid)
     const wantCentre = man.ports.some(q => q.id === 'centre_x')
     const cx = new Float64Array(n), cy = new Float64Array(n), cz = new Float64Array(n)
@@ -217,7 +228,7 @@ export class Engine {
     // 0.1.21: the piece struck (held between contacts)
     const struckOut = man.ports.some(q => q.id === 'struck') ? new Float64Array(n) : null
     if (struckOut) centre['struck'] = struckOut
-    if (!motion || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre }
+    if ((!motion && !motionRequest(man, node, mesh)) || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre }
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
     const fl = motionFlags(man)
