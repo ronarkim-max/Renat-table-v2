@@ -556,3 +556,10 @@ strength it was blown out of the picture). Works pinned to 0.1.28–0.1.37 keep 
   between two vertices; a soft thing's vertices are now kept off surfaces by half its mean edge, so neighbouring
   vertices' spheres overlap and nothing passes between them. Still Life: a rolled lip on the bowl, finer silk.
 - A world's physics over a whole piece may take minutes on a CPU: the engine is given 10 minutes for motion runs.
+
+### V2-IMPL-43 (2026-12-14) — The world's own field (mesh_view 0.1.40 `world_field`)
+
+A force written once, on the view that holds the world, acting on every thing of it that moves (pieces, a whole,
+soft) in addition to each thing's own motion; still things (views of points without a motion) stay. It is joined
+into each thing's force expression (`(own) + (field)`), so the engines need nothing new. Test: a push along +y moves
+the box and leaves the bowl.

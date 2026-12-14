@@ -111,6 +111,8 @@ installFaust()
 
 /** mesh_view 0.1.26 surface laws (field expressions run per pixel in the studio) */
 const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', 'floor_surface', 'floor_bump', 'emission']
+/** fields checked as motions (a force of p, v, t, s, r): mesh_view 0.1.40 world_field */
+const MOTION_LAWS = ['world_field']
 
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
@@ -630,15 +632,15 @@ export class Session extends EventEmitter {
     for (const o of ops) {
       let node: string | null = null
       const fields: [string, unknown][] = []
-      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light' || o.param === 'solid' || SURFACE_LAWS.includes(o.param))) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
-      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light', 'solid', ...SURFACE_LAWS]) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
+      if (o?.op === 'setParam' && (o.param === 'shape' || o.param === 'colour' || o.param === 'motion' || o.param === 'light' || o.param === 'solid' || SURFACE_LAWS.includes(o.param) || MOTION_LAWS.includes(o.param))) { node = o.node; const n = this.store.current.content.nodes[o.node]; if (!n || !view(n.module)) continue; fields.push([o.param, o.value]) }
+      else if (o?.op === 'addNode' && o.node?.params && view(o.node.module)) { node = o.node.id; for (const k of ['shape', 'colour', 'motion', 'light', 'solid', ...SURFACE_LAWS, ...MOTION_LAWS]) if (k in o.node.params) fields.push([k, o.node.params[k]]) }
       // field_mesh: its field is a number expression too
       else if (o?.op === 'setParam' && o.param === 'field' && fieldMesh(this.store.current.content.nodes[o.node]?.module)) { node = o.node; fields.push(['field', o.value]) }
       else if (o?.op === 'addNode' && fieldMesh(o.node?.module) && typeof o.node?.params?.field === 'string') { node = o.node.id; fields.push(['field', o.node.params.field]) }
       if (node === null) continue
       for (const [param, src] of fields) {
         if (typeof src !== 'string' || (param !== 'shape' && src.trim() === '')) continue
-        const c = param === 'motion' ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' || param === 'floor_bump' || param === 'pin' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
+        const c = param === 'motion' || MOTION_LAWS.includes(param) ? await this.compileMotion(src) : param === 'solid' || param === 'field' || param === 'bump' || param === 'solid_bump' || param === 'floor_bump' || param === 'pin' ? await this.compileField(src, 'f') : await this.compileField(src, 'v3')
         if (!c.ok) out.push({ node, param, ...(c.at !== undefined ? { at: c.at } : {}), error: c.error })
       }
     }

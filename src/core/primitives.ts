@@ -504,7 +504,7 @@ const DEFS: Def[] = [
     parameters: [{ id: 'values', type: 'string', default: '0 0 0 0', update: 'rebuild', modulatable: false }],
   },
   {
-    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part
+    // 0.1.14: render plain | studio and the studio's material; 0.1.15: grain; 0.1.16: sky and sun; 0.1.17: clouds and haze; 0.1.18: the sun as signals in and out; 0.1.19: lens and tone (manifest only); 0.1.20: bodies (rigid pieces); 0.1.21: joints and reach; 0.1.22: gi; 0.1.23: orbit and tilt; 0.1.24: hinges; 0.1.25: reflect; 0.1.26: surface laws; 0.1.27: bloom, vignette, film_grain; 0.1.28: soft forms; 0.1.29: floor laws; 0.1.30: fog and godrays; 0.1.31: path traced films; 0.1.32: transmission, ior, thickness, sheen, iridescence; 0.1.33: aim, zoom; 0.1.34: the stage (environment); 0.1.35: one world of things (with1..with4, thing); 0.1.36: soft things in a world (Jolt); 0.1.37: emission; 0.1.38: a soft form alone moves as a world of one soft thing; 0.1.39: struck_part; 0.1.40: world_field
     name: 'mesh_view', title: 'Mesh view (live)', kernel: MeshView, capabilities: ['view.mesh', 'map.signal-to-view', 'motion.collisions'], stateful: false,
     ports: [
       { id: 'mesh', direction: 'in', type: 'geometry.mesh', unit: 'm', coordinate: 'right-handed z-up', time_domain: 'static', latency_s: 0, buffering: 'whole', optional: true },
@@ -644,6 +644,9 @@ const DEFS: Def[] = [
       // 0.1.37 the form's own light: a law (field language, rgb radiance of p at rest, n, t, s1..s4) — a lamp, embers,
       // a screen; in a world it lights the other things (path traced as a light; bloom and GI in the raster view)
       { id: 'emission', type: 'string', default: '', update: 'live', modulatable: false },
+      // 0.1.40 the world's own field: a force of p, v, t, s, r on every thing of this view's world (its own form and every
+      // joined view that moves as pieces, a whole or soft), added to each thing's own motion — a wind through the room
+      { id: 'world_field', type: 'string', default: '', update: 'live', modulatable: false },
       // 0.1.30: the air (studio): `fog` — the scene thickens with distance toward the air's colour (0 = clear);
       // `godrays` — the key light's shafts through the shadows (Three.js GodraysNode, fixed noise: the same frame
       // each time; 0 = none). Time ranges move them.

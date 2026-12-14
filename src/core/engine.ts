@@ -52,14 +52,22 @@ export interface WorldPart { at: number[]; from: number; count: number; faces_fr
 export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: number[][]; faces?: number[][]; parts?: WorldPart[] } | undefined): (Record<string, unknown> & { hz: number }) | null {
   const p = nodeParams(man, node)
   let motion = String(p['motion'] ?? '').trim()
+  // 0.1.40: the world's own field (`field`): a force of p, v, t, s, r on every thing of this view's world — its own
+  // form and every joined view — added to each thing's own (a wind through the whole still life, a vortex, a slow
+  // gravity of the whole). Written once, where the world is
+  const field = String(p['world_field'] ?? '').trim()
+  const withField = (own: string) => !field ? own : own ? `(${own}) + (${field})` : field
+  motion = field ? withField(motion) : motion
   const solid = String(p['solid'] ?? '').trim(), spacing = Number(p['spacing'] ?? 0)
   // one world of things (0.1.35): every part a thing of one rigid world — pieces, one whole body, or still (a view
   // whose form does not move as bodies: points, soft or no motion: what the others land on and strike)
   // (0.1.36: a soft thing — cloth, a skin — makes the whole world a Jolt world, soft and rigid coupled both ways)
   const softWorlds = man.ports.some(q => q.id === 'with1') && !!(man.module.version && cmpVersion(man.module.version, '0.1.36') >= 0)
-  const kindOf = (b?: WorldPart['body']) => !b?.motion.trim() ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : b.bodies === 'soft' && softWorlds ? 'soft' : 'still'
+  // (a thing without a motion of its own still moves under the world's field if it is pieces, whole or soft; a view
+  // of points stays still — a bowl is not blown away)
+  const kindOf = (b?: WorldPart['body']) => !b || (!b.motion.trim() && !field) ? 'still' : b.bodies === 'pieces' ? 'pieces' : b.bodies === 'whole' ? 'whole' : b.bodies === 'soft' && softWorlds ? 'soft' : 'still'
   const parts = Array.isArray(mesh?.parts) && mesh!.parts.length > 1 && (p['bodies'] !== 'soft' || softWorlds) ? mesh!.parts : null
-  let things: Record<string, unknown>[] | undefined = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: q.body?.motion ?? '', ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
+  let things: Record<string, unknown>[] | undefined = parts?.map(q => ({ from: q.from, count: q.count, bodies: kindOf(q.body), bounce: q.body?.bounce ?? 0.5, friction: q.body?.friction ?? 0, src: kindOf(q.body) === 'still' ? '' : withField(q.body?.motion.trim() ?? ''), ...(kindOf(q.body) === 'soft' ? { pin: q.body?.pin ?? '', stretch: q.body?.stretch ?? 0, limp: q.body?.limp ?? 0.5, pressure: q.body?.pressure ?? 0 } : {}) }))
   // 0.1.38: a soft form alone is a world of one soft thing (Jolt, the worlds' matter: limp drapes, cloth kept off thin
   // edges) — one soft path; works pinned to older versions keep the soft forms' own run
   if (!things && p['bodies'] === 'soft' && motion && mesh?.vertices?.length && man.module.version && cmpVersion(man.module.version, '0.1.38') >= 0)

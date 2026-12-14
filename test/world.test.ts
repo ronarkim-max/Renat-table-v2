@@ -54,4 +54,14 @@ test('mesh_view with1..with4 — a world of things: parts, one physical world, e
   // the world's strikes are the root view's (its sound)
   const hits = r.nodes['bowl']!.outputs['hits'] as Float64Array
   assert.ok(hits.reduce((a, b) => a + b, 0) >= 3, 'balls and box land')
+  // the world's field (0.1.40): a push along +y on everything that moves, added to each thing's own force; the
+  // still bowl stays
+  const h2 = s.store.current.head
+  const r2 = s.commit({ commandId: 'c2', expectedRevision: h2.revision, expectedHash: h2.hash, origin: 'human', label: 'field', ops: [{ op: 'setParam', node: 'bowl', param: 'world_field', value: 'vec3(0.0, 1.5, 0.0)' } as Op] })
+  assert.ok(r2.ok, JSON.stringify(r2))
+  await s.render()
+  const Q = await s.motionPoses('bowl')
+  const qk = Q!.steps - 1, qat = (b: number) => [0, 1, 2].map(j => Q!.poses[(qk * Q!.bodies + b) * 7 + j]!)
+  assert.deepEqual(qat(bowl), at(bowl), 'the bowl stays still under the field')
+  assert.ok(qat(box)[1]! > at(box)[1]! + 0.05, `the box is pushed +y by the world's field: ${qat(box)[1]} vs ${at(box)[1]}`)
 })
