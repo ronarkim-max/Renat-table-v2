@@ -561,11 +561,11 @@ export class Session extends EventEmitter {
     // (the view's world, 0.1.35: its own form and the views joined to it; without others, its form)
     const mesh = (r.nodes[nodeId]?.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
     const req = motionRequest(man, node, mesh)
-    if (!req || (!req['rigid'] && !req['soft'] && !req['soft_world'])) return null
+    if (!req || (!req['rigid'] && !req['soft'] && !req['soft_world'] && !req['grow'])) return null
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
     const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
     const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
-    if (req['soft']) {
+    if (req['soft'] || req['grow']) {
       // a soft form drawn as the rigid pieces are: each vertex a 'piece' of its own (origin at rest, not turned), its
       // pose per frame its position — the same poses, GPU pass, film and solid drawing; frames at a 30th of a second
       const fr = a.soft_frames as number[], every = Number(a.every), rest = (req['positions'] as number[]), nv = rest.length / 3

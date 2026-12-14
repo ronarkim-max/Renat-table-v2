@@ -772,3 +772,30 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   and chooses wrong structures more often: no general winner — the method is chosen by measuring, per medium.
 - Not yet: image-based (rendered) targets, light and material laws fitted from pictures, library learning (reusing
   found sub-programs as new primitives), programs beyond two primitives.
+
+### V2-IMPL-54 (2026-12-14) — What differentiating a law means, per number (`field_jax` info)
+
+- Each literal of a law now comes with its class from the path between it and the result: `smooth`; `piecewise` (a
+  kink on the way: abs, min, max, clamp, fract, smoothstep's ends, cells); `flat` (only through floor, step or sign —
+  the gradient is zero almost everywhere: differentiating it is meaningless, it must be searched); plus `rugged`
+  (inside noise/fbm/cells: local gradients only), `in_vec3`, and `shared_with` (the same value written elsewhere — a
+  person may want them moved together). E.g. `max(abs(p.x) - 0.3, p.y) + 0.1 * step(0.2, p.z) + floor(p.x * 3.0) * 0.25`:
+  0.3 piecewise, 0.1 smooth, 0.2 and 3.0 flat, 0.25 smooth. Ranges and units stay with the parameters of the part
+  (mesh_view, field_mesh manifests); the law's literals carry their written value and its class. The three backends
+  keep one meaning (CPU = JAX ≤ 5e-7, WGSL from the same tree).
+
+### V2-IMPL-56 (2026-12-14) — A field that lives on any surface: reaction–diffusion, Lenia-like growth, laws of one's own
+
+- mesh_view 0.1.43 `bodies = field` (renat_dsp::grow): every vertex of a form carries a state of three channels and
+  the form's `motion` is the state's law, in the field language with the force's own signature — r the state, l the
+  neighbourhood (the mesh neighbours' mean minus its own: diffusion; with `field_reach` > 0 m a Lenia ring kernel
+  exp(4 − 1/(q(1−q))) over that distance), p the rest position, v the normal, t, s the work's signals. `field_start`
+  is the state at the start; the surface rises along its normal by `field_height` × the first channel (drawn through
+  the per-vertex frames the soft forms use); the channel means leave as signals `field_a..c` — sound, light and worlds
+  can follow a living field, and through s1..s4 and the graph's delayed edges drive it back.
+- Gray–Scott on a 48×48 sheet (Rust test; test/field-life.test.ts through Act): the pattern spreads from the seeded
+  square, deterministic bits, bounded. Found: a law's time scale is the person's — one step is 1/motion_hz s, so a
+  Gray–Scott written per time unit is multiplied (×480 at 60 Hz with 8 substeps); without it, 4 s are 4 time units and
+  nothing happens.
+- Not yet: GPU stepping (CPU now: 2,304 vertices × 8 substeps × 240 steps in well under a second), the state as
+  colour (it moves the surface only), neural cellular automata (learned update rules), fields in 3D volumes.

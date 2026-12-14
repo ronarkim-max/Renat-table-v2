@@ -861,7 +861,7 @@ function motionOf(node: string): { src: string; hz: number; damping: number; sol
   // 0.1.6: a solid the points collide with (older pins have none)
   const solid = typeof ctl('solid') === 'string' ? (ctl('solid') as string).trim() : ''
   const mod = view?.content.modules[view?.content.nodes[node]?.module ?? '']
-  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0, pieces: world || ctl('bodies') === 'pieces' || ctl('bodies') === 'soft' || ctl('bodies') === 'whole' } : null
+  return v ? { src: v, hz: Math.max(1, Math.round(Number(ctl('motion_hz') ?? 60))), damping: Math.max(0, Number(ctl('damping') ?? 0.5)), solid, bounce: Math.min(1, Math.max(0, Number(ctl('bounce') ?? 0.5))), moving: !!mod && motionFlagsOfPin(mod).moving, friction: Math.min(1, Math.max(0, Number(ctl('friction') ?? 0))), spacing: Math.max(0, Number(ctl('spacing') ?? 0)), rev: mod ? motionFlagsOfPin(mod).rev : 0, pieces: world || ctl('bodies') === 'pieces' || ctl('bodies') === 'soft' || ctl('bodies') === 'whole' || ctl('bodies') === 'field' } : null
 }
 /**
  * A world's deformation as one WGSL kernel (mesh_view 0.1.35): `field_at(i, …)` gives vertex i the `shape` of the

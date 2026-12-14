@@ -624,3 +624,42 @@ def rn_cells(q):
                 best = jnp.minimum(best, jnp.sum(d * d, -1))
     return jnp.sqrt(best)
 "#;
+
+/// What differentiating a law means for each of its number literals (V2-IMPL-54), from the path between the literal
+/// and the result: `smooth` (every operation on the way is differentiable there), `piecewise` (a kink on the way: abs,
+/// min, max, clamp, sign-free roots, cells — a gradient exists almost everywhere but jumps), `flat` (the literal only
+/// reaches the result through floor, step or sign — its gradient is zero almost everywhere: differentiating it is
+/// meaningless, it must be searched), with its type (in a scalar or a vec3 position), whether the same value is written
+/// elsewhere (`shared_with`: literals a person may want moved together) and whether it is inside `noise`/`fbm`/`cells`
+/// (rugged: local gradients only).
+#[derive(Debug, Clone, Serialize)]
+pub struct LiteralInfo { pub index: usize, pub value: f32, pub class: &'static str, pub in_vec3: bool, pub rugged: bool, pub shared_with: Vec<usize> }
+pub fn literal_info(e: &Expr) -> Vec<LiteralInfo> {
+    let mut out = Vec::new();
+    lwalk(&e.root, 0, false, false, false, &mut out);
+    let vals: Vec<f32> = out.iter().map(|x: &LiteralInfo| x.value).collect();
+    for i in 0..out.len() { out[i].shared_with = (0..vals.len()).filter(|&j| j != i && vals[j] == vals[i]).collect() }
+    out
+}
+fn lwalk(n: &Node, level: u8, in_vec3: bool, rugged: bool, _parent_vec: bool, out: &mut Vec<LiteralInfo>) {
+    // level: 0 smooth, 1 piecewise, 2 flat (the worst so far on the way down)
+    match n {
+        Node::Num(v) => { let class = ["smooth", "piecewise", "flat"][level as usize]; out.push(LiteralInfo { index: out.len(), value: *v, class, in_vec3, rugged, shared_with: vec![] }) }
+        Node::Var(_) => {}
+        Node::Neg(a) | Node::Swz(a, _) => lwalk(a, level, in_vec3, rugged, false, out),
+        Node::Bin(op, a, b) => {
+            // a quotient's denominator and a power's base near 0 are the user's business; ops stay smooth
+            let _ = op; lwalk(a, level, in_vec3, rugged, false, out); lwalk(b, level, in_vec3, rugged, false, out)
+        }
+        Node::Call(f, args) => {
+            let l = match f {
+                Func::Floor | Func::Step | Func::Sign => 2,
+                Func::Abs | Func::Min | Func::Max | Func::Clamp | Func::Cells | Func::Fract | Func::Smooth => 1,
+                _ => 0,
+            };
+            let lvl = level.max(l);
+            let rug = rugged || matches!(f, Func::Noise | Func::Fbm | Func::Cells);
+            for a in args.iter() { lwalk(a, lvl, in_vec3 || matches!(f, Func::Vec3), rug, false, out) }
+        }
+    }
+}

@@ -85,5 +85,50 @@ for ver in ("v2", "v3"):
                             "note": "derived from the outcomes of this target's S0..S2 runs: an answer, not an input"},
                 "source": "Renat-table-v2 evidence/invdesign-2026-12-14/report-v3.json",
             })
+# v4: eight independent scenes (holdout fixed by index before looking at results: s6, s7)
+V4_HOLDOUT = {"s6", "s7"}
+scenes = {}
+sf = ev / "scenes-v4.txt"
+if sf.exists():
+    for line in sf.read_text().split("\n"):
+        if line.strip():
+            i, pl, ba, h, r, vx = line.split()
+            scenes[i] = {"plate": pl, "ball": ba, "drop_height_m": float(h), "ball_radius_m": float(r), "sideways_speed": float(vx)}
+v4 = ev / "report-v4.json"
+if v4.exists():
+    rep = json.loads(v4.read_text())
+    for tname, rec in rep["targets"].items():
+        for arm, d in rec["arms"].items():
+            S = d["structure"]; cma = arm.startswith("C"); seed = int(arm.split("s")[-1]) if cma else None
+            out.append({"id": f"table-invdesign-v4-{tname}-{arm}", "kind": "run", "origin": "simulation",
+                "task": "inverse-design: a Table world's contact sound as an editable Faust instrument", "family": "table.invdesign.modal",
+                "split": "holdout" if tname in V4_HOLDOUT else "train", "rights": RIGHTS,
+                "verification": {"status": "passed", "by": "the fitted program played by the Table (libfaust wasm) and scored there", "score": "multi-resolution log-magnitude STFT L1 (lower is closer; not a quality judgement)"},
+                "payload": {"input": {"target": tname, "scene": f"strike-target#{tname}", "scene_params": scenes.get(tname),
+                                      "observation": {"physics_hz": 240, "time_resolution_s": round(1 / 240, 5), "strike_time": "time of impact inside the step (V2-IMPL-50)", "merging": OBS["merging"],
+                                                      "strikes": rec["strikes"], "slide_segments": rec["slide_segments"], "slides_in_observation": True},
+                                      "modes": rep["modes"], "structure": S, "structure_text": STRUCT[S], "method": "cma-es from peaks" if cma else "adam, frequencies held at peaks", "seed": seed,
+                                      "budget": "equal wall time per structure (CMA-ES: Adam's fit time + Adam's extra gradient JIT share)", "budget_steps_or_evals": d["evals"]},
+                            "outcome": {"table_score": d["table"], "peaks_kept": d["kept"], "peaks_of": 16, "wall_s": d["wall_s"]}},
+                "source": f"Renat-table-v2 evidence/invdesign-2026-12-14/report-v4.json arm {arm}"})
+# shape discovery: the observation is the target's mesh (points and normals); the input a learner may use is the
+# target's name and its observed surface size; the outcome is the chosen program and its chamfer. Holdout: the last two.
+sh = ev.parent / "discovery-2026-12-14" / "shape.json"
+if sh.exists():
+    rep = json.loads(sh.read_text()); names = list(rep["targets"])
+    for tname, rec in rep["targets"].items():
+        for arm in ("G", "C"):
+            d = rec[arm]
+            out.append({"id": f"table-shape-discovery-{tname}-{arm}", "kind": "run", "origin": "simulation",
+                "task": "shape discovery: a field-language program for a surface the Table polygonized", "family": "table.discovery.shape",
+                "split": "holdout" if tname in names[-2:] else "train",
+                "rights": {**RIGHTS, "derived_from": ["Table's own field language and polygonizer; no third-party data"]},
+                "verification": {"status": "passed", "by": "the found law polygonized by the Table and compared to the target surface", "score": "symmetric chamfer distance, m"},
+                "payload": {"input": {"target": tname, "observation": {"kind": "mesh points and normals", "surface_points": rec["surface_points"], "polygonizer_res": 48},
+                                      "program_space": "4 primitives, single or pairs by union/intersection/subtraction (52 programs)", "method": "adam per program" if arm == "G" else "cma-es per program, equal wall time",
+                                      "selection": "fit + 2e-6 per literal"},
+                            "outcome": {"structure": d["structure"], "law": d["law"], "fit_loss": d["loss"], "chamfer_m": d["chamfer_m"]},
+                            "label_only": {"target_law": rec["target_law"], "note": "the hidden law that made the target: an answer, never an input"}},
+                "source": "Renat-table-v2 evidence/discovery-2026-12-14/shape.json"})
 for r in out:
     print(json.dumps(r, ensure_ascii=False, sort_keys=True))

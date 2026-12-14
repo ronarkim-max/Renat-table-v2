@@ -89,6 +89,8 @@ export function motionRequest(man: Manifest, node: NodeDoc, mesh: { vertices?: n
   const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60)))
   const dt = Math.fround(1 / hz), damp = Math.fround(Math.exp(-Number(p['damping'] ?? 0.5) / hz)), fl = motionFlags(man)
   const faces = mesh.faces?.flatMap(f => { const o: number[] = []; for (let q = 1; q + 1 < f.length; q++) o.push(f[0]!, f[q]!, f[q + 1]!); return o }) ?? []
+  // 0.1.43: a field living on the surface (renat_dsp::grow): `motion` is the state's law; drawn as each vertex risen
+  if (p['bodies'] === 'field' && man.ports.some(q => q.id === 'field_a')) return { src: motion, grow: { start: String(p['field_start'] ?? 'vec3(1.0, 0.0, 0.0)'), reach: Number(p['field_reach'] ?? 0), height: Number(p['field_height'] ?? 0.05), sub: Math.max(1, Math.round(Number(p['field_sub'] ?? 4))) }, positions: mesh.vertices.flat(), faces, dt, damp, hz, moving: false, rev: 0, bounce: 0, friction: 0 }
   return { src: motion, ...(ring ? { ring_field: ring } : {}), ...(solid ? { solid } : {}), bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), ...(spacing > 0 ? { spacing } : {}), moving: fl.moving, rev: fl.rev, positions: mesh.vertices.flat(), faces, dt, damp, hz, ...(p['bodies'] === 'soft' && !softWorld ? { soft: true, ...(String(p['pin'] ?? '').trim() ? { pin: String(p['pin']).trim() } : {}), stretch: Number(p['stretch'] ?? 0), limp: Number(p['limp'] ?? 0.5), pressure: Number(p['pressure'] ?? 0) } : {}), ...(softWorld ? { soft_world: true, things } : p['bodies'] === 'pieces' || p['bodies'] === 'whole' || worldMoves ? { rigid: true, ...(things && worldMoves ? { things } : p['bodies'] === 'whole' ? { things: [{ from: 0, count: mesh.vertices.length, bodies: 'whole', bounce: Number(p['bounce'] ?? 0.5), friction: Number(p['friction'] ?? 0), src: motion }] } : {}), ...(p['joints'] === 'balls' || p['joints'] === 'welds' || p['joints'] === 'hinges' ? { joints: p['joints'], reach: Number(p['reach'] ?? 0.05), ...(p['joints'] === 'hinges' ? { axis: String(p['hinge_axis'] ?? 'y') } : {}) } : {}) } : {}) }
 }
 
@@ -259,6 +261,21 @@ export class Engine {
     // 0.1.39: the world part of the body struck (held, as struck)
     const partOut = man.ports.some(q => q.id === 'struck_part') ? new Float64Array(n) : null
     if (partOut) centre['struck_part'] = partOut
+    // 0.1.43: a living field's channel means per control sample (held between steps)
+    if (p['bodies'] === 'field' && man.ports.some(q => q.id === 'field_a') && motion && mesh?.vertices?.length && n > 0) {
+      if (!this.motionProbe) throw new Error('a living field needs the Rust engine')
+      const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)
+      const sig = Array.from(motionSignals(out, n, rate, hz, motionFlags(man).moving))
+      const req = { cmd: 'motion_probe', ...motionRequest(man, node, mesh)!, from: 0, sig }
+      const rk = sha(JSON.stringify(req))
+      let r = this.motionMemo.get(rk)
+      if (!r) { r = this.motionProbe(req); this.motionMemo.set(rk, r); if (this.motionMemo.size > 8) this.motionMemo.delete(this.motionMemo.keys().next().value!) }
+      const m = (r as unknown as { field_means: number[] }).field_means ?? []
+      const fa = new Float64Array(n), fb = new Float64Array(n), fc = new Float64Array(n)
+      let at = -1
+      for (let c = 0; c < n; c++) { const k = Math.min(steps - 1, Math.floor((c / rate) * hz + 1e-9)); if (k >= 0 && 3 * k + 2 < m.length) at = k; if (at >= 0) { fa[c] = m[3 * at]!; fb[c] = m[3 * at + 1]!; fc[c] = m[3 * at + 2]! } }
+      return { hits, impact, field_a: fa, field_b: fb, field_c: fc }
+    }
     if ((!motion && !motionRequest(man, node, mesh)) || (!solid && !wantCentre) || !mesh?.vertices?.length || n === 0) return { hits, impact, ...centre, ...(man.ports.some(q => q.id === 'sounds') ? { sounds: { rate: 48000, left: new Float32Array(0), right: new Float32Array(0) } as unknown as Float64Array } : {}) }
     if (!this.motionProbe) throw new Error('collisions need the Rust engine (motion with a solid)')
     const hz = Math.max(1, Math.round(Number(p['motion_hz'] ?? 60))), steps = Math.floor((n / rate) * hz + 1e-9)

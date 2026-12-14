@@ -257,6 +257,24 @@ fn handle(req: &Value) -> Result<Value, String> {
                 if want { out["poses"] = json!(poses); out["every"] = json!(every); out["owner"] = json!(jw.owner); out["origin"] = json!(jw.origin.iter().flatten().collect::<Vec<_>>()); if let Some((v, f)) = &jw.solid_mesh { out["solid_mesh"] = json!({ "vertices": v, "faces": f }) } if let Some(pl) = jw.plane { out["floor"] = json!(pl) } }
                 return Ok(out)
             }
+            if req["grow"].is_object() {
+                // a field living on the surface (mesh_view 0.1.43, renat_dsp::grow): the motion is the state's law
+                let g = &req["grow"];
+                let start = renat_ir::compile_motion(g["start"].as_str().unwrap_or("vec3(1.0, 0.0, 0.0)")).map_err(|e| format!("field_start at {}: {}", e.at, e.message))?;
+                let mut gw = renat_dsp::grow::Grow::new(&rest, &faces, &start, g["reach"].as_f64().unwrap_or(0.0) as f32, dt, g["sub"].as_u64().unwrap_or(4) as u32)?;
+                let height = g["height"].as_f64().unwrap_or(0.05) as f32;
+                let every = ((1.0 / (30.0 * dt)).round() as usize).max(1);
+                let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
+                let (mut means, mut frames) = (Vec::with_capacity(sig.len()), Vec::new());
+                for (k, s) in sig.iter().enumerate() {
+                    means.extend(gw.step(&e, std::slice::from_ref(s)));
+                    if want && k % every == 0 { frames.extend(gw.positions(height)) }
+                }
+                let z = vec![0u32; sig.len()];
+                let mut out = json!({ "hits": z, "impact": vec![0f32; sig.len()], "centre": means.iter().flatten().collect::<Vec<_>>(), "field_means": means.iter().flatten().collect::<Vec<_>>() });
+                if want { out["soft_frames"] = json!(frames); out["every"] = json!(every) }
+                return Ok(out)
+            }
             if req["soft"].as_bool() == Some(true) {
                 // the whole form as one soft body (renat_dsp::soft, Jolt): the same force, solid and answers
                 if renat_ir::uses_neighbours(&e) { return Err("a soft form holds together by itself: its force is of p, v, t, s, r (not l)".into()) }
@@ -394,7 +412,7 @@ fn handle(req: &Value) -> Result<Value, String> {
                 return Ok(json!({ "src": renat_ir::source_with(&e, &lits, motion) }))
             }
             let (f, lits) = renat_ir::jax_fn(&e, req["name"].as_str().unwrap_or("law"));
-            Ok(json!({ "py": f, "prelude": renat_ir::JAX_PRELUDE, "literals": lits }))
+            Ok(json!({ "py": f, "prelude": renat_ir::JAX_PRELUDE, "literals": lits, "info": renat_ir::literal_info(&e) }))
         }
         "field" | "field_eval" => {
             let ty = if req["type"].as_str() == Some("f") { renat_ir::Ty::F } else { renat_ir::Ty::V3 };
