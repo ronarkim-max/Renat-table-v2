@@ -31,6 +31,15 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   "host: $($launch -replace 'k=[\w-]+', 'k=(hidden)')"
   $url = $launch + "#film=$($q[1]),$($q[2]),$($q[3])"
   if ($q.Count -gt 4) { $url += ',' + ($q[4..($q.Count - 1)] -join ',') } # e.g. blur=8 (instants averaged per frame), tracer=kernel:mega
+  # GPU time-sharing with RENAT AI (its runner on this PC, tested 12-15): pause its queue and free its VRAM before
+  # filming; its running job is never killed (acquire waits for it). The hold is released however filming ends (a
+  # forgotten hold would stop their queue for 6 h). No script = no AI runner here: film as before. (AI team's
+  # proposal 5ac3e7b on claude/ai-gpu-hold, with the release made unconditional.)
+  $hold = 'C:\Users\User\AI-Work\renat-pc\gpu-hold.ps1'
+  if (Test-Path $hold) { 'gpu-hold:'; & powershell -NoProfile -ExecutionPolicy Bypass -File $hold acquire -WaitMinutes 300 -FreeMiB 4000; "gpu-hold acquire exit: $LASTEXITCODE" }
+  try {
+  # the hardware state filmed under (a speed measurement on the real GPU, not the software check)
+  try { 'gpu at start:'; & nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader } catch {}
   $t0 = Get-Date
   $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru
   $film = $null
@@ -56,5 +65,8 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   Start-Sleep -Seconds 1
   Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
   'profile removed:'; -not (Test-Path $prof)
+  } finally {
+    if (Test-Path $hold) { & powershell -NoProfile -ExecutionPolicy Bypass -File $hold release }
+  }
 } *>&1 | Out-File -Encoding utf8 (Join-Path $dir 'film.log')
 'done' | Out-File -Encoding utf8 (Join-Path $dir 'film.done')

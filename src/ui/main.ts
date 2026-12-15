@@ -1271,6 +1271,17 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   }
   return { step: a, vertices: P.bodies, position_err: dp, state_err: dr, lift, path: el.__studioPath ?? null }
 }
+// for browser checks: one raster and one path traced frame of a studio view at the drawn instant (the same work state
+// and laws: V2-IMPL-71), as PNG data URLs, and what the trace cost
+;(window as any).__renatTraceCheck = async (node: string, width: number, height: number, samples: number) => {
+  const el = [...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node) as any
+  const sr = el?.__studio as StudioRenderer | undefined
+  if (!sr || !el.__studioArgs) return null
+  const [yaw, pitch, tint, scale] = el.__studioArgs
+  const raster = await sr.capture(yaw, pitch, tint, scale, width, height, 'image/png')
+  const traced = await sr.trace(yaw, pitch, tint, scale, width, height, samples, 'image/png')
+  return { raster, traced, times: sr.traceTimes }
+}
 // for browser checks: film the n-th mesh lane at another rate or size than the button's
 ;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number, blur = 1, keepFrames = true) =>
   filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height, blur, keepFrames)

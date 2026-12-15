@@ -61,6 +61,22 @@ try:
         if all(shots):
             if out: Path(out).parent.mkdir(parents=True, exist_ok=True)
             for k, im in enumerate(shots): im.save(Path(out).with_name(f"field-state-{k}.png") if out else f"/tmp/field-state-{k}.png")
+        if "--trace" in sys.argv:
+            # a path traced frame of the same instant reads the same state and laws (V2-IMPL-71): its picture follows
+            # the raster's (luminance correlation over a coarse grid; before, a law of r.y traced as if r.y = 0)
+            t0 = time.time()
+            tr = pg.evaluate(f"() => window.__renatTraceCheck({json.dumps(node)}, 240, 160, 8)")
+            ims = {k: Image.open(io.BytesIO(__import__('base64').b64decode(tr[k].split(',')[1]))).convert("L").resize((48, 32)) for k in ("raster", "traced")} if tr else None
+            def corr(a, b):
+                A, B = list(a.getdata()), list(b.getdata()); ma, mb = sum(A) / len(A), sum(B) / len(B)
+                num = sum((x - ma) * (y - mb) for x, y in zip(A, B)); den = (sum((x - ma) ** 2 for x in A) * sum((y - mb) ** 2 for y in B)) ** 0.5
+                return num / den if den else 0.0
+            c = corr(ims["raster"], ims["traced"]) if ims else None
+            check("a path traced frame of the same instant follows the raster frame (the same r, the same laws): luminance correlation > 0.6",
+                  c is not None and c > 0.6, {"correlation": c, "seconds": round(time.time() - t0, 1), "times": tr and tr.get("times")})
+            if tr:
+                for k in ("raster", "traced"):
+                    Image.open(io.BytesIO(__import__('base64').b64decode(tr[k].split(',')[1]))).save(Path(out).with_name(f"trace-{k}.png") if out else f"/tmp/trace-{k}.png")
         why = pg.evaluate(f"() => {lane}?.querySelector('.why')?.textContent ?? ''")
         bad = [e for e in errors if re.search(r"WGSL|shader|GPUValidation|Error", e)]
         check("no page, shader or validation error", not bad and not why, {"errors": bad[:5], "lane": why})

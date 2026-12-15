@@ -677,9 +677,9 @@ export class StudioRenderer {
     const inc = helpers ? [this.noiseCode] : []
     const t = this.surfT, s = this.surfS
     // a law that reads r (the field living on the form, V2-IMPL-70) gets it per vertex, interpolated like p; the
-    // floor and a solid have no field (r = 0); the path tracer takes two uv channels only, three of their four
-    // numbers are the rest position, so a traced frame carries r.x (the channel that lifts the form) and r.y = r.z = 0
-    const takesR = (f: string) => /, r: vec3f\)/.test(f.slice(0, f.indexOf('{'))), r = tag === 'floor' || tag === 'solid' ? vec3(0, 0, 0) : tag.startsWith('trace') ? vec3(uv(1).y, 0, 0) : attribute('fieldr', 'vec3')
+    // floor and a solid have no field (r = 0). The path tracer reads the same attributes (V2-IMPL-71: its material
+    // graphs read custom attributes), so a traced frame sees all of r, as the raster one does
+    const takesR = (f: string) => /, r: vec3f\)/.test(f.slice(0, f.indexOf('{'))), r = tag === 'floor' || tag === 'solid' ? vec3(0, 0, 0) : attribute('fieldr', 'vec3')
     const args = (f: string, q: any) => takesR(f) ? { p: q, n, t, s, r } : { p: q, n, t, s }
     const colourNode = c ? vec4((wgslFn(c.fn, inc) as any)(args(c.fn, p)), 1) : null
     let normal: any = null
@@ -836,31 +836,31 @@ export class StudioRenderer {
       const positions = this.boundPos ? await this.readBack(this.boundPos, count) : (this.geo.getAttribute('position').array as Float32Array).slice()
       const normals = this.boundNrm ? await this.readBack(this.boundNrm, count) : (this.geo.getAttribute('normal').array as Float32Array).slice()
       const ix = this.geo.getIndex()
-      // the form's material for the tracer: the same, its surface law reading the rest position from the uv channels
-      // (made once per law and kept: a new material is a new graph, and every new graph recompiles the tracer's
-      // kernels — a film frame each)
+      // the form's material for the tracer: the same laws on the same attributes as the raster studio (rest position,
+      // rest normal, field state: the tracer packs them per vertex, V2-IMPL-71) — made once per law and kept: a new
+      // material is a new graph, and every new graph recompiles the tracer's kernels (a film frame each)
       let material: THREE.Material = this.mat
       if (this.formLaw.colour || this.formLaw.bump || this.formEmit) {
         const key = `${this.formLaw.colour}\n${this.formLaw.bump}\n${this.formEmit}`
         if (this.traceMatKey !== key) {
           const m = (this.mat as any).clone() as any
-          const rp = vec3(uv().x, uv().y, uv(1).x)
-          const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, rp, normalLocal, normalLocal, false)
+          const rp = attribute('restp', 'vec3'), rn = attribute('restn', 'vec3')
+          const nodes = this.lawNodes('trace', this.formLaw.colour, this.formLaw.bump, rp, rn, normalLocal, false)
           m.colorNode = nodes.colour; m.normalNode = nodes.normal; m.vertexColors = false
-          m.emissiveNode = this.formEmit ? this.lawNodes('traceemit', this.formEmit, null, rp, normalLocal, normalLocal, false).colour.xyz : null
+          m.emissiveNode = this.formEmit ? this.lawNodes('traceemit', this.formEmit, null, rp, rn, normalLocal, false).colour.xyz : null
           this.traceMat?.dispose(); this.traceMat = m; this.traceMatKey = key
         }
         for (const k of ['roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) (this.traceMat as any)[k] = (this.mat as any)[k]
         material = this.traceMat!
       }
-      // a world's parts (0.1.35): each its own material, its laws reading the rest position from the uv channels too
+      // a world's parts (0.1.35): each its own material, its laws reading the same attributes
       const groups = this.geo.groups.length ? this.geo.groups.map(g => ({ start: g.start, count: g.count, materialIndex: g.materialIndex ?? 0 })) : null
       const materials = groups ? [material, ...this.partMats.map((pm, k) => this.traceMaterialOf(pm, k + 1))] : material
       // the work's colour per vertex (its `colour` expression, written by the GPU pass): traced as drawn (a traced
       // frame showed the form grey)
       const colours = !this.vertexColours ? null : this.boundCol ? await this.readBack(this.boundCol, count) : ((this.geo.getAttribute('color') as THREE.BufferAttribute | undefined)?.array as Float32Array | undefined)?.slice() ?? null
       const fieldr = this.boundField ? await this.readBack(this.boundField, count) : null
-      form = { positions, normals, colours, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, fieldr, material: materials, groups }
+      form = { positions, normals, colours, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, restNormals: this.restNrm!.array as Float32Array, fieldr, material: materials, groups }
     }
     const T2 = performance.now()
     const meshes: THREE.Mesh[] = []
@@ -884,18 +884,18 @@ export class StudioRenderer {
     this.traceTimes = { raster: Math.round(T1 - T0), read: Math.round(T2 - T1), scene: L?.build ?? 0, samples: L?.samples ?? 0, denoise: L?.denoise ?? 0, finish: Math.round(T3 - T2 - (L ? L.ms + L.build : 0)), image: Math.round(performance.now() - T3) }
     return url
   }
-  /** a part's material for the tracer: itself, or (with a law) a copy whose law reads the rest position from the uv
-   *  channels — kept per law, as the form's is (a new graph recompiles the tracer's kernels) */
+  /** a part's material for the tracer: itself, or (with a law) a copy whose laws read the attributes the raster part
+   *  reads — kept per law, as the form's is (a new graph recompiles the tracer's kernels) */
   private traceMaterialOf(pm: { mat: any; key: string; law: { colour: string | null; bump: string | null; emission: string | null } }, k: number): THREE.Material {
     if (!pm.law.colour && !pm.law.bump && !pm.law.emission) return pm.mat
     let t = this.partTrace.get(k)
     if (!t || t.key !== pm.key) {
       t?.mat.dispose()
       const m = pm.mat.clone()
-      const rp = vec3(uv().x, uv().y, uv(1).x)
-      const nodes = this.lawNodes(`tracepart${k}`, pm.law.colour, pm.law.bump, rp, normalLocal, normalLocal, false)
+      const rp = attribute('restp', 'vec3'), rn = attribute('restn', 'vec3')
+      const nodes = this.lawNodes(`tracepart${k}`, pm.law.colour, pm.law.bump, rp, rn, normalLocal, false)
       m.colorNode = nodes.colour; m.normalNode = nodes.normal
-      m.emissiveNode = pm.law.emission ? this.lawNodes(`traceemit${k}`, pm.law.emission, null, rp, normalLocal, normalLocal, false).colour.xyz : null
+      m.emissiveNode = pm.law.emission ? this.lawNodes(`traceemit${k}`, pm.law.emission, null, rp, rn, normalLocal, false).colour.xyz : null
       t = { key: pm.key, mat: m }; this.partTrace.set(k, t)
     }
     for (const q of ['color', 'roughness', 'metalness', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'sheen', 'sheenRoughness', 'sheenColor', 'iridescence']) { const v = pm.mat[q]; if (v?.isColor) (t.mat as any)[q].copy(v); else if (v !== undefined) (t.mat as any)[q] = v }

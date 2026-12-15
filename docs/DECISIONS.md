@@ -1150,3 +1150,26 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   exactly, studio path GPU (shared buffers), the picture changes, no shader/page error, the work unchanged.
   Evidence `evidence/field-state-2026-12-15/`. Living Skin `STATE=1`: colour and glow from its matter r.y (the drone);
   the first version kept as it was. Hardware speed: on the PC GPU when it is free.
+
+### V2-IMPL-71 (2026-12-16) — The final render reads the same state as the live view: custom attributes in the path tracer
+- Problem (V2-IMPL-70's stated limit, and a quieter one): three-gpu-pathtracer 0.0.31's material graphs read only
+  uv, uv1 and color, so the traced form carried its rest position in uv lanes and r.x in the one spare lane — a law
+  of r.y or r.z traced as if they were 0 — and the traced laws read the *current* normal where the raster studio
+  reads the rest normal (restn). Live view and final render differed in state and in law.
+- Found in the tracer itself: its BVH data already packs any vertex attribute it is told of, per vertex, interpolated
+  at a hit, defaulting to 0 on geometry without it; only the material-graph builder did not expose them (an upstream
+  TODO asks for exactly this). Upstream main (cloned 12-16) has no such change or branch.
+- Fix, shaped for upstream (scripts/vendor-patches.ts, applied when the UI is bundled; it names version 0.0.31 and
+  the exact text it replaces, and stops the build if either differs): a `customAttributes` list on the path tracer;
+  the BVH data packs those (vec4f); a material's attribute(name) at a hit reads them. RENAT's tracer names restp,
+  restn, fieldr, and the traced materials use the same laws on the same attributes as the raster ones. The uv
+  packing is deleted (and with it computeTangents on every traced frame: no uv, a zero tangent; the laws set their
+  normals). No copy beyond what the tracer stores anyway; full float32.
+- Checked on software WebGPU (functional only): Living Skin STATE=1 (colour and glow from r.y), one instant, raster
+  vs path traced (240×160, 8 spp + OIDN): luminance correlation 0.997; same pattern and glow (evidence
+  `evidence/trace-state-2026-12-16/`). Under the old packing that law read r.y = 0 (a uniform skin) — inferred from
+  the code, not re-rendered. Hardware cost: on the PC GPU (films now take the AI team's GPU-HOLD, below).
+- GPU sharing in practice: scripts/windows/film.ps1 takes the AI team's gpu-hold.ps1 (their live test 12-15: queue
+  paused, running job never killed, VRAM back to the desktop baseline, queue resumed) before filming and releases it
+  in a finally block whatever happens (their proposal 5ac3e7b, release made unconditional), and logs the GPU state
+  filmed under.

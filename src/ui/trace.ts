@@ -8,8 +8,9 @@
  *
  * Not a second scene description: the trace scene is assembled from the studio's objects each frame. Only what the
  * tracer cannot read is restated: the form's drawn positions (they live in GPU buffers RENAT's compute writes) are
- * read back, and its rest position (the coordinates its surface laws read) goes in the two uv channels the tracer
- * keeps; the environment is turned from the PMREM the raster studio samples into the equirect image the tracer
+ * read back, and what its surface laws read (rest position and normal, the field's state) goes as the same named
+ * attributes, packed per vertex by the tracer (its material graphs read custom attributes: scripts/vendor-patches.ts);
+ * the environment is turned from the PMREM the raster studio samples into the equirect image the tracer
  * samples.
  */
 import * as THREE from 'three/webgpu'
@@ -17,9 +18,12 @@ import { vec3, vec4, uv, pmremTexture, Fn, float } from 'three/tsl'
 import { WebGPUPathTracer, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu'
 import { initUNetFromURL } from 'oidn-webgpu'
 
+// the attributes its material graphs may read (scripts/vendor-patches.ts adds this to three-gpu-pathtracer 0.0.31)
+declare module 'three-gpu-pathtracer/webgpu' { interface WebGPUPathTracer { customAttributes: string[] } }
+
 export type TraceParts = {
   /** the form as drawn now: positions and normals (3 floats per vertex), faces, rest positions */
-  form: { positions: Float32Array; normals: Float32Array; colours?: Float32Array | null; index: Uint32Array | null; rest: Float32Array; fieldr?: Float32Array | null; material: THREE.Material | THREE.Material[]; groups?: { start: number; count: number; materialIndex: number }[] | null } | null
+  form: { positions: Float32Array; normals: Float32Array; colours?: Float32Array | null; index: Uint32Array | null; rest: Float32Array; restNormals: Float32Array; fieldr?: Float32Array | null; material: THREE.Material | THREE.Material[]; groups?: { start: number; count: number; materialIndex: number }[] | null } | null
   /** other meshes as they are (the solid, the floor with its own law) */
   meshes: THREE.Mesh[]
   lights: THREE.Light[]
@@ -43,6 +47,7 @@ export class StudioTracer {
     this.renderer = renderer
     this.pt = new WebGPUPathTracer(renderer)
     this.pt.stableNoise = true          // the same image for the same frame
+    this.pt.customAttributes = ['restp', 'restn', 'fieldr'] // read by the surface laws (scripts/vendor-patches.ts)
     this.pt.renderDelay = 0; this.pt.fadeDuration = 0; this.pt.minSamples = 1
     this.pt.dynamicLowRes = false; this.pt.adaptiveFrameBudget = false
     this.pt.renderToCanvas = true
@@ -100,9 +105,10 @@ export class StudioTracer {
       const f = parts.form, g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(f.positions, 3))
       g.setAttribute('normal', new THREE.BufferAttribute(f.normals, 3))
-      const n = f.positions.length / 3, uv0 = new Float32Array(n * 2), uv1 = new Float32Array(n * 2)
-      for (let i = 0; i < n; i++) { uv0[2 * i] = f.rest[3 * i]!; uv0[2 * i + 1] = f.rest[3 * i + 1]!; uv1[2 * i] = f.rest[3 * i + 2]!; uv1[2 * i + 1] = f.fieldr ? f.fieldr[3 * i]! : 0 }
-      g.setAttribute('uv', new THREE.BufferAttribute(uv0, 2)); g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2))
+      // what the surface laws read, as the raster studio has them: rest position and normal, the field's state
+      // (all of r; zero where no field lives) — packed per vertex by the tracer (customAttributes), not into uv lanes
+      g.setAttribute('restp', new THREE.BufferAttribute(f.rest, 3)); g.setAttribute('restn', new THREE.BufferAttribute(f.restNormals, 3))
+      g.setAttribute('fieldr', new THREE.BufferAttribute(f.fieldr ?? new Float32Array(f.positions.length), 3))
       if (f.index) g.setIndex(new THREE.BufferAttribute(f.index, 1))
       for (const q of f.groups ?? []) g.addGroup(q.start, q.count, q.materialIndex)
       if (f.colours) g.setAttribute('color', new THREE.BufferAttribute(f.colours, 3))
