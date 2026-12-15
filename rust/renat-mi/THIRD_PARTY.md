@@ -9,7 +9,8 @@
   no hardware designs, panel art or firmware drivers (those are under other licences in the original repositories).
 - Changed: `stmlib/utils/random.h` and `random.cc` — the generator's state is `thread_local` (marked `RENAT:`);
   `plaits/dsp/fm/algorithms.h` — its declarations of explicit specializations skipped under MSVC (marked `RENAT:`;
-  MSVC reads them as definitions). For MSVC, `shim/msvc_compat.h` is forced into every file (GCC's __attribute__
+  MSVC reads them as definitions); `plaits/resources.cc`, `rings/resources.cc` — the empty, never-read pointer tables get
+  one null entry under MSVC (marked `RENAT:`; MSVC refuses empty arrays). For MSVC, `shim/msvc_compat.h` is forced into every file (GCC's __attribute__
   as an empty macro). Everything else is unchanged; our glue is `shim/shim.cpp` (per-voice random state, zeroed instances, 24-sample
   block buffering, Rings' out/aux as sum and difference).
 

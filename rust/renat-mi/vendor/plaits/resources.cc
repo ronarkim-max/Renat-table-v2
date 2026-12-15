@@ -4030,6 +4030,9 @@ const int16_t* const lookup_table_i16_table[] = {
 
 
 const int32_t* const lookup_table_i32_table[] = {
+#ifdef _MSC_VER
+  0,  // RENAT: MSVC refuses an empty array (C2466); this table is never read
+#endif
 };
 
 const int8_t lut_lpc_excitation_pulse[] = {

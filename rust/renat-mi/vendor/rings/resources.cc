@@ -37,11 +37,17 @@ namespace rings {
 
 
 const int16_t* lookup_table_int16_table[] = {
+#ifdef _MSC_VER
+  0,  // RENAT: MSVC refuses an empty array (C2466); this table is never read
+#endif
 };
 
 
 
 const uint32_t* lookup_table_uint32_table[] = {
+#ifdef _MSC_VER
+  0,  // RENAT: MSVC refuses an empty array (C2466); this table is never read
+#endif
 };
 
 const float lut_sine[] = {
