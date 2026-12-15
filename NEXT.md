@@ -1,5 +1,8 @@
 # 현재 작업 — 2026-12-09
 
+## 2026-12-15 — Skydive·JARVIS 초월 공동 창작 인터페이스
+[공동 계획 정본](https://github.com/ronarkim-max/Renat-table-v2/blob/main/docs/EMBODIED_CO_CREATION.md) 및 [AI 책임](https://github.com/ronarkim-max/RENAT-AI/blob/main/research/development-plan/EMBODIED_INTERACTION.md) 적용. 기존 World Graph/ABI/Islands/Act/ACS/LCE를 재사용해 일반 웹캠·마이크부터 시간·공간·의도 융합, 가역 실시간 공동 편집, 창작 도구 발명까지 수직 검증한다. 기존 표현/품질/공통 IR 연구 병행, 최신 개발 HEAD/로컬 작업 보존. 외부 통합 구현 최대 흡수·실질 융합·중복 제거·극한 경량화. 새 설치·비용·학습·권한·코드 병합 승인 아님.
+
 ## 2026-12-14 — 현행 공동 연구·실행 방향
 [공동 실행 계획](https://github.com/ronarkim-max/Renat-table-v2/blob/main/docs/CREATIVE_INTELLIGENCE_EXECUTION.md)을 AGENTS와 함께 적용. 최신 개발 HEAD/로컬 실행을 확인하고 기존 작품·실험을 보존한다. AI 팀과 World Graph 관측 및 연속/이산 역설계의 실제 경계를 협의하고 Faust/JAX 등 기존 구현을 작은 서브그래프에서 검증. 정밀 관측, 다중 객체/물리/신호의 표현 제약, 전문 음향과 전체 매체 품질, 비현실적·실험적 창작까지 병행 개선. 기존 fmath/실행 계약 재사용, 별도 정본/엔진 금지. GPU 충돌 조율 및 승인 경계 유지. 아래 기존 작업은 폐기하지 않으며 충돌 시 최신 지시 우선.
 
