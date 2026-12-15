@@ -195,6 +195,9 @@ class Algorithms {
   DISALLOW_COPY_AND_ASSIGN(Algorithms);
 };
 
+// RENAT: MSVC reads these declarations of explicit specializations as definitions without an initializer (C2737);
+// they are only declarations (the definitions are in algorithms.cc), so MSVC builds without them
+#ifndef _MSC_VER
 /* static */
 template<> const uint8_t Algorithms<4>::opcodes_[][4];  // From DX100
 
@@ -206,6 +209,7 @@ template<> const uint8_t Algorithms<6>::opcodes_[][6];  // From DX7
 
 /* static */
 template<> const Algorithms<6>::RendererSpecs Algorithms<6>::renderers_[];
+#endif
 
 }  // namespace fm
 

@@ -7,8 +7,10 @@
   stmlib's licence is in `vendor/stmlib/LICENSE`.
 - Only the DSP code (plaits/dsp, plaits/resources, rings/dsp, rings/resources, stmlib/dsp, stmlib/utils) is included —
   no hardware designs, panel art or firmware drivers (those are under other licences in the original repositories).
-- Changed: `stmlib/utils/random.h` and `random.cc` — the generator's state is `thread_local` (marked `RENAT:`).
-  Everything else is unchanged; our glue is `shim/shim.cpp` (per-voice random state, zeroed instances, 24-sample
+- Changed: `stmlib/utils/random.h` and `random.cc` — the generator's state is `thread_local` (marked `RENAT:`);
+  `plaits/dsp/fm/algorithms.h` — its declarations of explicit specializations skipped under MSVC (marked `RENAT:`;
+  MSVC reads them as definitions). For MSVC, `shim/msvc_compat.h` is forced into every file (GCC's __attribute__
+  as an empty macro). Everything else is unchanged; our glue is `shim/shim.cpp` (per-voice random state, zeroed instances, 24-sample
   block buffering, Rings' out/aux as sum and difference).
 
 MIT licence (as in each file): Permission is hereby granted, free of charge, to any person obtaining a copy of this
