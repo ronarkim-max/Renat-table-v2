@@ -18,7 +18,7 @@ fn main() {
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     // MSVC (the PC's engine): M_PI is behind _USE_MATH_DEFINES, and the GCC attribute stmlib writes means nothing to
     // cl — shim/msvc_compat.h, forced in, makes it an empty macro (cl's /D takes no function-like macro)
-    if msvc { b.define("_USE_MATH_DEFINES", None).flag("/FIshim/msvc_compat.h").flag("/FIcstdio").flag("/FIcmath").flag("/EHsc"); } else { b.flag("-include").flag("cstdio").flag("-include").flag("cmath").flag("-fno-fast-math"); }
+    if msvc { b.define("_USE_MATH_DEFINES", None).flag(&format!("/FI{}", Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("shim").join("msvc_compat.h").display())).flag("/FIcstdio").flag("/FIcmath").flag("/EHsc"); } else { b.flag("-include").flag("cstdio").flag("-include").flag("cmath").flag("-fno-fast-math"); }
     for f in &files { b.file(f); }
     b.file("shim/shim.cpp");
     b.compile("renat_mi");
