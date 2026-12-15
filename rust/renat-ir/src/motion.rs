@@ -819,7 +819,10 @@ mod tests {
         assert!(compile_motion("-p * 4 - v * 0.5").is_ok());
         assert!(compile_motion("p + n").unwrap_err().message.contains("p, v, r, l, t"));
         assert!(compile_motion("length(v)").unwrap_err().message.contains("needed"));
-        assert!(crate::compile("p + r", crate::Ty::V3).is_err(), "r is a motion's name only");
+        // r is one name with one meaning (V2-IMPL-70): a surface law reads the state of the field living there too;
+        // l (the neighbour term) stays a motion's
+        assert!(crate::compile("p + r", crate::Ty::V3).is_ok());
+        assert!(crate::compile("p + l", crate::Ty::V3).is_err(), "l is a motion's name only");
     }
 
     #[test]
