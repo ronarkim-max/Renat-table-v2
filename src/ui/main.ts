@@ -4,6 +4,8 @@
  *   intent (top line) · direct manipulation (stage scrubbing, value scrubbing, mesh view) · structure (graph, code)
  */
 import { BodyTracker, BODY_CHANNELS, type BodyChannel, type BodySample } from '../core/body.ts'
+import { HandTracker, HAND_CHANNELS, type HandSample } from '../core/hand.ts'
+import { handLandmarker, handFrame, handsOfImages } from './hands.ts'
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
@@ -1272,6 +1274,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
   }
   return { step: a, vertices: P.bodies, position_err: dp, state_err: dr, lift, path: el.__studioPath ?? null }
 }
+// for browser checks: still images through the hand model and tracker the camera uses
+;(window as any).__renatHands = (urls: string[], prefer?: ('GPU' | 'CPU')[]) => handsOfImages(urls, prefer)
 // for browser checks: one raster and one path traced frame of a studio view at the drawn instant (the same work state
 // and laws: V2-IMPL-71), as PNG data URLs, and what the trace cost
 ;(window as any).__renatTraceCheck = async (node: string, width: number, height: number, samples: number) => {
@@ -3231,7 +3235,7 @@ async function placeTakes(takes: { data: Float32Array; rate: number; label: stri
 // sensor → work: the camera as the body's control takes (src/core/body.ts: where movement is, how much, how spread,
 // which way, brightness), 60 per second; while the piece plays, the takes marked live play the camera itself
 const CAM_HZ = 60
-let cam: { stream: MediaStream; video: HTMLVideoElement; t: number[]; ch: Record<BodyChannel, number[]>; stop: boolean; pushedAt: number } | null = null
+let cam: { stream: MediaStream; video: HTMLVideoElement; t: number[]; ch: Record<BodyChannel, number[]>; hand: Record<string, number[]>; stop: boolean; pushedAt: number } | null = null
 async function startCamera() {
   const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } })
   const video = document.createElement('video')
@@ -3240,17 +3244,24 @@ async function startCamera() {
   const W = 64, H = 48, cv = document.createElement('canvas'); cv.width = W; cv.height = H
   const g = cv.getContext('2d', { willReadFrequently: true })!
   const body = new BodyTracker(W, H), y = new Float32Array(W * H)
-  const c = { stream, video, t: [] as number[], ch: Object.fromEntries(BODY_CHANNELS.map(b => [b[0], [] as number[]])) as Record<BodyChannel, number[]>, stop: false, pushedAt: 0 }
+  const c = { stream, video, t: [] as number[], ch: Object.fromEntries(BODY_CHANNELS.map(b => [b[0], [] as number[]])) as Record<BodyChannel, number[]>, hand: Object.fromEntries(HAND_CHANNELS.map(n => [n, [] as number[]])) as Record<string, number[]>, stop: false, pushedAt: 0 }
   cam = c
+  // hands (MediaPipe, served with the page): fingers, two hands, roll, pinch — when the model loads; the body's
+  // whole-image channels go on either way
+  const hl = await handLandmarker(), hands = new HandTracker()
+  if (!hl) toast('손 모델을 쓸 수 없어 몸 전체 움직임만 기록합니다', true)
   const frame = (now: number) => {
     if (c.stop) return
     g.drawImage(video, 0, 0, W, H)
     const px = g.getImageData(0, 0, W, H).data
     for (let i = 0; i < y.length; i++) y[i] = (0.2126 * px[i * 4]! + 0.7152 * px[i * 4 + 1]! + 0.0722 * px[i * 4 + 2]!) / 255
     const b = body.frame(y, now / 1000)
+    let hs: HandSample | null = null
+    if (hl) { try { hs = handFrame(hl, hands, video, now) } catch { hs = null } }
     c.t.push(now / 1000)
     for (const [k] of BODY_CHANNELS) c.ch[k].push(b[k])
-    pushBody(c, b, now)
+    for (const n of HAND_CHANNELS) c.hand[n]!.push(hs?.[n] ?? 0)
+    pushBody(c, b, hs, now)
     next()
   }
   const next = () => ('requestVideoFrameCallback' in video ? (video as any).requestVideoFrameCallback((n: number) => frame(n)) : requestAnimationFrame(frame))
@@ -3262,15 +3273,14 @@ async function startCamera() {
  * 1) plays this frame's value — the audio thread's sensor ring, one value per control sample since the last frame
  * (at most a quarter second: a stall does not pile up delay). The rest keep their recordings.
  */
-function pushBody(c: NonNullable<typeof cam>, b: BodySample, now: number) {
+function pushBody(c: NonNullable<typeof cam>, b: BodySample, h: HandSample | null, now: number) {
   const plan = playingPlan
   if (!audio || !view || !plan?.live_inputs?.length) { c.pushedAt = now; return }
   const n = Math.max(1, Math.min(Math.ceil(plan.control_hz / 4), Math.round(((now - (c.pushedAt || now - 1000 / CAM_HZ)) / 1000) * plan.control_hz)))
   c.pushedAt = now
   for (const l of plan.live_inputs as { node: string; gain: number }[]) {
     const nd = view.content.nodes[l.node], src = String(nd?.params['source'] ?? '')
-    if (!src.startsWith('body.')) continue
-    const v = b[src.slice(5) as BodyChannel]
+    const v = src.startsWith('body.') ? b[src.slice(5) as BodyChannel] : src.startsWith('hand.') && h ? h[src.slice(5)] : undefined
     if (v === undefined) continue
     audio.node.port.postMessage({ type: 'live-ext', node: l.node, port: 'out', values: new Float64Array(n).fill(l.gain * v) })
   }
@@ -3297,7 +3307,14 @@ async function stopCamera() {
   // the body's channels as takes, each saying which it is (source body.<name>): one command, one undo step
   const names: Record<BodyChannel, string> = { presence: '움직임 확실도', energy: '움직임 양', cx: '좌우 위치', cy: '높이', spread: '퍼짐', dx: '좌우 속도', dy: '상하 속도', light: '밝기' }
   const sec = ((c.t.at(-1)! - c.t[0]!)).toFixed(1)
-  await placeTakes(BODY_CHANNELS.map(([k]) => ({ data: evenly(c.t, c.ch[k], CAM_HZ), rate: CAM_HZ, label: `몸 ${names[k]} ${sec}s`, domain: 'control' as const, source: `body.${k}` })), '몸 넣기')
+  // hands: the channels that moved while a hand was seen (a hand never shown adds no takes)
+  const handTakes = HAND_CHANNELS.filter(n => {
+    const v = c.hand[n]!, side = n.startsWith('l.') ? 'l' : n.startsWith('r.') ? 'r' : null
+    const seen = side ? c.hand[`${side}.present`]!.some(x => x > 0.5) : c.hand['l.present']!.some((x, i) => x > 0.5 && c.hand['r.present']![i]! > 0.5)
+    return seen && Math.max(...v) - Math.min(...v) > 1e-3
+  })
+  await placeTakes([...BODY_CHANNELS.map(([k]) => ({ data: evenly(c.t, c.ch[k], CAM_HZ), rate: CAM_HZ, label: `몸 ${names[k]} ${sec}s`, domain: 'control' as const, source: `body.${k}` })),
+    ...handTakes.map(n => ({ data: evenly(c.t, c.hand[n]!, CAM_HZ), rate: CAM_HZ, label: `손 ${n} ${sec}s`, domain: 'control' as const, source: `hand.${n}` }))], '몸 넣기')
 }
 $('camera').onclick = () => (cam ? stopCamera() : startCamera()).catch(e => { toast(`카메라를 쓰지 못했습니다: ${e.message}`, true); cam?.stream.getTracks().forEach(t => t.stop()); cam = null; $('camera').setAttribute('aria-pressed', 'false'); $('camera').textContent = '카메라' })
 $('record').onclick = () => (rec ? stopRecording() : startRecording()).catch(e => { toast(`녹음하지 못했습니다: ${e.message}`, true); rec = null; $('record').setAttribute('aria-pressed', 'false'); $('record').textContent = '녹음' })

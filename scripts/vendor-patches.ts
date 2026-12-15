@@ -95,6 +95,19 @@ function customAttribute( kernelBuilder, name ) {
 // the vertex tangent, or one derived from the triangle's uvs when missing`],
     ],
   },
+  // @mediapipe/tasks-vision 1.4.0 (Apache-2.0): every task starts a usage logger that POSTs to Google
+  // (odml.pa.googleapis.com/v1/log, with the runtime's built-in API key) every 60 s; there is no option to turn it
+  // off. RENAT sends nothing out without the person's approval, so the logger keeps nothing and sends nothing.
+  {
+    pkg: '@mediapipe/tasks-vision', version: '1.4.0', file: 'vision_bundle.mjs',
+    why: 'no usage logging to Google (no external transfer without approval)',
+    edits: [
+      ['this.h=setInterval(()=>{this.flush()},6e4)', 'this.h=void 0'],
+      ['flush(t,e){if(this.error)e?.("net-send-failed");', 'flush(t,e){this.i=[];t?.();return;if(this.error)e?.("net-send-failed");'],
+      // (and keeps no events: with no flush they would pile up for as long as the camera runs)
+      ['(t=t.l).error||t.i.push(e)}', '(t=t.l).error||void 0}'],
+    ],
+  },
 ]
 
 /** esbuild: apply PATCHES to the files they name; stop the build if a package version or a replaced text differs */
@@ -103,9 +116,10 @@ export function vendorPatches(): Plugin {
     name: 'vendor-patches',
     setup(b) {
       for (const p of PATCHES) {
-        const re = new RegExp(`node_modules[\\\\/]${p.pkg}[\\\\/]${p.file.replace(/[/.]/g, m => (m === '/' ? '[\\\\/]' : '\\.'))}$`)
+        const pk = p.pkg.replace('/', '[\\\\/]')
+        const re = new RegExp(`node_modules[\\\\/]${pk}[\\\\/]${p.file.replace(/[/.]/g, m => (m === '/' ? '[\\\\/]' : '\\.'))}$`)
         b.onLoad({ filter: re }, args => {
-          const pj = JSON.parse(readFileSync(args.path.slice(0, args.path.search(new RegExp(`node_modules[\\\\/]${p.pkg}[\\\\/]`))) + `node_modules/${p.pkg}/package.json`, 'utf8'))
+          const pj = JSON.parse(readFileSync(args.path.slice(0, args.path.search(new RegExp(`node_modules[\\\\/]${pk}[\\\\/]`))) + `node_modules/${p.pkg}/package.json`, 'utf8'))
           if (pj.version !== p.version) throw new Error(`vendor patch for ${p.pkg} ${p.version} (${p.why}) meets ${pj.version}: re-check it against the new code`)
           let src = readFileSync(args.path, 'utf8')
           for (const [find, rep] of p.edits) {

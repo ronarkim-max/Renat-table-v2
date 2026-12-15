@@ -1215,3 +1215,27 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   and CSE would tie equal numbers together; XLA does its own CSE on the traced graph. Uniform hoisting on the GPU
   (a part depending only on t and s once per dispatch) is not done: per-vertex cost there is small next to a
   rebuilt pipeline; to measure on hardware before deciding.
+
+### V2-IMPL-75 (2026-12-16) — Hands: MediaPipe Hand Landmarker inside the workspace, as signals
+- Rights and scope checked before download: runtime @mediapipe/tasks-vision 1.4.0 (npm, Apache-2.0); model
+  hand_landmarker.task float16/1 (model card: Apache-2.0; research and entertainment; surveillance and identity
+  recognition out of scope). The model was fetched once on the PC (this host cannot reach it), sha256 pinned
+  (fbc2a300…07cde1), kept in assets/mediapipe with its README; the UI build copies runtime and model into the page's
+  folder and refuses another model file. Nothing is fetched elsewhere while working.
+- Found and removed: the runtime POSTs usage logs to Google (odml.pa.googleapis.com/v1/log, with its built-in
+  API key) every 60 s with no option to stop it — an external transfer RENAT does not make without approval. A
+  checked bundle-time patch (scripts/vendor-patches.ts, pinned to 1.4.0 and the exact text) makes the logger keep
+  and send nothing. The browser check confirms: no request leaves the page's host.
+- `src/core/hand.ts` (HandTracker, pure and deterministic): 37 channels from 21 landmarks per hand — per hand
+  (l, r as the person's own, assigned by place: MediaPipe's handedness assumes a mirrored image) present, x, y,
+  size, roll, facing, open, pinch, each finger's curl, vx, vy, speed; the two together span, tilt, twist, mx, my.
+  Same frame of reference as the body channels; a lost hand holds its place, its speed decays.
+- The camera button runs the hand model on each frame (GPU delegate, CPU where the GPU cannot) beside the body
+  channels; on stop, hand takes for the channels that moved while a hand was seen (source hand.<channel>); live,
+  a hand take plays the camera's hand like a body take.
+- Checked: synthetic skeletons (place, size, open/fist, pinch, each finger, roll, palm vs back, two hands' span,
+  tilt and twist, speed, loss); in a browser on MediaPipe's own test photographs through the page's runtime:
+  one hand each, and the fingers read right — pointing: index straight (0.00), the others folded (0.33–0.46);
+  victory: index and middle 0.00, ring and pinky 0.59, 0.64; thumb up: four fingers 0.57–0.63, closed. Software
+  rendering, CPU delegate: functional only (60 ms a photograph there); the PC's GPU speed is still to measure.
+- Not yet: a live session with the person's camera; latency p95 to a visible change.

@@ -1,0 +1,77 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the hand model loads from the page and runs",
+   "passed": true,
+   "detail": "CPU"
+  },
+  {
+   "step": "each photograph: one hand found",
+   "passed": true,
+   "detail": {
+    "pointing_up": 1,
+    "victory": 1,
+    "thumb_up": 1
+   }
+  },
+  {
+   "step": "pointing up: the index straight, middle/ring/pinky folded",
+   "passed": true,
+   "detail": {
+    "thumb": 0.08,
+    "index": 0.0,
+    "middle": 0.46,
+    "ring": 0.33,
+    "pinky": 0.37,
+    "open": 0.05,
+    "pinch": 1.06
+   }
+  },
+  {
+   "step": "victory: index and middle straight, ring and pinky folded",
+   "passed": true,
+   "detail": {
+    "thumb": 0.02,
+    "index": 0.0,
+    "middle": 0.0,
+    "ring": 0.59,
+    "pinky": 0.64,
+    "open": 0.33,
+    "pinch": 1.04
+   }
+  },
+  {
+   "step": "thumb up: the four fingers folded, the hand closed",
+   "passed": true,
+   "detail": {
+    "thumb": 0.02,
+    "index": 0.62,
+    "middle": 0.57,
+    "ring": 0.6,
+    "pinky": 0.63,
+    "open": 0,
+    "pinch": 0.97
+   }
+  },
+  {
+   "step": "nothing fetched from another host (runtime and model served with the page)",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "no page error",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "milliseconds per photograph (software: not a speed measurement)",
+   "passed": true,
+   "detail": {
+    "pointing_up": 204,
+    "victory": 60,
+    "thumb_up": 61
+   }
+  }
+ ]
+}
