@@ -1107,3 +1107,24 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   arithmetic). What is left in Gray–Scott is noise() per point (next: noise over a column).
 - Shared with the other backends: the plan's static kinds and uniform set are what the WGSL and JAX emitters also
   need (a uniform sub-expression belongs in a uniform buffer / outside the vmap) — one analysis, three backends, next.
+
+### V2-IMPL-69 (2026-12-15) — CLAP: one copy of the weights, and the text half of the judge is out
+- Deduplicated with the AI team: Table reads their pinned `laion/larger_clap_music` @ a0b4534 (REVISION.json, sha256)
+  read-only and runs their embedder unchanged, CPU only, outside their queue; `scripts/research/clap-score.py` now
+  only scores from that embedding format (no model, no network, no AI-team code in this repo). Table's own venv keeps
+  libraries only. Checked: shared vs former separate copy agree to ≤ 1.3e-7 on all 32 answer/target pairs and
+  240 text probes. The former copy stays on the PC unused (no deletion there).
+- Finding: the checkpoint's text tower does not separate prompts (pairwise cosine 0.999, "metallic bell" vs "dog
+  barking" included; text–audio ≈ 0 everywhere). Loading, conversion, attention and tokenizer ruled out one by one;
+  the word and position embeddings in the original file sit at initialisation statistics (std 0.0200, equal row
+  norms ≈ 0.02·√768). So in Table: CLAP is an **audio–audio** judge only; no text-prompt scoring until a working
+  text tower is pinned (the AI team decides; Table reuses it). Reported to them with a reproduction
+  (`scripts/windows/clap-textdiag.py`).
+- What CLAP vs MFCC measure (instead of averaging them), over 32 answers: CLAP's audio similarity correlates with
+  multi-resolution STFT distance (Spearman −0.43) more than with MFCC (−0.35) and hardly with the centroid (−0.13);
+  MFCC and MRSTFT agree with each other (0.67). The cases where they part are the ones where a coarse envelope match
+  (MFCC) misses a resonance/partial structure the target has (phase_distortion: ratios 8–11 of 147 Hz — search wins
+  on MFCC, loses on CLAP 0.59 vs 0.86). CLAP is the second opinion on structure, not a substitute for the envelope.
+- GPU-HOLD: the installed runner (11:19) separates queue hold, release of its resident server's VRAM, and a VRAM
+  report (`results/gpu-hold.json`); the running runner (09:00) predates it. Table places no hold during their
+  training job and asked for one ~1 h render window (AI repo `research/table/CLAP_GPUHOLD_2026-12-15.md`).
