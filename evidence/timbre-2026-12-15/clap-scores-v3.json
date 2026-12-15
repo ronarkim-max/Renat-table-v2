@@ -1,0 +1,375 @@
+{
+ "model": "laion/larger_clap_music",
+ "similarity": {
+  "chiptune": {
+   "fixed": 0.9898453950881958,
+   "full": 0.9878247380256653,
+   "random": 0.9806693196296692,
+   "search": 0.998235285282135
+  },
+  "fm": {
+   "fixed": 0.5015735030174255,
+   "full": 0.9721639752388,
+   "random": 0.8209624290466309,
+   "search": 0.9008212089538574
+  },
+  "phase_distortion": {
+   "fixed": 0.36578524112701416,
+   "full": 0.8554079532623291,
+   "random": 0.8571834564208984,
+   "search": 0.5932403802871704
+  },
+  "six_op_fm_1": {
+   "fixed": 0.9628172516822815,
+   "full": 0.9905005693435669,
+   "random": 0.7436955571174622,
+   "search": 0.9929901361465454
+  },
+  "six_op_fm_2": {
+   "fixed": 0.5326699018478394,
+   "full": 0.7480969429016113,
+   "random": 0.7542087435722351,
+   "search": 0.9688869118690491
+  },
+  "virtual_analog_vcf": {
+   "fixed": 0.9333663582801819,
+   "full": 0.9923186302185059,
+   "random": 0.9609886407852173,
+   "search": 0.9911656975746155
+  },
+  "wave_terrain": {
+   "fixed": 0.7157412171363831,
+   "full": 0.9053624868392944,
+   "random": 0.9084826707839966,
+   "search": 0.8669348955154419
+  },
+  "waveshaping": {
+   "fixed": 0.15498358011245728,
+   "full": 0.723168134689331,
+   "random": 0.8335233926773071,
+   "search": 0.9189944267272949
+  }
+ },
+ "probes": {
+  "chiptune__fixed": {
+   "a bright metallic bell-like tone": 0.008346304297447205,
+   "a warm soft tone": 0.01098371110856533,
+   "a harsh buzzing distorted tone": 0.009852346032857895,
+   "a noisy breathy sound": 0.007520571351051331,
+   "a plucked string": 0.011256883852183819,
+   "an electronic synthesizer tone": 0.010625235736370087
+  },
+  "chiptune__full": {
+   "a bright metallic bell-like tone": 0.006056014448404312,
+   "a warm soft tone": 0.008849890902638435,
+   "a harsh buzzing distorted tone": 0.007642185315489769,
+   "a noisy breathy sound": 0.005475157871842384,
+   "a plucked string": 0.009392080828547478,
+   "an electronic synthesizer tone": 0.008495593443512917
+  },
+  "chiptune__random": {
+   "a bright metallic bell-like tone": 0.012726322747766972,
+   "a warm soft tone": 0.015105048194527626,
+   "a harsh buzzing distorted tone": 0.014257403090596199,
+   "a noisy breathy sound": 0.012351129204034805,
+   "a plucked string": 0.015338696539402008,
+   "an electronic synthesizer tone": 0.014946047216653824
+  },
+  "chiptune__search": {
+   "a bright metallic bell-like tone": 0.004177462309598923,
+   "a warm soft tone": 0.006978815421462059,
+   "a harsh buzzing distorted tone": 0.005646942183375359,
+   "a noisy breathy sound": 0.00368482805788517,
+   "a plucked string": 0.007363324984908104,
+   "an electronic synthesizer tone": 0.006559507921338081
+  },
+  "chiptune__target": {
+   "a bright metallic bell-like tone": 3.464706242084503e-05,
+   "a warm soft tone": 0.002824932336807251,
+   "a harsh buzzing distorted tone": 0.0014837104827165604,
+   "a noisy breathy sound": -0.0003674514591693878,
+   "a plucked string": 0.0031365137547254562,
+   "an electronic synthesizer tone": 0.0023823082447052
+  },
+  "fm__fixed": {
+   "a bright metallic bell-like tone": -0.030800530686974525,
+   "a warm soft tone": -0.032232969999313354,
+   "a harsh buzzing distorted tone": -0.02840604819357395,
+   "a noisy breathy sound": -0.030760759487748146,
+   "a plucked string": -0.02992407977581024,
+   "an electronic synthesizer tone": -0.031880687922239304
+  },
+  "fm__full": {
+   "a bright metallic bell-like tone": 0.006932226940989494,
+   "a warm soft tone": 0.00819733738899231,
+   "a harsh buzzing distorted tone": 0.007931465283036232,
+   "a noisy breathy sound": 0.005677438341081142,
+   "a plucked string": 0.008193222805857658,
+   "an electronic synthesizer tone": 0.008577997796237469
+  },
+  "fm__random": {
+   "a bright metallic bell-like tone": -0.01913418620824814,
+   "a warm soft tone": -0.017842674627900124,
+   "a harsh buzzing distorted tone": -0.016225900501012802,
+   "a noisy breathy sound": -0.019977595657110214,
+   "a plucked string": -0.01638505421578884,
+   "an electronic synthesizer tone": -0.01875004544854164
+  },
+  "fm__search": {
+   "a bright metallic bell-like tone": 0.01582425832748413,
+   "a warm soft tone": 0.017061011865735054,
+   "a harsh buzzing distorted tone": 0.016166068613529205,
+   "a noisy breathy sound": 0.014597431756556034,
+   "a plucked string": 0.017368778586387634,
+   "an electronic synthesizer tone": 0.01720122992992401
+  },
+  "fm__target": {
+   "a bright metallic bell-like tone": 0.006161384284496307,
+   "a warm soft tone": 0.007387491874396801,
+   "a harsh buzzing distorted tone": 0.0072816903702914715,
+   "a noisy breathy sound": 0.004670529626309872,
+   "a plucked string": 0.007615238893777132,
+   "an electronic synthesizer tone": 0.007756904698908329
+  },
+  "phase_distortion__fixed": {
+   "a bright metallic bell-like tone": 0.04057508707046509,
+   "a warm soft tone": 0.041061706840991974,
+   "a harsh buzzing distorted tone": 0.04264285787940025,
+   "a noisy breathy sound": 0.041218049824237823,
+   "a plucked string": 0.040781669318675995,
+   "an electronic synthesizer tone": 0.04116245359182358
+  },
+  "phase_distortion__full": {
+   "a bright metallic bell-like tone": -0.0019850414246320724,
+   "a warm soft tone": -0.0007125474512577057,
+   "a harsh buzzing distorted tone": 0.0001691170036792755,
+   "a noisy breathy sound": -0.0024933554232120514,
+   "a plucked string": 0.0003728363662958145,
+   "an electronic synthesizer tone": -0.0011447388678789139
+  },
+  "phase_distortion__random": {
+   "a bright metallic bell-like tone": 0.007674442604184151,
+   "a warm soft tone": 0.01028924249112606,
+   "a harsh buzzing distorted tone": 0.010576212778687477,
+   "a noisy breathy sound": 0.008025296032428741,
+   "a plucked string": 0.010480184108018875,
+   "an electronic synthesizer tone": 0.010547751560807228
+  },
+  "phase_distortion__search": {
+   "a bright metallic bell-like tone": -0.013507496565580368,
+   "a warm soft tone": -0.011879832483828068,
+   "a harsh buzzing distorted tone": -0.011100951582193375,
+   "a noisy breathy sound": -0.013652326539158821,
+   "a plucked string": -0.011426527053117752,
+   "an electronic synthesizer tone": -0.013038496486842632
+  },
+  "phase_distortion__target": {
+   "a bright metallic bell-like tone": -0.015225749462842941,
+   "a warm soft tone": -0.012903789058327675,
+   "a harsh buzzing distorted tone": -0.012601915746927261,
+   "a noisy breathy sound": -0.015467960387468338,
+   "a plucked string": -0.012107174843549728,
+   "an electronic synthesizer tone": -0.01358610950410366
+  },
+  "six_op_fm_1__fixed": {
+   "a bright metallic bell-like tone": -0.002337029203772545,
+   "a warm soft tone": 0.0006064772605895996,
+   "a harsh buzzing distorted tone": -0.0007651150226593018,
+   "a noisy breathy sound": -0.0031135156750679016,
+   "a plucked string": 0.0010726526379585266,
+   "an electronic synthesizer tone": 0.0005371086299419403
+  },
+  "six_op_fm_1__full": {
+   "a bright metallic bell-like tone": -0.004073698073625565,
+   "a warm soft tone": -0.0014468487352132797,
+   "a harsh buzzing distorted tone": -0.002137262374162674,
+   "a noisy breathy sound": -0.004193006083369255,
+   "a plucked string": -0.0007723700255155563,
+   "an electronic synthesizer tone": -0.001241816207766533
+  },
+  "six_op_fm_1__random": {
+   "a bright metallic bell-like tone": -0.045666128396987915,
+   "a warm soft tone": -0.04408363997936249,
+   "a harsh buzzing distorted tone": -0.043027400970458984,
+   "a noisy breathy sound": -0.0463382750749588,
+   "a plucked string": -0.04258523881435394,
+   "an electronic synthesizer tone": -0.04462682828307152
+  },
+  "six_op_fm_1__search": {
+   "a bright metallic bell-like tone": -0.003549007698893547,
+   "a warm soft tone": -0.001035057008266449,
+   "a harsh buzzing distorted tone": -0.0017589852213859558,
+   "a noisy breathy sound": -0.003834052011370659,
+   "a plucked string": -0.00030707381665706635,
+   "an electronic synthesizer tone": -0.0009012538939714432
+  },
+  "six_op_fm_1__target": {
+   "a bright metallic bell-like tone": -0.004251193255186081,
+   "a warm soft tone": -0.0018569380044937134,
+   "a harsh buzzing distorted tone": -0.002403292804956436,
+   "a noisy breathy sound": -0.004539983347058296,
+   "a plucked string": -0.0012071430683135986,
+   "an electronic synthesizer tone": -0.0017648953944444656
+  },
+  "six_op_fm_2__fixed": {
+   "a bright metallic bell-like tone": -0.021637631580233574,
+   "a warm soft tone": -0.021940700709819794,
+   "a harsh buzzing distorted tone": -0.01866021752357483,
+   "a noisy breathy sound": -0.021550728008151054,
+   "a plucked string": -0.0198933407664299,
+   "an electronic synthesizer tone": -0.021899059414863586
+  },
+  "six_op_fm_2__full": {
+   "a bright metallic bell-like tone": -0.03969603031873703,
+   "a warm soft tone": -0.03868766129016876,
+   "a harsh buzzing distorted tone": -0.03668650612235069,
+   "a noisy breathy sound": -0.04098936542868614,
+   "a plucked string": -0.03694629296660423,
+   "an electronic synthesizer tone": -0.038759034126996994
+  },
+  "six_op_fm_2__random": {
+   "a bright metallic bell-like tone": -0.019214864820241928,
+   "a warm soft tone": -0.017117241397500038,
+   "a harsh buzzing distorted tone": -0.017453860491514206,
+   "a noisy breathy sound": -0.020679308101534843,
+   "a plucked string": -0.01704453118145466,
+   "an electronic synthesizer tone": -0.017362406477332115
+  },
+  "six_op_fm_2__search": {
+   "a bright metallic bell-like tone": 0.037559982389211655,
+   "a warm soft tone": 0.040012553334236145,
+   "a harsh buzzing distorted tone": 0.03979340195655823,
+   "a noisy breathy sound": 0.03888634219765663,
+   "a plucked string": 0.041080500930547714,
+   "an electronic synthesizer tone": 0.0395658016204834
+  },
+  "six_op_fm_2__target": {
+   "a bright metallic bell-like tone": 0.031838927417993546,
+   "a warm soft tone": 0.03419892117381096,
+   "a harsh buzzing distorted tone": 0.03350954130291939,
+   "a noisy breathy sound": 0.03209846839308739,
+   "a plucked string": 0.03494533151388168,
+   "an electronic synthesizer tone": 0.03368713706731796
+  },
+  "virtual_analog_vcf__fixed": {
+   "a bright metallic bell-like tone": -0.0068836212158203125,
+   "a warm soft tone": -0.00420725904405117,
+   "a harsh buzzing distorted tone": -0.0054161641746759415,
+   "a noisy breathy sound": -0.007981106638908386,
+   "a plucked string": -0.003552893176674843,
+   "an electronic synthesizer tone": -0.004138205200433731
+  },
+  "virtual_analog_vcf__full": {
+   "a bright metallic bell-like tone": -0.002094009891152382,
+   "a warm soft tone": 0.0004938375204801559,
+   "a harsh buzzing distorted tone": 4.466623067855835e-05,
+   "a noisy breathy sound": -0.0020298250019550323,
+   "a plucked string": 0.0010557491332292557,
+   "an electronic synthesizer tone": 0.0004421547055244446
+  },
+  "virtual_analog_vcf__random": {
+   "a bright metallic bell-like tone": -0.005695592612028122,
+   "a warm soft tone": -0.0028287209570407867,
+   "a harsh buzzing distorted tone": -0.003908839076757431,
+   "a noisy breathy sound": -0.005945295095443726,
+   "a plucked string": -0.0020737815648317337,
+   "an electronic synthesizer tone": -0.0028157811611890793
+  },
+  "virtual_analog_vcf__search": {
+   "a bright metallic bell-like tone": 0.0011772848665714264,
+   "a warm soft tone": 0.003495585173368454,
+   "a harsh buzzing distorted tone": 0.002816498279571533,
+   "a noisy breathy sound": 0.0005210544914007187,
+   "a plucked string": 0.004075668752193451,
+   "an electronic synthesizer tone": 0.0036744531244039536
+  },
+  "virtual_analog_vcf__target": {
+   "a bright metallic bell-like tone": -0.007447490468621254,
+   "a warm soft tone": -0.005076037719845772,
+   "a harsh buzzing distorted tone": -0.005583681166172028,
+   "a noisy breathy sound": -0.007719878107309341,
+   "a plucked string": -0.004430977627635002,
+   "an electronic synthesizer tone": -0.004954615607857704
+  },
+  "wave_terrain__fixed": {
+   "a bright metallic bell-like tone": 0.025537144392728806,
+   "a warm soft tone": 0.025717422366142273,
+   "a harsh buzzing distorted tone": 0.02722245641052723,
+   "a noisy breathy sound": 0.026018980890512466,
+   "a plucked string": 0.02755824849009514,
+   "an electronic synthesizer tone": 0.026357591152191162
+  },
+  "wave_terrain__full": {
+   "a bright metallic bell-like tone": 0.0071882158517837524,
+   "a warm soft tone": 0.009960940107703209,
+   "a harsh buzzing distorted tone": 0.009754542261362076,
+   "a noisy breathy sound": 0.007179569453001022,
+   "a plucked string": 0.01092613860964775,
+   "an electronic synthesizer tone": 0.009669702500104904
+  },
+  "wave_terrain__random": {
+   "a bright metallic bell-like tone": -0.013906385749578476,
+   "a warm soft tone": -0.012052681297063828,
+   "a harsh buzzing distorted tone": -0.01159701682627201,
+   "a noisy breathy sound": -0.015006301924586296,
+   "a plucked string": -0.010703086853027344,
+   "an electronic synthesizer tone": -0.0127132348716259
+  },
+  "wave_terrain__search": {
+   "a bright metallic bell-like tone": -0.00391339510679245,
+   "a warm soft tone": -0.0019785817712545395,
+   "a harsh buzzing distorted tone": -0.002620987594127655,
+   "a noisy breathy sound": -0.00450180284678936,
+   "a plucked string": -0.0009265691041946411,
+   "an electronic synthesizer tone": -0.0028380602598190308
+  },
+  "wave_terrain__target": {
+   "a bright metallic bell-like tone": 0.0008811056613922119,
+   "a warm soft tone": 0.003471182659268379,
+   "a harsh buzzing distorted tone": 0.003442438319325447,
+   "a noisy breathy sound": 0.0007656123489141464,
+   "a plucked string": 0.00388486310839653,
+   "an electronic synthesizer tone": 0.0027059782296419144
+  },
+  "waveshaping__fixed": {
+   "a bright metallic bell-like tone": -0.00015249662101268768,
+   "a warm soft tone": -0.0003254283219575882,
+   "a harsh buzzing distorted tone": 0.0012000221759080887,
+   "a noisy breathy sound": 0.0011769253760576248,
+   "a plucked string": 0.0021129529923200607,
+   "an electronic synthesizer tone": 0.0003614109009504318
+  },
+  "waveshaping__full": {
+   "a bright metallic bell-like tone": -0.011600007303059101,
+   "a warm soft tone": -0.010746798478066921,
+   "a harsh buzzing distorted tone": -0.00916384533047676,
+   "a noisy breathy sound": -0.01234144251793623,
+   "a plucked string": -0.010312859900295734,
+   "an electronic synthesizer tone": -0.010118711739778519
+  },
+  "waveshaping__random": {
+   "a bright metallic bell-like tone": -0.029005033895373344,
+   "a warm soft tone": -0.027557773515582085,
+   "a harsh buzzing distorted tone": -0.0262560173869133,
+   "a noisy breathy sound": -0.030456874519586563,
+   "a plucked string": -0.02650020457804203,
+   "an electronic synthesizer tone": -0.02792189083993435
+  },
+  "waveshaping__search": {
+   "a bright metallic bell-like tone": 0.01147739589214325,
+   "a warm soft tone": 0.012978967279195786,
+   "a harsh buzzing distorted tone": 0.012999432161450386,
+   "a noisy breathy sound": 0.011202871799468994,
+   "a plucked string": 0.014369316399097443,
+   "an electronic synthesizer tone": 0.012927055358886719
+  },
+  "waveshaping__target": {
+   "a bright metallic bell-like tone": -7.628928869962692e-05,
+   "a warm soft tone": 0.0016031060367822647,
+   "a harsh buzzing distorted tone": 0.00189980398863554,
+   "a noisy breathy sound": 0.0001451205462217331,
+   "a plucked string": 0.0027846302837133408,
+   "an electronic synthesizer tone": 0.0013425787910819054
+  }
+ }
+}

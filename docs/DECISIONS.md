@@ -1073,3 +1073,16 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   node's parameters name which channel is heard, which places and which moves (hear = x, place = y, move = z), so a
   law can give any channel any meaning; more state than three channels would need the language's values to grow
   (vec4 or named fields) — a larger step, measured against need first.
+
+### V2-IMPL-67 (2026-12-15) — A second listener for timbre inverse design: CLAP, and what it disagrees with
+
+- The user asked not to sink into one number (MFCC) and to work with the AI team's sensory research (its plan names
+  CLAP, MERT, Audiobox Aesthetics). Here Hugging Face is not reachable; the PC is: scripts/research/clap-score.py run
+  by scripts/windows/clap-score.ps1 in a venv of its own (the AI team's Python untouched), CPU only (the GPU is
+  theirs), laion/larger_clap_music: the cosine similarity of each answer's audio embedding to its target's.
+- v3's answers (8 targets): search 0.904, largest structure 0.897, random 0.857, fixed FM 0.645; search more similar
+  than the largest on 4 of 8, than random on 6, than fixed FM on 8. But CLAP and MFCC pick the same best answer on
+  only 4 of 8 targets, and their rank correlation over all 32 answers is 0.35: the two proxies of perception largely
+  disagree (phase distortion: CLAP prefers the random answer, MFCC the largest structure). Neither is the listener —
+  the user's ears stay the criterion; the next search should fit what survives several judges (spectral, MFCC, CLAP),
+  and the listening files carry all four answers so the ear can decide. Evidence: evidence/timbre-2026-12-15/.
