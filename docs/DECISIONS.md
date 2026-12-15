@@ -1199,3 +1199,19 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - Not done / not claimed: a real camera session (needs the person's camera — the code path is the one the replay
   exercises); latency p95 (E1 target ≤ 80 ms to a visible change) unmeasured; hand landmarks (MediaPipe Hand
   Landmarker, Apache-2.0) need a model download, which the joint plan puts behind a separate confirmation.
+
+### V2-IMPL-74 (2026-12-16) — One analysis for CPU and GPU: WGSL from the law's tape
+- Before: the CPU batch (V2-IMPL-66/68) ran a law from its tape — every distinct part once (CSE), with static kinds
+  and uniform hoisting — but the WGSL emitter walked the tree, so a part a law writes twice was computed twice per
+  vertex on the GPU (Body Touch's feed term: 14 operations, twice per point per substep).
+- Now `wgsl_fn` writes the function body from the same tape: one typed `let` per part (its kind from the same
+  plan the CPU batch uses), numbers and inputs read in place, the same operations in the same order. Every
+  surface, bump, emission, colour, shape and motion law's WGSL goes through it. The tree emitter is gone.
+- Checked: naga validates the WGSL of laws covering every operation kind, scalar/vector mixing, pow with a scalar
+  exponent, r and the motion signature; Body Touch's force law computes its feed once (`exp(` once; tape ≥ 20
+  operations shorter than the tree); in the browser (software WebGPU) Body Touch draws the same pictures as before,
+  to every digit of the check's picture differences.
+- JAX keeps the tree on purpose: its literals are fitted one occurrence at a time (`source_with` writes each back),
+  and CSE would tie equal numbers together; XLA does its own CSE on the traced graph. Uniform hoisting on the GPU
+  (a part depending only on t and s once per dispatch) is not done: per-vertex cost there is small next to a
+  rebuilt pipeline; to measure on hardware before deciding.

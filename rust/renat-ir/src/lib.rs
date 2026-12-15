@@ -529,35 +529,56 @@ pub fn wgsl_fn(e: &Expr, name: &str) -> String { wgsl_fn_sig(e, name, false) }
 pub fn wgsl_fn_sig(e: &Expr, name: &str, rest: bool) -> String {
     assert!(!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()), "bad function name");
     let ret = match e.ty { Ty::F => "f32", Ty::V3 => "vec3f" };
-    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f{}) -> {ret} {{ return {}; }}\n", if rest { ", r: vec3f, l: vec3f" } else if uses_state(e) { ", r: vec3f" } else { "" }, wrap(&e.root, &cg(&e.root), e.ty))
+    let sig = if rest { ", r: vec3f, l: vec3f" } else if uses_state(e) { ", r: vec3f" } else { "" };
+    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f{sig}) -> {ret} {{\n{}}}\n", wgsl_body(e))
 }
-fn wrap(_n: &Node, body: &str, ty: Ty) -> String { match ty { Ty::V3 => format!("vec3f({body})"), Ty::F => format!("f32({body})") } }
-fn lit(v: f32) -> String { let s = format!("{v:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
-fn ty_of(n: &Node) -> Ty { check(n, 0).unwrap_or(Ty::F) }
-fn cg(n: &Node) -> String {
-    match n {
-        Node::Num(v) => lit(*v),
-        Node::Var(v) => match v { Var::P => "p".into(), Var::N => "n".into(), Var::T => "t".into(), Var::S(k) => format!("s.{}", ["x", "y", "z", "w"][*k as usize]), Var::Pi => "3.14159265358979".into(), Var::R => "r".into(), Var::L => "l".into() },
-        Node::Neg(a) => format!("(-{})", cg(a)),
-        Node::Swz(a, k) => format!("({}).{}", cg(a), ["x", "y", "z"][*k as usize]),
-        Node::Bin(op, a, b) => format!("({} {op} {})", cg(a), cg(b)),
-        Node::Call(f, args) => {
-            // WGSL builtins want matching types: broadcast scalars where a vec3 is involved
-            let any_v = args.iter().any(|a| ty_of(a) == Ty::V3);
-            let arg = |a: &Node| if any_v && ty_of(a) == Ty::F && !matches!(f, Func::Pow | Func::Vec3) { format!("vec3f({})", cg(a)) } else { cg(a) };
-            let a: Vec<String> = args.iter().map(arg).collect();
-            let name = match f {
-                Func::Sin => "sin", Func::Cos => "cos", Func::Tan => "tan", Func::Exp => "exp", Func::Log => "log", Func::Sqrt => "sqrt", Func::Abs => "abs",
-                Func::Floor => "floor", Func::Fract => "fract", Func::Sign => "sign", Func::Min => "min", Func::Max => "max", Func::Clamp => "clamp",
-                Func::Mix => "mix", Func::Step => "step", Func::Smooth => "smoothstep", Func::Length => "length", Func::Dot => "dot", Func::Cross => "cross",
-                Func::Normalize => "normalize", Func::Vec3 => "vec3f", Func::Noise => "rn_noise", Func::Fbm => "rn_fbm", Func::Cells => "rn_cells",
-                Func::Pow => { return if any_v && ty_of(&args[1]) == Ty::F { format!("pow({}, vec3f({}))", a[0], cg(&args[1])) } else { format!("pow({}, {})", a[0], a[1]) } }
-            };
-            format!("{name}({})", a.join(", "))
-        }
+/// The function body from the expression's tape (V2-IMPL-74): each distinct part computed once, as a typed `let`
+/// (its kind from the same static analysis the CPU batch uses) — the GPU no longer recomputes a part a law writes
+/// twice. The same operations in the same order as the tree.
+fn wgsl_body(e: &Expr) -> String {
+    let pl = e.plan.get_or_init(|| plan_of(&e.tape));
+    let (t, vs) = (&e.tape, &pl.vecs);
+    let id = |i: u32| format!("v{i}");
+    let mut b = String::new();
+    for (i, op) in t.iter().enumerate() {
+        let val = match op {
+            // numbers and inputs are written where they are read (a `let` for each would only rename them)
+            Op::Num(_) | Op::Var(_) => continue,
+            Op::Neg(a) => format!("-{}", rf(t, *a)),
+            Op::Swz(a, k) => format!("{}.{}", rf(t, *a), ["x", "y", "z"][*k as usize]),
+            Op::Bin(c, a, bb) => format!("{} {c} {}", rf(t, *a), rf(t, *bb)),
+            Op::Call(f, a, n) => {
+                let args = &a[..*n as usize];
+                let any_v = args.iter().any(|&k| vs[k as usize]);
+                let arg = |k: u32| if any_v && !vs[k as usize] && !matches!(f, Func::Pow | Func::Vec3) { format!("vec3f({})", rf(t, k)) } else { rf(t, k) };
+                let name = match f {
+                    Func::Sin => "sin", Func::Cos => "cos", Func::Tan => "tan", Func::Exp => "exp", Func::Log => "log", Func::Sqrt => "sqrt", Func::Abs => "abs",
+                    Func::Floor => "floor", Func::Fract => "fract", Func::Sign => "sign", Func::Min => "min", Func::Max => "max", Func::Clamp => "clamp",
+                    Func::Mix => "mix", Func::Step => "step", Func::Smooth => "smoothstep", Func::Length => "length", Func::Dot => "dot", Func::Cross => "cross",
+                    Func::Normalize => "normalize", Func::Vec3 => "vec3f", Func::Noise => "rn_noise", Func::Fbm => "rn_fbm", Func::Cells => "rn_cells",
+                    Func::Pow => "pow",
+                };
+                if matches!(f, Func::Pow) && any_v && !vs[args[1] as usize] { format!("pow({}, vec3f({}))", arg(args[0]), rf(t, args[1])) }
+                else { format!("{name}({})", args.iter().map(|&k| arg(k)).collect::<Vec<_>>().join(", ")) }
+            }
+        };
+        b.push_str(&format!("  let {}: {} = {val};\n", id(i as u32), if vs[i] { "vec3f" } else { "f32" }));
+    }
+    let last = (t.len() - 1) as u32;
+    let out = match e.ty { Ty::V3 => format!("vec3f({})", rf(t, last)), Ty::F => format!("f32({})", rf(t, last)) };
+    b.push_str(&format!("  return {out};\n"));
+    b
+}
+/// how a tape entry is read: a number or an input in place, else its `let`
+fn rf(t: &[Op], i: u32) -> String {
+    match &t[i as usize] {
+        Op::Num(v) => format!("({})", lit(*v)),
+        Op::Var(v) => match v { Var::P => "p".into(), Var::N => "n".into(), Var::T => "t".into(), Var::S(k) => format!("s.{}", ["x", "y", "z", "w"][*k as usize]), Var::Pi => "3.14159265358979".into(), Var::R => "r".into(), Var::L => "l".into() },
+        _ => format!("v{i}"),
     }
 }
-
+fn lit(v: f32) -> String { let s = format!("{v:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
+fn ty_of(n: &Node) -> Ty { check(n, 0).unwrap_or(Ty::F) }
 /// The WGSL of `noise` (integer hash, identical to the CPU evaluation).
 pub const NOISE_WGSL: &str = r#"fn rn_hash(x: i32, y: i32, z: i32) -> f32 {
   var n: u32 = (u32(x) * 0x8da6b343u) ^ (u32(y) * 0xd8163841u) ^ (u32(z) * 0xcb1ab31fu);
@@ -633,6 +654,31 @@ mod tests {
         let src = format!("{}{}", NOISE_WGSL, wgsl_fn(&e, "surface"));
         let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|er| panic!("{}", er.emit_to_string(&src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).expect("valid WGSL");
+    }
+    /// WGSL from the tape (V2-IMPL-74): every kind of operation, valid to naga; a part written twice is one `let`
+    #[test] fn tape_wgsl_is_valid_and_shares_parts() {
+        let valid = |src: &str| { let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|er| panic!("{}", er.emit_to_string(src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).expect("valid WGSL"); };
+        for (law, ty) in [
+            ("-p * 2.0 + vec3(sin(t), cos(p.x), tan(0.1)) - pow(abs(p), 1.5) / max(length(n), 0.5)", Ty::V3),
+            ("mix(vec3(0.1, 0.2, 0.3), normalize(cross(p, n) + vec3(1.0, 0.0, 0.0)), smoothstep(0.0, 1.0, fract(p.y))) * step(0.2, s1)", Ty::V3),
+            ("clamp(floor(p.z * 3.0) + sign(p.x) - exp(-dot(p, p)) + log(2.0 + s2) + sqrt(abs(p.y)), -1.0, 1.0) * pi", Ty::F),
+            ("min(p, vec3(0.5, 0.5, 0.5)) + max(p, n) * clamp(p, -1.0, 1.0) + fbm(p * 2.0) + cells(p) - noise(p + n)", Ty::V3),
+            ("mix(vec3(0.9, 0.8, 0.7), vec3(0.2, 0.3, 0.6), smoothstep(0.04, 0.24, r.y)) * (0.75 + 0.35 * r.x)", Ty::V3),
+        ] {
+            let e = compile(law, ty).unwrap();
+            valid(&format!("{}{}", NOISE_WGSL, wgsl_fn(&e, "surface")));
+        }
+        // Body Touch's law: the feed term written twice is computed once
+        let feed = "(0.022 + 0.05 * s1 * exp(-9.0 * ((p.x - s2) * (p.x - s2) + (p.z - s3) * (p.z - s3))))";
+        let law = format!("vec3(0.64 * l.x - r.x * r.y * r.y + {feed} * (1.0 - r.x), 0.32 * l.y + r.x * r.y * r.y - ({feed} + 0.055) * r.y, 0.0) * 480.0");
+        let m = crate::compile_motion(&law).unwrap();
+        let w = wgsl_fn_sig(&m, "force", true);
+        valid(&w);
+        assert_eq!(w.matches("exp(").count(), 1, "{w}");
+        // (the tree had the feed — 14 operations — twice; the tape has every part once)
+        let mut tree = 0; walk(&m.root, &mut |_| tree += 1);
+        assert!(m.tape.len() + 20 <= tree, "tape {} vs tree {}", m.tape.len(), tree);
     }
     #[test] fn noise_is_smooth_and_bounded() {
         let mut lo = f32::MAX; let mut hi = f32::MIN;
