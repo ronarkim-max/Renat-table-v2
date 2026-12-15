@@ -16,7 +16,9 @@ fn main() {
     let mut b = cc::Build::new();
     b.cpp(true).std("c++14").include("vendor").opt_level(2).debug(false).warnings(false).define("TEST", None);
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
-    if msvc { b.flag("/FIcstdio").flag("/FIcmath").flag("/EHsc"); } else { b.flag("-include").flag("cstdio").flag("-include").flag("cmath").flag("-fno-fast-math"); }
+    // MSVC (the PC's engine): M_PI is behind _USE_MATH_DEFINES, and the GCC attribute stmlib writes
+    // (__attribute__((always_inline)), its only use here) means nothing to cl — an empty macro keeps the code as it is
+    if msvc { b.define("_USE_MATH_DEFINES", None).define("__attribute__(x)", Some("")).flag("/FIcstdio").flag("/FIcmath").flag("/EHsc"); } else { b.flag("-include").flag("cstdio").flag("-include").flag("cmath").flag("-fno-fast-math"); }
     for f in &files { b.file(f); }
     b.file("shim/shim.cpp");
     b.compile("renat_mi");
