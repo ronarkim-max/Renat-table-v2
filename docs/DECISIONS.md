@@ -1040,3 +1040,36 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
     bin from its own place (the ears' responses sampled at the STFT's bins, cached per size): a sound whose partials
     sit or fly around the head as a law says. Test: a noise's lows placed right and highs left — each ear hears its
     half > 3 dB louder.
+
+### V2-IMPL-66 (2026-12-15) — Measured first: one batched law evaluator for space, surfaces, bodies and spectra; the spectral field's artifacts
+
+- The user (12-15 08:59) asked to tell sharing a library from sharing computation, and to measure. Measured: in a
+  spectral field the FFTs are 2–7 % of the cost (0.7 ms per second of sound at 2048; 10.2 ms in all for an identity
+  law, 42 ms for a Gray–Scott law). Sharing analyses between nodes could save at most that; the cost is the law,
+  evaluated bin by bin through the expression tape. So the computation that changed is the evaluator, for every use:
+- renat-ir `Expr::eval_batch`: the inputs of many points as columns; each tape operation once over the whole column
+  (dispatch once per operation, not per point; arithmetic in loops the compiler vectorises); calls per element with
+  the scalar code. The same operations in the same order: the same bits as point by point (asserted on three laws
+  with vectors, scalars, swizzles, calls, noise). Used by the spectral field (bins), living fields (vertices) and soft
+  forms in a world and alone (particles): Gray–Scott in a spectral field 42 → 15.5 ms per second of sound (2.7×); a
+  living field of 2,304 vertices × 3,000 steps 1,328 → ~230 ms (5.7×). An identity spectral field 10.2 → 8.7 ms: what
+  is left is the per-bin phase arithmetic (atan2, sqrt, sin/cos), not the FFT.
+- Artifacts of moving and placing bins, measured on complex sounds in motion, not a single sine:
+  - a sawtooth's partials under a gliding frequency move (r.z = 4·t): energy out of place −26.1 dB with whole-bin
+    rounding (a jump each time r.z crosses a half bin) → −31.9 dB sharing each moved bin between the two bins around
+    k + r.z by complementary weights (now the default for a fractional move; whole moves and kept frequency are as
+    before);
+  - a steady sawtooth swept around the head in 4 s: the largest level step from one hop to the next 0.30 dB with the
+    nearest measured azimuth (5° apart) → 0.12 dB mixing the two around it. On the way: the measured azimuths were
+    not in order in the data (each side listed outward from 0) — sorted once; a first metric on noise could not see
+    any of it (the noise's own frame-to-frame level moved more) and a 110 Hz tone beat against the 512-sample meter:
+    the measures that work are kept as tests.
+  - not yet: collisions (several bins arriving at one: magnitudes add, the strongest sets the frequency — a
+    compressive frequency law sums partials; a power sum or keeping both by splitting time is the open question);
+    phase continuity when the strongest arrival changes (the bin's phase accumulates continuously, its frequency
+    jumps).
+- The three channels of state (item 2 of the request): each consumer names its channels today (r.x heard, r.y aux or
+  azimuth, r.z frequency or state). Studied, not changed yet: the light step that keeps one language is to let the
+  node's parameters name which channel is heard, which places and which moves (hear = x, place = y, move = z), so a
+  law can give any channel any meaning; more state than three channels would need the language's values to grow
+  (vec4 or named fields) — a larger step, measured against need first.

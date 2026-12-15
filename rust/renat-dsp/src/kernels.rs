@@ -15,6 +15,9 @@ pub const TAU: f64 = 2.0 * std::f64::consts::PI;
 /// Inputs of one block: `None` when unconnected. `in_n[k]`: samples available on input k.
 pub type Ins<'a> = [Option<&'a [f64]>];
 
+/// a flat x, y, z, x, y, z … array as points, without copying ([f32; 3] has f32's alignment and no padding)
+pub fn as3(v: &[f32]) -> &[[f32; 3]] { unsafe { std::slice::from_raw_parts(v.as_ptr() as *const [f32; 3], v.len() / 3) } }
+
 pub trait Kernel: Send {
     /// live parameter change; must not allocate
     fn set(&mut self, id: &str, v: &Value);

@@ -304,6 +304,67 @@ impl Expr {
         })
     }
 }
+/// Many points at once (V2-IMPL-66): the inputs of every point as columns; t and s are shared.
+pub struct Batch<'a> { pub p: &'a [[f32; 3]], pub n: &'a [[f32; 3]], pub r: &'a [[f32; 3]], pub l: &'a [[f32; 3]], pub t: f32, pub s: [f32; 4] }
+
+thread_local! { static COLS: std::cell::RefCell<Vec<Vec<[f32; 3]>>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+impl Expr {
+    /// The expression at every point of a batch, as `eval` would give it point by point (the same operations in the
+    /// same order: the same bits), but one tape operation at a time over a whole column — the dispatch paid once per
+    /// operation, not once per point, and the arithmetic in loops the compiler vectorises. `out[i]` gets the lanes
+    /// (a scalar result fills all three).
+    pub fn eval_batch(&self, b: &Batch, out: &mut [[f32; 3]]) {
+        let m = out.len();
+        if m == 0 { return }
+        let at = |i: usize| Inputs { p: b.p[i], n: b.n[i], t: b.t, s: b.s, r: b.r[i], l: b.l[i] };
+        // each operation's kind (scalar or vec3) is the same at every point: read it from the first
+        let mut kind: Vec<bool> = Vec::with_capacity(self.tape.len());
+        { let x = at(0); let mut v: Vec<Val> = Vec::with_capacity(self.tape.len());
+          for op in &self.tape {
+              let r = match op { Op::Num(n) => Val::F(*n), Op::Var(w) => var(*w, &x), Op::Neg(a) => map1(v[*a as usize], |q| -q), Op::Swz(a, k) => Val::F(v[*a as usize].lanes()[*k as usize]), Op::Bin(c, a, bb) => bin(*c, v[*a as usize], v[*bb as usize]), Op::Call(f, a, n) => { let mut g = [Val::F(0.0); 3]; for k in 0..*n as usize { g[k] = v[a[k] as usize] } call(*f, &g) } };
+              kind.push(matches!(r, Val::V(_))); v.push(r);
+          } }
+        COLS.with(|c| {
+            let mut cols = c.borrow_mut();
+            while cols.len() < self.tape.len() { cols.push(Vec::new()) }
+            for col in cols.iter_mut().take(self.tape.len()) { col.resize(m, [0.0; 3]) }
+            for (o, op) in self.tape.iter().enumerate() {
+                let (done, rest) = cols.split_at_mut(o);
+                let dst = &mut rest[0][..m];
+                let val = |q: u32, i: usize| -> Val { let x = done[q as usize][i]; if kind[q as usize] { Val::V(x) } else { Val::F(x[0]) } };
+                match op {
+                    Op::Num(n) => for d in dst.iter_mut() { *d = [*n; 3] },
+                    Op::Var(w) => match w {
+                        Var::P => dst.copy_from_slice(&b.p[..m]), Var::N => dst.copy_from_slice(&b.n[..m]),
+                        Var::R => dst.copy_from_slice(&b.r[..m]), Var::L => dst.copy_from_slice(&b.l[..m]),
+                        Var::T => for d in dst.iter_mut() { *d = [b.t; 3] }, Var::S(k) => for d in dst.iter_mut() { *d = [b.s[*k as usize]; 3] },
+                        Var::Pi => for d in dst.iter_mut() { *d = [std::f32::consts::PI; 3] },
+                    },
+                    Op::Neg(a) => { let s = &done[*a as usize]; for i in 0..m { dst[i] = [-s[i][0], -s[i][1], -s[i][2]] } }
+                    Op::Swz(a, k) => { let s = &done[*a as usize]; let k = *k as usize; for i in 0..m { dst[i] = [s[i][k]; 3] } }
+                    Op::Bin(c, a, bb) => {
+                        let (x, y) = (&done[*a as usize], &done[*bb as usize]);
+                        // a scalar's column holds its value in every lane: lane-wise arithmetic is its broadcast
+                        match c {
+                            '+' => for i in 0..m { dst[i] = [x[i][0] + y[i][0], x[i][1] + y[i][1], x[i][2] + y[i][2]] },
+                            '-' => for i in 0..m { dst[i] = [x[i][0] - y[i][0], x[i][1] - y[i][1], x[i][2] - y[i][2]] },
+                            '*' => for i in 0..m { dst[i] = [x[i][0] * y[i][0], x[i][1] * y[i][1], x[i][2] * y[i][2]] },
+                            _ => for i in 0..m { dst[i] = [x[i][0] / y[i][0], x[i][1] / y[i][1], x[i][2] / y[i][2]] },
+                        }
+                    }
+                    Op::Call(f, a, n) => for i in 0..m {
+                        let mut g = [Val::F(0.0); 3];
+                        for k in 0..*n as usize { g[k] = val(a[k], i) }
+                        dst[i] = call(*f, &g).lanes();
+                    },
+                }
+            }
+            out.copy_from_slice(&cols[self.tape.len() - 1][..m]);
+        })
+    }
+}
+
 fn var(v: Var, x: &Inputs) -> Val { match v { Var::P => Val::V(x.p), Var::N => Val::V(x.n), Var::T => Val::F(x.t), Var::S(k) => Val::F(x.s[k as usize]), Var::Pi => Val::F(std::f32::consts::PI), Var::R => Val::V(x.r), Var::L => Val::V(x.l) } }
 fn bin(op: char, a: Val, b: Val) -> Val { map2(a, b, |p, q| match op { '+' => p + q, '-' => p - q, '*' => p * q, _ => p / q }) }
 fn ev(n: &Node, x: &Inputs) -> Val {
@@ -660,6 +721,30 @@ fn lwalk(n: &Node, level: u8, in_vec3: bool, rugged: bool, _parent_vec: bool, ou
             let lvl = level.max(l);
             let rug = rugged || matches!(f, Func::Noise | Func::Fbm | Func::Cells);
             for a in args.iter() { lwalk(a, lvl, in_vec3 || matches!(f, Func::Vec3), rug, false, out) }
+        }
+    }
+}
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    /// the batch gives every point the same bits as eval, for laws with vectors, scalars, swizzles and calls
+    #[test]
+    fn batch_equals_point_by_point() {
+        let m = 517;
+        let pts: Vec<[f32; 3]> = (0..m).map(|i| [i as f32 * 0.013, (i as f32 * 0.7).sin(), 0.3 - i as f32 * 0.001]).collect();
+        let nn: Vec<[f32; 3]> = (0..m).map(|i| [(i as f32).cos(), 0.2, -0.1]).collect();
+        let rr: Vec<[f32; 3]> = (0..m).map(|i| [0.5 + 0.001 * i as f32, 0.25, 1.0]).collect();
+        let ll: Vec<[f32; 3]> = (0..m).map(|i| [0.01 * (i % 7) as f32, -0.02, 0.0]).collect();
+        for src in ["vec3(clamp(r.x + 0.2 * l.x + r.z * r.x * r.x - 0.096 * r.x + 0.08 * p.x, 0.0, 2.0), r.x * (0.3 + 0.7 * noise(vec3(p.z * 50.0, t * 0.3, 1.0))), clamp(r.z + 0.4 * l.z - r.z * r.x * r.x + 0.034 * (1.0 - r.z), 0.0, 2.0))",
+                    "vec3(0.0, 0.0, -9.8) - 0.02 * v + s1 * normalize(p) * sin(t)", "p * 2.0 - v / (1.0 + length(r)) + vec3(pow(abs(p.x), 1.5), step(0.5, s2), mix(1.0, 2.0, fract(t)))"] {
+            let e = compile_motion(src).unwrap();
+            let b = Batch { p: &pts, n: &nn, r: &rr, l: &ll, t: 1.7, s: [0.3, 0.8, 0.0, 0.0] };
+            let mut out = vec![[0f32; 3]; m];
+            e.eval_batch(&b, &mut out);
+            for i in 0..m {
+                let want = e.eval(&Inputs { p: pts[i], n: nn[i], t: 1.7, s: [0.3, 0.8, 0.0, 0.0], r: rr[i], l: ll[i] }).as_v3();
+                assert_eq!(out[i].map(f32::to_bits), want.map(f32::to_bits), "{src} at {i}: {:?} vs {:?}", out[i], want);
+            }
         }
     }
 }

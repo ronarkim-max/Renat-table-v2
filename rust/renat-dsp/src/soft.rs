@@ -52,12 +52,14 @@ impl Soft {
         let n = self.rest.len() / 3;
         let (mut hits, mut impact, mut centre) = (Vec::with_capacity(sig.len()), Vec::with_capacity(sig.len()), Vec::with_capacity(sig.len()));
         let mut acc = vec![0f32; self.rest.len()];
+        let (zl, mut fa) = (vec![[0f32; 3]; n], vec![[0f32; 3]; n]);
         for s in sig {
             let t = self.at as f32 * self.dt;
+            // every particle at once (renat-ir eval_batch, V2-IMPL-66: the same bits as one by one)
+            force.eval_batch(&renat_ir::Batch { p: crate::kernels::as3(&self.pos), n: crate::kernels::as3(&self.vel), r: crate::kernels::as3(&self.rest), l: &zl, t, s: *s }, &mut fa);
             for i in 0..n {
                 if self.held[i] { continue }
-                let q = 3 * i;
-                let a = force.eval(&Inputs { p: [self.pos[q], self.pos[q + 1], self.pos[q + 2]], n: [self.vel[q], self.vel[q + 1], self.vel[q + 2]], t, s: *s, r: [self.rest[q], self.rest[q + 1], self.rest[q + 2]], l: [0.0; 3] }).as_v3();
+                let (q, a) = (3 * i, fa[i]);
                 if a.iter().all(|x| x.is_finite()) { acc[q..q + 3].copy_from_slice(&a) } else { acc[q..q + 3].fill(0.0) }
             }
             self.w.push(self.k, &acc, self.dt);

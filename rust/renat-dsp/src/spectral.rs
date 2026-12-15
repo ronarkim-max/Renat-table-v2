@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 pub struct Spectral {
     pub size: usize,
-    hop: usize,
+    pub hop: usize,
     law: Option<Expr>,
     fwd: Arc<dyn RealToComplex<f32>>,
     inv: Arc<dyn ComplexToReal<f32>>,
@@ -56,10 +56,16 @@ pub struct Spectral {
     pub error: Option<String>,
     /// r.z moves each bin in frequency (spectral_field 0.1.1 `frequency = law`); otherwise r.z is only state
     pub moves: bool,
+    /// fractional placement: a bin moved by r.z shares its energy between the two bins around k + r.z
+    pub frac: bool,
+    /// between the two nearest measured azimuths, the ears' responses mixed by where the bin is (else the nearest)
+    pub interp: bool,
     /// spatial spectra (`space = binaural`): r.x is heard through the ears from the azimuth r.y (−1…1: −180°…180°,
     /// positive to the right), each bin from its own place; out = left ear, aux = right ear
     pub ears: Option<std::sync::Arc<(Vec<f32>, Vec<[Vec<Complex<f32>>; 2]>)>>,
     azi: Vec<f32>,
+    /// the law's input columns (p, v, l) per bin
+    cp: Vec<[f32; 3]>, cv: Vec<[f32; 3]>, cl: Vec<[f32; 3]>,
 }
 
 impl Spectral {
@@ -84,7 +90,7 @@ impl Spectral {
             ready: [vec![0.0; hop], vec![0.0; hop]], rd: 0, fill: 0, next: state.clone(), state,
             last_phase: vec![0.0; bins], dev: vec![0.0; bins], phase: [vec![0.0; bins], vec![0.0; bins]], mag: [vec![0.0; bins], vec![0.0; bins]], freq: [vec![0.0; bins], vec![0.0; bins]], top: [vec![0.0; bins], vec![0.0; bins]], frames: 0, rate: rate as f32,
             tin: vec![0.0; size], spec: [vec![Complex::new(0.0, 0.0); bins], vec![Complex::new(0.0, 0.0); bins]],
-            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv, moves: false, ears: None, azi: vec![0.0; bins],
+            scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv, moves: false, frac: true, interp: true, ears: None, azi: vec![0.0; bins], cp: vec![[0.0; 3]; bins], cv: vec![[0.0; 3]; bins], cl: vec![[0.0; 3]; bins],
         }
     }
 
@@ -115,24 +121,27 @@ impl Spectral {
         let two_pi = 2.0 * std::f32::consts::PI;
         let expect = |k: usize| two_pi * hop as f32 * k as f32 / size as f32;
         let t = self.frames as f32 * hop as f32 / self.rate;
-        // the law over every bin (reads the old state, writes the new)
+        // the law over every bin at once (reads the old state, writes the new): columns, one batched evaluation
+        // (renat-ir eval_batch, V2-IMPL-66 — the same bits as bin by bin)
         for k in 0..bins {
             let (x1, x2) = (self.spec[0][k], self.spec[1][k]);
             let ph = x1.im.atan2(x1.re);
             let mut d = ph - self.last_phase[k] - expect(k);
             d -= two_pi * (d / two_pi).round();
             if x1.norm() * norm > 1e-5 { self.dev[k] = d * size as f32 / (two_pi * hop as f32) }
-            let devk = self.dev[k];
             self.last_phase[k] = ph;
             let r = self.state[k];
             let lo = if k > 0 { self.state[k - 1] } else { r };
             let hi = if k + 1 < bins { self.state[k + 1] } else { r };
-            let l = [0.5 * (lo[0] + hi[0]) - r[0], 0.5 * (lo[1] + hi[1]) - r[1], 0.5 * (lo[2] + hi[2]) - r[2]];
-            let p = [x1.norm() * norm, x2.norm() * norm, k as f32 / (bins - 1) as f32];
-            let nx = [lo[0], hi[0], devk];
-            let v = match &self.law { Some(e) => e.eval(&Inputs { p, n: nx, t, s: *s, r, l }).as_v3(), None => [0.0; 3] };
-            self.next[k] = v.map(|x| if x.is_finite() { x.clamp(-self.bound, self.bound) } else { 0.0 });
+            self.cl[k] = [0.5 * (lo[0] + hi[0]) - r[0], 0.5 * (lo[1] + hi[1]) - r[1], 0.5 * (lo[2] + hi[2]) - r[2]];
+            self.cp[k] = [x1.norm() * norm, x2.norm() * norm, k as f32 / (bins - 1) as f32];
+            self.cv[k] = [lo[0], hi[0], self.dev[k]];
         }
+        match &self.law {
+            Some(e) => e.eval_batch(&renat_ir::Batch { p: &self.cp, n: &self.cv, r: &self.state, l: &self.cl, t, s: *s }, &mut self.next),
+            None => for x in self.next.iter_mut() { *x = [0.0; 3] },
+        }
+        for x in self.next.iter_mut() { *x = x.map(|q| if q.is_finite() { q.clamp(-self.bound, self.bound) } else { 0.0 }) }
         // resynthesis (V2-IMPL-65): the state's third channel moves each bin's energy in frequency — r.z bins up or down
         // (frequency shifting, inharmonic stretching, detuning, spectral vibrato are laws). Every bin's magnitude goes to
         // the bin k + r.z (rounded: a window's spread of bins moves together), sounding at k + its input's deviation + r.z
@@ -143,13 +152,18 @@ impl Spectral {
             // placed by k + r.z (a window's spread of bins moves together), sounding at its measured frequency + r.z
             let dz = if self.moves { self.next[k][2] } else { 0.0 };
             let f = k as f32 + self.dev[k] + dz;
-            let j = (k as f32 + dz).round();
-            if !(j >= 0.0 && (j as usize) < bins) { continue }
-            let j = j as usize;
-            for c in 0..2 {
-                let m = self.next[k][c].abs();
-                if m > self.top[c][j] { self.top[c][j] = m; self.freq[c][j] = f; if c == 0 { self.azi[j] = self.next[k][1] } }
-                self.mag[c][j] += m;
+            // a whole-bin move keeps the window's shape; a fractional one (frac) shares the energy between the two
+            // bins around k + r.z by amplitude-complementary weights (no jump when r.z crosses a half bin)
+            let at = k as f32 + dz;
+            let (j0, w1) = if self.frac && dz != 0.0 { (at.floor(), at - at.floor()) } else { (at.round(), 0.0) };
+            for (j, w) in [(j0, 1.0 - w1), (j0 + 1.0, w1)] {
+                if w <= 0.0 || !(j >= 0.0 && (j as usize) < bins) { continue }
+                let j = j as usize;
+                for c in 0..2 {
+                    let m = self.next[k][c].abs() * w;
+                    if m > self.top[c][j] { self.top[c][j] = m; self.freq[c][j] = f; if c == 0 { self.azi[j] = self.next[k][1] } }
+                    self.mag[c][j] += m;
+                }
             }
         }
         if let Some(e) = self.ears.clone() {
@@ -159,9 +173,13 @@ impl Spectral {
                 self.top[0][j] = 0.0; self.top[1][j] = 0.0;
                 self.phase[0][j] = (self.phase[0][j] + two_pi * hop as f32 * self.freq[0][j] / size as f32) % two_pi;
                 let want = (self.azi[j].clamp(-1.0, 1.0)) * 180.0;
-                let d = (0..az.len()).min_by(|&a, &b| (az[a] - want).abs().partial_cmp(&(az[b] - want).abs()).unwrap()).unwrap_or(0);
                 let x = Complex::from_polar(self.mag[0][j] / norm, self.phase[0][j]);
-                self.spec[0][j] = x * sp[d][0][j]; self.spec[1][j] = x * sp[d][1][j];
+                // the measured azimuths are sorted ascending (−180…175 every 5°, from the data)
+                let hi = az.partition_point(|&a| a < want).min(az.len() - 1);
+                let lo = hi.saturating_sub(1);
+                let (wl, wh) = if self.interp && hi != lo && az[hi] > az[lo] { let u = ((want - az[lo]) / (az[hi] - az[lo])).clamp(0.0, 1.0); (1.0 - u, u) }
+                    else if (az[hi] - want).abs() < (az[lo] - want).abs() { (0.0, 1.0) } else { (1.0, 0.0) };
+                self.spec[0][j] = x * (sp[lo][0][j] * wl + sp[hi][0][j] * wh); self.spec[1][j] = x * (sp[lo][1][j] * wl + sp[hi][1][j] * wh);
             }
         } else {
         for c in 0..2 {
@@ -253,5 +271,82 @@ mod tests {
         let (lh, rh) = (band(&l, 8000.0, 11000.0), band(&r, 8000.0, 11000.0));
         assert!(rl > 2.0 * ll, "lows to the right: R {rl:.3e} L {ll:.3e}");
         assert!(lh > 2.0 * rh, "highs to the left: L {lh:.3e} R {rh:.3e}");
+    }
+}#[cfg(test)]
+mod cost {
+    use super::*;
+    /// where a frame's time goes: two analyses + two syntheses (FFT) against the law over every bin
+    #[test]
+    fn profile() {
+        let n = 48000 * 4;
+        let a: Vec<f32> = (0..n).map(|i| ((i as f32 * 0.031).sin() + (i as f32 * 0.0071).sin()) * 0.3).collect();
+        for (name, law) in [("identity", "vec3(p.x, p.x, 0.0)"), ("gray-scott", "vec3(clamp(r.x + 0.2 * l.x + r.z * r.x * r.x - 0.096 * r.x + 0.08 * p.x, 0.0, 2.0), r.x * (0.3 + 0.7 * noise(vec3(p.z * 50.0, t * 0.3, 1.0))), clamp(r.z + 0.4 * l.z - r.z * r.x * r.x + 0.034 * (1.0 - r.z), 0.0, 2.0))")] {
+            let mut sp = Spectral::new(law, "", 2048, 48000.0);
+            let t0 = std::time::Instant::now();
+            for i in 0..n { sp.tick(a[i], 0.0, &[0.0; 4]); }
+            let total = t0.elapsed().as_secs_f64();
+            // FFT alone: the same number of frames, 2 forward + 2 inverse
+            let frames = n / sp.hop;
+            let mut pl = RealFftPlanner::<f32>::new(); let (f, iv) = (pl.plan_fft_forward(2048), pl.plan_fft_inverse(2048));
+            let (mut x, mut s) = (vec![0.1f32; 2048], f.make_output_vec());
+            let t1 = std::time::Instant::now();
+            for _ in 0..frames { for _ in 0..2 { f.process(&mut x, &mut s).unwrap(); iv.process(&mut s, &mut x).unwrap(); } }
+            let fft = t1.elapsed().as_secs_f64();
+            eprintln!("COST {name}: {:.1} ms per second of sound; FFTs {:.1} ms ({:.0} %)", total / 4.0 * 1000.0, fft / 4.0 * 1000.0, 100.0 * fft / total);
+        }
+    }
+}
+#[cfg(test)]
+mod artifacts {
+    use super::*;
+    fn saw(n: usize, f: f32) -> Vec<f32> { (0..n).map(|i| { let ph = (f * i as f32 / 48000.0).fract(); (ph * 2.0 - 1.0) * 0.3 }).collect() }
+    /// out-of-place energy (dB re total) of a sawtooth's partials shifted by a gliding r.z: what lands away from
+    /// where the partials should be (±1.5 bins of 110·h + shift), measured per 2048 frame
+    pub fn glide_residual(moves_frac: bool) -> f64 {
+        let n = 48000 * 3; let a = saw(n, 110.0); let z = vec![0f32; n];
+        let mut sp = Spectral::new("vec3(p.x, p.x, 4.0 * t)", "", 2048, 48000.0); sp.moves = true; sp.frac = moves_frac;
+        let mut o = vec![0f32; n];
+        for i in 0..n { o[i] = sp.tick(a[i], z[i], &[0.0; 4]).0 }
+        let lat = sp.latency();
+        let (mut out_e, mut tot) = (0f64, 0f64);
+        let mut pl = RealFftPlanner::<f64>::new(); let f = pl.plan_fft_forward(4096);
+        for c in (24000..n - 8192).step_by(4096) {
+            let t = (c - lat) as f64 / 48000.0; let shift = 4.0 * t * 48000.0 / 2048.0;   // Hz
+            let mut x: Vec<f64> = (0..4096).map(|i| o[c + i] as f64 * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / 4096.0).cos())).collect();
+            let mut sxx = f.make_output_vec(); f.process(&mut x, &mut sxx).unwrap();
+            for (k, v) in sxx.iter().enumerate() {
+                let hz = k as f64 * 48000.0 / 4096.0; if hz < 80.0 || hz > 12000.0 { continue }
+                let e = v.norm_sqr(); tot += e;
+                let h = ((hz - shift) / 110.0).round();
+                if h < 1.0 || (hz - (110.0 * h + shift)).abs() > 1.5 * 48000.0 / 4096.0 * 2.0 { out_e += e }
+            }
+        }
+        10.0 * (out_e / tot).log10()
+    }
+    #[test]
+    fn split_moves_leave_less_out_of_place() {
+        let (r, f) = (glide_residual(false), glide_residual(true));
+        eprintln!("GLIDE residual: rounded {r:.1} dB, split {f:.1} dB");
+        assert!(f < r - 3.0, "sharing a moved bin between its two neighbours: {r:.1} → {f:.1} dB");
+    }
+    /// a noise swept once around the head in 4 s: the largest step in either ear's level from one hop to the next
+    pub fn sweep_step(interp: bool) -> f64 {
+        // a steady, rich tone (a 93.75 Hz sawtooth: one period per 512-sample measure, so its level does not move by
+        // itself: any step is the lookup's)
+        let n = 48000 * 5; let a: Vec<f32> = (0..n).map(|i| (((93.75 * i as f32 / 48000.0).fract()) * 2.0 - 1.0) * 0.3).collect();
+        let mut sp = Spectral::new("vec3(p.x, -1.0 + 0.5 * t, 0.0)", "", 2048, 48000.0); sp.ears = Some(crate::binaural::ear_spectra(2048)); sp.interp = interp;
+        let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+        for i in 0..n { let (x, y) = sp.tick(a[i], 0.0, &[0.0; 4]); l[i] = x; r[i] = y }
+        let lv = |x: &[f32]| -> Vec<f64> { x.chunks(512).map(|c| 10.0 * (c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / c.len() as f64 + 1e-12).log10()).collect() };
+        let smooth = |v: Vec<f64>| -> Vec<f64> { (2..v.len() - 2).map(|i| (v[i - 2] + v[i - 1] + v[i] + v[i + 1] + v[i + 2]) / 5.0).collect() };
+        let _ = &smooth; let (a1, b1) = (lv(&l), lv(&r));
+        let step = |v: &[f64]| (20..v.len() - 20).map(|i| (v[i] - v[i - 1]).abs()).fold(0.0, f64::max);
+        step(&a1).max(step(&b1))
+    }
+    #[test]
+    fn interpolated_places_do_not_zipper() {
+        let (a, b) = (sweep_step(false), sweep_step(true));
+        eprintln!("SWEEP largest level step per hop: nearest {a:.2} dB, interpolated {b:.2} dB");
+        assert!(b < 0.2 && b < 0.6 * a, "a sweep around the head: steps {a:.2} → {b:.2} dB");
     }
 }

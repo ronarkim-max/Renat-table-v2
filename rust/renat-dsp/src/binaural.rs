@@ -96,7 +96,7 @@ pub fn filters() -> &'static Vec<[Vec<f64>; 2]> {
 }
 
 /// The measured ears as spectra at an STFT's bins (V2-IMPL-65 spatial spectra): for each of the horizontal plane's
-/// measured azimuths (elevation 0, every 5°, −180…180, positive to the right), the left and right responses at the
+/// measured azimuths (elevation 0, every 5°, −180…175 ascending, positive to the right), the left and right responses at the
 /// `size`-point FFT's bins. Cached per size.
 pub fn ear_spectra(size: usize) -> std::sync::Arc<(Vec<f32>, Vec<[Vec<Complex<f32>>; 2]>)> {
     use std::collections::HashMap; use std::sync::{Arc, Mutex};
@@ -112,6 +112,9 @@ pub fn ear_spectra(size: usize) -> std::sync::Arc<(Vec<f32>, Vec<[Vec<Complex<f3
         az.push(f32::from_le_bytes(b[4..8].try_into().unwrap()));
         sp.push([0, 1].map(|e| { let mut x = vec![0f32; size]; for k in 0..TAPS.min(size) { x[k] = i16::from_le_bytes([b[8 + 2 * (e * TAPS + k)], b[9 + 2 * (e * TAPS + k)]]) as f32 / 32768.0 } let mut o = fw.make_output_vec(); fw.process(&mut x, &mut o).unwrap(); o }));
     }
+    // ascending azimuth (the data lists each side outward from 0): neighbours by a binary search
+    let mut ix: Vec<usize> = (0..az.len()).collect(); ix.sort_by(|&a, &b| az[a].partial_cmp(&az[b]).unwrap());
+    let (az, sp): (Vec<f32>, Vec<_>) = ix.into_iter().map(|i| (az[i], sp[i].clone())).unzip();
     let v = Arc::new((az, sp));
     m.lock().unwrap().insert(size, v.clone());
     v

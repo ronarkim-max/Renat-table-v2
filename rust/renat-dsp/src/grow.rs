@@ -81,12 +81,15 @@ impl Grow {
         let h = self.dt / self.sub as f32;
         let mut means = Vec::with_capacity(sig.len());
         let mut next = vec![[0f32; 3]; n];
+        let (mut lc, mut dd) = (vec![[0f32; 3]; n], vec![[0f32; 3]; n]);
         for s in sig {
             for k in 0..self.sub {
                 let t = self.at as f32 * self.dt + k as f32 * h;
+                // every vertex at once (renat-ir eval_batch, V2-IMPL-66: the same bits as vertex by vertex)
+                for i in 0..n { lc[i] = self.near(i) }
+                law.eval_batch(&renat_ir::Batch { p: &self.rest, n: &self.normal, r: &self.state, l: &lc, t, s: *s }, &mut dd);
                 for i in 0..n {
-                    let l = self.near(i);
-                    let d = law.eval(&Inputs { p: self.rest[i], n: self.normal[i], t, s: *s, r: self.state[i], l }).as_v3();
+                    let d = dd[i];
                     for c in 0..3 { let x = self.state[i][c] + h * d[c]; next[i][c] = if x.is_finite() { x.clamp(-self.bound, self.bound) } else { 0.0 } }
                 }
                 std::mem::swap(&mut self.state, &mut next);
@@ -124,7 +127,7 @@ mod tests {
         let start = renat_ir::compile_motion("vec3(1.0 - 0.5 * step(abs(p.x - 0.5), 0.06) * step(abs(p.y - 0.5), 0.06), 0.25 * step(abs(p.x - 0.5), 0.06) * step(abs(p.y - 0.5), 0.06), 0.0)").unwrap();
         // a = r.x, b = r.y; Laplacian ≈ 4·l on this grid (mean of 6 neighbours minus self); Du = 0.16, Dv = 0.08 per cell²
         let law = renat_ir::compile_motion("vec3(0.64 * l.x - r.x * r.y * r.y + 0.035 * (1.0 - r.x), 0.32 * l.y + r.x * r.y * r.y - (0.035 + 0.065) * r.y, 0.0)").unwrap();
-        let run = || { let mut g = Grow::new(&rest, &faces, &start, 0.0, 1.0, 1).unwrap(); let means = g.step(&law, &vec![[0.0; 4]; 3000]); (g.state.clone(), means) };
+        let run = || { let mut g = Grow::new(&rest, &faces, &start, 0.0, 1.0, 1).unwrap(); let t0 = std::time::Instant::now(); let means = g.step(&law, &vec![[0.0; 4]; 3000]); eprintln!("GROW {} vertices × 3000 steps: {:.0} ms", rest.len() / 3, t0.elapsed().as_secs_f64() * 1e3); (g.state.clone(), means) };
         let (a, ma) = run();
         let (b, _) = run();
         assert_eq!(a, b, "deterministic");

@@ -172,11 +172,12 @@ impl JWorld {
             for (k, from, count, force, pos, vel, held) in &self.softs {
                 let f = forces.get(*force).copied().unwrap_or(forces[0]);
                 let mut acc = vec![0f32; count * 3];
+                // every particle at once (eval_batch, V2-IMPL-66)
+                let (zl, mut fa) = (vec![[0f32; 3]; *count], vec![[0f32; 3]; *count]);
+                f.eval_batch(&renat_ir::Batch { p: crate::kernels::as3(&pos[..count * 3]), n: crate::kernels::as3(&vel[..count * 3]), r: crate::kernels::as3(&self.rest[3 * from..3 * (from + count)]), l: &zl, t, s: *s }, &mut fa);
                 for i in 0..*count {
                     if held[i] { continue }
-                    let q = 3 * i;
-                    let r = [self.rest[3 * (from + i)], self.rest[3 * (from + i) + 1], self.rest[3 * (from + i) + 2]];
-                    let a = f.eval(&Inputs { p: [pos[q], pos[q + 1], pos[q + 2]], n: [vel[q], vel[q + 1], vel[q + 2]], t, s: *s, r, l: [0.0; 3] }).as_v3();
+                    let (q, a) = (3 * i, fa[i]);
                     if a.iter().all(|x| x.is_finite()) { acc[q..q + 3].copy_from_slice(&a) }
                 }
                 self.w.push(*k, &acc, self.dt);
