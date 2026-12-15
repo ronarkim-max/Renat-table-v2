@@ -590,7 +590,12 @@ const DEFS: Def[] = [
       num('start_s', 0, [0, 3600], 's'), num('length_s', 0, [0, 3600], 's'),
       // 0.1.2: 1 = while playing, the live input (microphone: the audience, the room) in place of the recording;
       // the batch render and export keep the recording (record the performance to keep it)
-      { id: 'live', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 }],
+      { id: 'live', type: 'number', default: 0, range: [0, 1], unit: '1', update: 'live', modulatable: false, smoothing_s: 0 },
+      // 0.1.3: which sensor channel the take holds, and plays live when marked live: '' a microphone (audio), or a
+      // body channel `body.<name>` (src/core/body.ts: presence, energy, cx, cy, spread, dx, dy, light — the camera
+      // image as the person sees themselves, y up; not a position in the room). Provenance and frame of reference in
+      // the take itself; while the camera is on and the piece plays, a live body take plays the camera's channel
+      { id: 'source', type: 'string', default: '', update: 'live', modulatable: false }],
   },
   {
     name: 'chance', title: 'Random events', kernel: 'Chance', capabilities: ['signal.random', 'signal.trigger', POLY], stateful: true,

@@ -1,0 +1,3 @@
+{"what": "matter b = r.y of the living skin on the patches the replayed hand touched, the same patches with the hand (NOHAND=0) and in an empty room (NOHAND=1); near = within 0.15 of the touch point on the skin's front, far = beyond 0.3",
+ "hand":  [{"t":6.5,"at":[-0.28,-0.14],"near":0.177,"far":0.1357},{"t":10.8,"at":[0.27,-0.04],"near":0.182,"far":0.1297},{"t":18.5,"at":[0.02,0.15],"near":0.189,"far":0.1405}],
+ "empty": [{"t":6.5,"at":[-0.28,-0.14],"near":0.1399,"far":0.1447},{"t":10.8,"at":[0.27,-0.04],"near":0.1645,"far":0.145},{"t":18.5,"at":[0.02,0.15],"near":0.1615,"far":0.143}]}

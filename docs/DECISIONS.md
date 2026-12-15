@@ -1173,3 +1173,29 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   paused, running job never killed, VRAM back to the desktop baseline, queue resumed) before filming and releases it
   in a finally block whatever happens (their proposal 5ac3e7b, release made unconditional), and logs the GPU state
   filmed under.
+
+### V2-IMPL-73 (2026-12-16) — The body as matter (E1, no model): body takes, played live or replayed, inside the laws
+- Audit (E0): Table already had the pieces — the `take` (sensor → work: samples beside the work, the node holds
+  their hash; `live` plays the input while playing, the batch render and film keep the recording), a camera button
+  (two control takes: brightness, amount of movement), and a control-rate ring in the audio thread (live motion).
+  No new subsystem: the body goes through these.
+- `src/core/body.ts` (BodyTracker, pure and deterministic): from an ordinary camera's 64×48 luminance frames, 8
+  channels — presence (validity: rises at once, fades over 0.2 s), energy, cx, cy (where; **held** while presence is
+  low: a lost hand never throws the work to a corner), spread, dx, dy (which way, image widths/heights per second),
+  light. Frame of reference stated, not claimed: the camera image as the person sees themselves (mirrored), y up;
+  no depth or room position from one camera.
+- take 0.1.3 `source` (provenance and frame in the take: '' microphone, `body.<name>`). The camera button now keeps
+  all 8 as takes in one command (one undo step). Live: while the piece plays, each body take marked live plays the
+  camera's channel through the audio thread's sensor ring (rtgraph: a control take marked live gets the ring the
+  live motion uses; it plays what came, its recording elsewhere, whether or not the microphone is on; a view's
+  s1..s4 watching the take reads the same ring). Films and renders replay the recording: a performance is a take.
+- Body Touch (`scripts/trials/body-touch.ts`): a replayed hand (through the same tracker) feeds a Gray–Scott skin
+  **where it points** — the law's feed is s1·exp(−9|p − (s2,s3)|²): the hand's place and movement inside the
+  generative law, not a trigger; the skin's matter colours and lights it (r) and is heard as a drone; a sweep (dx)
+  bends the drone's pitch. Like-for-like against an empty room (same patches): matter where the hand touched
+  +26 %, +10 %, +17 %; elsewhere about the same. Software WebGPU: form = state within 1.8e-8 m, studio on shared
+  buffers, the pattern turns from spots to labyrinth as the touches change the feed (evidence
+  `evidence/body-touch-2026-12-16/`).
+- Not done / not claimed: a real camera session (needs the person's camera — the code path is the one the replay
+  exercises); latency p95 (E1 target ≤ 80 ms to a visible change) unmeasured; hand landmarks (MediaPipe Hand
+  Landmarker, Apache-2.0) need a model download, which the joint plan puts behind a separate confirmation.

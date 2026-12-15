@@ -100,7 +100,8 @@ export function buildRtPlan(c: WorkContent, reg: Registry, rendered: RenderResul
       if (p.direction === 'out' && out instanceof Float64Array && !plan.externals.some(x => x.node === n.id && x.port === p.id)) plan.externals.push({ node: n.id, port: p.id, domain: 'audio', data: out })
     }
   }
-  // takes marked live: the live input replaces their recording while one is given (take 0.1.2 `live`)
+  // takes marked live: the live input replaces their recording while one is given (take 0.1.2 `live`); a control
+  // take (a body channel, 0.1.3) is played from what the workspace sends instead (rtgraph: sensor ring)
   // (time ranges on its `live` and `gain` hold while playing too: where `live` is below 0.5 it plays its recording)
   const ar = domainRate(c.clock, 'audio'), nAudio = Math.round(c.clock.duration_s * ar)
   const takeBreaks = (n: NodeDoc) => paramBreaks(effectiveManifest(reg.get(n.module)!.manifest, n), n, ar, nAudio, c.clock.rate_hz)

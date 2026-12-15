@@ -134,7 +134,9 @@ function liveGainAt(l: LiveSpec, q: number): number {
  * A motion's output computed live on the host (plan.live_motion) while the live input is on: control samples by
  * their absolute index, kept in a ring. Collisions are 0 where none has come; the centre holds the rendered one.
  */
-interface LiveExt { buf: Float64Array; from: number; to: number; hold: boolean }
+/** `sensor`: a control take marked live (a body channel, take 0.1.3): plays what the workspace sends while it comes,
+ * its recording elsewhere, whether or not the microphone is on */
+interface LiveExt { buf: Float64Array; from: number; to: number; hold: boolean; sensor?: boolean }
 const LIVE_EXT = 4096
 
 /**
@@ -208,7 +210,7 @@ export class RtGraph {
   private splits: { pos: number; k: RtKernel; param: string; value: number }[] = []
   private splitAt = 0 // index of the next split to apply
   private tapBuf: Float64Array | null = null
-  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control'; live?: LiveSpec }[] = []
+  private tapSrc: { node: number; out: number; ext: Float64Array | null; domain: 'audio' | 'control'; live?: LiveSpec; sx?: LiveExt }[] = []
 
   constructor(plan: RtPlan, maxBlock = 128) {
     this.plan = plan
@@ -265,7 +267,8 @@ export class RtGraph {
           const live = ext.domain === 'audio' ? plan.live_inputs?.find(l => l.node === ext.node && l.port === ext.port) : undefined
           // a live take behind a delayed edge keeps what it played (live or recording) so the delay holds for the live input too
           const hist = live && e.delay > 0 ? { buf: new Float64Array(e.delay + Math.max(maxBlock, ctlMax) + 1), w: 0 } : undefined
-          const lx = ext.domain === 'control' && plan.live_motion?.some(l => l.node === ext.node && l.outs.includes(ext.port)) ? this.liveExtOf(ext.node, ext.port) : undefined
+          const sensor = ext.domain === 'control' && !!plan.live_inputs?.some(l => l.node === ext.node && l.port === ext.port)
+          const lx = ext.domain === 'control' && (sensor || plan.live_motion?.some(l => l.node === ext.node && l.outs.includes(ext.port))) ? this.liveExtOf(ext.node, ext.port, sensor) : undefined
           return { src: -1, srcPort: -1, delay: e.delay, ring: null, scratch, ext: Float64Array.from(ext.data), extDomain: ext.domain, ...(live ? { live: { gain: live.gain, ...(live.sched ? { sched: live.sched } : {}) } } : {}), ...(hist ? { hist, histOf: `${ext.node}\u0000${ext.port}` } : {}), ...(lx ? { lx } : {}) }
         }
         const si = this.index.get(e.from)
@@ -555,7 +558,9 @@ export class RtGraph {
         const e = this.plan.externals.find(x => x.node === tp.node && x.port === tp.port)
         // a live take watched directly: the live input while one is given (its gain)
         const l = tp.domain === 'audio' ? this.plan.live_inputs?.find(v => v.node === tp.node && v.port === tp.port) : undefined
-        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain, ...(l ? { live: l } : {}) }
+        // a live body take watched directly (a view's s1..s4): what the camera sends, where it has come
+        const sx = tp.domain === 'control' && this.plan.live_inputs?.some(v => v.node === tp.node && v.port === tp.port) ? this.liveExtOf(tp.node, tp.port, true) : undefined
+        return { node: -1, out: -1, ext: e ? Float64Array.from(e.data) : null, domain: tp.domain, ...(l ? { live: l } : {}), ...(sx ? { sx } : {}) }
       }
       const i = this.index.get(tp.node)
       return { node: i ?? -1, out: i === undefined ? -1 : this.n[i]!.plan.outs.indexOf(tp.port), ext: null, domain: tp.domain }
@@ -631,10 +636,11 @@ export class RtGraph {
   private liveOff = 0
   private liveLen = 0
   private liveExts = new Map<string, LiveExt>()
-  private liveExtOf(node: string, port: string): LiveExt {
+  private liveExtOf(node: string, port: string, sensor = false): LiveExt {
     const k = `${node}\u0000${port}`
     let x = this.liveExts.get(k)
-    if (!x) { x = { buf: new Float64Array(LIVE_EXT), from: 0, to: 0, hold: port.startsWith('centre') }; this.liveExts.set(k, x) }
+    // (a sensor take holds its recording where nothing live has come)
+    if (!x) { x = { buf: new Float64Array(LIVE_EXT), from: 0, to: 0, hold: sensor || port.startsWith('centre'), ...(sensor ? { sensor } : {}) }; this.liveExts.set(k, x) }
     return x
   }
   /**
@@ -836,7 +842,7 @@ export class RtGraph {
       return
     }
     const x = f.lx
-    if (x && this.liveOn) {
+    if (x && (this.liveOn || x.sensor)) {
       // a motion the audience moves: what the host computed, where it has come; else no collision / the rendered centre
       for (let i = 0; i < len; i++) { const j = start + i; const jd = j - f.delay; f.scratch[i] = jd >= x.from && jd < x.to ? x.buf[jd % LIVE_EXT]! : x.hold && jd >= 0 && jd < ext.length ? ext[jd]! : 0 }
       return
@@ -890,7 +896,8 @@ export class RtGraph {
         if (lg >= 0) tb[TAP_HEADER + i] = lg * (this.liveBuf[this.liveOff + m - 1] ?? 0)
         else if (tp.ext) {
           const j = tp.domain === 'audio' ? this.t + m - 1 : cEnd - 1
-          if (j >= 0 && j < tp.ext.length) tb[TAP_HEADER + i] = tp.ext[j]!
+          if (tp.sx && j >= tp.sx.from && j < tp.sx.to) tb[TAP_HEADER + i] = tp.sx.buf[j % LIVE_EXT]!
+          else if (j >= 0 && j < tp.ext.length) tb[TAP_HEADER + i] = tp.ext[j]!
         } else if (tp.node >= 0 && tp.out >= 0) {
           const c = counts[this.n[tp.node]!.plan.domain]
           if (c > 0) tb[TAP_HEADER + i] = this.n[tp.node]!.outs[tp.out]![c - 1]!

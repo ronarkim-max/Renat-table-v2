@@ -3,6 +3,7 @@
  * is a typed command (same path as RENAT AI and tools). Three ways of editing meet here:
  *   intent (top line) · direct manipulation (stage scrubbing, value scrubbing, mesh view) · structure (graph, code)
  */
+import { BodyTracker, BODY_CHANNELS, type BodyChannel, type BodySample } from '../core/body.ts'
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
@@ -3208,7 +3209,7 @@ async function stopRecording() {
   await placeTakes([{ data: all, rate: ctx.sampleRate, label: `녹음 ${(n / ctx.sampleRate).toFixed(1)}s`, domain: 'audio' }], '녹음 넣기')
 }
 /** Keep takes beside the work and place one `take` node per take, all in one command (one undo step). */
-async function placeTakes(takes: { data: Float32Array; rate: number; label: string; domain: 'audio' | 'control' }[], label: string) {
+async function placeTakes(takes: { data: Float32Array; rate: number; label: string; domain: 'audio' | 'control'; source?: string }[], label: string) {
   if (!view) return
   const m = view.palette.find(x => x.id === 'renat.prim.take')
   if (!m) return toast('녹음 노드(take)를 쓸 수 없습니다', true)
@@ -3221,38 +3222,58 @@ async function placeTakes(takes: { data: Float32Array; rate: number; label: stri
     let id = 'take', k = 2
     while (view.content.nodes[id] || ids.includes(id)) id = `take_${k++}`
     ids.push(id)
-    ops.push({ op: 'addNode', node: { id, module: m.hash, label: t.label, params: { asset: r.hash, rate_hz: t.rate }, seed: 0, protected: [], state: null, domain: t.domain, at: { x: 40 + (c % 5) * 200, y: 30 + Math.floor(c / 5) * 90 } } as any })
+    ops.push({ op: 'addNode', node: { id, module: m.hash, label: t.label, params: { asset: r.hash, rate_hz: t.rate, ...(t.source ? { source: t.source } : {}) }, seed: 0, protected: [], state: null, domain: t.domain, at: { x: 40 + (c % 5) * 200, y: 30 + Math.floor(c / 5) * 90 } } as any })
     c++
   }
   if (await commit(label, ops)) select(ids[0]!)
 }
 
-// sensor → work: the camera as two control takes (mean brightness, amount of movement), 60 per second
+// sensor → work: the camera as the body's control takes (src/core/body.ts: where movement is, how much, how spread,
+// which way, brightness), 60 per second; while the piece plays, the takes marked live play the camera itself
 const CAM_HZ = 60
-let cam: { stream: MediaStream; video: HTMLVideoElement; t: number[]; lum: number[]; mov: number[]; stop: boolean } | null = null
+let cam: { stream: MediaStream; video: HTMLVideoElement; t: number[]; ch: Record<BodyChannel, number[]>; stop: boolean; pushedAt: number } | null = null
 async function startCamera() {
   const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } })
   const video = document.createElement('video')
   video.muted = true; video.playsInline = true; video.srcObject = stream
   await video.play()
-  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48
+  const W = 64, H = 48, cv = document.createElement('canvas'); cv.width = W; cv.height = H
   const g = cv.getContext('2d', { willReadFrequently: true })!
-  let prev: Float32Array | null = null
-  const c = { stream, video, t: [] as number[], lum: [] as number[], mov: [] as number[], stop: false }
+  const body = new BodyTracker(W, H), y = new Float32Array(W * H)
+  const c = { stream, video, t: [] as number[], ch: Object.fromEntries(BODY_CHANNELS.map(b => [b[0], [] as number[]])) as Record<BodyChannel, number[]>, stop: false, pushedAt: 0 }
   cam = c
   const frame = (now: number) => {
     if (c.stop) return
-    g.drawImage(video, 0, 0, 64, 48)
-    const px = g.getImageData(0, 0, 64, 48).data, y = new Float32Array(64 * 48)
-    let sum = 0, diff = 0
-    for (let i = 0; i < y.length; i++) { y[i] = (0.2126 * px[i * 4]! + 0.7152 * px[i * 4 + 1]! + 0.0722 * px[i * 4 + 2]!) / 255; sum += y[i]!; if (prev) diff += Math.abs(y[i]! - prev[i]!) }
-    prev = y
-    c.t.push(now / 1000); c.lum.push(sum / y.length); c.mov.push(c.mov.length ? diff / y.length : 0)
+    g.drawImage(video, 0, 0, W, H)
+    const px = g.getImageData(0, 0, W, H).data
+    for (let i = 0; i < y.length; i++) y[i] = (0.2126 * px[i * 4]! + 0.7152 * px[i * 4 + 1]! + 0.0722 * px[i * 4 + 2]!) / 255
+    const b = body.frame(y, now / 1000)
+    c.t.push(now / 1000)
+    for (const [k] of BODY_CHANNELS) c.ch[k].push(b[k])
+    pushBody(c, b, now)
     next()
   }
   const next = () => ('requestVideoFrameCallback' in video ? (video as any).requestVideoFrameCallback((n: number) => frame(n)) : requestAnimationFrame(frame))
   next()
   $('camera').setAttribute('aria-pressed', 'true'); $('camera').textContent = '카메라 멈춤'
+}
+/**
+ * The camera live (E1): while the piece plays, each body take marked live (take 0.1.3 `source` body.<name>, `live`
+ * 1) plays this frame's value — the audio thread's sensor ring, one value per control sample since the last frame
+ * (at most a quarter second: a stall does not pile up delay). The rest keep their recordings.
+ */
+function pushBody(c: NonNullable<typeof cam>, b: BodySample, now: number) {
+  const plan = playingPlan
+  if (!audio || !view || !plan?.live_inputs?.length) { c.pushedAt = now; return }
+  const n = Math.max(1, Math.min(Math.ceil(plan.control_hz / 4), Math.round(((now - (c.pushedAt || now - 1000 / CAM_HZ)) / 1000) * plan.control_hz)))
+  c.pushedAt = now
+  for (const l of plan.live_inputs as { node: string; gain: number }[]) {
+    const nd = view.content.nodes[l.node], src = String(nd?.params['source'] ?? '')
+    if (!src.startsWith('body.')) continue
+    const v = b[src.slice(5) as BodyChannel]
+    if (v === undefined) continue
+    audio.node.port.postMessage({ type: 'live-ext', node: l.node, port: 'out', values: new Float64Array(n).fill(l.gain * v) })
+  }
 }
 /** frames arrive unevenly: read both series at even times (linear between frames) */
 function evenly(t: number[], v: number[], hz: number): Float32Array {
@@ -3273,8 +3294,10 @@ async function stopCamera() {
   c.stream.getTracks().forEach(t => t.stop())
   $('camera').setAttribute('aria-pressed', 'false'); $('camera').textContent = '카메라'
   if (c.t.length < 3) return toast('카메라 영상을 받지 못했습니다', true)
-  const lum = evenly(c.t, c.lum, CAM_HZ), mov = evenly(c.t, c.mov, CAM_HZ), sec = (lum.length / CAM_HZ).toFixed(1)
-  await placeTakes([{ data: lum, rate: CAM_HZ, label: `카메라 밝기 ${sec}s`, domain: 'control' }, { data: mov, rate: CAM_HZ, label: `카메라 움직임 ${sec}s`, domain: 'control' }], '카메라 넣기')
+  // the body's channels as takes, each saying which it is (source body.<name>): one command, one undo step
+  const names: Record<BodyChannel, string> = { presence: '움직임 확실도', energy: '움직임 양', cx: '좌우 위치', cy: '높이', spread: '퍼짐', dx: '좌우 속도', dy: '상하 속도', light: '밝기' }
+  const sec = ((c.t.at(-1)! - c.t[0]!)).toFixed(1)
+  await placeTakes(BODY_CHANNELS.map(([k]) => ({ data: evenly(c.t, c.ch[k], CAM_HZ), rate: CAM_HZ, label: `몸 ${names[k]} ${sec}s`, domain: 'control' as const, source: `body.${k}` })), '몸 넣기')
 }
 $('camera').onclick = () => (cam ? stopCamera() : startCamera()).catch(e => { toast(`카메라를 쓰지 못했습니다: ${e.message}`, true); cam?.stream.getTracks().forEach(t => t.stop()); cam = null; $('camera').setAttribute('aria-pressed', 'false'); $('camera').textContent = '카메라' })
 $('record').onclick = () => (rec ? stopRecording() : startRecording()).catch(e => { toast(`녹음하지 못했습니다: ${e.message}`, true); rec = null; $('record').setAttribute('aria-pressed', 'false'); $('record').textContent = '녹음' })
