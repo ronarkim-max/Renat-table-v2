@@ -47,7 +47,7 @@ pub struct CompileError { pub at: usize, pub message: String }
 
 /// A checked expression.
 #[derive(Clone, Debug)]
-pub struct Expr { root: Node, tape: Vec<Op>, pub ty: Ty, pub nodes: usize, pub uses_time: bool, pub signals: Vec<u8> }
+pub struct Expr { root: Node, tape: Vec<Op>, pub ty: Ty, pub nodes: usize, pub uses_time: bool, pub signals: Vec<u8>, plan: std::sync::OnceLock<Plan> }
 
 // ---------------------------------------------------------------- parsing
 
@@ -160,7 +160,7 @@ fn compile_in(src: &str, want: Ty, motion: bool) -> Result<Expr, CompileError> {
     walk(&root, &mut |n| { if let Node::Var(Var::S(k)) = n { if !signals.contains(k) { signals.push(*k) } } if let Node::Var(Var::T) = n { uses_time = true } });
     signals.sort();
     let tape = tape_of(&root);
-    Ok(Expr { root, tape, ty, nodes: p.nodes, uses_time, signals })
+    Ok(Expr { root, tape, ty, nodes: p.nodes, uses_time, signals, plan: std::sync::OnceLock::new() })
 }
 /// The two sides of an expression that is `min(a, b)` at its top (a shape on a floor: the shape and the floor),
 /// each as an expression of its own; None otherwise.
@@ -172,7 +172,7 @@ pub fn min_parts(e: &Expr) -> Option<(Expr, Expr)> {
         let mut signals = vec![]; let mut uses_time = false; let mut nodes = 0;
         walk(root, &mut |n| { nodes += 1; if let Node::Var(Var::S(k)) = n { if !signals.contains(k) { signals.push(*k) } } if let Node::Var(Var::T) = n { uses_time = true } });
         signals.sort();
-        Some(Expr { tape: tape_of(root), root: root.clone(), ty, nodes, uses_time, signals })
+        Some(Expr { tape: tape_of(root), root: root.clone(), ty, nodes, uses_time, signals, plan: std::sync::OnceLock::new() })
     };
     Some((part(&args[0])?, part(&args[1])?))
 }
@@ -307,60 +307,156 @@ impl Expr {
 /// Many points at once (V2-IMPL-66): the inputs of every point as columns; t and s are shared.
 pub struct Batch<'a> { pub p: &'a [[f32; 3]], pub n: &'a [[f32; 3]], pub r: &'a [[f32; 3]], pub l: &'a [[f32; 3]], pub t: f32, pub s: [f32; 4] }
 
-thread_local! { static COLS: std::cell::RefCell<Vec<Vec<[f32; 3]>>> = const { std::cell::RefCell::new(Vec::new()) }; }
+/// What a law needs to run over many points, decided once (V2-IMPL-68): each operation's static kind (scalar or
+/// vector), whether it is uniform (constants, t, s, π only: computed once per call, not per point), and the column it
+/// writes (columns are reused after their last reader: liveness).
+#[derive(Debug, Clone)]
+pub struct Plan { vecs: Vec<bool>, uniform: Vec<bool>, slot: Vec<usize>, nslots_s: usize, nslots_v: usize }
+
+fn plan_of(tape: &[Op]) -> Plan {
+    // kinds from one scalar evaluation at a neutral point (kinds do not depend on values)
+    let x = Inputs { p: [0.0; 3], n: [0.0; 3], t: 0.0, s: [0.0; 4], r: [0.0; 3], l: [0.0; 3] };
+    let mut v: Vec<Val> = Vec::with_capacity(tape.len());
+    let (mut vecs, mut uniform) = (Vec::with_capacity(tape.len()), Vec::with_capacity(tape.len()));
+    for op in tape {
+        let (r, u) = match op {
+            Op::Num(n) => (Val::F(*n), true),
+            Op::Var(w) => (var(*w, &x), matches!(w, Var::T | Var::S(_) | Var::Pi)),
+            Op::Neg(a) => (map1(v[*a as usize], |q| -q), uniform[*a as usize]),
+            Op::Swz(a, k) => (Val::F(v[*a as usize].lanes()[*k as usize]), uniform[*a as usize]),
+            Op::Bin(c, a, bb) => (bin(*c, v[*a as usize], v[*bb as usize]), uniform[*a as usize] && uniform[*bb as usize]),
+            Op::Call(f, a, n) => { let mut g = [Val::F(0.0); 3]; for k in 0..*n as usize { g[k] = v[a[k] as usize] } (call(*f, &g), (0..*n as usize).all(|k| uniform[a[k] as usize])) }
+        };
+        vecs.push(matches!(r, Val::V(_))); uniform.push(u); v.push(r);
+    }
+    // liveness: an operation's column is free after the last operation that reads it
+    let mut last = vec![0usize; tape.len()];
+    for (o, op) in tape.iter().enumerate() {
+        let mut see = |q: u32| last[q as usize] = o;
+        match op { Op::Neg(a) | Op::Swz(a, _) => see(*a), Op::Bin(_, a, b) => { see(*a); see(*b) } Op::Call(_, a, n) => for k in 0..*n as usize { see(a[k]) }, _ => {} }
+    }
+    let end = tape.len().saturating_sub(1); last[end] = usize::MAX;
+    let (mut free_s, mut free_v, mut ns, mut nv) = (Vec::<usize>::new(), Vec::<usize>::new(), 0usize, 0usize);
+    let mut slot = vec![usize::MAX; tape.len()];
+    let mut dying: Vec<Vec<usize>> = vec![Vec::new(); tape.len()];
+    for (o, &l) in last.iter().enumerate() { if l != usize::MAX && l < tape.len() { dying[l].push(o) } }
+    for o in 0..tape.len() {
+        let direct = matches!(tape[o], Op::Var(Var::P | Var::N | Var::R | Var::L));
+        if !uniform[o] && !direct {
+            slot[o] = if vecs[o] { free_v.pop().unwrap_or_else(|| { nv += 1; nv - 1 }) } else { free_s.pop().unwrap_or_else(|| { ns += 1; ns - 1 }) };
+        }
+        // operands whose last reader is this operation give their columns back (after this one took its own)
+        for &d in &dying[o] { if slot[d] != usize::MAX { if vecs[d] { free_v.push(slot[d]) } else { free_s.push(slot[d]) } } }
+    }
+    Plan { vecs, uniform, slot, nslots_s: ns, nslots_v: nv }
+}
+
+thread_local! { static WORK: std::cell::RefCell<(Vec<Vec<f32>>, Vec<Vec<[f32; 3]>>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) }; }
+
+/// An operand as the executor sees it: a value for every point, by kind (monomorphised loops per combination)
+trait Lane { fn s(&self, i: usize) -> f32; fn v(&self, i: usize) -> [f32; 3]; }
+struct Us(f32); struct Uv([f32; 3]); struct Sc<'a>(&'a [f32]); struct Vc<'a>(&'a [[f32; 3]]);
+impl Lane for Us { #[inline(always)] fn s(&self, _: usize) -> f32 { self.0 } #[inline(always)] fn v(&self, _: usize) -> [f32; 3] { [self.0; 3] } }
+impl Lane for Uv { #[inline(always)] fn s(&self, _: usize) -> f32 { self.0[0] } #[inline(always)] fn v(&self, _: usize) -> [f32; 3] { self.0 } }
+impl Lane for Sc<'_> { #[inline(always)] fn s(&self, i: usize) -> f32 { self.0[i] } #[inline(always)] fn v(&self, i: usize) -> [f32; 3] { [self.0[i]; 3] } }
+impl Lane for Vc<'_> { #[inline(always)] fn s(&self, i: usize) -> f32 { self.0[i][0] } #[inline(always)] fn v(&self, i: usize) -> [f32; 3] { self.0[i] } }
+
+enum Src<'a> { Us(f32), Uv([f32; 3]), S(&'a [f32]), V(&'a [[f32; 3]]) }
+/// dispatch an operand to its monomorphised accessor
+macro_rules! lane { ($src:expr, $x:ident => $body:expr) => { match $src { Src::Us(v) => { let $x = Us(*v); $body } Src::Uv(v) => { let $x = Uv(*v); $body } Src::S(c) => { let $x = Sc(c); $body } Src::V(c) => { let $x = Vc(c); $body } } } }
+
+#[inline(always)] fn run1<A: Lane>(a: &A, vec: bool, f: impl Fn(f32) -> f32, os: &mut [f32], ov: &mut [[f32; 3]], m: usize) {
+    if vec { for i in 0..m { let x = a.v(i); ov[i] = [f(x[0]), f(x[1]), f(x[2])] } } else { for i in 0..m { os[i] = f(a.s(i)) } }
+}
+#[inline(always)] fn run2<A: Lane, B: Lane>(a: &A, b: &B, vec: bool, f: impl Fn(f32, f32) -> f32, os: &mut [f32], ov: &mut [[f32; 3]], m: usize) {
+    if vec { for i in 0..m { let (x, y) = (a.v(i), b.v(i)); ov[i] = [f(x[0], y[0]), f(x[1], y[1]), f(x[2], y[2])] } } else { for i in 0..m { os[i] = f(a.s(i), b.s(i)) } }
+}
+#[inline(always)] fn run3<A: Lane, B: Lane, C: Lane>(a: &A, b: &B, c: &C, vec: bool, f: impl Fn(f32, f32, f32) -> f32, os: &mut [f32], ov: &mut [[f32; 3]], m: usize) {
+    if vec { for i in 0..m { let (x, y, z) = (a.v(i), b.v(i), c.v(i)); ov[i] = [f(x[0], y[0], z[0]), f(x[1], y[1], z[1]), f(x[2], y[2], z[2])] } } else { for i in 0..m { os[i] = f(a.s(i), b.s(i), c.s(i)) } }
+}
 
 impl Expr {
     /// The expression at every point of a batch, as `eval` would give it point by point (the same operations in the
-    /// same order: the same bits), but one tape operation at a time over a whole column — the dispatch paid once per
-    /// operation, not once per point, and the arithmetic in loops the compiler vectorises. `out[i]` gets the lanes
-    /// (a scalar result fills all three).
+    /// same order: the same bits). Compiled once (`Plan`): static kinds, uniform operations hoisted out of the points,
+    /// point inputs read in place, scalar operations on one lane, every operand combination its own loop (vectorised by
+    /// the compiler), columns reused after their last reader. `out[i]` gets the lanes (a scalar fills all three).
     pub fn eval_batch(&self, b: &Batch, out: &mut [[f32; 3]]) {
         let m = out.len();
-        if m == 0 { return }
-        let at = |i: usize| Inputs { p: b.p[i], n: b.n[i], t: b.t, s: b.s, r: b.r[i], l: b.l[i] };
-        // each operation's kind (scalar or vec3) is the same at every point: read it from the first
-        let mut kind: Vec<bool> = Vec::with_capacity(self.tape.len());
-        { let x = at(0); let mut v: Vec<Val> = Vec::with_capacity(self.tape.len());
-          for op in &self.tape {
-              let r = match op { Op::Num(n) => Val::F(*n), Op::Var(w) => var(*w, &x), Op::Neg(a) => map1(v[*a as usize], |q| -q), Op::Swz(a, k) => Val::F(v[*a as usize].lanes()[*k as usize]), Op::Bin(c, a, bb) => bin(*c, v[*a as usize], v[*bb as usize]), Op::Call(f, a, n) => { let mut g = [Val::F(0.0); 3]; for k in 0..*n as usize { g[k] = v[a[k] as usize] } call(*f, &g) } };
-              kind.push(matches!(r, Val::V(_))); v.push(r);
-          } }
-        COLS.with(|c| {
-            let mut cols = c.borrow_mut();
-            while cols.len() < self.tape.len() { cols.push(Vec::new()) }
-            for col in cols.iter_mut().take(self.tape.len()) { col.resize(m, [0.0; 3]) }
-            for (o, op) in self.tape.iter().enumerate() {
-                let (done, rest) = cols.split_at_mut(o);
-                let dst = &mut rest[0][..m];
-                let val = |q: u32, i: usize| -> Val { let x = done[q as usize][i]; if kind[q as usize] { Val::V(x) } else { Val::F(x[0]) } };
-                match op {
-                    Op::Num(n) => for d in dst.iter_mut() { *d = [*n; 3] },
-                    Op::Var(w) => match w {
-                        Var::P => dst.copy_from_slice(&b.p[..m]), Var::N => dst.copy_from_slice(&b.n[..m]),
-                        Var::R => dst.copy_from_slice(&b.r[..m]), Var::L => dst.copy_from_slice(&b.l[..m]),
-                        Var::T => for d in dst.iter_mut() { *d = [b.t; 3] }, Var::S(k) => for d in dst.iter_mut() { *d = [b.s[*k as usize]; 3] },
-                        Var::Pi => for d in dst.iter_mut() { *d = [std::f32::consts::PI; 3] },
-                    },
-                    Op::Neg(a) => { let s = &done[*a as usize]; for i in 0..m { dst[i] = [-s[i][0], -s[i][1], -s[i][2]] } }
-                    Op::Swz(a, k) => { let s = &done[*a as usize]; let k = *k as usize; for i in 0..m { dst[i] = [s[i][k]; 3] } }
-                    Op::Bin(c, a, bb) => {
-                        let (x, y) = (&done[*a as usize], &done[*bb as usize]);
-                        // a scalar's column holds its value in every lane: lane-wise arithmetic is its broadcast
-                        match c {
-                            '+' => for i in 0..m { dst[i] = [x[i][0] + y[i][0], x[i][1] + y[i][1], x[i][2] + y[i][2]] },
-                            '-' => for i in 0..m { dst[i] = [x[i][0] - y[i][0], x[i][1] - y[i][1], x[i][2] - y[i][2]] },
-                            '*' => for i in 0..m { dst[i] = [x[i][0] * y[i][0], x[i][1] * y[i][1], x[i][2] * y[i][2]] },
-                            _ => for i in 0..m { dst[i] = [x[i][0] / y[i][0], x[i][1] / y[i][1], x[i][2] / y[i][2]] },
+        if m == 0 || self.tape.is_empty() { return }
+        let pl = self.plan.get_or_init(|| plan_of(&self.tape));
+        let nt = self.tape.len();
+        // the uniform values, once
+        let x0 = Inputs { p: [0.0; 3], n: [0.0; 3], t: b.t, s: b.s, r: [0.0; 3], l: [0.0; 3] };
+        let mut uni: Vec<Val> = vec![Val::F(0.0); nt];
+        for (o, op) in self.tape.iter().enumerate() {
+            if !pl.uniform[o] { continue }
+            uni[o] = match op { Op::Num(n) => Val::F(*n), Op::Var(w) => var(*w, &x0), Op::Neg(a) => map1(uni[*a as usize], |q| -q), Op::Swz(a, k) => Val::F(uni[*a as usize].lanes()[*k as usize]), Op::Bin(c, a, bb) => bin(*c, uni[*a as usize], uni[*bb as usize]), Op::Call(f, a, n) => { let mut g = [Val::F(0.0); 3]; for k in 0..*n as usize { g[k] = uni[a[k] as usize] } call(*f, &g) } };
+        }
+        WORK.with(|w| {
+            let mut w = w.borrow_mut();
+            let (cs, cv) = &mut *w;
+            while cs.len() < pl.nslots_s { cs.push(Vec::new()) } while cv.len() < pl.nslots_v { cv.push(Vec::new()) }
+            for c in cs.iter_mut().take(pl.nslots_s) { c.resize(m, 0.0) } for c in cv.iter_mut().take(pl.nslots_v) { c.resize(m, [0.0; 3]) }
+            for o in 0..nt {
+                if pl.uniform[o] { continue }
+                let op = &self.tape[o];
+                if let Op::Var(_) = op { continue }   // p, v, r, l: read in place
+                // take this op's output column out (so operands can be borrowed from the rest)
+                let vec = pl.vecs[o];
+                let mut os = if vec { Vec::new() } else { std::mem::take(&mut cs[pl.slot[o]]) };
+                let mut ov = if vec { std::mem::take(&mut cv[pl.slot[o]]) } else { Vec::new() };
+                {
+                    let src = |q: u32| -> Src { let q = q as usize;
+                        if pl.uniform[q] { return match uni[q] { Val::F(x) => Src::Us(x), Val::V(x) => Src::Uv(x) } }
+                        match &self.tape[q] { Op::Var(Var::P) => Src::V(&b.p[..m]), Op::Var(Var::N) => Src::V(&b.n[..m]), Op::Var(Var::R) => Src::V(&b.r[..m]), Op::Var(Var::L) => Src::V(&b.l[..m]),
+                            _ => if pl.vecs[q] { Src::V(&cv[pl.slot[q]][..m]) } else { Src::S(&cs[pl.slot[q]][..m]) } } };
+                    let (os, ov) = (&mut os[..], &mut ov[..]);
+                    match op {
+                        Op::Neg(a) => lane!(&src(*a), x => run1(&x, vec, |q| -q, os, ov, m)),
+                        Op::Swz(a, k) => { let k = *k as usize; lane!(&src(*a), x => for i in 0..m { os[i] = x.v(i)[k] }) }
+                        Op::Bin(c, a, bb) => { let (sa, sb) = (src(*a), src(*bb)); lane!(&sa, x => lane!(&sb, y => match c {
+                            '+' => run2(&x, &y, vec, |p, q| p + q, os, ov, m), '-' => run2(&x, &y, vec, |p, q| p - q, os, ov, m),
+                            '*' => run2(&x, &y, vec, |p, q| p * q, os, ov, m), _ => run2(&x, &y, vec, |p, q| p / q, os, ov, m) })) }
+                        Op::Call(f, a, n) => {
+                            let s0 = src(a[0]);
+                            match (f, *n) {
+                                (Func::Sin, _) => lane!(&s0, x => run1(&x, vec, libm::sinf, os, ov, m)), (Func::Cos, _) => lane!(&s0, x => run1(&x, vec, libm::cosf, os, ov, m)),
+                                (Func::Exp, _) => lane!(&s0, x => run1(&x, vec, libm::expf, os, ov, m)), (Func::Sqrt, _) => lane!(&s0, x => run1(&x, vec, f32::sqrt, os, ov, m)),
+                                (Func::Abs, _) => lane!(&s0, x => run1(&x, vec, f32::abs, os, ov, m)), (Func::Floor, _) => lane!(&s0, x => run1(&x, vec, f32::floor, os, ov, m)),
+                                (Func::Fract, _) => lane!(&s0, x => run1(&x, vec, wfract, os, ov, m)),
+                                (Func::Min, 2) => { let s1 = src(a[1]); lane!(&s0, x => lane!(&s1, y => run2(&x, &y, vec, f32::min, os, ov, m))) }
+                                (Func::Max, 2) => { let s1 = src(a[1]); lane!(&s0, x => lane!(&s1, y => run2(&x, &y, vec, f32::max, os, ov, m))) }
+                                (Func::Pow, 2) => { let s1 = src(a[1]); lane!(&s0, x => lane!(&s1, y => run2(&x, &y, vec, libm::powf, os, ov, m))) }
+                                (Func::Step, 2) => { let s1 = src(a[1]); lane!(&s0, x => lane!(&s1, y => run2(&x, &y, vec, |e, v| if v < e { 0.0 } else { 1.0 }, os, ov, m))) }
+                                (Func::Clamp, 3) => { let (s1, s2) = (src(a[1]), src(a[2])); lane!(&s0, x => lane!(&s1, y => lane!(&s2, z => run3(&x, &y, &z, vec, |v, lo, hi| v.max(lo).min(hi), os, ov, m)))) }
+                                (Func::Mix, 3) => { let (s1, s2) = (src(a[1]), src(a[2])); lane!(&s0, x => lane!(&s1, y => lane!(&s2, z => run3(&x, &y, &z, vec, |p, q, t| p + (q - p) * t, os, ov, m)))) }
+                                (Func::Vec3, 3) => { let (s1, s2) = (src(a[1]), src(a[2])); lane!(&s0, x => lane!(&s1, y => lane!(&s2, z => for i in 0..m { ov[i] = [x.s(i), y.s(i), z.s(i)] }))) }
+                                (Func::Length, _) => lane!(&s0, x => for i in 0..m { let v = x.v(i); os[i] = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() }),
+                                (Func::Normalize, _) => lane!(&s0, x => for i in 0..m { let v = x.v(i); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); ov[i] = [v[0] / l, v[1] / l, v[2] / l] }),
+                                (Func::Dot, 2) => { let s1 = src(a[1]); lane!(&s0, x => lane!(&s1, y => for i in 0..m { let (p, q) = (x.v(i), y.v(i)); os[i] = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] })) }
+                                _ => {
+                                    // the rest (tan, log, sign, smoothstep, cross, noise …): the scalar code per point
+                                    let srcs: Vec<Src> = (0..*n as usize).map(|k| src(a[k])).collect();
+                                    let at = |s: &Src, i: usize| -> Val { match s { Src::Us(x) => Val::F(*x), Src::Uv(x) => Val::V(*x), Src::S(c) => Val::F(c[i]), Src::V(c) => Val::V(c[i]) } };
+                                    for i in 0..m {
+                                        let mut g = [Val::F(0.0); 3];
+                                        for k in 0..srcs.len() { g[k] = at(&srcs[k], i) }
+                                        match call(*f, &g) { Val::F(x) => if vec { ov[i] = [x; 3] } else { os[i] = x }, Val::V(x) => ov[i] = x }
+                                    }
+                                }
+                            }
                         }
+                        Op::Num(_) | Op::Var(_) => {}
                     }
-                    Op::Call(f, a, n) => for i in 0..m {
-                        let mut g = [Val::F(0.0); 3];
-                        for k in 0..*n as usize { g[k] = val(a[k], i) }
-                        dst[i] = call(*f, &g).lanes();
-                    },
                 }
+                if vec { cv[pl.slot[o]] = ov } else { cs[pl.slot[o]] = os }
             }
-            out.copy_from_slice(&cols[self.tape.len() - 1][..m]);
+            // the last operation's value at every point
+            let o = nt - 1;
+            if pl.uniform[o] { let v = uni[o].lanes(); for x in out.iter_mut() { *x = v } }
+            else { match &self.tape[o] {
+                Op::Var(Var::P) => out.copy_from_slice(&b.p[..m]), Op::Var(Var::N) => out.copy_from_slice(&b.n[..m]), Op::Var(Var::R) => out.copy_from_slice(&b.r[..m]), Op::Var(Var::L) => out.copy_from_slice(&b.l[..m]),
+                _ => if pl.vecs[o] { out.copy_from_slice(&cv[pl.slot[o]][..m]) } else { for (x, v) in out.iter_mut().zip(&cs[pl.slot[o]][..m]) { *x = [*v; 3] } } } }
         })
     }
 }
@@ -747,4 +843,24 @@ mod batch_tests {
             }
         }
     }
+}
+#[cfg(test)]
+mod batch_bench {
+    use super::*;
+    pub fn laws() -> Vec<(&'static str, &'static str)> { vec![
+        ("gray-scott", "vec3(clamp(r.x + 0.2 * l.x + r.z * r.x * r.x - 0.096 * r.x + 0.08 * p.x, 0.0, 2.0), r.x * (0.3 + 0.7 * noise(vec3(p.z * 50.0, t * 0.3, 1.0))), clamp(r.z + 0.4 * l.z - r.z * r.x * r.x + 0.034 * (1.0 - r.z), 0.0, 2.0))"),
+        ("force", "vec3(0.0, 0.0, -9.8) - 0.02 * v + s1 * normalize(p) * sin(t)"),
+        ("arith", "vec3(r.x * 0.97 + p.x * 0.3 - 0.45 * (v.x + v.y), r.y * 0.95 + p.y * 0.2, (r.z + l.z) * 0.5)"),
+    ] }
+    pub fn time(e: &Expr, m: usize, reps: usize) -> f64 {
+        let pts: Vec<[f32; 3]> = (0..m).map(|i| [i as f32 * 0.001, 0.5, 0.25]).collect();
+        let b = Batch { p: &pts, n: &pts, r: &pts, l: &pts, t: 1.0, s: [0.3; 4] };
+        let mut out = vec![[0f32; 3]; m];
+        e.eval_batch(&b, &mut out);
+        let t0 = std::time::Instant::now();
+        for _ in 0..reps { e.eval_batch(&b, &mut out) }
+        t0.elapsed().as_secs_f64() / reps as f64 * 1e6
+    }
+    #[test]
+    fn bench() { for (n, src) in laws() { let e = compile_motion(src).unwrap(); eprintln!("BENCH {n}: {} tape ops, {:.1} µs per 2048 points", e.tape.len(), time(&e, 2048, 300)) } }
 }

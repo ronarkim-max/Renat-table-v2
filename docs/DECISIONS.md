@@ -1086,3 +1086,24 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   disagree (phase distortion: CLAP prefers the random answer, MFCC the largest structure). Neither is the listener —
   the user's ears stay the criterion; the next search should fit what survives several judges (spectral, MFCC, CLAP),
   and the listening files carry all four answers so the ear can decide. Evidence: evidence/timbre-2026-12-15/.
+
+### V2-IMPL-68 (2026-12-15) — The law evaluator compiled once: static kinds, hoisted uniforms, monomorphised loops, reused columns
+
+- The user (12-15 10:31): take the batch evaluator to compiler-level optimisation inside the existing IR, measure the
+  bottleneck first. Measured (2,048 points): Gray–Scott 169 µs, a force 62.7 µs, plain arithmetic 54.7 µs
+  (0.9 ns per operation per point): each call re-detected kinds by evaluating a point, wrote constants and time-only
+  terms into whole columns, computed three lanes for scalars, went element by element through the dynamic value
+  type for function calls, and kept one column per operation.
+- renat-ir `Plan` (built once per expression, cached): each operation's static kind; whether it is uniform (constants,
+  t, s, π only — hoisted: evaluated once per call, i.e. constant folding of everything without per-point inputs);
+  point inputs read in place (no copies); scalar operations on one lane; every operand combination (uniform scalar,
+  uniform vector, scalar column, vector column) its own monomorphised loop for arithmetic and for sin, cos, exp, sqrt,
+  abs, floor, fract, min, max, pow, step, clamp, mix, vec3, length, normalize, dot (the rest — noise, smoothstep,
+  cross, … — by the scalar code per point); columns reused after their last reader (liveness). The same operations in
+  the same order: the same bits as point by point (asserted).
+- After: Gray–Scott 54 µs (3.1×), the force 11.3 µs (5.5×), arithmetic 11.9 µs (4.6×). In use: a living field of
+  2,304 vertices × 3,000 steps 1,328 ms (point by point) → 230 (first batch) → 81 ms (16×); a Gray–Scott spectral
+  field 42 → 15.5 → 10.2 ms per second of sound (4.1×; an identity field 7.8 ms, now mostly its per-bin phase
+  arithmetic). What is left in Gray–Scott is noise() per point (next: noise over a column).
+- Shared with the other backends: the plan's static kinds and uniform set are what the WGSL and JAX emitters also
+  need (a uniform sub-expression belongs in a uniform buffer / outside the vmap) — one analysis, three backends, next.
