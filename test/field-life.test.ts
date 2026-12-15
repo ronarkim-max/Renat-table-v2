@@ -28,7 +28,15 @@ skin -> life.mesh`
   const b = r.nodes['life']!.outputs['field_b'] as Float64Array
   assert.ok(b[b.length - 1]! > b[0]! * 2, `the pattern spreads: mean b ${b[0]} -> ${b[b.length - 1]}`)
   const P = (await s.motionPoses('life'))!
-  assert.ok(P && P.steps > 10, 'frames to draw')
-  const k = P.steps - 1, z = Array.from({ length: P.bodies }, (_, i) => P.poses[(k * P.bodies + i) * 7 + 2]!)
+  assert.ok(P && P.steps > 10 && P.field, 'frames to draw')
+  // the field's state is what is sent (3 per vertex per frame; no 7-float poses): the form is rest + normal·height·r.x
+  const F = P.field!, nv = P.bodies
+  assert.equal(P.poses.length, 0); assert.equal(F.state.length, P.steps * nv * 3); assert.equal(F.normals.length, nv * 3); assert.ok(Math.abs(F.height + 0.05) < 1e-6)
+  const k = P.steps - 1, z = Array.from({ length: nv }, (_, i) => P.origin[3 * i + 2]! + F.normals[3 * i + 2]! * F.height * F.state[(k * nv + i) * 3]!)
   assert.ok(Math.max(...z) - Math.min(...z) > 0.005, 'the sheet rises where the field is')
+  // the last frame's mean of r.x is the signal field_a carries at that time (one state: form and sound)
+  const a = r.nodes['life']!.outputs['field_a'] as Float64Array
+  let m = 0; for (let i = 0; i < nv; i++) m += F.state[(k * nv + i) * 3]!; m /= nv
+  const at = Math.min(a.length - 1, Math.round((k / P.hz) * (a.length / 4)))
+  assert.ok(Math.abs(m - a[at]!) < 0.05, `form and sound read one state: mean r.x ${m} vs field_a ${a[at]}`)
 })

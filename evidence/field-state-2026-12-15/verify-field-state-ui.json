@@ -1,0 +1,79 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "software WebGPU is there (a functional check, not a speed one)",
+   "passed": true,
+   "detail": "google"
+  },
+  {
+   "step": "the GPU made the form from the host's state frame: position = rest + normal\u00b7height\u00b7r.x (largest difference < 1e-5 m, while the skin lifts by more)",
+   "passed": true,
+   "detail": [
+    {
+     "at": 0.15,
+     "step": 90,
+     "vertices": 12944,
+     "position_err": 1.8046757199741137e-08,
+     "state_err": 0,
+     "lift": 0.04603147401456681,
+     "path": "GPU"
+    },
+    {
+     "at": 0.5,
+     "step": 300,
+     "vertices": 12944,
+     "position_err": 1.8076307617409526e-08,
+     "state_err": 0,
+     "lift": 0.04478014987323736,
+     "path": "GPU"
+    },
+    {
+     "at": 0.85,
+     "step": 510,
+     "vertices": 12944,
+     "position_err": 1.8226773645935168e-08,
+     "state_err": 0,
+     "lift": 0.04667478870166747,
+     "path": "GPU"
+    }
+   ]
+  },
+  {
+   "step": "the field buffer the surface and emission laws read is r itself (largest difference < 1e-6)",
+   "passed": true
+  },
+  {
+   "step": "the studio drew from the shared buffers (no read-back)",
+   "passed": true
+  },
+  {
+   "step": "the picture changes as the field lives (mean channel difference between the points > 0.5)",
+   "passed": true,
+   "detail": [
+    [
+     8.456854838709678,
+     8.225046082949309,
+     7.669124423963134
+    ],
+    [
+     8.133951612903227,
+     8.234466205837174,
+     7.818302611367128
+    ]
+   ]
+  },
+  {
+   "step": "no page, shader or validation error",
+   "passed": true,
+   "detail": {
+    "errors": [],
+    "lane": ""
+   }
+  },
+  {
+   "step": "the work did not change",
+   "passed": true
+  }
+ ]
+}

@@ -5,6 +5,9 @@
  * divide and spread; the skin rises where it lives. Its living matter (the mean of the second channel) is heard as a
  * drone that thickens as the skin fills. Physics → sound → field → form → sound, through the graph's own edges.
  *   node scripts/trials/living-skin.ts <dir>
+ * STATE=1 (V2-IMPL-70): the skin's colour and light are its own life — the surface law reads r (the same state that
+ * lifts the skin and is heard as the drone): flesh where the matter b = r.y is, pale where it is not, and a glow where it
+ * is dense. Without it, the first version (a fixed fbm pattern) as it was.
  */
 import { lowerAct, lowerActReady } from '../../src/core/act.ts'
 import { Session } from '../../src/host/session.ts'
@@ -18,6 +21,9 @@ const DROP = 'vec3(0.0, 0.0, -9.8 * step(1.0 + 2.4 * floor((r.x + 0.28) / 0.08),
 // Gray–Scott: a = r.x, b = r.y; feed rises with the strikes (s1), the skin's own clock is ×480 (8 substeps a step)
 const LAW = 'vec3(0.64 * l.x - r.x * r.y * r.y + (0.026 + 0.03 * min(s1, 1.0)) * (1.0 - r.x), 0.32 * l.y + r.x * r.y * r.y - (0.026 + 0.03 * min(s1, 1.0) + 0.055) * r.y, 0.0) * 480.0'
 const START = 'vec3(1.0, 0.0, 0.0) + vec3(-0.5, 0.25, 0.0) * step(0.45, fbm(p * 5.0))'
+const STATE = process.env.STATE === '1'
+const SURFACE = STATE ? 'mix(vec3(0.93, 0.86, 0.74), vec3(0.62, 0.16, 0.12), smoothstep(0.04, 0.22, r.y)) * (0.8 + 0.4 * r.x)' : 'mix(vec3(0.75, 0.32, 0.24), vec3(0.95, 0.85, 0.7), smoothstep(-0.1, 0.1, fbm(p * 8.0)))'
+const EMIT = STATE ? ` emission=${JSON.stringify('vec3(1.0, 0.42, 0.16) * 2.5 * smoothstep(0.24, 0.36, r.y)')}` : ''
 const DRONE = `import("stdfaust.lib");
 m = hslider("matter",0,0,1,0.0001) : si.smooth(0.999);
 f = 55;
@@ -40,7 +46,7 @@ slab.sounds -> world.sounds
 feed = map_range(in_min=0, in_max=2, out_min=0, out_max=1, clamp=true)
 slab.impact -> feed.in
 skinm = field_mesh(field="length(p) - 0.45 + 0.05 * fbm(p * 3.0)", size=0.6, res=40)
-skin = mesh_view(bodies=field, motion=${JSON.stringify(LAW)}, field_start=${JSON.stringify(START)}, field_height=-0.06, field_sub=8, motion_hz=60, render="studio", environment=stage, roughness=0.45, clearcoat=0.6, surface="mix(vec3(0.75, 0.32, 0.24), vec3(0.95, 0.85, 0.7), smoothstep(-0.1, 0.1, fbm(p * 8.0)))", exposure=1.1, tilt=10, orbit=0)
+skin = mesh_view(bodies=field, motion=${JSON.stringify(LAW)}, field_start=${JSON.stringify(START)}, field_height=-0.06, field_sub=8, motion_hz=60, render="studio", environment=stage, roughness=0.45, clearcoat=0.6, surface=${JSON.stringify(SURFACE)}${EMIT}, exposure=1.1, tilt=10, orbit=0)
 skinm -> skin.mesh
 feed -> skin.s1
 drone = faust(code=${JSON.stringify(DRONE)})

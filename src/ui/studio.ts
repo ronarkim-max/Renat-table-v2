@@ -361,7 +361,7 @@ export class StudioRenderer {
     if (faces instanceof Uint32Array) this.triStart = null
     else { const fs = faces as ArrayLike<number>[], st = new Uint32Array(fs.length + 1); for (let i = 0; i < fs.length; i++) st[i + 1] = st[i]! + Math.max(0, fs[i]!.length - 2) * 3; this.triStart = st }
     this.geo.dispose()
-    this.boundPos = this.boundNrm = this.boundCol = this.boundLit = null; this.mesh.frustumCulled = true
+    this.boundPos = this.boundNrm = this.boundCol = this.boundLit = this.boundField = null; this.mesh.frustumCulled = true
     this.useWorkLight(false)
     this.geo = new THREE.BufferGeometry()
     this.geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3))
@@ -371,6 +371,7 @@ export class StudioRenderer {
     // the material's own coordinates: where each point is at rest (a surface law moves with the material it is in)
     this.restAttr = new THREE.BufferAttribute(pos.slice(), 3); this.restNrm = this.geo.getAttribute('normal') as THREE.BufferAttribute
     this.geo.setAttribute('restp', this.restAttr); this.geo.setAttribute('restn', this.restNrm)
+    this.noField = new THREE.BufferAttribute(new Float32Array(pos.length), 3); this.geo.setAttribute('fieldr', this.noField)
     this.mesh.geometry = this.geo
     this.applyParts(this.geo)
     this.count = pos.length / 3
@@ -387,10 +388,10 @@ export class StudioRenderer {
    * written by its compute each frame on the same device: no copy to the CPU and back. The buffers are handed to
    * Three.js as the backing store of two interleaved attributes (stride 16, xyz at 0).
    */
-  bindGpuForm(pos: unknown, nrm: unknown, count: number, col: unknown | null = null, lit: unknown | null = null): void {
+  bindGpuForm(pos: unknown, nrm: unknown, count: number, col: unknown | null = null, lit: unknown | null = null, fieldr: unknown | null = null): void {
     this.useVertexColours(col !== null)
     this.useWorkLight(lit !== null)
-    if (this.boundPos === pos && this.boundNrm === nrm && this.boundCol === col && this.boundLit === lit) return
+    if (this.boundPos === pos && this.boundNrm === nrm && this.boundCol === col && this.boundLit === lit && this.boundField === fieldr) return
     const index = this.geo.getIndex()
     const g = new THREE.BufferGeometry()
     const ip = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4), inr = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4)
@@ -403,12 +404,19 @@ export class StudioRenderer {
     be.get(ip).buffer = pos; be.get(inr).buffer = nrm
     if (col) { const ic = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('color', new THREE.InterleavedBufferAttribute(ic, 3, 0)); be.get(ic).buffer = col }
     if (lit) { const il = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('lightv', new THREE.InterleavedBufferAttribute(il, 3, 0)); be.get(il).buffer = lit }
+    // the state of a field living on the form (gpu.ts fieldMotion, vec4 per vertex): what the surface and emission
+    // laws read as r, the same buffer that made the form this frame; without one, r = 0
+    if (fieldr) { const iF = new THREE.InterleavedBuffer(new Float32Array(count * 4), 4); g.setAttribute('fieldr', new THREE.InterleavedBufferAttribute(iF, 3, 0)); be.get(iF).buffer = fieldr }
+    else if (this.noField && this.noField.count === count) g.setAttribute('fieldr', this.noField)
     ;(be.get(ip) as any).version = ip.version; (be.get(inr) as any).version = inr.version
     this.geo = g; this.mesh.geometry = g
     this.applyParts(g)
     this.mesh.frustumCulled = false // the GPU moves it: the CPU bounds would be stale
-    this.boundPos = pos; this.boundNrm = nrm; this.boundCol = col; this.boundLit = lit
+    this.boundPos = pos; this.boundNrm = nrm; this.boundCol = col; this.boundLit = lit; this.boundField = fieldr
   }
+  private boundField: unknown = null
+  /** r = 0 where no field lives (12 bytes a vertex, once per form) */
+  private noField: THREE.BufferAttribute | null = null
   private boundLit: unknown = null
   private workLight = false
   /**
@@ -668,12 +676,17 @@ export class StudioRenderer {
     if (helpers && helpers !== this.noiseOf) { this.noiseCode = wgsl(helpers); this.noiseOf = helpers }
     const inc = helpers ? [this.noiseCode] : []
     const t = this.surfT, s = this.surfS
-    const colourNode = c ? vec4((wgslFn(c.fn, inc) as any)({ p, n, t, s }), 1) : null
+    // a law that reads r (the field living on the form, V2-IMPL-70) gets it per vertex, interpolated like p; the
+    // floor and a solid have no field (r = 0); the path tracer takes two uv channels only, three of their four
+    // numbers are the rest position, so a traced frame carries r.x (the channel that lifts the form) and r.y = r.z = 0
+    const takesR = (f: string) => /, r: vec3f\)/.test(f.slice(0, f.indexOf('{'))), r = tag === 'floor' || tag === 'solid' ? vec3(0, 0, 0) : tag.startsWith('trace') ? vec3(uv(1).y, 0, 0) : attribute('fieldr', 'vec3')
+    const args = (f: string, q: any) => takesR(f) ? { p: q, n, t, s, r } : { p: q, n, t, s }
+    const colourNode = c ? vec4((wgslFn(c.fn, inc) as any)(args(c.fn, p)), 1) : null
     let normal: any = null
     if (b) {
       const H = wgslFn(b.fn, inc) as any, e = 0.0004
-      const h0 = H({ p, n, t, s })
-      const g = vec3(H({ p: p.add(vec3(e, 0, 0)), n, t, s }).sub(h0), H({ p: p.add(vec3(0, e, 0)), n, t, s }).sub(h0), H({ p: p.add(vec3(0, 0, e)), n, t, s }).sub(h0)).div(e)
+      const h0 = H(args(b.fn, p))
+      const g = vec3(H(args(b.fn, p.add(vec3(e, 0, 0)))).sub(h0), H(args(b.fn, p.add(vec3(0, e, 0)))).sub(h0), H(args(b.fn, p.add(vec3(0, 0, e)))).sub(h0)).div(e)
       const nb = drawn.sub(g.sub(drawn.mul(drawn.dot(g)))).normalize()
       normal = world ? cameraViewMatrix.mul(vec4(nb, 0)).xyz.normalize() : transformNormalToView(nb).normalize()
     }
@@ -846,7 +859,8 @@ export class StudioRenderer {
       // the work's colour per vertex (its `colour` expression, written by the GPU pass): traced as drawn (a traced
       // frame showed the form grey)
       const colours = !this.vertexColours ? null : this.boundCol ? await this.readBack(this.boundCol, count) : ((this.geo.getAttribute('color') as THREE.BufferAttribute | undefined)?.array as Float32Array | undefined)?.slice() ?? null
-      form = { positions, normals, colours, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, material: materials, groups }
+      const fieldr = this.boundField ? await this.readBack(this.boundField, count) : null
+      form = { positions, normals, colours, index: ix ? Uint32Array.from(ix.array as ArrayLike<number>) : null, rest: this.restAttr!.array as Float32Array, fieldr, material: materials, groups }
     }
     const T2 = performance.now()
     const meshes: THREE.Mesh[] = []

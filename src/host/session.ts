@@ -547,9 +547,11 @@ export class Session extends EventEmitter {
    * piece of each vertex and each piece's origin at rest. The workspace draws the form from these (one small
    * upload per frame); a film's frames are these poses. A moving solid's plane per step too (`planes`: nx, ny, nz,
    * offset), so the floor drawn tips with it; a solid that is a surface (`solid_mesh`, its start triangles) and, if it
-   * moves, its pose per step (`solid_poses`), so it is drawn where the pieces meet it. Per render; null without pieces.
+   * moves, its pose per step (`solid_poses`), so it is drawn where the pieces meet it. A field living on the form
+   * (bodies=field) gives `field` instead of poses: its state per frame (3 per vertex), height and rest normals. Per
+   * render; null without pieces.
    */
-  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] } | null> {
+  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; field?: { height: number; normals: Float32Array; state: Float32Array }; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] } | null> {
     const rust = this.rustEngine()
     if (!rust) return null
     const r = await this.render(), { content } = this.store.current
@@ -566,10 +568,20 @@ export class Session extends EventEmitter {
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
     const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
     const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
-    if (req['soft'] || req['grow']) {
+    const f32 = (b64: string) => { const b = Buffer.from(b64, 'base64'), u = new Uint8Array(b.byteLength); u.set(b); return new Float32Array(u.buffer) }
+    if (req['grow']) {
+      // a field living on the form: its state per frame (3 per vertex, a 30th of a second), sent as it is — the view
+      // makes the form from it (rest + normal·height·r.x) and its surface and emission laws read it (no poses)
+      const state = f32(a.field_state_b64 as string), rest = req['positions'] as number[], nv = rest.length / 3
+      const out = { hash: r.hash, hz: hz / Number(a.every), bodies: nv, steps: Math.floor(state.length / (nv * 3)), owner: [], origin: rest, poses: new Float32Array(0), field: { height: Number(a.height), normals: Float32Array.from(a.normals as number[]), state } }
+      this.posesMemo.set(key, out)
+      while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
+      return out
+    }
+    if (req['soft']) {
       // a soft form drawn as the rigid pieces are: each vertex a 'piece' of its own (origin at rest, not turned), its
       // pose per frame its position — the same poses, GPU pass, film and solid drawing; frames at a 30th of a second
-      const fr: ArrayLike<number> = typeof a.soft_frames_b64 === 'string' ? (() => { const b = Buffer.from(a.soft_frames_b64 as string, 'base64'), u = new Uint8Array(b.byteLength); u.set(b); return new Float32Array(u.buffer) })() : a.soft_frames as number[]
+      const fr: ArrayLike<number> = typeof a.soft_frames_b64 === 'string' ? f32(a.soft_frames_b64 as string) : a.soft_frames as number[]
       const every = Number(a.every), rest = (req['positions'] as number[]), nv = rest.length / 3
       const steps = Math.floor(fr.length / (nv * 3)), poses = new Float32Array(steps * nv * 7)
       for (let k = 0; k < steps; k++) for (let i = 0; i < nv; i++) { const o = (k * nv + i) * 7, q = (k * nv + i) * 3; poses[o] = fr[q]!; poses[o + 1] = fr[q + 1]!; poses[o + 2] = fr[q + 2]!; poses[o + 6] = 1 }
@@ -635,7 +647,7 @@ export class Session extends EventEmitter {
     return { hash: r.hash, revision: this.store.current.head.revision, hz, total, raw: a.raw, kept_strike_energy: +a.keptEnergy.toFixed(4), reused, things, events: ev }
   }
   private eventsMemo = new Map<string, { flat: Float32Array; bodyThing: number[]; raw: number; keptEnergy: number }>()
-  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }>()
+  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; field?: { height: number; normals: Float32Array; state: Float32Array }; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
   /**

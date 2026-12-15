@@ -89,8 +89,37 @@ fn rot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz,
   st[2u * i + 1u] = vec4f((p - q) * u.hz, 0.0);
 }`
 
+/**
+ * A field living on the form (mesh_view bodies=field): from the field's state alone — r now and a 30th of a second
+ * before, 3 per vertex — the motion state (where: rest + normal·height·r.x; how fast) and the state itself for the
+ * surface and emission laws (fieldr, vec4 per vertex, bound into the studio as an attribute without a copy).
+ */
+const fieldWgsl = /* wgsl */ `struct U { n: u32, hz: f32, height: f32, _p: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> st: array<vec4f>;
+@group(0) @binding(2) var<storage, read> rest: array<f32>;
+@group(0) @binding(3) var<storage, read> nrm: array<f32>;
+@group(0) @binding(4) var<storage, read> now: array<f32>;
+@group(0) @binding(5) var<storage, read> before: array<f32>;
+@group(0) @binding(6) var<storage, read_write> fieldr: array<vec4f>;
+@compute @workgroup_size(64) fn grow(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= u.n) { return; }
+  let p0 = vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u]);
+  let n = vec3f(nrm[3u * i], nrm[3u * i + 1u], nrm[3u * i + 2u]);
+  let r = vec3f(now[3u * i], now[3u * i + 1u], now[3u * i + 2u]);
+  st[2u * i] = vec4f(p0 + n * (u.height * r.x), 1.0);
+  st[2u * i + 1u] = vec4f(n * (u.height * (r.x - before[3u * i]) * u.hz), 0.0);
+  fieldr[i] = vec4f(r, 0.0);
+}`
+
+/** a law that reads the field state r (its WGSL takes r: the field language's `r`, V2-IMPL-70) */
+const readsR = (w: string | null | undefined, name: string) => !!w && new RegExp(`fn ${name}\\(p: vec3f, n: vec3f, t: f32, s: vec4f, r: vec3f\\)`).test(w)
+/** where no field lives (a pass that has none bound), its laws read r = 0 — the meaning `r` has there */
+const noState = (w: string | null, name: string): string | null => w && w.replace(new RegExp(`fn ${name}\\(p: vec3f, n: vec3f, t: f32, s: vec4f, r: vec3f\\) -> (vec3f|f32) \\{`), (_m, ty) => `fn ${name}(p: vec3f, n: vec3f, t: f32, s: vec4f) -> ${ty} { let r = vec3f(0.0);`)
+
 /** Each vertex's deformed position: the shape field of (its motion position or rest, its original normal). */
-const deformWgsl = (field: string | null, motion: boolean, colour: string | null = null) => /* wgsl */ `
+const deformWgsl = (field0: string | null, motion: boolean, colour: string | null = null, state = false, field = noState(field0, 'field')) => /* wgsl */ `
 struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, fs: vec4f, ft: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> rest: array<f32>;
@@ -99,6 +128,7 @@ struct U { mvp: mat4x4f, light: vec4f, tint: vec4f, view: vec4f, center: vec4f, 
 ${motion ? '@group(0) @binding(3) var<storage, read> st: array<vec4f>;' : ''}
 ${field || 'fn field(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f { return p; }'}
 ${colour ? `@group(0) @binding(5) var<storage, read_write> cout: array<vec4f>;\n${field?.includes('fn rn_hash') && colour.includes('fn rn_hash') ? colour.slice(colour.indexOf('fn colour(')) : colour}` : ''}
+${state ? '@group(0) @binding(6) var<storage, read> fieldr: array<vec4f>;' : ''}
 @compute @workgroup_size(64) fn deform(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= arrayLength(&pout)) { return; }
@@ -106,7 +136,7 @@ ${colour ? `@group(0) @binding(5) var<storage, read_write> cout: array<vec4f>;\n
   let nn = select(vec3f(0.0), normalize(n), length(n) > 0.0);
   let p0 = ${motion ? 'st[2u * i].xyz' : 'vec3f(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u])'};
   pout[i] = vec4f(${field?.includes('fn field_at(') ? 'field_at(i, p0, nn, u.ft.x, u.fs)' : 'field(p0, nn, u.ft.x, u.fs)'}, 1.0);
-  ${colour ? 'cout[i] = vec4f(clamp(colour(p0, nn, u.ft.x, u.fs), vec3f(0.0), vec3f(1.0)), 1.0); // as the plain view: at the rest/motion position, the original normal' : ''}
+  ${colour ? `cout[i] = vec4f(clamp(colour(p0, nn, u.ft.x, u.fs${state ? ', fieldr[i].xyz' : ''}), vec3f(0.0), vec3f(1.0)), 1.0); // as the plain view: at the rest/motion position, the original normal` : ''}
 }`
 
 /**
@@ -190,7 +220,7 @@ export class MeshRenderer {
     let have = this.pipes.get(key)
     if (!have) {
       const device = this.device
-      const mod = device.createShaderModule({ code: meshWgsl(colour, deformed, motion, light) })
+      const mod = device.createShaderModule({ code: meshWgsl(noState(colour, 'colour'), deformed, motion, noState(light, 'light')) })
       const pipe = device.createRenderPipeline({
         layout: 'auto',
         vertex: { module: mod, entryPoint: 'vs', buffers: [
@@ -400,6 +430,48 @@ export class MeshRenderer {
     dev.queue.submit([enc.finish()])
   }
 
+  private fieldBufs: { nrm: any; nrmOf: Float32Array; now: any; before: any; r: any; u: any; pipe: any; bg: any; of: unknown[] } | null = null
+  /**
+   * A field living on the form (bodies=field) at one step: `now`/`before` its state (3 per vertex) at this step and
+   * the one before, `normals` the engine's rest normals (sent once per render), `height` how far r.x lifts the
+   * surface. 24 bytes per vertex per frame (the pose path took 80: each vertex a 'piece' with its rotation).
+   * Returns the state buffer (vec4 per vertex) for the studio's surface and emission laws.
+   */
+  fieldMotion(normals: Float32Array, height: number, now: Float32Array, before: Float32Array, hz: number): unknown {
+    if (this.disposed || !this.st) return null
+    const dev = this.device, n = this.startState.length / 8
+    if (now.length !== n * 3 || normals.length !== n * 3) return null
+    let fb = this.fieldBufs
+    const S = (bytes: number, extra = 0) => dev.createBuffer({ size: Math.max(16, bytes), usage: GPU.STORAGE | GPU.COPY_DST | extra })
+    if (!fb || fb.now.size < now.byteLength) {
+      if (fb) for (const b of [fb.nrm, fb.now, fb.before, fb.r, fb.u]) b.destroy()
+      const pipe = fb?.pipe ?? dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: fieldWgsl }), entryPoint: 'grow' } })
+      fb = this.fieldBufs = { nrm: S(normals.byteLength), nrmOf: new Float32Array(0), now: S(now.byteLength), before: S(now.byteLength), r: S(n * 16, GPU.VERTEX | GPU.COPY_SRC), u: dev.createBuffer({ size: 16, usage: GPU.UNIFORM | GPU.COPY_DST }), pipe, bg: null, of: [] }
+    }
+    // (the motion state and the rest positions are the renderer's: a new form makes new ones)
+    if (fb.of[0] !== this.st || fb.of[1] !== this.vbuf) {
+      const B = (k: number, b: any) => ({ binding: k, resource: { buffer: b } })
+      fb.bg = dev.createBindGroup({ layout: fb.pipe.getBindGroupLayout(0), entries: [B(0, fb.u), B(1, this.st), B(2, this.vbuf), B(3, fb.nrm), B(4, fb.now), B(5, fb.before), B(6, fb.r)] })
+      fb.of = [this.st, this.vbuf]
+    }
+    if (fb.nrmOf !== normals) { dev.queue.writeBuffer(fb.nrm, 0, normals); fb.nrmOf = normals }
+    dev.queue.writeBuffer(fb.now, 0, now); dev.queue.writeBuffer(fb.before, 0, before)
+    const head = new ArrayBuffer(16); new Uint32Array(head)[0] = n; const hf = new Float32Array(head); hf[1] = hz; hf[2] = height
+    dev.queue.writeBuffer(fb.u, 0, head)
+    const enc = dev.createCommandEncoder(), pass = enc.beginComputePass()
+    pass.setPipeline(fb.pipe); pass.setBindGroup(0, fb.bg); pass.dispatchWorkgroups(Math.ceil(n / 64)); pass.end()
+    dev.queue.submit([enc.finish()])
+    return fb.r
+  }
+  /** the field state buffer read back (4 floats per vertex): for checking against the CPU reference */
+  async fieldState(): Promise<Float32Array> {
+    const fb = this.fieldBufs
+    if (this.disposed || !fb) return new Float32Array(0)
+    const dev = this.device, rd = dev.createBuffer({ size: fb.r.size, usage: GPU.MAP_READ | GPU.COPY_DST })
+    const enc = dev.createCommandEncoder(); enc.copyBufferToBuffer(fb.r, 0, rd, 0, fb.r.size); dev.queue.submit([enc.finish()])
+    await rd.mapAsync(MAP.READ); const out = new Float32Array(rd.getMappedRange().slice(0)); rd.unmap(); rd.destroy()
+    return out
+  }
   /** the motion state read back (8 floats per point): for checking against the CPU reference */
   async motionState(): Promise<Float32Array> {
     if (this.disposed) return new Float32Array(0)
@@ -554,21 +626,24 @@ export class MeshRenderer {
     const colour = field?.colour || null, motion = !!field?.motion, wgsl = field?.wgsl || null, light = field?.light || null
     if (!wgsl && !motion && !colour && !light) return null
     if (!this.pout || !this.nout || !this.cout) return null
-    const key = `studio\n${wgsl ?? ''}\n${colour ?? ''}\n${motion}`
+    // a colour that reads the field's state gets it where a field lives on the form (the same buffer the studio's
+    // surface and emission laws read); elsewhere r = 0
+    const fr = readsR(colour, 'colour') && this.fieldBufs ? this.fieldBufs.r : null, col = fr ? colour : noState(colour, 'colour')
+    const key = `studio\n${wgsl ?? ''}\n${col ?? ''}\n${motion}\n${!!fr}`
     let deform = this.studioPipes.get(key)
     if (!deform) {
-      deform = this.device.createComputePipeline({ layout: 'auto', compute: { module: this.device.createShaderModule({ code: deformWgsl(wgsl, motion, colour) }), entryPoint: 'deform' } })
+      deform = this.device.createComputePipeline({ layout: 'auto', compute: { module: this.device.createShaderModule({ code: deformWgsl(wgsl, motion, col, !!fr) }), entryPoint: 'deform' } })
       if (this.studioPipes.size > 8) this.studioPipes.delete(this.studioPipes.keys().next().value!)
       this.studioPipes.set(key, deform)
     }
     const B = (binding: number, buffer: any) => ({ binding, resource: { buffer } })
-    const dbind = this.device.createBindGroup({ layout: deform.getBindGroupLayout(0), entries: [B(0, this.ubuf), ...(motion ? [] : [B(1, this.vbuf)]), B(2, this.nbuf), B(4, this.pout), ...(motion ? [B(3, this.st)] : []), ...(colour ? [B(5, this.cout)] : [])] })
+    const dbind = this.device.createBindGroup({ layout: deform.getBindGroupLayout(0), entries: [B(0, this.ubuf), ...(motion ? [] : [B(1, this.vbuf)]), B(2, this.nbuf), B(4, this.pout), ...(motion ? [B(3, this.st)] : []), ...(colour ? [B(5, this.cout)] : []), ...(fr ? [B(6, fr)] : [])] })
     // the light expression: a pass after the normals (it sees the deformed surface, as in the plain view)
     let lit: { pipe: any; bind: any } | null = null
     if (light && this.lout) {
       let pipe = this.lightPipes.get(light)
       if (!pipe) {
-        pipe = this.device.createComputePipeline({ layout: 'auto', compute: { module: this.device.createShaderModule({ code: lightWgsl(light) }), entryPoint: 'lit' } })
+        pipe = this.device.createComputePipeline({ layout: 'auto', compute: { module: this.device.createShaderModule({ code: lightWgsl(noState(light, 'light')!) }), entryPoint: 'lit' } })
         if (this.lightPipes.size > 8) this.lightPipes.delete(this.lightPipes.keys().next().value!)
         this.lightPipes.set(light, pipe)
       }

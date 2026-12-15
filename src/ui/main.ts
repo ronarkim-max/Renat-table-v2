@@ -943,7 +943,7 @@ function stepLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, kernel:
     .finally(() => { ms.busy = false; paintLane(el) })
 }
 /** a view's rigid pieces per step (/api/motion-poses), per render */
-interface RigidPoses { hz: number; bodies: number; steps: number; owner: Uint32Array; origin: Float32Array; poses: Float32Array; still: Float32Array; planes: Float32Array | null; solidPoses: Float32Array | null; solidMesh: { vertices: Float32Array; faces: Uint32Array } | null; floor: number[] | null }
+interface RigidPoses { hz: number; bodies: number; steps: number; owner: Uint32Array; origin: Float32Array; poses: Float32Array; field: { height: number; normals: Float32Array; state: Float32Array } | null; still: Float32Array; planes: Float32Array | null; solidPoses: Float32Array | null; solidMesh: { vertices: Float32Array; faces: Uint32Array } | null; floor: number[] | null }
 const rigidPosesBy = new Map<string, RigidPoses | 'pending' | 'none'>()
 function rigidPoses(node: string): RigidPoses | null {
   if (!render) return null
@@ -955,11 +955,11 @@ function rigidPoses(node: string): RigidPoses | null {
   fetch(`/api/motion-poses?node=${encodeURIComponent(node)}`).then(async r => {
     if (!r.ok) { rigidPosesBy.set(key, 'none'); return }
     const hb = Number(r.headers.get('x-head-bytes')), buf = await r.arrayBuffer()
-    const h = JSON.parse(new TextDecoder().decode(buf.slice(0, hb))) as { hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }
+    const h = JSON.parse(new TextDecoder().decode(buf.slice(0, hb))) as { hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; field?: { height: number; normals: number[] }; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }
     // the pose at rest (step 0): each piece at its origin, not turned
-    const still = new Float32Array(h.bodies * 7)
-    for (let b = 0; b < h.bodies; b++) { still.set(h.origin.slice(b * 3, b * 3 + 3), b * 7); still[b * 7 + 6] = 1 }
-    rigidPosesBy.set(key, { hz: h.hz, bodies: h.bodies, steps: h.steps, owner: Uint32Array.from(h.owner), origin: Float32Array.from(h.origin), poses: new Float32Array(buf.slice(hb)), still, planes: h.planes ? Float32Array.from(h.planes) : null, solidPoses: h.solid_poses ? Float32Array.from(h.solid_poses) : null, solidMesh: h.solid_mesh ? { vertices: Float32Array.from(h.solid_mesh.vertices), faces: Uint32Array.from(h.solid_mesh.faces) } : null, floor: h.floor ?? null })
+    const still = new Float32Array(h.field ? 0 : h.bodies * 7)
+    if (!h.field) for (let b = 0; b < h.bodies; b++) { still.set(h.origin.slice(b * 3, b * 3 + 3), b * 7); still[b * 7 + 6] = 1 }
+    rigidPosesBy.set(key, { hz: h.hz, bodies: h.bodies, steps: h.steps, owner: Uint32Array.from(h.owner), origin: Float32Array.from(h.origin), poses: h.field ? new Float32Array(0) : new Float32Array(buf.slice(hb)), field: h.field ? { height: h.field.height, normals: Float32Array.from(h.field.normals), state: new Float32Array(buf.slice(hb)) } : null, still, planes: h.planes ? Float32Array.from(h.planes) : null, solidPoses: h.solid_poses ? Float32Array.from(h.solid_poses) : null, solidMesh: h.solid_mesh ? { vertices: Float32Array.from(h.solid_mesh.vertices), faces: Uint32Array.from(h.solid_mesh.faces) } : null, floor: h.floor ?? null })
     paintMeshViews()
   }, () => rigidPosesBy.delete(key))
   return null
@@ -977,6 +977,16 @@ function poseLaneMotion(el: HTMLElement, st: MeshRenderer, node: string, hz: num
   if (!P) { if (ms.key !== 'pieces-pending') { st.resetMotion(); ms.key = 'pieces-pending'; ms.mesh = meshRef } ms.step = -1; return }
   if (ms.key === 'pieces' && ms.poses === P && ms.mesh === meshRef && ms.step === want) return
   const k = Math.min(P.steps, want), B = P.bodies * 7
+  if (P.field) {
+    // a field living on the form: its state now and a frame before (from the first frame on: the form shows the
+    // field's start, not a bare rest) — one pass makes the form and keeps the state for the colour and light laws
+    const F = P.bodies * 3, a = Math.max(1, k), S = P.field.state
+    ;(el as any).__fieldr = st.fieldMotion(P.field.normals, P.field.height, S.subarray((a - 1) * F, a * F), S.subarray(Math.max(0, a - 2) * F, Math.max(1, a - 1) * F), P.hz)
+    ;(el as any).__plane = P.floor; (el as any).__solid = null
+    ms.key = 'pieces'; ms.poses = P; ms.mesh = meshRef; ms.step = want; (ms as any).hz = P.hz
+    return
+  }
+  ;(el as any).__fieldr = null
   if (k === 0) st.resetMotion()
   else st.poseMotion(P.owner, P.origin, P.poses.subarray((k - 1) * B, k * B), k >= 2 ? P.poses.subarray((k - 2) * B, (k - 1) * B) : P.still, P.hz)
   // a moving solid: its plane at this step, for the studio's floor (it tips and rises with what it carries)
@@ -1224,7 +1234,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
         sr.hideGrains()
         // one device: the compute writes the deformed form into its buffers, Three.js draws them (no round trip)
         const g = st.deformInPlace(field)
-        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col, g.lit)
+        if (g) sr.bindGpuForm(g.pos, g.nrm, g.count, g.col, g.lit, (el as any).__fieldr ?? null)
         x.__studioPath = g ? 'GPU' : 'rest'
       } else {
         sr.hideGrains()
@@ -1246,6 +1256,21 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
  * the work's sound and, where ffmpeg is installed, an MP4 (src/host/film.ts). Deterministic: the same revision
  * gives the same frames. A second press stops it.
  */
+// for browser checks: a field living on a view's form, on the GPU against its host frames at the drawn step — the
+// motion state (rest + normal·height·r.x) and the state the surface and emission laws read (largest differences)
+;(window as any).__renatFieldCheck = async (node: string) => {
+  const el = [...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node) as any
+  const st = el?.__gpu as MeshRenderer | undefined, ms = el?.__motion, P = ms?.poses as RigidPoses | undefined
+  if (!st || !P?.field) return null
+  const F = P.bodies * 3, a = Math.max(1, Math.min(P.steps, ms.step)), r = P.field.state.subarray((a - 1) * F, a * F)
+  const [mot, fr] = await Promise.all([st.motionState(), st.fieldState()])
+  let dp = 0, dr = 0, lift = 0
+  for (let i = 0; i < P.bodies; i++) for (let c = 0; c < 3; c++) {
+    const want = P.origin[3 * i + c]! + P.field.normals[3 * i + c]! * P.field.height * r[3 * i]!
+    dp = Math.max(dp, Math.abs(mot[8 * i + c]! - want)); dr = Math.max(dr, Math.abs(fr[4 * i + c]! - r[3 * i + c]!)); lift = Math.max(lift, Math.abs(want - P.origin[3 * i + c]!))
+  }
+  return { step: a, vertices: P.bodies, position_err: dp, state_err: dr, lift, path: el.__studioPath ?? null }
+}
 // for browser checks: film the n-th mesh lane at another rate or size than the button's
 ;(window as any).__renatFilm = (node: string, fps: number, width: number, height: number, blur = 1, keepFrames = true) =>
   filmLane([...document.querySelectorAll<HTMLElement>('.lane.mesh')].find(l => (l as any).__data?.node === node)!, fps, width, height, blur, keepFrames)
@@ -1413,7 +1438,10 @@ function paintLane(el: HTMLElement) {
         const tooMany = !!mo && mo.spacing > 0 && m.vertices.length > 32768
         if (mo && livingField) poseLaneMotion(el, st, w.node, mo.hz, m)
         else if (mo && mw && !tooMany) { if (mo.pieces) poseLaneMotion(el, st, w.node, mo.hz, m); else stepLaneMotion(el, st, w.node, mw, mo, m) }
-        const field: FieldDraw | undefined = sw || cw || mw || lw ? { wgsl: sw, colour: cw, motion: !!mw, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
+        // (a living field moves the form through the motion state too — written from its frames, not by a kernel: without
+        // this the skin was drawn at rest, 2026-12-15)
+        const moved = !!mw || (!!mo && livingField)
+        const field: FieldDraw | undefined = sw || cw || moved || lw ? { wgsl: sw, colour: cw, motion: moved, light: lw, t: viewTime(), s: [c.s1, c.s2, c.s3, c.s4] } : undefined
         if (el.classList.contains('studio')) paintStudio(el, st, m, v.yaw + c.turn * 2 * Math.PI + (c.orbit * Math.PI) / 180, camPitch(v.pitch, c.tilt), hueTint(c.hue), c.scale, field)
         else st.draw(v.yaw + c.turn * 2 * Math.PI, v.pitch, hueTint(c.hue), c.scale, c.swell, field)
         const say = (src: string | null, x: { wgsl: string } | { error: string } | null, what: string) => src ? (x && 'error' in x ? ` · ${what} 오류: ${x.error}` : x ? ` · ${what}` : ` · ${what} 준비 중`) : ''

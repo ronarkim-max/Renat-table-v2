@@ -268,12 +268,14 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let (mut means, mut frames) = (Vec::with_capacity(sig.len()), Vec::new());
                 for (k, s) in sig.iter().enumerate() {
                     means.extend(gw.step(&e, std::slice::from_ref(s)));
-                    if want && k % every == 0 { frames.extend(gw.positions(height)) }
+                    // the field's state itself, 3 per vertex: the form (rest + normal·height·r.x), its colour and light
+                    // (surface and emission laws read r) and the sound all come from it — positions are not sent
+                    if want && k % every == 0 { for r in &gw.state { frames.extend_from_slice(r) } }
                 }
                 let z = vec![0u32; sig.len()];
                 let mut out = json!({ "hits": z, "impact": vec![0f32; sig.len()], "centre": means.iter().flatten().collect::<Vec<_>>(), "field_means": means.iter().flatten().collect::<Vec<_>>() });
                 // (binary: a field's frames are vertices × frames — 10k × 600 as JSON numbers ran the host out of memory)
-                if want { out["soft_frames_b64"] = json!(b64_f32(&frames)); out["every"] = json!(every) }
+                if want { out["field_state_b64"] = json!(b64_f32(&frames)); out["every"] = json!(every); out["height"] = json!(height); out["normals"] = json!(gw.normal.iter().flatten().collect::<Vec<_>>()) }
                 return Ok(out)
             }
             if req["soft"].as_bool() == Some(true) {
@@ -452,17 +454,19 @@ fn handle(req: &Value) -> Result<Value, String> {
                 if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.starts_with(|c: char| c.is_ascii_digit()) { return Err("bad function name".into()) }
                 let (f, noise) = (renat_ir::wgsl_fn(&e, name), renat_ir::uses_noise(&e));
                 return Ok(json!({ "wgsl": format!("{}{}", if noise { renat_ir::NOISE_WGSL } else { "" }, f), "fn": f, "noise": if noise { Some(renat_ir::NOISE_WGSL) } else { None },
-                    "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time, "nodes": e.nodes }))
+                    "signals": e.signals.iter().map(|k| k + 1).collect::<Vec<_>>(), "uses_time": e.uses_time, "uses_state": renat_ir::uses_state(&e), "nodes": e.nodes }))
             }
             let f = |k: &str| -> Vec<f32> { req[k].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
-            let (vs, ns, sv) = (f("vertices"), f("normals"), f("s"));
+            // "state": the field living on the form, 3 per vertex (r); absent, zero (no field lives there)
+            let (vs, ns, sv, rs) = (f("vertices"), f("normals"), f("s"), f("state"));
             let s = [0, 1, 2, 3].map(|k| sv.get(k).copied().unwrap_or(0.0));
             let t = req["t"].as_f64().unwrap_or(0.0) as f32;
             let mut out = Vec::with_capacity(vs.len());
             for i in 0..vs.len() / 3 {
                 let p = [vs[3 * i], vs[3 * i + 1], vs[3 * i + 2]];
                 let n = if ns.len() >= 3 * i + 3 { [ns[3 * i], ns[3 * i + 1], ns[3 * i + 2]] } else { [0.0; 3] };
-                let v = e.eval(&renat_ir::Inputs { p, n, t, s, r: p, l: [0.0; 3] });
+                let r = if rs.len() >= 3 * i + 3 { [rs[3 * i], rs[3 * i + 1], rs[3 * i + 2]] } else { [0.0; 3] };
+                let v = e.eval(&renat_ir::Inputs { p, n, t, s, r, l: [0.0; 3] });
                 match ty { renat_ir::Ty::V3 => out.extend_from_slice(&v.as_v3()), renat_ir::Ty::F => out.push(v.as_f()) }
             }
             Ok(json!({ "vertices": out }))

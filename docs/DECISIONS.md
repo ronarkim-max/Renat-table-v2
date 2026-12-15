@@ -1128,3 +1128,25 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - GPU-HOLD: the installed runner (11:19) separates queue hold, release of its resident server's VRAM, and a VRAM
   report (`results/gpu-hold.json`); the running runner (09:00) predates it. Table places no hold during their
   training job and asked for one ~1 h render window (AI repo `research/table/CLAP_GPUHOLD_2026-12-15.md`).
+
+### V2-IMPL-70 (2026-12-15) — One field state drives form, colour, light and sound (no poses for a living field)
+- Before: a field living on a form (bodies=field) sent positions, the host expanded every vertex into a 7-float
+  rigid "pose", the view uploaded 20 floats per vertex per frame — and its surface law drew a fixed pattern that did
+  not know the field (Living Skin's spots were not its matter). And the studio drew such a form at rest (its draw
+  descriptor saw no motion: the field's law is not a GPU force) — found by this check, fixed.
+- Now: the engine sends the field's **state** (r, 3 per vertex per frame), height and rest normals once; one GPU pass
+  (gpu.ts `fieldMotion`) writes the motion state (rest + normal·height·r.x, and its speed) and keeps r in a buffer the
+  studio binds as the `fieldr` attribute without a copy. The field language's `r` now means the same thing in every
+  law: a motion's state, and in surface, bump, emission and colour laws the state of the field living at that point
+  (0 where none lives: the floor, a solid, a pass with no field). WGSL takes `r` only when a law uses it (other laws'
+  WGSL unchanged); JAX and the CPU evaluator already had it. The path tracer takes two uv channels: rest uses three
+  of their four numbers, so a traced frame carries r.x (the channel that lifts the form and is heard) with r.y = r.z = 0
+  — a known limit, stated.
+- Cost, Living Skin (12,944 vertices, 600 frames): host→view 217 MB → 93 MB (28 → 12 bytes a vertex a frame);
+  per-frame GPU upload 80 → 24 bytes a vertex; the host's 7-float expansion loop is gone.
+- Checked: field-life test (state frames, the form from them, the frame's mean r.x = field_a at that time: form and
+  sound one state); `scripts/verify-field-state-ui.py` on software WebGPU (SwiftShader — functional, not speed):
+  at three times the GPU's positions = rest + n·h·r.x within 1.8e-8 m (lift ≈ 0.046 m), the field buffer = r
+  exactly, studio path GPU (shared buffers), the picture changes, no shader/page error, the work unchanged.
+  Evidence `evidence/field-state-2026-12-15/`. Living Skin `STATE=1`: colour and glow from its matter r.y (the drone);
+  the first version kept as it was. Hardware speed: on the PC GPU when it is free.

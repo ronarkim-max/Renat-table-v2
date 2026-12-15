@@ -272,9 +272,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         // after a newline the poses as f32 LE (7 per piece per step: x, y, z, qx, qy, qz, qw)
         const r = await session.motionPoses(url.searchParams.get('node') ?? '')
         if (!r) return json(404, { error: 'no rigid pieces in this view' })
-        const head = Buffer.from(JSON.stringify({ hz: r.hz, bodies: r.bodies, steps: r.steps, owner: r.owner, origin: r.origin, ...(r.planes ? { planes: r.planes } : {}), ...(r.solid_poses ? { solid_poses: r.solid_poses } : {}), ...(r.solid_mesh ? { solid_mesh: r.solid_mesh } : {}), ...(r.floor ? { floor: r.floor } : {}) }) + '\n')
+        // (a field living on the form: the body is its state, 3 per vertex per frame, and the head its height and normals)
+        const body = r.field ? r.field.state : r.poses
+        const head = Buffer.from(JSON.stringify({ hz: r.hz, bodies: r.bodies, steps: r.steps, owner: r.owner, origin: r.origin, ...(r.field ? { field: { height: r.field.height, normals: Array.from(r.field.normals) } } : {}), ...(r.planes ? { planes: r.planes } : {}), ...(r.solid_poses ? { solid_poses: r.solid_poses } : {}), ...(r.solid_mesh ? { solid_mesh: r.solid_mesh } : {}), ...(r.floor ? { floor: r.floor } : {}) }) + '\n')
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-render-hash': r.hash, 'x-head-bytes': String(head.length) })
-        return res.end(Buffer.concat([head, Buffer.from(r.poses.buffer, r.poses.byteOffset, r.poses.byteLength)]))
+        return res.end(Buffer.concat([head, Buffer.from(body.buffer, body.byteOffset, body.byteLength)]))
       }
       if (req.method === 'GET' && p === '/api/world-events') {
         // a world's contacts, each as it happened (Session.worldEvents): ?node=&from=&to=&min_speed=&kind=&thing=&limit=

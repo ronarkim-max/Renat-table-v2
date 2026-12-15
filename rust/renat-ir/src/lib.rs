@@ -110,9 +110,9 @@ impl<'a> P<'a> {
                 return Ok(Node::Call(f, args));
             }
             return Ok(Node::Var(match name {
-                "p" => Var::P, "n" if !self.motion => Var::N, "v" if self.motion => Var::N, "r" if self.motion => Var::R, "l" if self.motion => Var::L, "t" => Var::T, "pi" => Var::Pi,
+                "p" => Var::P, "n" if !self.motion => Var::N, "v" if self.motion => Var::N, "r" => Var::R, "l" if self.motion => Var::L, "t" => Var::T, "pi" => Var::Pi,
                 "s1" => Var::S(0), "s2" => Var::S(1), "s3" => Var::S(2), "s4" => Var::S(3),
-                _ => { self.i = st; return self.err(format!("unknown name {name} ({})", if self.motion { "p, v, r, l, t, s1..s4, pi" } else { "p, n, t, s1..s4, pi" })) }
+                _ => { self.i = st; return self.err(format!("unknown name {name} ({})", if self.motion { "p, v, r, l, t, s1..s4, pi" } else { "p, n, r, t, s1..s4, pi" })) }
             }));
         }
         self.err(format!("unexpected '{}'", c as char))
@@ -514,6 +514,9 @@ pub fn wgsl(e: &Expr) -> String {
 pub fn noise_wgsl_if(e: &Expr) -> &'static str { if uses_noise(e) { NOISE_WGSL } else { "" } }
 /// Whether a motion uses its neighbours (`l`): then every step needs all points of the step before.
 pub fn uses_neighbours(e: &Expr) -> bool { let mut u = false; walk(&e.root, &mut |n| if let Node::Var(Var::L) = n { u = true }); u }
+/// The law reads `r`: in a motion, the point's own state; in a surface, bump or emission law the same state of the
+/// field living at that point of the form (mesh_view bodies=field), zero where none lives — one variable, one meaning.
+pub fn uses_state(e: &Expr) -> bool { let mut u = false; walk(&e.root, &mut |n| if let Node::Var(Var::R) = n { u = true }); u }
 pub fn uses_noise(e: &Expr) -> bool {
     let mut u = false;
     walk(&e.root, &mut |n| if let Node::Call(Func::Noise | Func::Fbm | Func::Cells, _) = n { u = true });
@@ -526,7 +529,7 @@ pub fn wgsl_fn(e: &Expr, name: &str) -> String { wgsl_fn_sig(e, name, false) }
 pub fn wgsl_fn_sig(e: &Expr, name: &str, rest: bool) -> String {
     assert!(!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()), "bad function name");
     let ret = match e.ty { Ty::F => "f32", Ty::V3 => "vec3f" };
-    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f{}) -> {ret} {{ return {}; }}\n", if rest { ", r: vec3f, l: vec3f" } else { "" }, wrap(&e.root, &cg(&e.root), e.ty))
+    format!("fn {name}(p: vec3f, n: vec3f, t: f32, s: vec4f{}) -> {ret} {{ return {}; }}\n", if rest { ", r: vec3f, l: vec3f" } else if uses_state(e) { ", r: vec3f" } else { "" }, wrap(&e.root, &cg(&e.root), e.ty))
 }
 fn wrap(_n: &Node, body: &str, ty: Ty) -> String { match ty { Ty::V3 => format!("vec3f({body})"), Ty::F => format!("f32({body})") } }
 fn lit(v: f32) -> String { let s = format!("{v:?}"); if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") } }
@@ -863,4 +866,27 @@ mod batch_bench {
     }
     #[test]
     fn bench() { for (n, src) in laws() { let e = compile_motion(src).unwrap(); eprintln!("BENCH {n}: {} tape ops, {:.1} µs per 2048 points", e.tape.len(), time(&e, 2048, 300)) } }
+}
+
+#[cfg(test)]
+mod state_in_surfaces {
+    use super::*;
+    /// A surface law reads the field's state r with the meaning it has in the motion: the same value in the CPU
+    /// evaluator, in the WGSL signature (only when used: other laws' WGSL is unchanged) and in the JAX function.
+    #[test]
+    fn surface_reads_r() {
+        let e = compile("mix(vec3(0.1, 0.2, 0.3), vec3(1.0, 0.6, 0.2), clamp(r.x, 0.0, 1.0)) * (1.0 + r.y)", Ty::V3).unwrap();
+        assert!(uses_state(&e));
+        let w = wgsl_fn(&e, "surface");
+        assert!(w.starts_with("fn surface(p: vec3f, n: vec3f, t: f32, s: vec4f, r: vec3f) -> vec3f"), "{w}");
+        let plain = compile("p * 2.0", Ty::V3).unwrap();
+        assert!(!uses_state(&plain) && wgsl_fn(&plain, "surface").starts_with("fn surface(p: vec3f, n: vec3f, t: f32, s: vec4f) -> vec3f"));
+        let x = |r: [f32; 3]| e.eval(&Inputs { p: [0.0; 3], n: [0.0; 3], t: 0.0, s: [0.0; 4], r, l: [0.0; 3] }).as_v3();
+        assert_eq!(x([0.0; 3]), [0.1, 0.2, 0.3]);
+        let v = x([1.0, 1.0, 0.0]);
+        assert!((v[0] - 2.0).abs() < 1e-6 && (v[1] - 1.2).abs() < 1e-6 && (v[2] - 0.4).abs() < 1e-6, "{v:?}");
+        assert!(jax_fn(&e, "surface").0.starts_with("def surface(p, n, t, s, r, l, k):"));
+        // l stays a motion's (a surface has no neighbour term)
+        assert!(compile("l", Ty::V3).is_err());
+    }
 }
