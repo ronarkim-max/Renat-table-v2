@@ -31,6 +31,10 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   "host: $($launch -replace 'k=[\w-]+', 'k=(hidden)')"
   $url = $launch + "#film=$($q[1]),$($q[2]),$($q[3])"
   if ($q.Count -gt 4) { $url += ',' + ($q[4..($q.Count - 1)] -join ',') } # e.g. blur=8 (instants averaged per frame), tracer=kernel:mega
+  # GPU time-sharing with RENAT AI (its runner on this PC): ask the AI queue to pause and free VRAM before filming.
+  # The AI's running job is never killed; acquire waits for it. Absent script = no AI runner here: film as before.
+  $hold = 'C:\Users\User\AI-Work\renat-pc\gpu-hold.ps1'
+  if (Test-Path $hold) { 'gpu-hold:'; & powershell -NoProfile -ExecutionPolicy Bypass -File $hold acquire -WaitMinutes 300 -FreeMiB 4000 }
   $t0 = Get-Date
   $c = Start-Process $chrome -ArgumentList @('--window-size=1600,1000', "--user-data-dir=$prof", '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', $url) -PassThru
   $film = $null
@@ -56,5 +60,6 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   Start-Sleep -Seconds 1
   Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
   'profile removed:'; -not (Test-Path $prof)
+  if (Test-Path $hold) { & powershell -NoProfile -ExecutionPolicy Bypass -File $hold release }
 } *>&1 | Out-File -Encoding utf8 (Join-Path $dir 'film.log')
 'done' | Out-File -Encoding utf8 (Join-Path $dir 'film.done')
