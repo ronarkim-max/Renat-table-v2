@@ -56,3 +56,25 @@ test('a ray meets the nearest triangle, from either side; faces from triangles',
   // faces: a quad as one face (6 index entries), then two triangles as two faces
   assert.deepEqual([0, 1, 2, 3].map(t => faceOfTri([0, 6, 9, 12], t)), [0, 0, 1, 2])
 })
+
+test('a moving fingertip drawn where it is: carried forward by its velocity over the latency', () => {
+  // a fingertip sweeping at 0.6 screens a second (sinusoidally, 1 Hz), seen 60 ms late with ±0.002 jitter, 30 Hz
+  let seed = 3; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const lat = 0.06, at = (t: number) => 0.5 + 0.1 * Math.sin(2 * Math.PI * t)
+  const run = (lead: number) => {
+    const p = new Pointing(); let e = 0, k = 0
+    for (let i = 0; i < 300; i++) {
+      const t = i / 30, ch = { 'r.present': 1, 'r.aim': 1, 'r.ax': at(t) + (rnd() - 0.5) * 0.004, 'r.ay': 0.5 }
+      const o = p.frame(ch, t, lead)
+      if (o.on && i > 30) { e += (o.x - at(t + lat)) ** 2; k++ }
+    }
+    return Math.sqrt(e / k)
+  }
+  const late = run(0), ahead = run(lat)
+  assert.ok(ahead < 0.65 * late && ahead < 0.025, `error at display time: ${late.toFixed(4)} → ${ahead.toFixed(4)}`)
+  // at rest: no worse than the hand's own jitter (±0.002 uniform: rms 0.00115)
+  const p = new Pointing(), xs: number[] = []
+  for (let i = 0; i < 300; i++) { const o = p.frame({ 'r.present': 1, 'r.aim': 1, 'r.ax': 0.5 + (rnd() - 0.5) * 0.004, 'r.ay': 0.5 }, i / 30, lat); if (i > 30) xs.push(o.x) }
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length, jit = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / xs.length)
+  assert.ok(jit < 0.0016, `jitter at rest ${jit}`)
+})

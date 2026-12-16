@@ -1632,8 +1632,8 @@ document.addEventListener('pointermove', e => {
 })
 /** a pointing hand (src/core/pointer.ts): the screen as the mirror the person sees; the studio view it covers */
 const pointing = new Pointing()
-function handPoints(hs: HandSample | null, now: number) {
-  const p = pointing.frame(hs ?? {}, now / 1000)
+function handPoints(hs: HandSample | null, now: number, lead = 0) {
+  const p = pointing.frame(hs ?? {}, now / 1000, lead)
   if (!p.on) { if (pointedAt?.by === 'hand') { const l = studioLaneOf(pointedAt.view); pointedAt = null; if (l) placeMarks(l); sayAttention({ nodes: selNodes }) } return }
   const cx = p.x * innerWidth, cy = (1 - p.y) * innerHeight
   // the view under that place of the screen (the one on top, as the mouse would find it)
@@ -3402,8 +3402,8 @@ async function startCamera() {
   // hands read off this thread (V2-IMPL-79): each frame goes to the worker, the newest hands come back; the page
   // never waits for the model. Inline only where no worker can run it.
   const hands = new HandTracker(), wk = new HandWorker()
-  let hsLatest: HandSample | null = null
-  wk.onHands = (seen, t) => { hsLatest = hands.frame(seen, t / 1000) }
+  let hsLatest: HandSample | null = null, hsAt = 0, lastSeenAt = -1
+  wk.onHands = (seen, t) => { hsLatest = hands.frame(seen, t / 1000); hsAt = t }
   const viaWorker = (await wk.ready) !== null
   if (!viaWorker) wk.close()
   const hl = viaWorker ? null : await handLandmarker()
@@ -3415,13 +3415,16 @@ async function startCamera() {
     for (let i = 0; i < y.length; i++) y[i] = (0.2126 * px[i * 4]! + 0.7152 * px[i * 4 + 1]! + 0.0722 * px[i * 4 + 2]!) / 255
     const b = body.frame(y, now / 1000)
     let hs: HandSample | null = null
-    if (viaWorker) { wk.send(video, now); hs = hsLatest }
+    let seenAt = now
+    if (viaWorker) { wk.send(video, now); hs = hsLatest; seenAt = hsAt || now }
     else if (hl) { try { hs = handFrame(hl, hands, video, now) } catch { hs = null } }
     c.t.push(now / 1000)
     for (const [k] of BODY_CHANNELS) c.ch[k].push(b[k])
     for (const n of HAND_CHANNELS) c.hand[n]!.push(hs?.[n] ?? 0)
     pushBody(c, b, hs, now)
-    handPoints(hs, now)
+    // the point carried forward over how old these hands are now, plus one display frame (V2-IMPL-86)
+    // (only on new hands: the same reading fed twice would read as a hand standing still)
+    if (seenAt !== lastSeenAt) { lastSeenAt = seenAt; handPoints(hs, seenAt, (performance.now() - seenAt) / 1000 + 1 / 60) }
     next()
   }
   const next = () => ('requestVideoFrameCallback' in video ? (video as any).requestVideoFrameCallback((n: number) => frame(n)) : requestAnimationFrame(frame))

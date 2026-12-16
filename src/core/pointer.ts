@@ -21,6 +21,8 @@ export class OneEuro {
   constructor(minCutoff = 1.0, beta = 0.02, dCutoff = 1.0) { this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff }
   private static alpha(cutoff: number, dt: number): number { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1) }
   reset(): void { this.x = null; this.dx = 0 }
+  /** the filtered rate of change (per second) at the last sample */
+  get velocity(): number { return this.dx }
   /** the filtered value at time `t` (seconds, increasing) */
   filter(v: number, t: number): number {
     if (this.x === null) { this.x = v; this.t = t; this.dx = 0; return v }
@@ -43,9 +45,16 @@ export type PointNow = { on: boolean; side: 'l' | 'r' | null; x: number; y: numb
 export class Pointing {
   private side: 'l' | 'r' | null = null
   private since: Record<'l' | 'r', number> = { l: -1, r: -1 }
-  private fx = new OneEuro(1.2, 1.5)
-  private fy = new OneEuro(1.2, 1.5)
-  frame(ch: Record<string, number>, t: number): PointNow {
+  // tuned for a pointing tip in screen units at camera rate (V2-IMPL-86): (1.2, 1.5, 1) lagged a 1 Hz sweep by 0.053
+  // of the screen; (1, 30, 3) lags it 0.031, and 0.018 carried forward over 60 ms, still within the raw jitter at rest
+  private fx = new OneEuro(1.0, 30, 3)
+  private fy = new OneEuro(1.0, 30, 3)
+  /**
+   * `lead` (s): how far behind the hand the result will be when it is seen — the model's latency plus the display's.
+   * The point is carried forward by the filtered velocity over that time (at most 0.15 s: a guess further than that
+   * overshoots more than it helps), so a moving fingertip is drawn where it is, not where it was.
+   */
+  frame(ch: Record<string, number>, t: number, lead = 0): PointNow {
     const aim = (s: 'l' | 'r') => (ch[`${s}.present`] ?? 0) > 0.5 ? ch[`${s}.aim`] ?? 0 : 0
     for (const s of ['l', 'r'] as const) { if (aim(s) > 0.55) { if (this.since[s] < 0) this.since[s] = t } else if (aim(s) < 0.35) this.since[s] = -1 }
     const ready = (s: 'l' | 'r') => this.since[s] >= 0 && t - this.since[s] >= 0.08
@@ -55,7 +64,9 @@ export class Pointing {
       if (c) { this.side = c; this.fx.reset(); this.fy.reset() }
     }
     if (!this.side) return { on: false, side: null, x: 0, y: 0 }
-    return { on: true, side: this.side, x: this.fx.filter(ch[`${this.side}.ax`] ?? 0, t), y: this.fy.filter(ch[`${this.side}.ay`] ?? 0, t) }
+    const L = Math.min(0.15, Math.max(0, lead))
+    const x = this.fx.filter(ch[`${this.side}.ax`] ?? 0, t), y = this.fy.filter(ch[`${this.side}.ay`] ?? 0, t)
+    return { on: true, side: this.side, x: x + this.fx.velocity * L, y: y + this.fy.velocity * L }
   }
 }
 
