@@ -1239,3 +1239,31 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   victory: index and middle 0.00, ring and pinky 0.59, 0.64; thumb up: four fingers 0.57–0.63, closed. Software
   rendering, CPU delegate: functional only (60 ms a photograph there); the PC's GPU speed is still to measure.
 - Not yet: a live session with the person's camera; latency p95 to a visible change.
+
+### V2-IMPL-76 (2026-12-16) — Working together: shared attention, interruption, side-by-side changes
+- Audit (E0): agents already had their own principal (origin ai:<name>), Act text lowered to the same typed
+  commands, dry-run previews with probes, look/listen, an event stream, and conflict-pending candidates for a
+  stale agent command. Missing for a person, an AI and a work at once: each side seeing what the other attends to,
+  stopping the AI mid-work, and both changing different parts at the same time (any edit by the person made the
+  AI's next command stale).
+- Shared attention (both ways): `POST /api/presence` — nodes, a view and a point in work coordinates, a stretch
+  of time, a line, what it is doing; kept per side (latest), sent on the event stream. The page marks the AI's
+  nodes on the graph (dashed), its stretch on the timeline, its line and activity in the bar, by toggling marks
+  (the graph is not redrawn). The person's selection is sent as their attention (throttled, only on change): what
+  "this" means to the AI. Nothing in the work changes.
+- Interruption: "AI 멈춤" (`POST /api/interrupt`, the person only) raises a fence and clears the AI's attention;
+  an agent's command carrying an older fence is refused (`interrupted`) until it reads the new one
+  (`GET /api/presence`). The person is never fenced.
+- Side by side: `rebaseCommand` (pure, over head, content and journal — both stores) carries an agent's command
+  made on an earlier revision onto the head when nothing it changes was changed since (same key, or a whole node
+  against a part of it; a layout move meets only a move of the same node), opt-in (`rebase: true`); otherwise
+  it waits as a conflict-pending candidate as before. Then the ordinary rules (validation, protection) apply.
+- Checked: unit (disjoint carried, same part waits, layout vs value, a removed node refused, fence before/after,
+  attention events); in the real page with a scripted agent over HTTP: attention on screen p50 3.3 ms, p95 5.7 ms
+  (event stream alone 0.5 ms); the person's selection reaches the agent; stop → fence in 31 ms and the agent's
+  earlier command refused; the person's change in the page and the agent's from an older read both stand.
+  On a heavy studio page under software rendering the page's own main thread delays the marks (p50 ~190 ms):
+  a software-renderer cost, to measure on the PC's GPU.
+- Not yet: the AI's point on a view drawn in the studio; a pointing hand sent as the person's attention; voice
+  (the AI team's A1: a local recognizer — the browser's built-in speech service sends audio to Google, which RENAT
+  does not do without approval).

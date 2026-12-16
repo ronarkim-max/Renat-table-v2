@@ -1546,6 +1546,36 @@ function select(id: string | null) {
   selectedEdge = null
   drawGraph()
   drawInspector()
+  sayAttention({ nodes: id ? [id] : [] })
+}
+
+// ------------------------------------------------- working together (V2-IMPL-76)
+/** what the agent attends to now (from the host's presence events): drawn on the graph, the timeline, the bar */
+let agentAt: { nodes?: string[]; time?: [number, number]; say?: string; doing?: string; view?: string; point?: number[] } | null = null
+/** the person's attention, sent to the host (selection, a pointing hand): what "this" means to the agent. At most
+ * every 100 ms, and only when it changed */
+let attnLast = '', attnTimer = 0
+function sayAttention(a: { nodes?: string[]; view?: string; point?: number[]; time?: number[] }) {
+  const k = JSON.stringify(a)
+  if (k === attnLast) return
+  attnLast = k
+  clearTimeout(attnTimer)
+  attnTimer = window.setTimeout(() => void api('/api/presence', a), 100)
+}
+function showAgent() {
+  const el = $('agent-presence')
+  el.hidden = !agentAt
+  el.textContent = agentAt ? `AI${agentAt.doing ? ` · ${({ looking: '보는 중', thinking: '생각 중', trying: '시도 중', changing: '바꾸는 중', listening: '듣는 중', done: '끝' } as Record<string, string>)[agentAt.doing] ?? agentAt.doing}` : ''}${agentAt.say ? `: ${agentAt.say}` : ''}` : ''
+  if (agentAt?.doing) el.dataset['doing'] = agentAt.doing; else delete el.dataset['doing']
+  const band = $('agent-time'), d = view?.content.clock.duration_s ?? 1
+  band.hidden = !agentAt?.time
+  if (agentAt?.time) { const a = Math.max(0, agentAt.time[0] / d), b = Math.min(1, agentAt.time[1] / d); band.style.left = `${a * 100}%`; band.style.width = `${Math.max(0.5, (b - a) * 100)}%` }
+  // only the marks change (the whole graph is not drawn again for a line of attention)
+  for (const g of document.querySelectorAll<SVGGElement>('#graph .gnode')) g.classList.toggle('agentfocus', !!agentAt?.nodes?.includes(g.dataset['node'] ?? ''))
+}
+$('stop-agent').onclick = async () => {
+  const r = await api('/api/interrupt', { reason: '사람이 멈춤' })
+  if (r?.fence !== undefined) toast('AI를 멈췄습니다. 준비하던 변경은 적용되지 않습니다')
 }
 
 function controlValueToSlider(c: ControlSpec, v: number) {
@@ -2524,7 +2554,8 @@ function drawGraph() {
     const s = surf[n.id]
     const g = document.createElementNS(ns, 'g')
     const st = render?.nodes[n.id]?.status
-    g.setAttribute('class', `gnode${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
+    g.dataset['node'] = n.id
+    g.setAttribute('class', `gnode${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${agentAt?.nodes?.includes(n.id) ? ' agentfocus' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
     const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
     const r = document.createElementNS(ns, 'rect')
@@ -3365,6 +3396,8 @@ const es = new EventSource('/api/events')
 es.addEventListener('change', () => scheduleRefresh())
 es.addEventListener('proposal', () => loadProposals())
 es.addEventListener('pending', () => scheduleRefresh())
+es.addEventListener('presence', ev => { const p = JSON.parse((ev as MessageEvent).data); if (p.who === 'agent') { agentAt = p; showAgent() } })
+es.addEventListener('interrupt', () => { agentAt = null; showAgent() })
 
 refresh()
 loadProposals()

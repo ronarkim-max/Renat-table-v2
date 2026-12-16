@@ -21,7 +21,7 @@ import { Engine, motionRequest, motionSignals, topoOrder, worldEventsKey, type R
 import { latencyAlign } from '../core/latency.ts'
 import { validateWithSharedTool, verifyStored, type ModuleEntry } from '../core/registry.ts'
 import { LIMITS } from '../core/python-worker.ts'
-import { appendLine, atomicWrite, readJsonl, WorkStore, type QuarantineResult, type RevertResult } from '../core/store.ts'
+import { appendLine, atomicWrite, readJsonl, WorkStore, rebaseCommand, type QuarantineResult, type RevertResult } from '../core/store.ts'
 import { RustWorkStore } from './rust-store.ts'
 import { VERSIONS } from '../core/versions.ts'
 
@@ -115,6 +115,8 @@ const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', '
 /** fields checked as motions (a force of p, v, t, s, r): mesh_view 0.1.40 world_field */
 const MOTION_LAWS = ['world_field']
 
+/** What one side attends to (V2-IMPL-76): any of nodes, a place on a view (work coordinates), a time span, a line */
+export type Presence = { at?: number; nodes?: string[]; view?: string; point?: [number, number, number]; time?: [number, number]; say?: string; doing?: 'looking' | 'thinking' | 'trying' | 'changing' | 'listening' | 'done' }
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
   readonly engine: Engine
@@ -365,7 +367,44 @@ export class Session extends EventEmitter {
   }
 
   /** Commit; a conflicting AI/tool command is kept as a conflict-pending candidate (see WorkStore). */
+  // ------------------------------------------------- working together (V2-IMPL-76)
+  /** what each side is attending to now: the person and the agent (shared attention, both ways) */
+  private presence: Record<'human' | 'agent', Presence | null> = { human: null, agent: null }
+  /** raised by each interruption; an agent's command must carry the latest */
+  private fenceN = 0
+  get fence(): number { return this.fenceN }
+  /**
+   * Say what you attend to: nodes, a place on a view, a stretch of time, a short line, what you are doing. Kept per
+   * side (the latest only) and sent to the open page and any listener; nothing in the work changes.
+   */
+  attend(who: 'human' | 'agent', p: Presence): Presence {
+    const keep: Presence = { at: Date.now(), ...p, ...(p.say ? { say: String(p.say).slice(0, 280) } : {}), ...(p.nodes ? { nodes: p.nodes.slice(0, 32).map(String) } : {}) }
+    this.presence[who] = keep
+    this.emit('presence', { who, ...keep })
+    return keep
+  }
+  attention(): { human: Presence | null; agent: Presence | null; fence: number } { return { ...this.presence, fence: this.fenceN } }
+  /** The person stops the agent: its commands made before this are refused until it reads the new fence. */
+  interrupt(reason = ''): { fence: number } {
+    this.fenceN++
+    this.presence.agent = null
+    this.emit('interrupt', { fence: this.fenceN, reason: String(reason).slice(0, 200), at: Date.now() })
+    return { fence: this.fenceN }
+  }
   commit(cmd: Command): QuarantineResult {
+    if (cmd.origin !== 'human' && this.fenceN > 0 && (cmd.fence ?? 0) < this.fenceN) {
+      return { ok: false, code: 'interrupted', message: `the person interrupted (fence ${this.fenceN}); read /api/presence and decide again`, head: this.store.current.head } as unknown as QuarantineResult
+    }
+    // side by side: an agent's command on an earlier revision onto the head when nothing it changes has moved
+    if (cmd.rebase && cmd.origin !== 'human') {
+      const cur = this.store.current, rb = rebaseCommand(cmd, cur.head, cur.content, this.store.history().journal, this.store.registry)
+      if (rb.ok && rb.over > 0) {
+        const r = this.store.commitOrQuarantine(rb.cmd)
+        if (r.ok && !r.reused) this.emit('change', { head: r.head, origin: cmd.origin, label: cmd.label, changed: r.changed, rebased: rb.over })
+        if (!r.ok && r.code === 'conflict-pending') this.emit('pending', { id: (r as { pending: string }).pending, origin: cmd.origin, label: cmd.label })
+        return r.ok ? { ...r, rebased: rb.over } as QuarantineResult : r
+      }
+    }
     const r = this.store.commitOrQuarantine(cmd)
     if (r.ok && !r.reused) this.emit('change', { head: r.head, origin: cmd.origin, label: cmd.label, changed: r.changed })
     if (!r.ok && r.code === 'conflict-pending') this.emit('pending', { id: (r as { pending: string }).pending, origin: cmd.origin, label: cmd.label })

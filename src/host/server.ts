@@ -145,6 +145,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   session.on('change', e => send('change', e))
   session.on('proposal', p => send('proposal', { ...p, manifest: undefined }))
   session.on('pending', p => send('pending', p))
+  session.on('presence', p => send('presence', p))
+  session.on('interrupt', p => send('interrupt', p))
   const cookieOf = (req: IncomingMessage) => /(?:^|;\s*)renat_h=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]
 
   const server = createServer(async (req, res) => {
@@ -304,6 +306,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         return json(200, { kind: 'signal', length: z - a, min, max, lo, hi, last: v[z - 1], from: a / v.length, to: z / v.length, hash: r.hash })
       }
       if (req.method === 'GET' && p === '/api/render') { const t = await renderViewJson(await session.render()); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(t) }
+      // working together (V2-IMPL-76): what each side attends to, and the interruption fence agents must carry
+      if (req.method === 'GET' && p === '/api/presence') return json(200, session.attention())
       if (req.method === 'GET' && p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
         res.write(': connected\n\n')
@@ -502,7 +506,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!low.ops.length) return stale
           ? json(409, { ok: false, code: 'stale', message: 'the work changed since the text was read', head: session.store.current.head })
           : json(200, { ok: true, head, digest: '' })
-        const attempt = { expectedRevision: base.revision, expectedHash: base.hash, origin, ops: low.ops }
+        const attempt = { expectedRevision: base.revision, expectedHash: base.hash, origin, ops: low.ops, ...(b.rebase === true ? { rebase: true } : {}), ...(Number.isFinite(Number(b.fence)) && b.fence !== undefined ? { fence: Number(b.fence) } : {}) }
         const pv = b.dry ? session.store.preview({ ...attempt, commandId: 'act-dry', label: 'act preview' }) : null
         if (pv && !pv.ok) return json(409, { ...pv, dry: true, preview: pv })
         if (origin !== 'human') {
@@ -543,6 +547,17 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const after = session.store.current.content
         const probes = await measure(after)
         return json(200, { ok: true, head: r.head, digest: actDigest(before, after), ...(probes ? { probes } : {}) })
+      }
+      if (p === '/api/presence') {
+        const pt = Array.isArray(b?.point) && b.point.length === 3 && b.point.every((x: unknown) => Number.isFinite(Number(x))) ? b.point.map(Number) as [number, number, number] : undefined
+        const tm = Array.isArray(b?.time) && b.time.length === 2 && b.time.every((x: unknown) => Number.isFinite(Number(x))) ? b.time.map(Number) as [number, number] : undefined
+        const doing = ['looking', 'thinking', 'trying', 'changing', 'listening', 'done'].includes(b?.doing) ? b.doing : undefined
+        return json(200, session.attend(principal, { ...(Array.isArray(b?.nodes) ? { nodes: b.nodes } : {}), ...(typeof b?.view === 'string' ? { view: b.view } : {}), ...(pt ? { point: pt } : {}), ...(tm ? { time: tm } : {}), ...(typeof b?.say === 'string' ? { say: b.say } : {}), ...(doing ? { doing } : {}) }))
+      }
+      if (p === '/api/interrupt') {
+        // the person stops the agent (a button, a word, a gesture): its in-flight commands are refused
+        if (principal !== 'human') return json(403, { error: 'only the person interrupts' })
+        return json(200, session.interrupt(typeof b?.reason === 'string' ? b.reason : ''))
       }
       if (p === '/api/preview') return json(200, session.store.preview({ ...b, origin: originOf(b.origin) }))
       if (p === '/api/sensitivity') {

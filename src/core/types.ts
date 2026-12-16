@@ -234,6 +234,12 @@ export interface Command {
   ops: Op[]
   /** Consecutive commands with the same key from the same origin merge into one undo step (knob drags). */
   coalesceKey?: string
+  /** Working side by side (V2-IMPL-76): an agent's command made on an earlier revision is carried onto the head when
+   *  nothing it changes was changed since (else it waits as a conflict-pending candidate, as before). */
+  rebase?: boolean
+  /** The interruption fence the agent last read (V2-IMPL-76): after the person interrupts, an agent's command
+   *  with an older fence is refused until it has read the new one. */
+  fence?: number
 }
 
 export interface Issue {

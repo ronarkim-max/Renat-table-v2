@@ -1,0 +1,61 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the agent's attention reaches the screen: its line, its node marked, its stretch of time on the timeline",
+   "passed": true,
+   "detail": {
+    "marked": 1,
+    "time_band": true
+   }
+  },
+  {
+   "step": "\u2026within 150 ms at p95 (this host and page)",
+   "passed": true,
+   "detail": {
+    "ms_p50": 3.3,
+    "ms_p95": 5.7
+   }
+  },
+  {
+   "step": "the person's selection reaches the agent as their attention",
+   "passed": true,
+   "detail": {
+    "at": 1797379623190,
+    "nodes": [
+     "a"
+    ]
+   }
+  },
+  {
+   "step": "after the person presses stop, the agent's command made before is refused",
+   "passed": true,
+   "detail": {
+    "code": "interrupted",
+    "click_to_fence_ms": 30.8
+   }
+  },
+  {
+   "step": "the agent's line is cleared on the page",
+   "passed": true
+  },
+  {
+   "step": "side by side: the person's change and the agent's (made on the older read) both stand",
+   "passed": true,
+   "detail": {
+    "agent": {
+     "ok": true,
+     "code": null,
+     "rebased": 1
+    },
+    "a": 0.321,
+    "b": 0.456
+   }
+  },
+  {
+   "step": "no page error",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

@@ -555,6 +555,7 @@ export class WorkStore {
     return this.commitWith(cmd)
   }
 
+
   private commitWith(cmd: Command, adopts?: JournalEntry['adopts']): CommitResult {
     if (typeof cmd.commandId !== 'string' || !/^[A-Za-z0-9_.:-]{1,80}$/.test(cmd.commandId)) {
       return { ok: false, code: 'invalid-command', message: 'commandId required', head: this.current.head }
@@ -833,4 +834,31 @@ export class WorkStore {
   redo(origin = 'human'): CommitResult {
     return this.move('redo', origin)
   }
+}
+
+/**
+ * Working side by side (V2-IMPL-76): a command made on an earlier revision, carried onto the head when nothing it
+ * changes was changed since — a person moving one part while the AI tunes another. Two changes meet when they touch the
+ * same thing, or one touches a whole node another touches a part of (`node:x` and `node:x#gain`); a layout move meets
+ * only a move of the same node. After this the command meets the same rules as a fresh one (validation, protection).
+ * Pure: over a store's head, content and journal (the TypeScript and the Rust store alike). Never for a command from
+ * the future, one whose base is not in the journal given, or across a change that records no parts.
+ */
+export function rebaseCommand(cmd: Command, head: { revision: number; hash: string }, content: WorkContent, journal: JournalEntry[], registry: Registry):
+    { ok: true; cmd: Command; over: number } | { ok: false; code: 'stale'; message: string; conflicts: string[] } {
+  const no = (message: string, conflicts: string[] = []) => ({ ok: false as const, code: 'stale' as const, message, conflicts })
+  if (cmd.expectedRevision === head.revision && cmd.expectedHash === head.hash) return { ok: true, cmd, over: 0 }
+  if (cmd.expectedRevision > head.revision) return no('command expects a revision this work has not reached')
+  const base = journal.find(j => j.seq === cmd.expectedRevision)
+  if (!base || base.to !== cmd.expectedHash) return no("command base is not in this work's recent history")
+  const since = journal.filter(j => j.seq > cmd.expectedRevision && j.seq <= head.revision)
+  if (since.length !== head.revision - cmd.expectedRevision) return no('the history since then is not all here')
+  if (since.some(j => !j.changed || j.changed.includes('*'))) return no('a change since then records no changed parts')
+  let mine: string[]
+  try { mine = [...applyOps(content, cmd.ops, registry, cmd.origin).changed] } catch (e) { return no(`does not apply on the head: ${(e as Error).message}`) }
+  const meets = (a: string, b: string) => a === b || a.startsWith(b + '#') || b.startsWith(a + '#')
+  const theirs = since.flatMap(j => j.changed!)
+  const conflicts = [...new Set(mine.filter(k => theirs.some(t => k.startsWith('layout:') || t.startsWith('layout:') ? k === t : meets(k, t))))]
+  if (conflicts.length) return no(`changed since by another hand: ${conflicts.slice(0, 6).join(', ')}`, conflicts)
+  return { ok: true, cmd: { ...cmd, expectedRevision: head.revision, expectedHash: head.hash }, over: since.length }
 }

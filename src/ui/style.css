@@ -248,3 +248,10 @@ a.button:hover { border-color: var(--dim); }
 
 #inspector details.studio-values { margin: 6px 0; border-top: 1px solid var(--line, #333); padding-top: 4px; }
 #inspector details.studio-values > summary { cursor: pointer; font-size: 12px; color: var(--muted, #aaa); }
+
+/* working together (V2-IMPL-76): what the agent attends to — its nodes, its stretch of time, its line */
+.gnode.agentfocus rect { stroke: var(--agent, #7b61ff); stroke-width: 2; stroke-dasharray: 4 3; }
+#agent-presence { font-size: 12px; color: var(--agent, #7b61ff); max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#agent-presence[data-doing="trying"]::before, #agent-presence[data-doing="changing"]::before { content: "● "; }
+#time-wrap { position: relative; display: inline-flex; align-items: center; }
+#agent-time { position: absolute; top: -3px; height: 3px; background: var(--agent, #7b61ff); border-radius: 2px; pointer-events: none; }
