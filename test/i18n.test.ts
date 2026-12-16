@@ -27,5 +27,13 @@ test('sentences built with values follow their pattern', async () => {
   assert.equal(enOf('입력 freq_mod: signal [Hz] control (선택)'), 'in freq_mod: signal [Hz] control (optional)')
   assert.equal(enOf('out 보기'), 'View out')
   assert.equal(enOf('4236 정점 · 8424 면 · 끌어서 회전'), '4236 vertices · 8424 faces · drag to rotate')
+  assert.equal(enOf('연결은 출력(오른쪽 점)에서 입력(왼쪽 점)으로 끕니다. (connections run from an output to an input)'), 'Wires run from an output (right dot) to an input (left dot). (connections run from an output to an input)')
   assert.equal(enOf('아무 문장'), undefined)
+})
+
+test('every refusal the page can show has its English', () => {
+  const src = readFileSync(new URL('../src/ui/main.ts', import.meta.url), 'utf8')
+  const blk = src.slice(src.indexOf('const REFUSAL'), src.indexOf('\n}\n', src.indexOf('const REFUSAL')))
+  const missing = [...blk.matchAll(/:\s*'([^']+)'/g)].map(m => m[1]!).filter(k => !(k in EN_TABLE))
+  assert.deepEqual(missing, [])
 })

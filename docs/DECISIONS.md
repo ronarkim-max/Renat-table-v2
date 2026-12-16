@@ -2047,3 +2047,11 @@ The structure (the graph) had a fixed share of the height (34 vh). With Murmur's
 - On narrow screens, where the regions stack, there is no handle.
 - The graph has a 10 px left margin. The input dots of nodes at x = 0 were cut in half.
 - Check: `scripts/verify-split-ui.py` (drag +200 px, ↓ −24 px, kept after reload, double-click resets).
+
+### V2-IMPL-113 (2026-12-17) — English for the messages and refusals
+
+The English layer (V2-IMPL-108) now covers:
+- every fixed message (toast) of the page;
+- every refusal in `REFUSAL`. A refusal shown as "Korean sentence. (engine's words)" becomes "English sentence. (engine's words)".
+- `test/i18n.test.ts` fails when a refusal is added without English.
+- Messages built with values (a node name, a count, a time) are still Korean in English mode, unless a pattern covers them.
