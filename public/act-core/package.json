@@ -1,0 +1,25 @@
+{
+  "name": "@renat/act-core",
+  "version": "0.1.0-preview.1",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "Source-derived Act compiler core for typed graph editing (research preview)",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/core.test.ts",
+    "demo": "node --experimental-strip-types examples/demo.ts"
+  },
+  "files": [
+    "src",
+    "examples",
+    "test",
+    "README.md",
+    "LICENSE",
+    "SOURCE.json"
+  ],
+  "dependencies": {}
+}
