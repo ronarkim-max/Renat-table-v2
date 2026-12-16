@@ -261,3 +261,99 @@ export function learnEvents(d: { inputs: Record<string, ArrayLike<number>>; mark
   }
   return { best: cand, ranked: ranked.slice(0, 8) }
 }
+
+// ---------------------------------------------------------------- dynamics (V2-IMPL-84)
+export type Dynamics = { law: string; flow: string; r0: [number, number, number]; terms: string[][]; coef: number[][]; error: number; heldout: number; rollout: number[][]; library: string[] }
+
+/**
+ * A law of change from a demonstration (SINDy, Brunton, Proctor & Kutz 2016; its integral/weak form for noisy hands,
+ * as in PySINDy's weak SINDy): the person shows a motion — a hand circling, spiralling out, swinging — and the learner
+ * finds the few terms that make it, dr/dt = Θ(r, s)·ξ with Θ a library (1, r, r², r·s, s) and ξ sparse (sequentially
+ * thresholded least squares). Integral form: r(t + w) − r(t) = ∫ Θ dt over windows, so no derivative of a shaking hand
+ * is taken. The threshold is chosen by rolling the law forward on the quarter it did not see. The result is a law over
+ * its own state (r' = r + Δt·f(r, s)): the same language as everything else — a growth law for a field, a motion, a
+ * signal — readable (its terms) and editable (its numbers).
+ *   state: 1–3 channels (r.x, r.y, r.z), inputs: up to 4 (s1..s4), rate in steps per second.
+ */
+export function discoverDynamics(d: { state: number[][]; inputs?: number[][]; rate: number; degree?: 1 | 2 }): Dynamics {
+  const X = d.state, U = d.inputs ?? [], m = X.length, n = X[0]!.length, dt = 1 / d.rate, cut = Math.floor(n * 0.75)
+  const R = ['r.x', 'r.y', 'r.z'], Sn = ['s1', 's2', 's3', 's4']
+  // the library, as columns over time and as law text
+  const lib: { name: string; col: (i: number) => number }[] = [{ name: '1.0', col: () => 1 }]
+  for (let j = 0; j < m; j++) lib.push({ name: R[j]!, col: i => X[j]![i]! })
+  for (let q = 0; q < U.length; q++) lib.push({ name: Sn[q]!, col: i => U[q]![i]! })
+  if ((d.degree ?? 2) === 2) {
+    for (let j = 0; j < m; j++) for (let k = j; k < m; k++) lib.push({ name: `${R[j]} * ${R[k]}`, col: i => X[j]![i]! * X[k]![i]! })
+    for (let j = 0; j < m; j++) for (let q = 0; q < U.length; q++) lib.push({ name: `${R[j]} * ${Sn[q]}`, col: i => X[j]![i]! * U[q]![i]! })
+  }
+  const L = lib.length
+  // integral form over windows of w steps (trapezoid), on the training part
+  const w = Math.max(2, Math.round(0.1 * d.rate)), rows: number[][] = [], rhs: number[][] = Array.from({ length: m }, () => [])
+  for (let i0 = 0; i0 + w < cut; i0 += Math.max(1, Math.floor(w / 2))) {
+    const row = new Array<number>(L).fill(0)
+    for (let i = i0; i < i0 + w; i++) for (let c = 0; c < L; c++) row[c]! += 0.5 * (lib[c]!.col(i) + lib[c]!.col(i + 1)) * dt
+    rows.push(row)
+    for (let j = 0; j < m; j++) rhs[j]!.push(X[j]![i0 + w]! - X[j]![i0]!)
+  }
+  // scale columns so one threshold fits all terms (each column's typical size over the windows)
+  const sc = Array.from({ length: L }, (_, c) => Math.sqrt(rows.reduce((a, r) => a + r[c]! ** 2, 0) / rows.length) || 1)
+  const Z = rows.map(r => r.map((v, c) => v / sc[c]!))
+  const stlsq = (j: number, lam: number) => {
+    let active = Array.from({ length: L }, (_, c) => c), xi = new Array<number>(L).fill(0)
+    for (let it = 0; it < 10; it++) {
+      if (!active.length) break
+      const sol = lsq(Z.map(r => active.map(c => r[c]!)), rhs[j]!, 1e-9)
+      xi = new Array<number>(L).fill(0); active.forEach((c, k) => { xi[c] = sol[k]! })
+      const keep = active.filter(c => Math.abs(xi[c]!) >= lam)
+      if (keep.length === active.length) break
+      active = keep
+    }
+    return xi.map((v, c) => v / sc[c]!) // back to the library's own units
+  }
+  const roll = (coef: number[][], i0: number, i1: number) => {
+    const r = Array.from({ length: m }, (_, j) => X[j]![i0]!), out: number[][] = Array.from({ length: m }, () => [])
+    for (let i = i0; i < i1; i++) {
+      for (let j = 0; j < m; j++) out[j]!.push(r[j]!)
+      const s = (q: number) => U[q]![i]!, rv = r.slice()
+      const val = (c: number) => { const nm = lib[c]!.name; if (nm === '1.0') return 1; return evalTerm(nm, rv, s) }
+      // the midpoint step (RK2), as the law runs it: an explicit Euler step turns a rotation into a spiral outward by
+      // itself (radius ×(1 + ω²Δt²/2) a step: +16 %/s at ω = π, 30 Hz) and would hide or fake a growth
+      const fOf = (rr: number[]) => { const vv = (c: number) => { const nm = lib[c]!.name; return nm === '1.0' ? 1 : evalTerm(nm, rr, s) }; return Array.from({ length: m }, (_, j) => { let f = 0; for (let c = 0; c < L; c++) if (coef[j]![c]) f += coef[j]![c]! * vv(c); return f }) }
+      const k1 = fOf(rv), mid = rv.map((v, j) => (j < m ? v + 0.5 * dt * k1[j]! : v)), k2 = fOf(mid)
+      for (let j = 0; j < m; j++) r[j] = rv[j]! + dt * k2[j]!
+      void val
+      if (r.some(v => !Number.isFinite(v) || Math.abs(v) > 1e6)) { for (let k = i + 1; k < i1; k++) for (let j = 0; j < m; j++) out[j]!.push(NaN); break }
+    }
+    return out
+  }
+  const scale = Math.sqrt(X.reduce((a, x) => a + x.slice(cut).reduce((b, v) => b + v * v, 0), 0) / (m * (n - cut))) || 1
+  const err = (o: number[][], i0: number) => Math.sqrt(o.reduce((a, x, j) => a + x.reduce((b, v, k) => b + (Number.isFinite(v) ? (v - X[j]![i0 + k]!) ** 2 : 1e6), 0), 0) / (m * o[0]!.length)) / scale
+  let best: { coef: number[][]; e: number; terms: number } | null = null
+  for (const lam of [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2]) {
+    const coef = Array.from({ length: m }, (_, j) => stlsq(j, lam)), terms = coef.reduce((a, c) => a + c.filter(v => v !== 0).length, 0)
+    // judged by rolling forward over the held-out quarter (short horizons: a hand is not a clock), with a size cost
+    // short horizons (one second, every half second) and the whole held-out quarter at once: a slow drift (a growth
+    // of a few % a second) only shows over the long one
+    let e = 0, k = 0
+    for (let i0 = cut; i0 + d.rate < n; i0 += Math.floor(d.rate / 2)) { e += err(roll(coef, i0, i0 + Math.floor(d.rate)), i0); k++ }
+    e = k ? 0.5 * e / k + 0.5 * err(roll(coef, cut, n), cut) : err(roll(coef, cut, n), cut)
+    const score = e * (1 + 0.02 * terms)
+    if (!best || score < best.e * (1 + 0.02 * best.terms)) best = { coef, e, terms }
+  }
+  const coef = best!.coef
+  const f6x = (x: number) => { const s = (Math.round(x * 1e5) / 1e5).toString(); return s.includes('.') || s.includes('e') ? s : s + '.0' }
+  const rhsText = (j: number) => { const parts = lib.map((t, c) => (coef[j]![c] ? `${f6x(coef[j]![c]!)} * ${t.name}` : '')).filter(Boolean); return parts.length ? parts.join(' + ') : '0.0' }
+  // the law: one midpoint step — f at r + Δt/2·f(r) (each r.* in f replaced by its half-step value)
+  const half = R.slice(0, m).map((_, j) => `(${R[j]} + ${f6x(dt / 2)} * (${rhsText(j)}))`)
+  const atMid = (t: string) => t.replace(/r\.([xyz])/g, (_, c: string) => { const j = 'xyz'.indexOf(c); return j < m ? half[j]! : `r.${c}` })
+  const comp = [0, 1, 2].map(j => (j < m ? `${R[j]} + ${f6x(dt)} * (${atMid(rhsText(j))})` : '0.0'))
+  const train = roll(coef, 0, cut)
+  return {
+    law: `vec3(${comp.join(', ')})`, flow: `vec3(${[0, 1, 2].map(j => (j < m ? rhsText(j) : '0.0')).join(', ')})`, r0: [X[0]![0]!, m > 1 ? X[1]![0]! : 0, m > 2 ? X[2]![0]! : 0],
+    terms: coef.map(c => lib.filter((_, k) => c[k]).map(t => t.name)), coef: coef.map(c => c.filter(v => v !== 0)),
+    error: err(train, 0), heldout: best!.e, rollout: roll(coef, 0, n), library: lib.map(t => t.name),
+  }
+}
+function evalTerm(name: string, r: number[], s: (q: number) => number): number {
+  return name.split(' * ').reduce((a, f) => a * (f.startsWith('r.') ? r['xyz'.indexOf(f[2]!)]! : f.startsWith('s') ? s(Number(f.slice(1)) - 1) : Number(f)), 1)
+}

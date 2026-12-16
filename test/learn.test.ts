@@ -116,3 +116,30 @@ test('a moment that depends on what came before: open, then a fist within a mome
   assert.ok(b.heldout.f1 >= 0.9, `held-out ${JSON.stringify(b.heldout)}`)
   assert.deepEqual(b.checked, b.heldout, 'the law as run fires exactly where the search said')
 })
+
+test('a law of change from a shown motion: a hand spiralling out is found as rotation and growth, and runs as a law', async () => {
+  const { discoverDynamics } = await import('../src/core/learn.ts')
+  const { HandTracker } = await import('../src/core/hand.ts')
+  const { hand } = await import('./hand-fixture.ts')
+  // the right hand circles once every 2 s around (0.6, 0.5), the circle widening by 8 % a second; a hand shakes
+  let seed = 5; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const rate = 30, n = 12 * rate, w = Math.PI, g = Math.log(1.08), tr = new HandTracker(), xs: number[] = [], ys: number[] = []
+  for (let i = 0; i < n; i++) {
+    const t = i / rate, rad = 0.08 * Math.exp(g * t)
+    const o = tr.frame([{ landmarks: hand({ x: 0.6 + rad * Math.cos(w * t) + (rnd() - 0.5) * 0.004, y: 0.5 + rad * Math.sin(w * t) + (rnd() - 0.5) * 0.004 }) }], t)
+    xs.push(o['r.x']! - 0.6); ys.push(o['r.y']! - 0.5)
+  }
+  const D = discoverDynamics({ state: [xs, ys], rate, degree: 2 })
+  if (process.env['SHOW']) console.log(JSON.stringify({ law: D.law, terms: D.terms, coef: D.coef, error: D.error, heldout: D.heldout }))
+  // the rotation is there: dx/dt carries −ω·y, dy/dt +ω·x (ω = π), and the growth: +g on each own term
+  const cx = (j: number, t: string) => { const k = D.terms[j]!.indexOf(t); return k < 0 ? 0 : D.coef[j]![k]! }
+  assert.ok(Math.abs(cx(0, 'r.y') + w) < 0.35 && Math.abs(cx(1, 'r.x') - w) < 0.35, `rotation ${cx(0, 'r.y')}, ${cx(1, 'r.x')}`)
+  assert.ok(cx(0, 'r.x') > 0 && cx(1, 'r.y') > 0, `growth ${cx(0, 'r.x')}, ${cx(1, 'r.y')}`)
+  assert.ok(D.terms.every(t => t.length <= 4), `sparse: ${JSON.stringify(D.terms)}`)
+  assert.ok(D.heldout < 0.25, `held-out rollout error ${D.heldout}`)
+  // and it runs as a law in the law node (the same kernel as everything else): its own state, no inputs
+  const out = run(D.law, D.r0, Array.from({ length: n }, () => [0, 0, 0, 0]))
+  // the law node's out is r.x after each step: the rollout of the first channel, step for step
+  const maxd = Math.max(...out.slice(0, 120).map((v, i) => Math.abs(v - D.rollout[0]![i + 1]!)))
+  assert.ok(maxd < 1e-3, `law node vs rollout ${maxd}`)
+})

@@ -1420,3 +1420,37 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   0.1.1 produced a file that did not load).
 - Not yet: the fractional region's phases from what was heard (the ideal window's are the remaining loss); peaks on
   the binaural path measured; multi-resolution (a long window below, a short one above).
+
+### V2-IMPL-83 (2026-12-16) — What "this" is, for an agent: one read per turn
+- `GET /api/context` (session.context): the person's latest line (or any earlier one, `?utterance=n`), what they
+  attended to when they said it (pointing or selection, the place on the form), that part of the work as Act text
+  (renderAct around those nodes: every value and law), each attended node's outputs measured now (probe lines: what it
+  sounds or looks like), and the head and fence to act under. With `/api/act/grammar` (GBNF for constrained decoding)
+  and `/api/act/spec`, an agent has what it needs without a second channel. Test: the line, the node, its Act text
+  with its values, its sound, the place; a later line about something else is answered about that.
+- The real RENAT model in the loop is the AI team's: model-lineage records no RENAT checkpoint yet; the local
+  candidate is an external base (Qwen3.5-4B Q4_K_M). Asked (research/table/COCREATION_LOOP_2026-12-16.md) which model,
+  and for their harness as the client; any run with an external base will be labelled as such.
+
+### V2-IMPL-84 (2026-12-16) — A law of change from a shown motion, and the motion as a material's growth
+- Beyond mapping a body to a value (77) or a moment (81): the law of the motion itself. `discoverDynamics`
+  (src/core/learn.ts): sparse identification of nonlinear dynamics (SINDy, Brunton–Proctor–Kutz 2016) in its integral
+  (weak) form — r(t+w) − r(t) = ∫Θ(r, s)dt over 0.1 s windows, so no derivative of a shaking hand is taken — with a
+  library 1, r, r², r·s, s and sequentially thresholded least squares (as PySINDy's STLSQ); the threshold chosen by
+  rolling the law forward on the quarter it did not see (one-second horizons and the whole quarter). Out: the law as
+  text — `flow` (dr/dt: a living field's growth, a motion) and `law` (one midpoint step: the law node).
+- Measured on the way: an explicit Euler step turns a rotation into an outward spiral by itself (+16 %/s at ω = π,
+  30 Hz), so the search preferred a law without the real growth (rollout 0.095 against 0.21 with it); with the
+  midpoint step in both the rollout and the emitted law, the growth is found (train error 0.54 → 0.031).
+- Test: a hand circling every 2 s, widening 8 %/s, shaking ±0.2 % of the image: found dx/dt = 0.32 + 0.075·x −
+  3.144·y, dy/dt = −0.03 + 3.145·x + 0.079·y (shown: ω = 3.1416, g = 0.077; the constants are where the hand circled);
+  held-out rollout error 0.017; the law node runs it step for step as the rollout (< 1e-3).
+- Spiral Growth (`scripts/trials/spiral-growth.ts`): the found law, unchanged, is the growth of a living surface
+  (bodies = field): every vertex carries the motion's state, started at three times its angle around the form, and
+  rises by it — ridges that turn as the hand turned and swell as it widened. The surface's mean state follows the law
+  (correlation 0.998); the law stays text to edit (ω, g, the centre).
+- Absorbed / surveyed: SINDy, weak SINDy (PySINDy, MIT), PySR / SymbolicRegression.jl and LaSR (LLM-proposed concepts
+  guiding the symbolic search: the shape for an agent proposing law *forms* while Table fits and checks them).
+  Not yet: the agent (RENAT) choosing the mapping ("make this the material's growth" → which state goes where); two
+  hands' relation as a space warp driving sound and physics; laws with library terms beyond polynomials (sin, products
+  with signals) chosen by an LLM as in LaSR.
