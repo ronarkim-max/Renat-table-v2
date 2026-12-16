@@ -2035,3 +2035,15 @@ V2-IMPL-106 reported "time to first lanes 1.24 → 0.97 s". The "before" checkou
 - The claim is withdrawn in INTERACTION_DESIGN §6.1 and in the HANDOFF row. The app.js size (5.55 → 2.77 MB) and the task results stand; neither depends on the engine.
 - What the fair measure does show is density: 146 → 90 text items on the first screen.
 - Rule kept for later comparisons: both builds run with the same engine binary, on the same work, and with at least three runs.
+
+### V2-IMPL-112 (2026-12-17) — The person sets how much of the screen the result and the structure get
+
+The structure (the graph) had a fixed share of the height (34 vh). With Murmur's seven nodes it showed three and a half.
+- The boundary is now a handle (`#split`, `role="separator"`):
+  - drag it; or focus it and use ↑/↓ (24 px; Shift for 96);
+  - Home or Escape, or a double-click, puts it back.
+- The choice is kept in this browser.
+- The stage is redrawn when the drag ends.
+- On narrow screens, where the regions stack, there is no handle.
+- The graph has a 10 px left margin. The input dots of nodes at x = 0 were cut in half.
+- Check: `scripts/verify-split-ui.py` (drag +200 px, ↓ −24 px, kept after reload, double-click resets).

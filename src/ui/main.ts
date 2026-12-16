@@ -3978,6 +3978,33 @@ $('graph').addEventListener('keydown', e => {
     ;(document.querySelector('#inspector input, #inspector select, #inspector button') as HTMLElement | null)?.focus()
   }
 })
+// the boundary between result and structure (V2-IMPL-112): the person decides how much of the screen each gets
+{
+  const table = document.querySelector('.table') as HTMLElement, split = $('split')
+  const MIN = 120, KEY = 'renat.structure-h'
+  const setH = (h: number | null) => {
+    if (h === null) { table.style.removeProperty('--structure-h'); try { localStorage.removeItem(KEY) } catch { /* fine */ }; return }
+    const max = table.clientHeight - 160
+    const v = Math.round(Math.max(MIN, Math.min(max, h)))
+    table.style.setProperty('--structure-h', `${v}px`)
+    split.setAttribute('aria-valuenow', String(v))
+    try { localStorage.setItem(KEY, String(v)) } catch { /* this visit only */ }
+  }
+  try { const v = Number(localStorage.getItem(KEY)); if (v > 0) setH(v) } catch { /* fine */ }
+  const now = () => (document.querySelector('.structure') as HTMLElement).getBoundingClientRect().height
+  split.addEventListener('pointerdown', e => {
+    e.preventDefault()
+    const y0 = e.clientY, h0 = now()
+    const move = (ev: PointerEvent) => setH(h0 - (ev.clientY - y0))
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); drawStage() }
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+  })
+  split.addEventListener('dblclick', () => { setH(null); drawStage() })
+  split.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setH(now() + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 96 : 24)); drawStage() }
+    else if (e.key === 'Home' || e.key === 'Escape') { e.preventDefault(); setH(null); drawStage() }
+  })
+}
 $('find').onclick = () => openPalette(paletteItems)
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('find').querySelector('kbd')!.textContent = '⌘K'
 window.addEventListener('keydown', e => {
