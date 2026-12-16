@@ -28,6 +28,9 @@ test('sentences built with values follow their pattern', async () => {
   assert.equal(enOf('out 보기'), 'View out')
   assert.equal(enOf('4236 정점 · 8424 면 · 끌어서 회전'), '4236 vertices · 8424 faces · drag to rotate')
   assert.equal(enOf('연결은 출력(오른쪽 점)에서 입력(왼쪽 점)으로 끕니다. (connections run from an output to an input)'), 'Wires run from an output (right dot) to an input (left dot). (connections run from an output to an input)')
+  assert.equal(enOf('"필터"을(를) 되돌렸습니다. 되돌리기로 취소할 수 있습니다.'), 'Reverted "필터". Undo takes it back.')
+  assert.equal(enOf('1.20–3.40 s를 반복합니다'), 'Looping 1.20–3.40 s')
+  assert.equal(enOf('음량 -14.2 LUFS · 표본 사이 최댓값 -1.0 dBTP'), 'Loudness -14.2 LUFS · true peak -1.0 dBTP')
   assert.equal(enOf('아무 문장'), undefined)
 })
 

@@ -2119,3 +2119,33 @@ Each change came from looking at real captures of Murmur, Pulse Lattice and a ne
 - **The AI line.** Without RENAT AI, the line is narrow and says "RENAT AI 연결 안 됨". A control that cannot act should not be the widest thing on screen.
 - **A real defect.** Since the OKLCH tokens (V2-IMPL-106), wave fills were drawn black. A hex alpha appended to an `oklch()` colour makes an invalid colour, which a canvas silently ignores. The fix is `withAlpha()`; three places were affected.
 - **Language rule recorded.** Module and parameter names are the module's own words (Freq, Q, Code, signal, control). They are precise terms and stay as they are in both languages; the page around them is in the chosen language.
+
+### V2-IMPL-118 (2026-12-17) — Generated views: separating the causes, and giving their authors observation and design knowledge
+
+Directive item 5: analyse why only 2 of 6 views written by RENAT AI work by hand. Separate Table's runtime, the model, the SDK and tool description, and the views' design. Give the AI the observation, feedback, verification and design knowledge it needs, without building intelligence into Table.
+
+The per-page analysis of RENAT AI's pages is in the private AI repository. In general terms:
+- **Table's runtime blocked none of them.** Every page was accepted. Every page that called `connect()` completed the handshake, and every call made with a hand in the view was applied.
+- **One measuring gap.** Only a drag was tried. Re-measured with the keyboard and the page's own sliders: no page worked by another way, so the earlier count stands.
+- **The rest:**
+  - calls before `connect()`;
+  - a value record read as a number;
+  - a drag that changes only the drawing;
+  - a drag that never maps to a value;
+  - undefined names.
+
+  These are the author's. Of them, the value-record shape was stated only in a comment of the prompt, so it is now stated by Table itself.
+
+What Table now gives a view's author:
+- **Design and contract knowledge:** `GET /api/views/guide` (`src/ui/view-guide.ts`). It holds the contract, ten design rules (direct manipulation, values shown with units, keyboard, tokens, reduced motion, errors caught), the token names, the base CSS and a skeleton page. It is built from the same sources the page uses.
+- **Observation from real use:**
+  - each module view's frame reports to the host what happened in the person's hands: shown, handshake, the hand coming in, calls, applied, refused with reasons, and what the page threw (an error relay added before the page's own script);
+  - `capabilityReport().views` gives this with a one-line verdict, for example "a person's hand was in the view 1 time(s) but it never called set_params; it threw: …";
+  - the person also sees, under the view, that it threw and that the error is recorded.
+- **Verification:**
+  - `scripts/verify-generated-views.py` now tries a drag, the arrow keys and the page's own slider, and adds Table's own verdict to its feedback;
+  - `verify-mcp-app-ui.py` checks that the report and the guide work end to end;
+  - `test/view-use.test.ts` covers merging, caps and verdicts.
+- **Type in views:** Table View Sans is a 32 KB Latin and figures subset of Pretendard, renamed as the OFL requires for a modified version (`assets/fonts/README.md`, `scripts/make-view-font.py`). It is inlined as `data:` (`font-src data:` added to the frame's CSP; still no network) and offered as `--font-sans`. A view that sets its own font keeps it.
+
+**Not Table's:** writing better views is the model's work, and training it is the RENAT AI team's. Table only states its rules and reports what it saw.

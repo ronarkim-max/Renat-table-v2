@@ -126,11 +126,28 @@ const MOTION_LAWS = ['world_field']
 /** A line said in the session (V2-IMPL-80): its order, who, when, the fence it was said under, what it was about */
 export type Utterance = { n: number; who: 'human' | 'agent'; at: number; text: string; fence: number; speak?: boolean; lang?: string; nodes?: string[]; view?: string; point?: [number, number, number]; heard?: { seconds?: number; ms?: number } }
 export type Presence = { at?: number; nodes?: string[]; view?: string; point?: [number, number, number]; time?: [number, number]; say?: string; doing?: 'looking' | 'thinking' | 'trying' | 'changing' | 'listening' | 'done' }
+export interface ViewUse { module: string; id: string; version: string; file: string; trust: string; sdk: boolean; shown: number; handshake: number; held: number; calls: number; applied: number; refused: Record<string, number>; errors: Record<string, number>; last: string }
+
+/** One sentence on what the observations say, for the view's author (person or AI). */
+export function viewVerdict(v: ViewUse): string {
+  if (!v.shown) return 'not shown yet'
+  if (v.sdk && !v.handshake) return 'shown, but the MCP Apps handshake never completed (app.connect() not reached, or it threw first)'
+  if (v.applied) return `works: ${v.applied} value change(s) applied from ${v.calls} call(s)`
+  if (v.calls && Object.keys(v.refused).length) return `calls were made but refused: ${Object.keys(v.refused).join('; ')}`
+  const threw = Object.keys(v.errors).length ? `; it threw: ${Object.keys(v.errors).slice(0, 2).join('; ')}` : ''
+  if (v.held && !v.calls) return `a person's hand was in the view ${v.held} time(s) but it never called set_params${threw}`
+  if (Object.keys(v.errors).length) return `the page threw: ${Object.keys(v.errors).slice(0, 3).join('; ')}`
+  return 'shown; not used by hand yet'
+}
+
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
   readonly engine: Engine
   readonly proposals = new Map<string, Proposal>()
   readonly tools = new Map<string, Tool>()
+  /** How module views behaved in a person's hands (V2-IMPL-118): reported by the page, kept for this run of the host,
+   *  read by an AI in the capability report so it can see why a view it wrote does or does not work. */
+  readonly viewUse = new Map<string, ViewUse>()
   private assetGeneration = 0
   private lastRender: { hash: string; result: RenderResult } | null = null
   private rendering: Promise<RenderResult> | null = null
@@ -304,6 +321,31 @@ export class Session extends EventEmitter {
    * their own controls. The origin is the agent's claim (agents share the work's token): the report keeps claims
    * apart, it does not prove authorship.
    */
+  /** One view's observed use, merged (counts add up; error texts kept as given, at most 12 kinds; sizes capped). */
+  observeView(o: unknown): { ok: boolean } {
+    const x = o as Partial<ViewUse> & { errors?: Record<string, number>; refused?: Record<string, number> }
+    if (!x || typeof x.module !== 'string' || typeof x.file !== 'string' || x.module.length > 128 || x.file.length > 200) return { ok: false }
+    const key = `${x.module}|${x.file}`
+    const v = this.viewUse.get(key) ?? { module: x.module, id: String(x.id ?? '').slice(0, 120), version: String(x.version ?? '').slice(0, 40), file: x.file, trust: String(x.trust ?? '').slice(0, 20),
+      shown: 0, handshake: 0, held: 0, calls: 0, applied: 0, refused: {}, errors: {}, sdk: Boolean(x.sdk), last: '' }
+    const n = (k: 'shown' | 'handshake' | 'held' | 'calls' | 'applied') => { const d = Number(x[k]); if (Number.isFinite(d) && d > 0) v[k] += Math.min(d, 10_000) }
+    n('shown'); n('handshake'); n('held'); n('calls'); n('applied')
+    const add = (into: Record<string, number>, from: unknown) => {
+      if (!from || typeof from !== 'object') return
+      for (const [k, c] of Object.entries(from as Record<string, unknown>).slice(0, 12)) {
+        const t = String(k).slice(0, 200), d = Number(c)
+        if (!Number.isFinite(d) || d <= 0) continue
+        if (into[t] === undefined && Object.keys(into).length >= 12) continue
+        into[t] = (into[t] ?? 0) + Math.min(d, 10_000)
+      }
+    }
+    add(v.errors, x.errors); add(v.refused, x.refused)
+    v.last = new Date().toISOString()
+    this.viewUse.set(key, v)
+    if (this.viewUse.size > 64) this.viewUse.delete(this.viewUse.keys().next().value!)
+    return { ok: true }
+  }
+
   capabilityReport() {
     const by: Record<string, { proposed: number; validated: number; rejected: number; applied: number; tried: number; with_ui: number; validate_ms: number[]; to_applied_s: number[]; failures: Record<string, number> }> = {}
     const cause = (e: string) => e.replace(/[\d.]+/g, '#').replace(/"[^"]*"/g, '"…"').slice(0, 80)
@@ -321,7 +363,10 @@ export class Session extends EventEmitter {
     const med = (a: number[]) => a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]! : null
     return { note: 'origins are claims made by agents sharing this work\'s token; they separate reports, they do not prove authorship',
       origins: Object.fromEntries(Object.entries(by).map(([k, o]) => [k, { proposed: o.proposed, validated: o.validated, rejected: o.rejected, tried: o.tried, applied: o.applied, with_own_ui: o.with_ui,
-        median_validate_ms: med(o.validate_ms), median_seconds_to_applied: med(o.to_applied_s), failures: o.failures }])) }
+        median_validate_ms: med(o.validate_ms), median_seconds_to_applied: med(o.to_applied_s), failures: o.failures }])),
+      // module views as people used them in this run (V2-IMPL-118): did the handshake happen, did a hand in the view
+      // lead to a call, what did the page throw, what did Table refuse and why. A plain reading for whoever wrote it.
+      views: [...this.viewUse.values()].map(v => ({ ...v, verdict: viewVerdict(v) })) }
   }
 
   // ------------------------------------------------- proposal persistence (<work>/proposals.jsonl)

@@ -146,3 +146,17 @@ Table에 없는 창작 기능은 모듈 묶음으로 제안한다(`POST /api/pro
 - **능력 보고:** `GET /api/capabilities/report` — 출처(origin 주장)별 제안·검증·시험·적용 수, 자체 UI 포함 수, 걸린 시간, 실패 원인. 개발 세션(`ai:dev-session`)과 RENAT AI(`ai:renat`…)를 나눠 평가하는 근거.
 - **미리보기:** `POST /api/proposals/:id/trial`은 작품을 바꾸지 않고 사본에서 노드 출력과 스피커 소리를 잰다.
   - 효과(오디오 입력과 출력이 있는 모듈)는 사본에서 원래 그 자리에 끼워 넣어 들린다: 입력 원천에서 스피커로 가던 연결이 모듈을 거친다.
+
+## 모듈 보기를 만드는 쪽을 위한 안내와 관측 (2026-12-17, V2-IMPL-118)
+- `GET /api/views/guide`: 모듈 보기(MCP Apps 페이지)를 쓰는 쪽이 알아야 할 Table의 규칙을 데이터로 줍니다. 사람, 개발 세션, RENAT AI 누구에게나 같습니다. 내용은 다음과 같습니다.
+  - 계약: 값은 `{value, min, max, label, protected}` 기록으로 오고, `set_params`에는 숫자만 보냅니다.
+  - 손 규칙, 샌드박스, 크기.
+  - 디자인 규칙 10개.
+  - 토큰: 표준 이름과 Table 이름.
+  - 기본 CSS와 뼈대 페이지.
+  - 페이지와 같은 원천(`tokens.ts`, 프레임 호스트)에서 만들어집니다.
+- `GET /api/capabilities/report` → `views[]`: 이 호스트가 실행되는 동안 사람이 각 모듈 보기를 어떻게 썼는지 보여 줍니다.
+  - 항목: 보임, 핸드셰이크, 손이 들어온 횟수, 호출, 적용, 거절과 그 이유, 페이지가 던진 오류.
+  - 한 줄 판정(verdict)이 붙습니다.
+  - 페이지가 `POST /api/views/observe`로 보고합니다(사람 페이지만). 크기 제한이 있습니다.
+- 모듈 보기 안에는 Table의 글꼴(Table View Sans: Pretendard의 라틴 부분집합, 이름을 바꿈, OFL)이 `data:`로 들어갑니다. `--font-sans`로 씁니다. 바깥 연결은 여전히 없습니다.

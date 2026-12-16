@@ -31,6 +31,9 @@ writeFileSync(new URL('tokens.css', out), (await import('../src/ui/tokens.ts')).
   cpSync(new URL('pretendardvariable-dynamic-subset.css', pd), new URL('fonts/pretendardvariable-dynamic-subset.css', out))
   cpSync(new URL('woff2-dynamic-subset/', pd), new URL('fonts/woff2-dynamic-subset/', out), { recursive: true })
   cpSync(new URL('../node_modules/pretendard/dist/LICENSE.txt', import.meta.url), new URL('fonts/LICENSE-Pretendard.txt', out))
+  // the views' type (a renamed Latin subset of Pretendard: assets/fonts/README.md), inlined into module views' frames
+  cpSync(new URL('../assets/fonts/TableViewSans-latin.woff2', import.meta.url), new URL('fonts/TableViewSans-latin.woff2', out))
+  cpSync(new URL('../assets/fonts/LICENSE-TableViewSans.txt', import.meta.url), new URL('fonts/LICENSE-TableViewSans.txt', out))
 }
 for (const f of ['index.html', 'style.css', 'gpu-bench.html', 'home.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
 // hand tracking (MediaPipe, Apache-2.0): its WASM runtime from the pinned package and the model from assets/mediapipe

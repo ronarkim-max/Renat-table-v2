@@ -2322,7 +2322,7 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
   const h = document.createElement('div'); h.className = 'panel-title'; h.textContent = pn.title; box.append(h)
   const f = document.createElement('iframe'); f.className = 'panel-widget'
   f.setAttribute('sandbox', 'allow-scripts')   // no allow-same-origin: an opaque origin
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
   // the page's own colour scheme, so the frame is see-through on the dark inspector (a scheme mismatch paints it white).
   // Before the module's script: WebRTC removed (the one route out CSP does not govern).
   const noRtc = `<script>for (const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver','RTCSessionDescription','RTCIceCandidate','RTCDtlsTransport','RTCIceTransport','RTCSctpTransport']) { try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }) } catch {} }</script>`
@@ -2334,17 +2334,39 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
   // Table's design tokens in the frame (as MCP Apps style variables, under their standard names and Table's own) and
   // a base style in Table's type and shapes: a view looks like Table unless it chooses otherwise
   const vars = Object.entries(frameVariables()).map(([k, v]) => `${k}:${v}`).join(';')
+  // what the page throws is told to Table (only the message): the view's author sees it in the capability report
+  const tell = `<script>addEventListener('error',e=>parent.postMessage({type:'renat/view-error',message:String(e.message||e.error||'error').slice(0,200)},'*'));addEventListener('unhandledrejection',e=>parent.postMessage({type:'renat/view-error',message:String((e.reason&&e.reason.message)||e.reason||'rejection').slice(0,200)},'*'))</script>`
   const head = csp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark">' +
-    `<style>:root{${vars}}${viewBaseCss()}</style>` + noRtc
+    `<style>:root{${vars}}${viewBaseCss()}</style>` + noRtc + tell
   // a view that asks for the MCP Apps SDK gets Table's copy inlined (window.McpApps), before its own script
   // (the frame joins the page only with its document set: a load before it would read as a navigation)
-  const ready: Promise<void> = pn.sdk === 'mcp-apps' ? mcpAppsSdk().then(sdk => { f.srcdoc = head + `<script>${sdk}</script>` + (pn.html ?? '') }) : Promise.resolve(void (f.srcdoc = head + (pn.html ?? '')))
+  // Table's type comes in with the document (a data: font: the frame loads nothing): figures and Latin as in the page
+  const ready: Promise<void> = Promise.all([viewFontCss(), pn.sdk === 'mcp-apps' ? mcpAppsSdk() : Promise.resolve('')]).then(([font, sdk]) => {
+    f.srcdoc = head + font + (sdk ? `<script>${sdk}</script>` : '') + (pn.html ?? '')
+  })
   // the page may not leave its frame: a second load is a navigation (meta refresh, location): the frame is stopped
   let loads = 0
   f.addEventListener('load', () => {
     if (++loads < 2) return
     leftFrame.add(key); f.remove(); toast(`"${pn.title}" 조작 화면이 자기 틀 밖으로 나가려 해서 멈췄습니다`, true); void drawInspector()
   })
+  // how this view behaves in the person's hands, reported to the host in small batches (V2-IMPL-118)
+  const mod = view?.surfaces[node]?.module
+  const use = { shown: 1, handshake: 0, held: 0, calls: 0, applied: 0, errors: {} as Record<string, number>, refused: {} as Record<string, number> }
+  let useTimer = 0
+  const report = () => {
+    useTimer = 0
+    if (!mod) return
+    const body = { module: mod.hash, id: mod.id, version: mod.version, trust: mod.trust, file: pn.file, sdk: pn.sdk === 'mcp-apps', ...use }
+    use.shown = use.handshake = use.held = use.calls = use.applied = 0; use.errors = {}; use.refused = {}
+    void fetch('/api/views/observe', { method: 'POST', headers: { 'content-type': 'application/json', 'x-renat-human': '1' }, body: JSON.stringify(body) }).catch(() => { /* a report lost is not an edit lost */ })
+  }
+  const noted = () => { if (!useTimer) useTimer = window.setTimeout(report, 2000) }
+  const bump = (into: Record<string, number>, k: string) => { into[k] = (into[k] ?? 0) + 1; noted() }
+  // the hand comes into the view: the page loses the focus to this frame (an iframe element gets no focus event of its own)
+  const handIn = () => setTimeout(() => { if (document.activeElement === f) { use.held++; noted() } }, 0)
+  window.addEventListener('blur', handIn)
+  noted()
   const ctl = (id: string) => view?.surfaces[node]?.controls.find(c => c.id === id)
   const state = () => ({ type: 'state', params: Object.fromEntries(pn.binds.map(id => [id, { value: ctl(id)?.value, min: ctl(id)?.min, max: ctl(id)?.max, label: ctl(id)?.label, protected: ctl(id)?.protected }])) })
   // its own outputs, as the inspector's lanes have them (≤ 1500 min/max buckets), read-only
@@ -2401,14 +2423,18 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
             platform: 'web', deviceCapabilities: { touch: navigator.maxTouchPoints > 0, hover: matchMedia('(hover: hover)').matches } } })
       }
       case 'ui/notifications/initialized':
+        use.handshake++; noted()
         send({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: { values: values() } } })
         send({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: JSON.stringify(values()) }], structuredContent: { params: state().params, ...(pn.reads?.length ? { outputs: outputs().outputs, duration_s: render?.clock.duration_s } : {}) } } })
         return
       case 'tools/list': return reply({ tools: [toolSchema] })
       case 'tools/call': {
-        if (d.params?.name !== 'set_params') return fail(`only set_params is offered here`, -32601)
-        if (!held()) return fail('not now: the person\'s hand is not in this view')
+        use.calls++; noted()
+        if (d.params?.name !== 'set_params') { bump(use.refused, `unknown tool ${String(d.params?.name).slice(0, 40)}`); return fail(`only set_params is offered here`, -32601) }
+        if (!held()) { bump(use.refused, 'called while no hand was in the view'); return fail('not now: the person\'s hand is not in this view') }
         const ops = asOps(d.params?.arguments?.values ?? {})
+        if (!ops.length) bump(use.refused, 'nothing settable in the call (values must be numbers, for declared, unprotected values)')
+        use.applied += ops.length
         queue(ops)
         return reply({ content: [{ type: 'text', text: ops.length ? `set ${ops.map(o => (o as { param: string }).param).join(', ')}` : 'nothing to set' }], structuredContent: { applied: Object.fromEntries(ops.map(o => [(o as any).param, (o as any).value])) } })
       }
@@ -2427,16 +2453,27 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
     if (e.source !== f.contentWindow) return
     const d = e.data as { type?: string; values?: Record<string, unknown>; jsonrpc?: string }
     if (d && d.jsonrpc === '2.0') return rpc(d as any)
+    if ((d as { type?: string })?.type === 'renat/view-error') { const m = String((d as { message?: unknown }).message ?? '').slice(0, 200); bump(use.errors, m); showTrouble(); return }
     if (d?.type === 'gesture') return holdGesture((d as { active?: unknown }).active === true)
     if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); if (pn.reads?.length) f.contentWindow?.postMessage(outputs(), '*'); return }
     if (d?.type !== 'set' || !d.values || typeof d.values !== 'object' || !held()) return
-    queue(asOps(d.values))
+    use.calls++
+    const ops = asOps(d.values); use.applied += ops.length; noted()
+    queue(ops)
+  }
+  // the person sees why a view does not answer: what it threw, said once under it, quietly
+  const trouble = document.createElement('p'); trouble.className = 'quiet view-trouble'; trouble.hidden = true
+  const showTrouble = () => {
+    const errs = Object.keys(use.errors)
+    if (!errs.length) return
+    trouble.hidden = false
+    trouble.textContent = `이 조작 화면에서 오류가 났습니다: ${errs[0]}${errs.length > 1 ? ` 외 ${errs.length - 1}개` : ''}. 기록되어 화면을 만든 쪽(사람이나 AI)이 볼 수 있습니다.`
   }
   window.addEventListener('message', onMsg)
   // the frame leaves with its panel: the listener goes when the frame is no longer in the page
-  const gone = new MutationObserver(() => { if (!f.isConnected) { window.removeEventListener('message', onMsg); gone.disconnect() } })
+  const gone = new MutationObserver(() => { if (!f.isConnected) { window.removeEventListener('message', onMsg); window.removeEventListener('blur', handIn); gone.disconnect(); if (useTimer) { clearTimeout(useTimer); report() } } })
   const watch = () => gone.observe(document.body, { childList: true, subtree: true })   // from when the frame is in the page
-  if (pn.sdk === 'mcp-apps') void ready.then(() => { box.append(f); watch() }); else { box.append(f); watch() }
+  void ready.then(() => { box.append(f, trouble); watch() })
   return box
 }
 
@@ -2726,6 +2763,14 @@ function drawPanels(root: HTMLElement) {
 /** the MCP Apps SDK served with the page (scripts/build-ui.ts), fetched once */
 let sdkText: Promise<string> | null = null
 const mcpAppsSdk = () => (sdkText ??= fetch('mcp-apps-sdk.js').then(r => (r.ok ? r.text() : '')))
+/** The views' type as a style block with a data: font (fonts/TableViewSans-latin.woff2, 32 KB), read once. */
+let viewFont: Promise<string> | null = null
+const viewFontCss = () => (viewFont ??= fetch('fonts/TableViewSans-latin.woff2').then(r => (r.ok ? r.arrayBuffer() : null)).then(b => {
+  if (!b) return ''
+  let bin = ''; const a = new Uint8Array(b)
+  for (let i = 0; i < a.length; i += 32768) bin += String.fromCharCode(...a.subarray(i, i + 32768))
+  return `<style>@font-face{font-family:"Table View Sans";src:url(data:font/woff2;base64,${btoa(bin)}) format("woff2");font-weight:45 920;font-display:block}:root{--font-sans:"Table View Sans",${getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || 'system-ui, sans-serif'}}</style>`
+}).catch(() => ''))
 /** a module's page is mid-gesture (it said so): the inspector waits, so the frame is not rebuilt under the hand */
 let widgetGesture = 0, inspectorWaiting = false
 /** module pages that tried to navigate their frame: stopped for this session */

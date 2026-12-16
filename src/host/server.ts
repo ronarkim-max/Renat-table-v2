@@ -1,3 +1,4 @@
+import { viewGuide } from '../ui/view-guide.ts'
 import { toTableLaw } from '../core/renat-law.ts'
 import { createHash } from 'node:crypto'
 /**
@@ -486,6 +487,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (vc) { const r = await session.compareVersion(vc[1]!); return json(r.ok ? 200 : 404, r) }
       if (req.method === 'GET' && p === '/api/pending') return json(200, session.store.pending(url.searchParams.get('all') === '1'))
       if (req.method === 'GET' && p === '/api/capabilities/report') return json(200, session.capabilityReport())
+      // what a module view's author needs to know: contract, rules, tokens, a skeleton (V2-IMPL-118)
+      if (req.method === 'GET' && p === '/api/views/guide') return json(200, viewGuide())
       if (req.method === 'GET' && p === '/api/proposals') return json(200, [...session.proposals.values()].map(x => ({ ...x, manifest: undefined })))
       if (req.method === 'GET' && p.startsWith('/api/module/')) {
         const e = session.store.registry.get(p.split('/')[3] ?? '')
@@ -712,6 +715,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (b.ops !== undefined && !Array.isArray(b.ops)) return json(400, { error: 'ops must be a list of op indices' })
         const r = session.adoptPending(pm[1]!, 'human', expected(b.expected), b.ops)
         return json(r.ok ? 200 : 409, r)
+      }
+      if (p === '/api/views/observe') {
+        // the page reports how a module's view behaved in the person's hands; only the page does (V2-IMPL-118)
+        if (principal !== 'human') return json(403, { error: 'only the page reports its views' })
+        return json(200, session.observeView(b))
       }
       if (p === '/api/perf') {
         // a page's own performance measurement (#perf=): kept beside the work for the measuring script to read

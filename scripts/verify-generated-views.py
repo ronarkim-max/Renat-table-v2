@@ -10,7 +10,9 @@ proposed under --origin, so the capability report keeps it apart. In the page, m
 - handshake: the page sent ui/initialize and ui/notifications/initialized;
 - drawn: its canvas has more than one colour after the values arrived;
 - shows values: its text shows the current drive (1, as 1 or 1.0 or 1.00);
-- works by hand: a drag across its canvas changes drive or mix in the work, as one edit;
+- works by hand: a drag across its canvas, the arrow keys on it, or its own slider changes drive or mix in the work,
+  as one edit (which of these worked is kept in `works_by`; before V2-IMPL-118 only the drag was tried);
+- Table's own reading of the view's use (GET /api/capabilities/report → views: handshake, calls, refused, errors);
 - stays in range: every value it set is inside its range (Table clamps; this asks whether it needed to).
 Nothing is fixed by hand: a page that fails is counted as failing, with what it got wrong.
 """
@@ -63,9 +65,36 @@ for page in pages:
                     x1, y1 = bb["x"] + cv[0] + cv[2] * 0.8, bb["y"] + cv[1] + cv[3] * 0.2
                     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, y1, steps=10); pg.wait_for_timeout(300); pg.mouse.up(); pg.wait_for_timeout(2500)
                 w1 = state()
-                r["works_by_hand"] = (w1["drive"] != w0["drive"] or w1["mix"] != w0["mix"]) and w1["rev"] == w0["rev"] + 1
+                changed = lambda a, b: (b["drive"] != a["drive"] or b["mix"] != a["mix"]) and b["rev"] == a["rev"] + 1
+                ways = ["drag"] if changed(w0, w1) else []
+                # the other ways a person works a control (V2-IMPL-118): the keyboard on the drawing, and the page's
+                # own sliders, each with the hand in the view (a click gives the frame the focus first)
+                if cv and bb:
+                    pg.wait_for_timeout(800)
+                    bb = pg.locator('.panel[data-panel=widget] iframe').first.bounding_box()
+                    pg.mouse.click(bb["x"] + cv[0] + cv[2] * 0.5, bb["y"] + cv[1] + cv[3] * 0.5); pg.wait_for_timeout(300)
+                    wa = state()   # (the click itself may already be an edit: count the keys from here)
+                    for _ in range(5): pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(60)
+                    pg.wait_for_timeout(1200); wk = state()
+                    if changed(wa, wk): ways.append("keys")
+                pg.wait_for_timeout(800)
+                fr = next((f for f in pg.frames if f != pg.main_frame and not f.is_detached()), fr)   # (an edit redraws the inspector, and its frame)
+                bb = pg.locator('.panel[data-panel=widget] iframe').first.bounding_box()
+                rng = fr.evaluate("(() => { const i = document.querySelector('input[type=range]'); if (!i) return null; const b = i.getBoundingClientRect(); return [b.x, b.y, b.width, b.height] })()")
+                if rng and bb:
+                    wa = state()
+                    pg.mouse.click(bb["x"] + rng[0] + rng[2] * 0.9, bb["y"] + rng[1] + rng[3] / 2); pg.wait_for_timeout(1500); ws = state()
+                    if changed(wa, ws): ways.append("slider")
+                w1 = state()
+                r["works_by"] = ways
+                r["works_by_hand"] = bool(ways)
                 r["values"] = {"before": w0, "after": w1}
                 r["in_range"] = 0 <= w1["drive"] <= 20 and 0 <= w1["mix"] <= 1
+                # Table's own reading of the view's use, from the product (the capability report), not this script
+                pg.wait_for_timeout(2500)
+                rep = pg.evaluate("async () => (await (await fetch('/api/capabilities/report')).json()).views || []")
+                r["table_verdict"] = rep[0]["verdict"] if rep else None
+                r["table_observed"] = {k: rep[0].get(k) for k in ("handshake", "held", "calls", "applied", "refused", "errors")} if rep else None
             rpc = pg.evaluate("window.__rpc")  # everything the page sent, read after the drag
             r["handshake"] = "ui/initialize" in rpc and "ui/notifications/initialized" in rpc
             r["methods"] = sorted(set(rpc))
@@ -88,7 +117,10 @@ def feedback(r):
     if r.get("drawn") is False: f.append("its canvas stayed one colour after the values arrived")
     if r.get("shows_values") is False: f.append("its text did not show the current value of drive (1)")
     if not r.get("works_by_hand"):
-        f.append("a person pressed on its canvas, dragged up and right across it and let go: " + ("the page sent tools/call but the work did not change (was it sent while the press was on the canvas, with values inside their ranges?)" if "tools/call" in m else "no tools/call set_params was sent"))
+        f.append("a person dragged across its canvas, pressed the arrow keys on it and clicked its slider: " + ("the page sent tools/call but the work did not change (was it sent while the hand was in the view, with numbers inside their ranges?)" if "tools/call" in m else "no tools/call set_params was sent"))
+    elif "drag" not in r.get("works_by", []):
+        f.append(f"it works by {', '.join(r['works_by'])}, but a drag across its drawing changed nothing: make the gesture the edit")
+    if r.get("table_verdict"): f.append(f"Table's own reading: {r['table_verdict']}")
     return f
 for r in results: r["feedback"] = feedback(r)
 keys = ["accepted", "handshake", "drawn", "shows_values", "works_by_hand"]

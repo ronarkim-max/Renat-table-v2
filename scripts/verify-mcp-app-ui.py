@@ -59,6 +59,21 @@ try:
         pg.mouse.move(x, bb["y"] + 120); pg.mouse.down(); pg.mouse.move(x, bb["y"] + 30, steps=8); pg.wait_for_timeout(300); pg.mouse.up(); pg.wait_for_timeout(2500)
         w1 = work_state(pg)
         check("a drag in the view calls set_params and the work records it as the person's edit (one revision)", w1["drive"] > 5 and w1["rev"] == w0["rev"] + 1, {"before": w0, "after": w1})
+        # the view's type is Table's (a data: font in its document; it loads nothing) (V2-IMPL-118)
+        pg.wait_for_timeout(1500)
+        view = next((f for f in pg.frames if f != pg.main_frame and not f.is_detached() and "drive" in (f.content() or "")), view)   # (the inspector may have redrawn it)
+        # (this view sets its own body font, which stays its own: what Table gives is the variable and a loadable face)
+        fam = view.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim()")
+        loaded = view.evaluate("""document.fonts.load('14px "Table View Sans"').then(f => f.length > 0)""")
+        check("the view gets Table's type (Table View Sans, inlined as data: — no network) as --font-sans", fam.startswith('"Table View Sans"') and loaded, {"--font-sans": fam[:60], "loaded": loaded})
+        # what the view did in the person's hands is in the capability report, for whoever wrote it
+        pg.wait_for_timeout(2600)
+        rep = pg.evaluate("async () => (await (await fetch('/api/capabilities/report')).json()).views")
+        v = rep[0] if rep else {}
+        check("the capability report reads the view's use: handshake, the hand, calls applied, the refused undeclared tool, a verdict",
+              v.get("handshake", 0) >= 1 and v.get("held", 0) >= 1 and v.get("applied", 0) >= 1 and any("unknown tool" in k for k in v.get("refused", {})) and str(v.get("verdict", "")).startswith("works"), v)
+        g = pg.evaluate("async () => (await (await fetch('/api/views/guide')).json())")
+        check("a view's author can read the guide: contract, rules, tokens, a skeleton", "values_in" in g.get("contract", {}) and len(g.get("rules", [])) >= 8 and "McpApps.App" in g.get("skeleton", ""), list(g.keys()))
         b.close()
 finally:
     srv.terminate()
