@@ -2027,3 +2027,11 @@ Before, the graph was a picture to the keyboard. Nodes could be selected from th
   - This also helps with a mouse: no aiming, and no "+N" to open.
 - **Check.** `scripts/verify-graph-keys-ui.py`: focus, → and ←, the live region, Enter into the inspector, and a wire chosen by typing and made.
 - **Not done.** A visible focus ring on the selected node apart from its selection style. Walking along wires (to the node a port feeds) rather than by position.
+
+### V2-IMPL-111 (2026-12-17) — Correction: the startup-time comparison of V2-IMPL-106 was confounded
+
+V2-IMPL-106 reported "time to first lanes 1.24 → 0.97 s". The "before" checkout (`/tmp/beforeui` at `15cc20c`) had no Rust engine built. Its host fell back to the TypeScript engine, so the two builds rendered by different paths. Found while re-measuring on Murmur: `/api/render` took 112 ms in the before build and 695 ms in the current one.
+- With the same engine in both builds, three runs each, startup is unchanged: 1.29–1.44 s before, 1.36–1.43 s after.
+- The claim is withdrawn in INTERACTION_DESIGN §6.1 and in the HANDOFF row. The app.js size (5.55 → 2.77 MB) and the task results stand; neither depends on the engine.
+- What the fair measure does show is density: 146 → 90 text items on the first screen.
+- Rule kept for later comparisons: both builds run with the same engine binary, on the same work, and with at least three runs.

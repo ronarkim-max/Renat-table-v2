@@ -93,7 +93,19 @@ Real Chrome, 1500×950, the same fresh work in both builds. The "before" build i
 | Of 24 stated intents: reachable on screen / in the palette's top 3 | 24 / none (no palette) | 24 / 23 |
 | Script bytes (app.js) | 5.55 MB | 2.77 MB (minified; 672 KB gzip) |
 | Font bytes on first load | 0 (system font) | 440 KB (Pretendard subsets, only the ones the page uses) |
-| Seconds to the first drawn lanes | 1.24 | 0.97 |
+| Seconds to the first drawn lanes | ~~1.24~~ | ~~0.97~~ (**withdrawn**; see the correction below) |
+
+**Correction (12-17).** The "before" checkout had no Rust engine built, so its page rendered by the slower or faster fallback path depending on the work. The time comparison above is not valid and is withdrawn. Measured again on Murmur, with the same engine in both builds, three runs each:
+
+| Measure (Murmur, 1500×950, same engine) | Before | After (`e1be1e1`) |
+|---|---|---|
+| Seconds to the first drawn lanes | 1.44 · 1.29 · 1.36 | 1.43 · 1.36 · 1.39 |
+| Text items visible at first glance | 146 | 90 |
+| Controls visible | 34 | 35 |
+| Distinct type sizes / weights | 6 / 3 | 7 / 4 |
+
+- Startup time is unchanged; the smaller script is offset by the fonts.
+- What changed is density: 38% fewer text items on the first screen, mostly the parameter tools and port names. Every function is still reachable.
 
 Tasks done by script (`ux-tasks.py`): actions / seconds / done.
 
@@ -102,6 +114,8 @@ Tasks done by script (`ux-tasks.py`): actions / seconds / done.
 | T1 put a filter between the oscillator and the speaker | 5 / 5.7 / **failed** | 5 / 5.9 / done | 4 / 2.8 / done |
 | T2 start recording | 1 / 2.4 / done | 1 / 2.4 / done | 3 / 2.5 / done |
 | T3 save a version | 2 / 1.6 / done | 2 / 1.6 / done | 4 / 1.7 / done |
+
+Keyboard only (12-17, after V2-IMPL-110): T1 5 / 2.8 / done (focus the graph, → to the oscillator, ⌘K, "필터", Enter); T2 3 / 2.5 / done; T3 4 / 1.7 / done. Before, T1 could not be done without a mouse.
 
 What this says, and what it does not:
 - **T1 failed in the old UI for two real reasons**, both fixed:

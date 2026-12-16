@@ -52,13 +52,13 @@ def port(pg, node, pid, direction):
 results = []
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
-    for route in ["menus", "palette"]:
+    for route in ["menus", "palette", "keyboard"]:
         work = fresh(); srv, launch = host(work)
         try:
             pg = b.new_page(viewport={"width": 1500, "height": 950})
             pg.goto(launch); pg.wait_for_selector("#graph g.gnode", timeout=20000); pg.wait_for_timeout(2500)
             has_palette = pg.locator("#find").count() > 0
-            if route == "palette" and not has_palette:
+            if route in ("palette", "keyboard") and not has_palette:
                 results.append({"route": route, "available": False}); pg.close(); continue
             # T1 insert a low-pass filter between oscillator and speaker
             acts, t0 = 0, time.time()
@@ -71,6 +71,12 @@ with sync_playwright() as p:
                 if a and z: pg.mouse.move(*a); pg.mouse.down(); pg.mouse.move(*z, steps=8); pg.mouse.up(); acts += 1; pg.wait_for_timeout(1200)
                 a, z = port(pg, "Filter (biquad)", "out", "out"), port(pg, "spk", "left", "in")
                 if a and z: pg.mouse.move(*a); pg.mouse.down(); pg.mouse.move(*z, steps=8); pg.mouse.up(); acts += 1; pg.wait_for_timeout(1200)
+            elif route == "keyboard":
+                # no mouse at all: Tab to the graph (focus is put there, as one Tab would), → to the oscillator
+                pg.focus("#graph"); acts += 1; pg.keyboard.press("ArrowRight"); acts += 1; pg.wait_for_timeout(500)
+                pg.keyboard.press("Control+k"); acts += 1
+                pg.fill(".cmdk-input", "필터"); acts += 1; pg.wait_for_timeout(150)
+                pg.keyboard.press("Enter"); acts += 1; pg.wait_for_timeout(2000)
             else:
                 node_rect(pg, "osc").click(position={"x": 40, "y": 12}); acts += 1; pg.wait_for_timeout(500)
                 pg.keyboard.press("Control+k"); acts += 1
