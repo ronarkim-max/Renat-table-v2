@@ -1,0 +1,59 @@
+{
+ "intelligence": "development session (search, choice, adapter, panels); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen",
+ "times_s": {
+  "work_ready": 0.11,
+  "dependencies_ready": 2.1,
+  "validated": 5.2,
+  "first_preview": 9.57,
+  "usable_in_work": 11.83,
+  "reopened": 17.07
+ },
+ "dependencies": {
+  "packages": [
+   "Mesa 3.5.4 (Apache 2.0)",
+   "pandas 3.1.2 (BSD-3-Clause)",
+   "python-dateutil 4.0.0 (BSD-3-Clause)",
+   "scipy 1.18.1 (BSD License)",
+   "tqdm 4.70.2 (MPL-2.0 AND MIT)",
+   "tzdata 2026.6 (Apache-2.0)"
+  ],
+  "megabytes": 157.4
+ },
+ "validated": {
+  "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
+  "validate_ms": 1240
+ },
+ "preview": {
+  "ok": true,
+  "error": null
+ },
+ "default_flock": {
+  "failed": [],
+  "together_last_quarter": 0.458,
+  "crowd_last_quarter": 7.927,
+  "sound_rms_last_quarter": 0.0999,
+  "pebble_strikes": 14
+ },
+ "one_body": {
+  "failed": [],
+  "together_last_quarter": 0.692,
+  "crowd_last_quarter": 33.63,
+  "sound_rms_last_quarter": 0.114,
+  "pebble_strikes": 17
+ },
+ "scattered": {
+  "failed": [],
+  "together_last_quarter": 0.593,
+  "crowd_last_quarter": 0.509,
+  "sound_rms_last_quarter": 0.0995,
+  "pebble_strikes": 11
+ },
+ "reopened": {
+  "same_head": true,
+  "same_flock": true,
+  "panels": [
+   "흩어진 무리 → 한 몸처럼",
+   "빠르기와 시야"
+  ]
+ }
+}

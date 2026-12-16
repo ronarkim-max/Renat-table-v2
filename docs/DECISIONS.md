@@ -1737,3 +1737,35 @@ deterministic realtime code without one.
   - a change to the room re-renders the response in batch while the last one keeps playing.
   - Evidence: `evidence/lce-external-2026-12-16/room.json` → `realtime`.
 - The same hand-off pattern stands for wavetables and law coefficients next.
+
+### V2-IMPL-97 (2026-12-16) — LCE, artificial life: a Mesa flock is the sound's brightness and pushes a world
+- The need: a flock that can be calmed into one body or scattered. Its togetherness is the brightness of a drone;
+  when it crowds, it pushes the pebbles of another world. Table had no agents.
+- What did the intelligence: the development session. It searched and chose PyPI Mesa 3.5.4 (Apache-2.0,
+  agent-based modelling), wrote the adapter (boids on Mesa's agents and continuous space: cohesion, alignment,
+  speed, sight; a wind input), and invented the panels: "흩어진 무리 → 한 몸처럼" (alignment, cohesion and sight
+  together) and an xy pad for speed × sight.
+- Table (`scripts/trials/lce-flock.ts`, evidence `evidence/lce-external-2026-12-16/flock.json`):
+  - resolved Mesa with pandas, scipy, tqdm and others (157 MB, 2.0 s; licences: Apache, BSD, MPL-2.0 AND MIT);
+  - validated isolated: the fixture is Mesa run directly with the same seed and wind, togetherness and crowding
+    equal to 1e-9;
+  - previewed, applied;
+  - wired togetherness → the drone's brightness and crowding → the pebble world's `s1`.
+- Measured over the last quarter of the piece:
+
+  | Flock | Togetherness | Neighbours | Drone rms | Pebble strikes |
+  |---|---|---|---|---|
+  | default | 0.46 | 7.9 | 0.100 | 14 |
+  | one body | 0.69 | 33.6 | 0.114 | 17 |
+  | scattered | 0.59 | 0.5 | 0.0995 | 11 |
+
+  - Honest reading: "scattered" removes alignment, but the shared wind still lines the birds up, so togetherness is
+    not the lowest. The flock behaves as its law says, not as the handle's name hopes.
+  - Reopened with no AI: same head, same flock, panels present.
+- Times: validated 5.2 s, first preview 9.6 s, usable 11.8 s (a pure-Python agent model at 30 steps/s for 8 s is
+  the slowest of the five integrations).
+- LCE so far, with five pieces of open source Table had never seen:
+  - room acoustics, a jointed chain, exact mesh booleans and a flock all came in end to end, each validated
+    against the original;
+  - one package was refused for having no wheel (cellpylib).
+  The intelligence that chose and adapted them was the development session in all cases.
