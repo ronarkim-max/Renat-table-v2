@@ -567,7 +567,14 @@ const DEFS: Def[] = [
       ENUM('frequency', 'kept', ['kept', 'law']),
       // 0.1.1: `binaural` — spatial spectra: r.x heard through measured ears (MIT KEMAR) from the azimuth r.y (−1…1:
       // −180°…180°, positive right), each bin from its own place; out = left ear, aux = right ear
-      ENUM('space', 'stereo', ['stereo', 'binaural'])],
+      ENUM('space', 'stereo', ['stereo', 'binaural']),
+      // 0.1.2 (V2-IMPL-82): how moved energy keeps its phase. `bins` — each bin by itself (as 0.1.1); `peaks` — each
+      // spectral peak and its region move whole, phase-locked to the peak, the peak's phase continued across frames,
+      // arrivals at one bin summed as signals (Laroche & Dolson 1999). Measured: peaks keep the level (−0.6…−0.9 dB
+      // against −1.8…−2.9 dB) and leave far less out of place in glides (−26.6 → −33.7 dB) and compressions where
+      // partials land on each other (−39.7 → −51.9 dB); a constant fractional shift is cleaner by bins (−51.0 against
+      // −42.3 dB)
+      ENUM('phase', 'bins', ['bins', 'peaks'])],
   },
   {
     // a lens on a sound's own past (V2-IMPL-61, Signalsmith Stretch, MIT): a read head moving at `rate` through what

@@ -1396,3 +1396,27 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - Not yet: alternatives for moments shown as a front; moments and amounts from one demonstration into several media
   at once (one rule → many targets is several law nodes today); a gesture's shape in time (a circle, a flick) beyond
   pose → pose.
+
+### V2-IMPL-82 (2026-12-16) — The spectral field's moved energy, phase-locked to its peaks (collisions, continuity)
+- V2-IMPL-66 left two open problems in moving bins: collisions (several arrivals at one bin: magnitudes added, the
+  strongest set the frequency) and phase continuity when the strongest arrival changes. Absorbed the established
+  answer instead of inventing one: Laroche & Dolson's peak-locked phase vocoder (1999). `spectral_field` 0.1.2
+  `phase = peaks` (default `bins`, as 0.1.1; old works unchanged):
+  - peaks are bins larger than two neighbours each side (a window's side lobes are not peaks: a first version that
+    took any local maximum gave each lobe a phase of its own);
+  - each peak's region (to the lowest bin between it and the next) moves whole by the peak's r.z; unmoved or moved
+    by whole bins, the region keeps the phases it was heard with relative to its peak (identity locking); a
+    fractional move shares the region's magnitudes between neighbouring bins (real values: a first version shared
+    complex bins and neighbours half a turn apart cancelled, −33 dB) with an ideal window's phase about the new place;
+  - the peak's phase continues from the nearest peak of the last frame (continuity across moves and swaps);
+  - arrivals at one bin add as complex values: two partials landing together sum as two signals do.
+- Measured (`renat-dsp` spectral::locked, band-limited 110 Hz sawtooth, 8192-point Blackman–Harris analysis — the
+  first measure used a naive sawtooth and a Hann analysis whose own floor, −27 to −31 dB, hid everything):
+  identity with the lock −61.8 dB out of place, level 0.00 dB; glide (r.z = 4t) −26.6 → −33.7 dB; compression to
+  half the frequencies (regions landing on each other) −39.7 → −51.9 dB; level kept −0.6…−0.9 dB against
+  −1.8…−2.9 dB by bins; a constant fractional shift (+3.5 bins) is cleaner by bins (−51.0 against −42.3 dB) — so
+  both stay and the work chooses.
+- Also: `scripts/archive-primitive.ts` now carries the NativeVoice stub for native kernels (archiving spectral_field
+  0.1.1 produced a file that did not load).
+- Not yet: the fractional region's phases from what was heard (the ideal window's are the remaining loss); peaks on
+  the binaural path measured; multi-resolution (a long window below, a short one above).

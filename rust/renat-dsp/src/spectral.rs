@@ -66,6 +66,15 @@ pub struct Spectral {
     azi: Vec<f32>,
     /// the law's input columns (p, v, l) per bin
     cp: Vec<[f32; 3]>, cv: Vec<[f32; 3]>, cl: Vec<[f32; 3]>,
+    /// peak-locked resynthesis (V2-IMPL-82, after Laroche & Dolson 1999): each spectral peak and the bins around it
+    /// (its region, to the lowest bin between it and the next peak) move together by the peak's r.z; the region's bins
+    /// keep a Hann-windowed sinusoid's phase relation to the peak (identity phase locking); the peak's phase continues
+    /// from the nearest peak of the last frame (continuity when peaks move or swap); arrivals at one bin add as complex
+    /// values (two partials landing together sum as two signals do), not as magnitudes
+    pub lock: bool,
+    peaks: Vec<usize>,
+    pk_prev: [Vec<(f32, f32, f32)>; 2],
+    pk_cur: Vec<(f32, f32, f32)>,
 }
 
 impl Spectral {
@@ -91,10 +100,95 @@ impl Spectral {
             last_phase: vec![0.0; bins], dev: vec![0.0; bins], phase: [vec![0.0; bins], vec![0.0; bins]], mag: [vec![0.0; bins], vec![0.0; bins]], freq: [vec![0.0; bins], vec![0.0; bins]], top: [vec![0.0; bins], vec![0.0; bins]], frames: 0, rate: rate as f32,
             tin: vec![0.0; size], spec: [vec![Complex::new(0.0, 0.0); bins], vec![Complex::new(0.0, 0.0); bins]],
             scratch_f: sf, scratch_i: si, tout: vec![0.0; size], bound: 1e3, error, fwd, inv, moves: false, frac: true, interp: true, ears: None, azi: vec![0.0; bins], cp: vec![[0.0; 3]; bins], cv: vec![[0.0; 3]; bins], cl: vec![[0.0; 3]; bins],
+            lock: false, peaks: Vec::with_capacity(bins), pk_prev: [Vec::with_capacity(bins), Vec::with_capacity(bins)], pk_cur: Vec::with_capacity(bins),
         }
     }
 
     pub fn latency(&self) -> usize { self.size }
+
+    /// The peak-locked remap (see `lock`): writes `spec` (and, with ears, places r.x's regions by their peak's azimuth).
+    fn locked(&mut self, bins: usize, norm: f32) {
+        let (size, hop) = (self.size, self.hop);
+        let two_pi = 2.0 * std::f32::consts::PI;
+        for c in 0..2 {
+            for j in 0..bins { self.spec[c][j] = Complex::new(0.0, 0.0) }
+            let amp = |k: usize, st: &Vec<[f32; 3]>| st[k][c].abs();
+            let peak_max = (0..bins).map(|k| amp(k, &self.next)).fold(0.0f32, f32::max);
+            self.peaks.clear();
+            if peak_max <= 0.0 { self.pk_prev[c].clear(); continue }
+            let floor = peak_max * 1e-5;
+            // a peak is larger than the two bins on each side (Laroche & Dolson): a window's side lobes are not
+            // peaks of their own (each would get a phase of its own, and the lobes of one sinusoid would disagree)
+            for k in 1..bins - 1 {
+                let a = amp(k, &self.next);
+                let side = |d: isize| { let j = k as isize + d; if j < 0 || j >= bins as isize { 0.0 } else { amp(j as usize, &self.next) } };
+                if a > floor && a > side(-1) && a >= side(1) && a > side(-2) && a >= side(2) { self.peaks.push(k) }
+            }
+            self.pk_cur.clear();
+            let np = self.peaks.len();
+            for i in 0..np {
+                let pk = self.peaks[i];
+                // its region: to the lowest bin between it and each neighbouring peak (the edges at the ends)
+                let lo = if i == 0 { 0 } else { let a = self.peaks[i - 1]; (a..pk).min_by(|&x, &y| amp(x, &self.next).partial_cmp(&amp(y, &self.next)).unwrap()).unwrap_or(a) + 1 };
+                let hi = if i + 1 == np { bins - 1 } else { let b = self.peaks[i + 1]; (pk + 1..=b).min_by(|&x, &y| amp(x, &self.next).partial_cmp(&amp(y, &self.next)).unwrap()).unwrap_or(b) };
+                let dz = if self.moves { self.next[pk][2] } else { 0.0 };
+                let f_out = pk as f32 + self.dev[pk] + dz;
+                let q = (pk as f32 + dz).round();
+                // the peak's phase: continued from the nearest peak of the last frame (within 1.5 bins of where it was
+                // placed), advanced by the mean of the two frequencies over the hop; else from the output bin's own phase
+                let prev = self.pk_prev[c].iter().filter(|p| (p.0 - q).abs() <= 1.5).min_by(|a, b| (a.0 - q).abs().partial_cmp(&(b.0 - q).abs()).unwrap()).copied();
+                let ph = match prev {
+                    Some((_, pph, pf)) => (pph + two_pi * hop as f32 * 0.5 * (pf + f_out) / size as f32) % two_pi,
+                    None => { let j = (q.round().max(0.0) as usize).min(bins - 1); (self.phase[c][j] + two_pi * hop as f32 * f_out / size as f32) % two_pi }
+                };
+                self.pk_cur.push((q, ph, f_out));
+                let az = self.next[pk][1];
+                if (dz - dz.round()).abs() < 1e-3 {
+                    // a whole-bin move (or none): the region keeps the phases it was heard with, relative to its peak
+                    // (identity phase locking) — unmoved, the sound passes as it came
+                    for k in lo..=hi {
+                        let j = k as f32 + dz.round();
+                        if !(j >= 0.0 && (j as usize) < bins) { continue }
+                        let j = j as usize;
+                        self.spec[c][j] += Complex::from_polar(self.next[k][c].abs() / norm, ph + (self.last_phase[k] - self.last_phase[pk]));
+                        if c == 0 { self.azi[j] = az }
+                    }
+                } else {
+                    // a fractional move: the region's magnitudes shared between the two bins around k + r.z (real,
+                    // so neighbours cannot cancel), then each output bin given a Hann-windowed sinusoid's phase about
+                    // the peak's new place (bins one apart: half a turn)
+                    let (b0, b1) = ((lo as f32 + dz).floor().max(0.0) as usize, ((hi as f32 + dz).floor() + 1.0).max(0.0) as usize);
+                    let b1 = b1.min(bins - 1);
+                    if b0 > b1 { continue }
+                    for j in b0..=b1 { self.mag[c][j] = 0.0 }
+                    for k in lo..=hi {
+                        let at = k as f32 + dz; let (j0, w1) = (at.floor(), at - at.floor());
+                        for (j, w) in [(j0, 1.0 - w1), (j0 + 1.0, w1)] { if j >= b0 as f32 && j <= b1 as f32 { self.mag[c][j as usize] += self.next[k][c].abs() * w } }
+                    }
+                    for j in b0..=b1 {
+                        if self.mag[c][j] <= 0.0 { continue }
+                        self.spec[c][j] += Complex::from_polar(self.mag[c][j] / norm, ph + std::f32::consts::PI * (j as f32 - (pk as f32 + dz)));
+                        if c == 0 { self.azi[j] = az }
+                    }
+                }
+            }
+            // the bins' own phases follow what was made (for a peak that appears where there was none)
+            for j in 0..bins { let z = self.spec[c][j]; if z.norm() > 0.0 { self.phase[c][j] = z.im.atan2(z.re) } }
+            std::mem::swap(&mut self.pk_prev[c], &mut self.pk_cur);
+        }
+        if let Some(e) = self.ears.clone() {
+            let (az, sp) = (&e.0, &e.1);
+            for j in 0..bins {
+                let x = self.spec[0][j];
+                let want = (self.azi[j].clamp(-1.0, 1.0)) * 180.0;
+                let hi = az.partition_point(|&a| a < want).min(az.len() - 1);
+                let lo = hi.saturating_sub(1);
+                let (wl, wh) = if self.interp && hi != lo && az[hi] > az[lo] { let u = ((want - az[lo]) / (az[hi] - az[lo])).clamp(0.0, 1.0); (1.0 - u, u) }
+                    else if (az[hi] - want).abs() < (az[lo] - want).abs() { (0.0, 1.0) } else { (1.0, 0.0) };
+                self.spec[0][j] = x * (sp[lo][0][j] * wl + sp[hi][0][j] * wh); self.spec[1][j] = x * (sp[lo][1][j] * wl + sp[hi][1][j] * wh);
+            }
+        }
+    }
 
     /// One sample of each input in, one of out and aux back (the work happens once per hop).
     #[inline]
@@ -147,6 +241,7 @@ impl Spectral {
         // the bin k + r.z (rounded: a window's spread of bins moves together), sounding at k + its input's deviation + r.z
         // (the strongest arrival sets that bin's frequency), whose phase advances by it — the phase vocoder's own remapping, so a shift of many bins is a
         // clean shift, not a beating inside one bin. r.z = 0 everywhere is the plain resynthesis it was.
+        if self.lock { self.locked(bins, norm); } else {
         for c in 0..2 { for k in 0..bins { self.mag[c][k] = 0.0; self.freq[c][k] = k as f32 } }
         for k in 0..bins {
             // placed by k + r.z (a window's spread of bins moves together), sounding at its measured frequency + r.z
@@ -188,6 +283,7 @@ impl Spectral {
                 self.phase[c][j] = (self.phase[c][j] + two_pi * hop as f32 * self.freq[c][j] / size as f32) % two_pi;
                 self.spec[c][j] = Complex::from_polar(self.mag[c][j] / norm, self.phase[c][j]);
             }
+        }
         }
         }
         std::mem::swap(&mut self.state, &mut self.next);
@@ -349,4 +445,78 @@ mod artifacts {
         eprintln!("SWEEP largest level step per hop: nearest {a:.2} dB, interpolated {b:.2} dB");
         assert!(b < 0.2 && b < 0.6 * a, "a sweep around the head: steps {a:.2} → {b:.2} dB");
     }
+}#[cfg(test)]
+mod locked {
+    use super::*;
+    /// a band-limited sawtooth (partials to 20 kHz: a naive one aliases at −27 dB, which would be the measure's floor)
+    fn saw(n: usize, f: f32) -> Vec<f32> { let hs = (20000.0 / f) as usize; (0..n).map(|i| { let t = i as f64 / 48000.0; (1..=hs).map(|h| (2.0 * std::f64::consts::PI * f as f64 * h as f64 * t).sin() / h as f64).sum::<f64>() as f32 * -0.19 }).collect() }
+    /// out-of-place energy (dB re total) of a sawtooth (110 Hz) through `law`, against where its partials should be:
+    /// `want(h, t)` in Hz (±2 analysis bins of 4096), and the output's level against the input's (dB)
+    fn residual(law: &str, lock: bool, want: &dyn Fn(f64, f64) -> f64) -> (f64, f64) {
+        let n = 48000 * 3; let a = saw(n, 110.0); let z = vec![0f32; n];
+        let mut sp = Spectral::new(law, "", 2048, 48000.0); sp.moves = true; sp.frac = true; sp.lock = lock;
+        let mut o = vec![0f32; n];
+        for i in 0..n { o[i] = sp.tick(a[i], z[i], &[0.0; 4]).0 }
+        residual_of(&o, sp.latency(), want)
+    }
+    fn residual_of(o: &[f32], lat: usize, want: &dyn Fn(f64, f64) -> f64) -> (f64, f64) {
+        let n = o.len(); let a = saw(n, 110.0);
+        let (mut out_e, mut tot) = (0f64, 0f64);
+        let mut pl = RealFftPlanner::<f64>::new(); let f = pl.plan_fft_forward(8192);
+        for c in (24000..n - 16384).step_by(4096) {
+            let t = (c - lat) as f64 / 48000.0;
+            // Blackman–Harris (4 terms, side lobes −92 dB): the measure's own floor far below what is measured
+            let bh = |i: usize| { let x = 2.0 * std::f64::consts::PI * i as f64 / 8192.0; 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos() };
+            let mut x: Vec<f64> = (0..8192).map(|i| o[c + i] as f64 * bh(i)).collect();
+            let mut sxx = f.make_output_vec(); f.process(&mut x, &mut sxx).unwrap();
+            for (k, v) in sxx.iter().enumerate() {
+                let hz = k as f64 * 48000.0 / 8192.0; if hz < 40.0 || hz > 12000.0 { continue }
+                let e = v.norm_sqr(); tot += e;
+                let near = (1..400).any(|h| (hz - want(h as f64, t)).abs() <= 4.0 * 48000.0 / 8192.0);
+                if !near { out_e += e }
+            }
+        }
+        let lvl = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+        (10.0 * (out_e / tot).log10(), 20.0 * (lvl(&o[24000..n - 4000]) / lvl(&a[24000 - lat..n - 4000 - lat])).log10())
+    }
+    #[test]
+    fn peaks_moved_whole_leave_less_out_of_place() {
+        // a fractional constant shift (+3.5 bins ≈ +82 Hz: inharmonic), a glide (r.z = 4 t), a compression of the
+        // spectrum to half its frequencies (partials' regions land on each other: collisions)
+        let bin = 48000.0 / 2048.0;
+        let cases: [(&str, &str, Box<dyn Fn(f64, f64) -> f64>); 3] = [
+            ("shift +3.5 bins", "vec3(p.x, p.x, 3.5)", Box::new(move |h, _| 110.0 * h + 3.5 * bin)),
+            ("glide 4t bins", "vec3(p.x, p.x, 4.0 * t)", Box::new(move |h, t| 110.0 * h + 4.0 * t * bin)),
+            ("compress ×0.5", "vec3(p.x, p.x, -0.5 * p.z * 1024.0)", Box::new(move |h, _| 55.0 * h)),
+        ];
+        for (name, law, want) in cases.iter() {
+            let (b, bl) = residual(law, false, want.as_ref());
+            let (l, ll) = residual(law, true, want.as_ref());
+            eprintln!("LOCK {name}: out of place bins {b:.1} dB → peaks {l:.1} dB; level bins {bl:+.1} dB, peaks {ll:+.1} dB");
+            // the level is kept (the bins' fractional split and magnitude sums lose 1.8–2.9 dB); where regions land on
+            // each other (compression) and where they glide, far less lands out of place; a constant fractional shift
+            // is cleaner by bins (measured −51.0 against −42.3 dB: the region's phases about a fractional place are
+            // the ideal window's, not the heard ones) — both kept, `phase` chooses
+            assert!(ll.abs() < 1.2 && ll > bl + 0.8, "{name}: level {bl:+.1} → {ll:+.1} dB");
+            if name.starts_with("compress") { assert!(l < b - 8.0, "{name}: {b:.1} → {l:.1} dB") }
+            if name.starts_with("glide") { assert!(l < b - 4.0, "{name}: {b:.1} → {l:.1} dB") }
+            if name.starts_with("shift") { assert!(l < -40.0, "{name}: {l:.1} dB") }
+
+
+
+
+
+        }
+    }
+    /// identity: with the lock, an unmoved sound keeps its spectrum and level (its absolute phase may differ)
+    #[test]
+    fn identity_keeps_spectrum_with_the_lock() {
+        let n = 48000 * 3; let a = saw(n, 110.0); let z = vec![0f32; n];
+        let mut sp = Spectral::new("vec3(p.x, p.x, 0.0)", "", 2048, 48000.0); sp.lock = true;
+        let mut o = vec![0f32; n]; for i in 0..n { o[i] = sp.tick(a[i], z[i], &[0.0; 4]).0 }
+        let (r, l) = residual_of(&o, sp.latency(), &|h, _| 110.0 * h);
+        eprintln!("LOCK identity: out of place {r:.1} dB, level {l:+.2} dB");
+        assert!(r < -55.0 && l.abs() < 0.5);
+    }
 }
+

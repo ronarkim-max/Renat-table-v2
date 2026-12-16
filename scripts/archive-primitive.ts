@@ -42,6 +42,8 @@ const cls = classText(text, className)
 // helpers a realtime kernel may use (the same text as in kernels.ts): TAU and blep
 const blep = realtime ? (/export function blep[\s\S]*?\n}\n/.exec(text)?.[0] ?? '') : ''
 const helpers = realtime ? `const TAU = 2 * Math.PI\n\n${blep}\n` : ''
+// a native kernel's stub extends NativeVoice (primitives.ts): the base class goes along, as the archive needs it
+const base = /extends NativeVoice\b/.test(cls) ? `// the kernel lives in the Rust plan; this stub is what the TypeScript side holds (as primitives.ts NativeVoice)\n${classText(text, 'NativeVoice')}\n` : ''
 const sourceExpr = realtime ? `blep.toString() + '\\n' + ${className}.toString()` : `${className}.toString()`
 
 const body = `/**
@@ -53,7 +55,7 @@ import type { Manifest } from '../types.ts'
 ${realtime ? "import type { RtKernel } from '../kernels.ts'\n" : "import type { Instance } from '../primitives.ts'\n"}
 export const manifest = ${JSON.stringify(man, null, 1)} as unknown as Manifest
 
-${helpers}export ${cls}
+${helpers}${base}export ${cls}
 
 export const source = ${sourceExpr}
 export const realtime = ${realtime}
