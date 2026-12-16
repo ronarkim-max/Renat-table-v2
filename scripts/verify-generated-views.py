@@ -77,6 +77,20 @@ for page in pages:
         srv.terminate()
     results.append(r)
     print(json.dumps(r, ensure_ascii=False), flush=True)
+def feedback(r):
+    """What Table saw, in words a page's author can act on (observations, not a fix)."""
+    f = []
+    if not r.get("accepted"): f.append("Table did not accept the module with this page: " + r.get("why", "")[:200])
+    for e in r.get("page_errors", []): f.append(f"the page threw: {e}")
+    m = r.get("methods", [])
+    if "ui/initialize" not in m: f.append("the page never sent ui/initialize (with the SDK: app.connect() was not reached)")
+    elif "ui/notifications/initialized" not in m: f.append("the page sent ui/initialize but never ui/notifications/initialized after Table answered")
+    if r.get("drawn") is False: f.append("its canvas stayed one colour after the values arrived")
+    if r.get("shows_values") is False: f.append("its text did not show the current value of drive (1)")
+    if not r.get("works_by_hand"):
+        f.append("a person pressed on its canvas, dragged up and right across it and let go: " + ("the page sent tools/call but the work did not change (was it sent while the press was on the canvas, with values inside their ranges?)" if "tools/call" in m else "no tools/call set_params was sent"))
+    return f
+for r in results: r["feedback"] = feedback(r)
 keys = ["accepted", "handshake", "drawn", "shows_values", "works_by_hand"]
 summary = {"origin": origin, "pages": len(results), **{k: sum(1 for r in results if r.get(k)) for k in keys}}
 res = {"summary": summary, "results": results}
