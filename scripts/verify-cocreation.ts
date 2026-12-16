@@ -63,23 +63,33 @@ try {
     const probe = await fetch(`${host}/api/probe?node=${id}&port=out&format=json`, { headers: { cookie } }).then(r => r.json()).catch(() => null) as any
     check('…wired into the drone, its law in Table\'s language, moving', edges.some((e: string) => /-> drone\./.test(e)) && /rms/.test(probe?.line ?? ''), { law: applied.content.nodes[id].params.law, edges, probe: probe?.line })
   }
+  // RENAT's deeper work on the same wish goes on (the model reads it, its adapter invents, its search refines) and
+  // replaces the first law if it finds a better one — the person hears either way
+  const first = applied && applied.content.nodes[Object.keys(applied.content.nodes).find((i: string) => i.startsWith('renat_law'))!].params.law
+  const doneAt = await until(async () => (await human('/api/presence')).agent?.doing === 'done' ? Date.now() : null, wait, 250)
+  const afterDeep = await human('/api/work'), lawNow = afterDeep.content.nodes[Object.keys(afterDeep.content.nodes).find((i: string) => i.startsWith('renat_law'))!]?.params.law
+  check('RENAT\'s deeper work on the same wish finished on the same work', !!doneAt, { seconds_after_line: doneAt && (doneAt - t1) / 1000, replaced: lawNow !== first })
   const said = (await human('/api/utterances')).utterances.filter((u: any) => u.who === 'agent').map((u: any) => u.text)
   check('RENAT said what it would do', said.length > 0, said)
-  // 2. a second wish; cut in while RENAT works; set the brightness by hand
-  const before = await human('/api/work'), lawsBefore = Object.keys(before.content.nodes).filter((i: string) => i.startsWith('renat_law')).length
+  // 2. a second wish: RENAT's first answer lands at once (memory), then its deeper work goes on — the person cuts in
+  //    during that and edits the law RENAT just placed: the deeper work must not land over it
+  const before = await human('/api/work'), lawIds = (w: any) => Object.keys(w.content.nodes).filter((i: string) => i.startsWith('renat_law'))
+  const t2 = Date.now()
   await human('/api/utterance', { text: '이번엔 거칠고 빠르게 떨리게 해 봐.' })
-  const working = await until(async () => { const a = (await human('/api/presence')).agent; return a && ['thinking', 'trying'].includes(a.doing) ? a.doing : null }, 120000, 50)
-  const tcut = Date.now()
+  const second = await until(async () => { const w = await human('/api/work'); return lawIds(w).length > lawIds(before).length ? w : null }, 120000, 50)
+  const fast2 = (Date.now() - t2) / 1000
+  const working = second && await until(async () => { const a = (await human('/api/presence')).agent; return a && ['thinking', 'trying'].includes(a.doing) ? a.doing : null }, 60000, 50)
+  const newest = second ? lawIds(second).find((i: string) => !lawIds(before).includes(i))! : null
   const fence = (await human('/api/interrupt', { reason: '사람이 끼어듦' })).fence
-  // by hand, on the very thing RENAT was changing: the law that drives the drone, held still at 0.77
-  const lawId = Object.keys(before.content.nodes).find((i: string) => i.startsWith('renat_law'))
   const hw = await human('/api/work')
-  const mine = lawId ? await human('/api/commit', { commandId: `human-${Date.now()}`, expectedRevision: hw.head.revision, expectedHash: hw.head.hash, label: 'by hand', ops: [{ op: 'setParam', node: lawId, param: 'law', value: 'vec3(0.77, 0.0, 0.0)' }] }) : { ok: false }
-  // RENAT's turn ends (logged by the bridge); nothing of it lands afterwards
-  await new Promise(r => setTimeout(r, 15000))
-  const after = await human('/api/work'), lawsAfter = Object.keys(after.content.nodes).filter((i: string) => i.startsWith('renat_law')).length
-  check('the person cut in while RENAT was working', !!working && fence > 0 && mine.ok, { while: working, fence, human_edit: mine.ok })
-  check('…nothing RENAT was making then landed, and the person\'s value stands', lawsAfter === lawsBefore && !!lawId && after.content.nodes[lawId].params.law === 'vec3(0.77, 0.0, 0.0)', { laws_before: lawsBefore, laws_after: lawsAfter, law_now: lawId && after.content.nodes[lawId].params.law, waited_s: (Date.now() - tcut) / 1000 })
+  const mine = newest ? await human('/api/commit', { commandId: `human-${Date.now()}`, expectedRevision: hw.head.revision, expectedHash: hw.head.hash, label: 'by hand', ops: [{ op: 'setParam', node: newest, param: 'law', value: 'vec3(0.77, 0.0, 0.0)' }] }) : { ok: false }
+  const tcut = Date.now()
+  await new Promise(r => setTimeout(r, 20000))
+  const after = await human('/api/work')
+  check('the second wish: RENAT\'s first answer landed at once (from memory)', !!second, { seconds: fast2 })
+  check('the person cut in during RENAT\'s deeper work and edited the law it had placed', !!working && fence > 0 && mine.ok, { while: working, fence, human_edit: mine.ok })
+  check('…nothing of the deeper work landed over it: the person\'s law stands, no other law came', !!newest && after.content.nodes[newest].params.law === 'vec3(0.77, 0.0, 0.0)' && lawIds(after).length === lawIds(second).length,
+    { law_now: newest && after.content.nodes[newest].params.law, laws: lawIds(after).length, waited_s: (Date.now() - tcut) / 1000 })
 } finally {
   writeFileSync(out, JSON.stringify({ ok, steps }, null, 1))
   console.log(JSON.stringify({ ok, steps }, null, 1))
