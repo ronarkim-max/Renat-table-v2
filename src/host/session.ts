@@ -415,7 +415,7 @@ export class Session extends EventEmitter {
    * sounds or looks like, not only what it is set to), and the head and fence to act under. One read: the agent
    * needs no second channel, and what it is shown is what the person meant when they spoke.
    */
-  async context(opts: { utterance?: number; depth?: number; probes?: boolean } = {}): Promise<{ head: { revision: number; hash: string }; fence: number; utterance: Utterance | null; attention: Presence | null; agent: Presence | null; nodes: string[]; act: string; outputs: Record<string, string>; place?: { view: string; point: [number, number, number] } }> {
+  async context(opts: { utterance?: number; depth?: number; probes?: boolean } = {}): Promise<{ head: { revision: number; hash: string }; fence: number; utterance: Utterance | null; attention: Presence | null; agent: Presence | null; nodes: string[]; act: string; outputs: Record<string, string>; targets: string[]; sources: string[]; place?: { view: string; point: [number, number, number] } }> {
     const c = this.store.current.content, head = this.store.current.head
     const human = this.said.filter(u => u.who === 'human')
     const u = opts.utterance ? this.said.find(x => x.n === opts.utterance) ?? null : human.at(-1) ?? null
@@ -432,7 +432,15 @@ export class Session extends EventEmitter {
       }
     }
     const pt = u?.point ?? att?.point, view = u?.view ?? att?.view
-    return { head: { revision: head.revision, hash: head.hash }, fence: this.fenceN, utterance: u, attention: att, agent: this.presence.agent, nodes, act, outputs, ...(pt && view ? { place: { view, point: pt } } : {}) }
+    // what can be driven on the attended nodes (their inputs, a Faust program's controls by name) and what signals
+    // exist in the work to drive them with — so an agent names real ports, not guesses (V2-IMPL-85)
+    const portsOf = (n: string, dir: 'in' | 'out') => {
+      const nd = c.nodes[n]!, m = this.store.registry.get(nd.module), code = typeof nd.params['code'] === 'string' ? nd.params['code'] as string : null
+      const named = code ? faustPortNames(code) : {}
+      return (m?.manifest.ports ?? []).filter(q => q.direction === dir).map(q => `${n}.${named[q.id] ?? q.id}`).filter(x => !(code && dir === 'in' && /\.k[1-4]$/.test(x)))
+    }
+    const targets = nodes.flatMap(n => portsOf(n, 'in')), sources = Object.keys(c.nodes).filter(n => !nodes.includes(n)).flatMap(n => portsOf(n, 'out')).slice(0, 60)
+    return { head: { revision: head.revision, hash: head.hash }, fence: this.fenceN, utterance: u, attention: att, agent: this.presence.agent, nodes, act, outputs, targets, sources, ...(pt && view ? { place: { view, point: pt } } : {}) }
   }
   /** The person stops the agent: its commands made before this are refused until it reads the new fence. */
   interrupt(reason = ''): { fence: number } {
