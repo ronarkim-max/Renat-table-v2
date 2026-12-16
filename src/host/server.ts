@@ -481,6 +481,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       const vc = req.method === 'GET' ? p.match(/^\/api\/versions\/([\w-]+)\/compare$/) : null
       if (vc) { const r = await session.compareVersion(vc[1]!); return json(r.ok ? 200 : 404, r) }
       if (req.method === 'GET' && p === '/api/pending') return json(200, session.store.pending(url.searchParams.get('all') === '1'))
+      if (req.method === 'GET' && p === '/api/capabilities/report') return json(200, session.capabilityReport())
       if (req.method === 'GET' && p === '/api/proposals') return json(200, [...session.proposals.values()].map(x => ({ ...x, manifest: undefined })))
       if (req.method === 'GET' && p.startsWith('/api/module/')) {
         const e = session.store.registry.get(p.split('/')[3] ?? '')

@@ -1870,3 +1870,21 @@ The original dialect and the red team still pass (`verify-widget-guard-ui.py`, `
 **For RENAT AI.** A model that can write an MCP App can now write a Table control. It needs no Table-specific UI dialect, only the node's parameters as the tool's schema. The view written by the development session here is marked as such (`origin: ai:dev-session`). What RENAT AI itself writes must be evaluated separately (V2-IMPL-102 prepares that).
 
 **Next.** Table as an MCP Apps *host* for whole tools (RENAT AI's own tool views) through the same frame. The web-host sandbox proxy (a second origin) would make `allow-same-origin` pages possible; Table does not need it while pages run opaque.
+
+### V2-IMPL-102 (2026-12-16) — A capability report that keeps the development session and RENAT AI apart
+
+**Need.** The 19:28 directive: always evaluate modules and UIs written by the development session separately from those RENAT AI invents. Table already kept every proposal in `<work>/proposals.jsonl` (origin, status, evidence). It could not say how far each author's work got or why it failed.
+
+**Choice.**
+- Every proposal now also records what its bundle carried (files, whether it ships its own controls, size), how often it was tried in a copy before a decision, and when it was applied.
+- `GET /api/capabilities/report` (also `Session.capabilityReport()`) gives, per origin:
+  - proposed, validated, rejected, tried and applied;
+  - how many shipped their own UI;
+  - median validation time and median time to applied;
+  - failure causes grouped by kind (numbers and quoted names folded).
+- The report is read from the log, so it survives a reopen.
+- It states its limit: origins are claims by agents sharing the work's token. It separates reports; it does not prove authorship. A per-agent key would be the next step if a claim must be trusted.
+
+**Check.** `test/capability-report.test.ts`. A dev-session fold is validated, tried and applied. RENAT AI's proposal without tests is rejected with a `fixture` cause, and its second is validated. The counts per origin are exact and the same after a reopen.
+
+**Status of authorship so far.** Every module and view in this repository's trials (room, chain, carve, flock, the MCP Apps view, the red-team page) is `ai:dev-session`. None is RENAT AI's yet.

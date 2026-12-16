@@ -73,7 +73,11 @@ export interface Proposal {
   evidence: { shared_tool?: string; conformance?: ConformanceReport; isolation?: string; validate_ms?: number; dependencies?: { packages: { name: string; version: string; license: string }[]; seconds: number; cached: boolean; bytes: number } }
   error?: string
   created: string
-  appliedAt?: { revision: number; node: string }
+  appliedAt?: { revision: number; node: string; at?: string }
+  /** what the bundle carried (for the capability report: does an author ship its own controls?) */
+  bundle?: { files: string[]; ui: boolean; bytes: number }
+  /** tries in a copy of the work before a decision */
+  trials?: { count: number; first_at: string }
   preview?: NodeSurface
 }
 
@@ -292,6 +296,32 @@ export class Session extends EventEmitter {
     if (!inst.ok) return { ok: false, code: 'role-mismatch', message: inst.message, head }
     if (!inst.ops.length) return { ok: false, code: 'nothing-to-do', message: 'the tool changes nothing here', head }
     return this.commit({ commandId: `tool-${id}-${expected.revision}-${Object.values(bind).join('.')}`.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80), expectedRevision: expected.revision, expectedHash: expected.hash, origin: by, label: `tool: ${t.name}`, ops: inst.ops })
+  }
+
+  /**
+   * Capabilities brought into this work, by who claims to have made them (V2-IMPL-102): how many were proposed,
+   * passed their own tests, were tried, applied; how long that took; why the rest failed; whether they shipped
+   * their own controls. The origin is the agent's claim (agents share the work's token): the report keeps claims
+   * apart, it does not prove authorship.
+   */
+  capabilityReport() {
+    const by: Record<string, { proposed: number; validated: number; rejected: number; applied: number; tried: number; with_ui: number; validate_ms: number[]; to_applied_s: number[]; failures: Record<string, number> }> = {}
+    const cause = (e: string) => e.replace(/[\d.]+/g, '#').replace(/"[^"]*"/g, '"…"').slice(0, 80)
+    for (const p of this.proposals.values()) {
+      const o = (by[p.origin] ??= { proposed: 0, validated: 0, rejected: 0, applied: 0, tried: 0, with_ui: 0, validate_ms: [], to_applied_s: [], failures: {} })
+      o.proposed++
+      if (p.status === 'validated' || p.status === 'applied') o.validated++
+      if (p.status === 'rejected') { o.rejected++; const c = cause(p.error ?? 'unknown'); o.failures[c] = (o.failures[c] ?? 0) + 1 }
+      if (p.status === 'applied') o.applied++
+      if (p.trials?.count) o.tried++
+      if (p.bundle?.ui) o.with_ui++
+      if (p.evidence.validate_ms !== undefined) o.validate_ms.push(p.evidence.validate_ms)
+      if (p.appliedAt?.at) o.to_applied_s.push((Date.parse(p.appliedAt.at) - Date.parse(p.created)) / 1000)
+    }
+    const med = (a: number[]) => a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]! : null
+    return { note: 'origins are claims made by agents sharing this work\'s token; they separate reports, they do not prove authorship',
+      origins: Object.fromEntries(Object.entries(by).map(([k, o]) => [k, { proposed: o.proposed, validated: o.validated, rejected: o.rejected, tried: o.tried, applied: o.applied, with_own_ui: o.with_ui,
+        median_validate_ms: med(o.validate_ms), median_seconds_to_applied: med(o.to_applied_s), failures: o.failures }])) }
   }
 
   // ------------------------------------------------- proposal persistence (<work>/proposals.jsonl)
@@ -1513,6 +1543,7 @@ export class Session extends EventEmitter {
     try {
       if (!p.origin.startsWith('ai:') && !p.origin.startsWith('human')) throw new Error('origin must be ai:<agent> or human')
       const files = input.files ?? {}
+      p.bundle = { files: Object.keys(files).slice(0, 64), ui: 'surface.json' in files, bytes: Object.values(files).reduce((a, t) => a + (typeof t === 'string' ? t.length : 0), 0) }
       if (!files['module.json']) throw new Error('bundle has no module.json')
       if (!files['fixture.json']) throw new Error('bundle has no fixture.json: a generated module must carry its own tests')
       if (Object.keys(files).length > 64) throw new Error('bundle has too many files')
@@ -1640,7 +1671,7 @@ export class Session extends EventEmitter {
     if (r.ok && !r.reused) this.emit('change', { head: r.head, origin: p.origin, label: 'apply proposal', changed: r.changed })
     if (r.ok) {
       p.status = 'applied'
-      p.appliedAt = { revision: r.head.revision, node: nodeId }
+      p.appliedAt = { revision: r.head.revision, node: nodeId, at: new Date().toISOString() }
       this.saveProposal(p)
       this.emit('proposal', p)
       this.releaseStaging(p)
@@ -1705,6 +1736,8 @@ export class Session extends EventEmitter {
   async trialProposal(id: string, opts: { params?: Record<string, ParamValue>; connect?: boolean } = {}) {
     const p = this.proposals.get(id)
     if (!p || p.status !== 'validated' || !p.manifest) return { ok: false as const, code: 'not-applicable', message: 'proposal is not validated' }
+    p.trials = { count: (p.trials?.count ?? 0) + 1, first_at: p.trials?.first_at ?? new Date().toISOString() }
+    this.saveProposal(p)
     let finish: (() => void) | undefined
     try {
       const { registry: reg, entry, engine, done } = this.beginTrial(p)
