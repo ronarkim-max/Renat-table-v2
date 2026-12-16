@@ -318,6 +318,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (req.method === 'GET' && p === '/api/render') { const t = await renderViewJson(await session.render()); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(t) }
       // working together (V2-IMPL-76): what each side attends to, and the interruption fence agents must carry
       if (req.method === 'GET' && p === '/api/presence') return json(200, session.attention())
+      if (req.method === 'GET' && p === '/api/context') { const q = url.searchParams; await faustReady(session.store.current.content); return json(200, await session.context({ ...(q.has('utterance') ? { utterance: Number(q.get('utterance')) } : {}), ...(q.has('depth') ? { depth: Math.max(0, Math.min(4, Number(q.get('depth')))) } : {}), ...(q.get('probes') === '0' ? { probes: false } : {}) })) }
       if (req.method === 'GET' && p === '/api/utterances') return json(200, { utterances: session.utterances(Number(url.searchParams.get('since') ?? 0) || 0), fence: session.fence })
       if (req.method === 'GET' && p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })

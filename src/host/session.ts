@@ -6,7 +6,7 @@ import { meshFeatures, meshPreview, partials, preview, signalFeatures, type Mesh
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { motionPicture, sensePicture } from './sense-picture.ts'
-import { faustPortNames } from '../core/act.ts'
+import { faustPortNames, renderAct } from '../core/act.ts'
 import { measure, measure as measureLoudness } from '../core/loudness.ts'
 import { domainRate } from '../core/contract.ts'
 import { homedir } from 'node:os'
@@ -408,6 +408,32 @@ export class Session extends EventEmitter {
     return keep
   }
   utterances(since = 0): Utterance[] { return this.said.filter(u => u.n > since) }
+  /**
+   * What an agent needs to answer the person now (V2-IMPL-83): their latest line, what they attended to when they said
+   * it (the thing pointed at or selected, the place on its form), that part of the work as Act text (the nodes and
+   * their neighbours, with every value and law), each attended node's outputs measured now (probe lines: what it
+   * sounds or looks like, not only what it is set to), and the head and fence to act under. One read: the agent
+   * needs no second channel, and what it is shown is what the person meant when they spoke.
+   */
+  async context(opts: { utterance?: number; depth?: number; probes?: boolean } = {}): Promise<{ head: { revision: number; hash: string }; fence: number; utterance: Utterance | null; attention: Presence | null; agent: Presence | null; nodes: string[]; act: string; outputs: Record<string, string>; place?: { view: string; point: [number, number, number] } }> {
+    const c = this.store.current.content, head = this.store.current.head
+    const human = this.said.filter(u => u.who === 'human')
+    const u = opts.utterance ? this.said.find(x => x.n === opts.utterance) ?? null : human.at(-1) ?? null
+    const att = this.presence.human
+    const nodes = (u?.nodes?.length ? u.nodes : att?.nodes ?? []).filter(n => c.nodes[n])
+    // (the caller makes Faust ports known first: the server does, as for /api/act)
+    const act = renderAct(c, this.store.registry, nodes.length ? { around: nodes, depth: opts.depth ?? 1 } : {})
+    const outputs: Record<string, string> = {}
+    if (opts.probes !== false) for (const n of nodes.slice(0, 6)) {
+      const m = this.store.registry.get(c.nodes[n]!.module)
+      for (const port of (m?.manifest.ports ?? []).filter(q => q.direction === 'out').slice(0, 3)) {
+        const r = await this.probe(n, port.id, 8).catch(() => null)
+        if (r && r.ok) outputs[`${n}.${port.id}`] = r.line
+      }
+    }
+    const pt = u?.point ?? att?.point, view = u?.view ?? att?.view
+    return { head: { revision: head.revision, hash: head.hash }, fence: this.fenceN, utterance: u, attention: att, agent: this.presence.agent, nodes, act, outputs, ...(pt && view ? { place: { view, point: pt } } : {}) }
+  }
   /** The person stops the agent: its commands made before this are refused until it reads the new fence. */
   interrupt(reason = ''): { fence: number } {
     this.fenceN++

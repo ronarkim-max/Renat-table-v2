@@ -103,3 +103,22 @@ test('talking: lines in order with the fence they were said under; the person\'s
   for (let i = 0; i < 210; i++) s.utter('agent', { text: String(i) })
   assert.equal(s.utterances().length, 200, 'the last 200 kept')
 })
+
+test('the agent\'s view of "this": the person\'s line, the thing they pointed at, its Act text and its sound now', async t => {
+  const s = await work(t)
+  s.attend('human', { nodes: ['b'], view: 'v', point: [0.1, 0.2, 0.3] })
+  s.utter('human', { text: '이거 좀 더 높게' })
+  const c = await s.context()
+  assert.equal(c.utterance?.text, '이거 좀 더 높게')
+  assert.deepEqual(c.nodes, ['b'])
+  assert.ok(/\bb = oscillator\(/.test(c.act), c.act)
+  assert.ok(/freq=330/.test(c.act), 'its values')
+  assert.ok(Object.keys(c.outputs).some(k => k.startsWith('b.')) && /rms/.test(Object.values(c.outputs)[0]!), JSON.stringify(c.outputs))
+  assert.deepEqual(c.place, { view: 'v', point: [0.1, 0.2, 0.3] })
+  assert.equal(c.fence, 0)
+  // a later line about something else: the context follows the line, not the latest pointing
+  s.attend('human', { nodes: ['a'] })
+  s.utter('human', { text: '저건 그대로', nodes: ['spk'] })
+  assert.deepEqual((await s.context()).nodes, ['spk'])
+  assert.deepEqual((await s.context({ utterance: 1 })).nodes, ['b'], 'any earlier line, as it was meant')
+})
