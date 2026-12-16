@@ -44,13 +44,25 @@ measured. Decisions are recorded in [DECISIONS](DECISIONS.md) (V2-IMPL-106…). 
   - It finds by Korean words, by Korean initial consonants (ㄴㅇ → 녹음), by English, and by the other language's word (필터 → Filter).
   - It presses the real buttons, so their rules, guards and undo apply unchanged.
 - **Insertion where you are.** With a node selected, a new node goes in after it, in its signal path, as one undoable edit (the "insert on wire" of node tools).
+- **Secondary tools appear where they are used.** A parameter row shows its name, its value and its slider. Its tools (보호, 비율, 구간, 곡선) sit in one quiet group after the value and show:
+  - always, when in use (a protected value, an override, ranges);
+  - on hover or keyboard focus of the row otherwise; on touch screens always.
+  - A tool that cannot apply now stays, greyed, with the reason in its tooltip: a disabled item teaches that it exists, a missing one does not.
+  - Before, four boxed buttons on every row were the loudest thing in the inspector, louder than the values they modify. The values now line up in one column (the tool column has one width), which makes comparing them a vertical scan.
+- **Nodes with many ports are compact by default.** Past 8 ports on a side, a node shows the ports in use and "+N" (Blender's "hide unused sockets", made the default past a threshold).
+  - Selecting the node, pressing "+N", or bringing a wire over it shows every port. The drop then works on a port that was hidden.
+  - Murmur's two mesh views had 25 and 37 ports and were the tallest things in the graph; now they take the height of what they use.
+  - Port names longer than 8 letters are cut in the middle ("cent…e_a"), so siblings stay apart. The full name is in the tooltip.
+- **A gesture that starts on the graph is never taken over by the browser.** Wire and node drags prevent the native drag and listen on the window, so a stray text selection or a redraw cannot cancel them (this lost every second wire before).
 - **The domain follows the signal.** Wiring sound into a node that can run at either rate makes it run at audio rate, as Act does, instead of refusing in the language of rates.
 
 ## 4. Language
 - **Korean first, with words a creator uses.** Use 녹음, 되돌리기, 소리 켜기, not system terms. A technical term appears only where the person needs it to act, and then once, in the hint.
 - **Name the action by its result** (붙잡기, 버전으로 저장).
 - **Hints say what happens and what does not.** For example: "작품은 바뀌지 않음".
-- **Errors say what happened, why, and what to do.** One sentence each, no codes. An internal message (for example the English rate refusal) is a defect to fix, not to translate.
+- **Errors say what happened, why, and what to do.** Connection refusals now say it in Korean, in the creator's terms, with the next step (for example "빠르기가 다른 신호입니다(소리와 제어). 받는 노드를 소리 빠르기로 바꾸거나, 사이에 바꾸는 노드를 넣으세요"). The engine's own sentence follows in brackets for whoever wants it.
+- **Empty states are one sentence that says how to fill them.** The longer explanation goes in the tooltip.
+- **Errors, the rule:** One sentence each, no codes. An internal message (for example the English rate refusal) is a defect to fix, not to translate.
 - **Icons never stand alone** for actions that change the work. A word goes with them; an icon alone is used only for universal transport (▶).
 - **English names of modules stay** (they are names), and Korean words find them (§3). Showing Korean display names in the graph is planned with the glossary (`src/ui/palette.ts` `ALSO`), so one word list serves search and display.
 
@@ -98,3 +110,29 @@ What this says, and what it does not:
 - With a node selected, "Filter" from the palette goes in **after** it and takes over its wires. One step instead of add, place and two drags.
 - For T2 and T3 the palette is slower than a known button. It is a way to find, not a replacement for buttons that are on screen.
 - A script knows where everything is. It says nothing about discoverability, errors or felt load for people; that needs the owner's sessions (protocol above).
+
+### 6.2 The owner's session (people, not scripts)
+
+Run twice: on the before build (`15cc20c`, started with `start-table.ps1` from that checkout) and on the current build. Use a different order of builds for each person, if more than one person takes part. About 30 minutes each.
+
+**Setup.**
+- A fresh copy of `scripts/pieces/murmur.act` turned into a work (`node scripts/act-to-work.ts`).
+- Screen recording on; say thoughts aloud.
+- No hints from the observer, except "say what you are looking for".
+
+**Tasks.** Each ends when the person says "done" or after 4 minutes.
+1. Put a filter between the drone and the speakers, and make it darker.
+2. Make the pebbles fall harder for the last two seconds only.
+3. Protect the drone's brightness, so the AI cannot change it.
+4. Keep the current state as a version, change something, then go back to the version.
+5. Find any feature you have not used yet, and say what you think it does before trying it.
+
+**Record per task.** Done or not; time; wrong turns (a click that did not move toward the goal); where the person looked first; the words they searched for.
+
+**After each build.**
+- NASA-TLX short form (raw, six 0–100 scales).
+- One question: "What could you make here that you could not before?"
+
+**Read the results against.**
+- The automated numbers in 6.1. Where people and scripts disagree, people win.
+- Every word searched for and not found goes into the palette glossary (`ALSO` in `src/ui/palette.ts`) or into a button's name.

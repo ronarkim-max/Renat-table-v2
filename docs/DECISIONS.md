@@ -1973,3 +1973,22 @@ Matching takes Korean initials (ㄴㅇ → 녹음) and a small bilingual glossar
 - `npm run check`: 379 pass; `npm run verify:ui`: 37 pass, 0 fail (9 need a prepared work).
 
 **Not measured.** People: discoverability, errors, felt load. The protocol is in INTERACTION_DESIGN §6, and the sessions are the owner's.
+
+### V2-IMPL-107 (2026-12-16) — UI/UX, second pass: quiet rows, compact nodes, errors in the creator's words
+
+The reasoning for each is in [INTERACTION_DESIGN §3–4](INTERACTION_DESIGN.md#3-structure-and-disclosure); this entry records what changed.
+
+- **Parameter rows.** The tools 보호, 비율, 구간 and 곡선 form one quiet group after the value. They show when in use, and on hover or keyboard focus of the row otherwise (always on touch screens). Disabled tools stay, greyed, with their reason. The values line up in one column. DOM classes are unchanged, so `verify-workspace-ui` drives them as before.
+- **Compact nodes.** Past 8 ports on a side, a node shows the ports in use and "+N". It shows every port when selected, when "+N" is pressed, or when a wire comes over it. A wire can be dropped on a port that was hidden. `verify-compact-ports-ui.py` checks this on Murmur (25- and 37-port mesh views).
+- **Port names** are cut in the middle, with the full name in the tooltip.
+- **Node drags** listen on the window and prevent the native drag, as wire drags do since V2-IMPL-106.
+- **Connection refusals in Korean, with the next step**: port direction, kind, rate, unit and unit conversion. The AI-interrupted code now says the person stopped it. That meaning was checked in `session.ts`; a first draft had guessed wrong and was corrected before commit.
+- **Shorter empty states** (one sentence; the rest in the tooltip). `a.button` (WAV) now has the same height as the other buttons: an old rule was overriding the new one.
+- **Owner session protocol** written in INTERACTION_DESIGN §6.2: five tasks on Murmur, before and after builds, think-aloud, NASA-TLX.
+
+Checks: `npm run check` 379 pass. `npm run verify:ui`: 38 checks; the new compact-ports check first failed only because it required a checkout argument that the runner does not pass, and now defaults to this checkout.
+
+**Not done yet.**
+- An English UI. The page is Korean; module names are English. A full string table is a separate piece of work.
+- Keyboard-only wiring in the graph. Act text and the palette cover it today.
+- Motion design beyond the existing transitions.

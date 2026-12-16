@@ -6,13 +6,13 @@ Real Chrome. On Murmur, whose two mesh views have 25 and 37 ports, check:
   - selecting it shows every port; selecting something else hides them again;
   - a wire dragged from wind.out over pebs opens it, and dropping on its input s1 makes the connection.
 
-usage: verify-compact-ports-ui.py <checkout> [--chrome PATH]
+usage: verify-compact-ports-ui.py [checkout] [--chrome PATH]   (checkout: this one by default)
 """
 import json, re, subprocess, sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-repo = Path(sys.argv[1]).resolve()
+repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else Path(__file__).resolve().parent.parent
 chrome = sys.argv[sys.argv.index("--chrome") + 1] if "--chrome" in sys.argv else "/usr/bin/google-chrome"
 work = Path(tempfile.mkdtemp(prefix="renat-compact-")) / "w"
 subprocess.run(["node", "scripts/act-to-work.ts", str(repo / "scripts/pieces/murmur.act"), str(work)], cwd=repo, check=True, stdout=subprocess.DEVNULL)
