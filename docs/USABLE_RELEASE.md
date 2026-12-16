@@ -1,0 +1,93 @@
+# RENAT Table — usable-release check (started 2026-12-16)
+
+The user's 12-16 16:32 decision: finish Table to the point where a person can make real works with it, then freeze
+new features (the user decides when) and move both sessions to RENAT AI. This file is the record of that check. It
+is updated as checks are run. It says what is **verified, by whom and how**; nothing here is a plan dressed as a
+result.
+
+## 1. Start (verified on the owner's PC, 12-16)
+- **Windows:** double-click `scripts\windows\start-table.cmd`.
+  - The first run installs packages, builds the page and the native engine (needs Node.js LTS; Rust optional but
+    much faster).
+  - It opens the work `Documents\RENAT Works\첫 작품` in the default browser.
+  - To open another work: `start-table.cmd "D:\작품\밤"`. An empty or new folder becomes a new work named after it.
+  - Unattended check on the PC (`-NoBrowser -StopAfter 5`): a new work with a Korean folder name was created, and
+    the page answered 200, in 7 s with the engine already built.
+- **Any OS:** `npm install`, then `npm start -- <folder>`. The same rule applies: an empty folder becomes a new work.
+- Close the window to stop. The work is saved at every step: the journal plus snapshots, reopened as it was.
+
+## 2. What a person can do today, and how it was checked
+"UI-verified" = driven through the real page in Chrome (headless, `scripts/verify-*.py`).
+"Script-verified" = the same commands the page sends, from a trial script.
+"Owner-verified" = the owner did it by hand. **Nothing is owner-verified yet: that is the main open check.**
+
+| Ability | Where | Checked by |
+|---|---|---|
+| Add nodes from the palette, connect by dragging, edit values in the inspector, auto layout | page | UI-verified (`verify-workspace-ui.py`, `verify-layout-ui.py`, `verify-live-params-ui.py`) |
+| Write or replace parts of the work as text (Act), with preview and digest | Act panel | UI-verified (`verify-act-ui.py`) |
+| Undo / redo, selective revert, versions and A/B listening | page | UI-verified (`verify-revert-ui.py`, `verify-versions-ui.py`, `verify-version-listen-ui.py`) |
+| Sound on, play, seek, loop, edit while playing (plan reloads keep state) | page | UI-verified (`verify-seek-ui.py`, `verify-worklet-edit.py`, `verify-sound-out-ui.py`) |
+| Faust code nodes, laws (field language), sequencer, mixer, feedback loops with delays | page / Act | UI- and script-verified (`verify-sequencer-ui.py`, `verify-feedback-ui.py`, trials) |
+| 3D forms from fields, studio and path-traced looks, glass/emission/sheen, worlds of rigid and soft things, world sound | page / Act | script-verified (trials). GPU view UI-verified (`verify-gpu-view-ui.py`, `verify-studio-ui.py`). Path-traced films on the PC GPU (Lanterns, 12-16) |
+| Spectral Field (bins / peak-locked phase), grains, spatial sound (binaural) | Act | script-verified (Rust tests, trials) |
+| Final output: WAV of the whole piece or a captured moment; MP4 film of a view with sound | page | UI-verified (`verify-film-ui.py`, `verify-record-ui.py`); films on the PC GPU |
+| Camera hands, pointing at parts, voice in and out (local models, nothing leaves the PC) | page | UI-verified with replayed camera and recorded voice (`verify-hands-ui.py`, `verify-point-ui.py`, `verify-voice-ui.py`). **Not with a live camera or microphone on the PC.** |
+| New nodes and tools: generated modules (Python, validated), shared tools, fragments | page / API | UI-verified (`verify-tools-ui.py`, `verify-shared-tools-ui.py`, `verify-fragments-ui.py`) |
+| Laws learned from a demonstration (moments, rules, dynamics up to cubic terms) | API / trial | script-verified (Gesture Moment, Spiral Growth, Two Hands, Shown Material) |
+| AI co-creation: point + speak → AI changes the work or offers; the person adopts, rejects or cuts in | page / API | real models on the PC (V2-IMPL-85/88); offers with a mock model (V2-IMPL-89) |
+| Protection, pins, overrides, conflict candidates: a person's edit is never lost to an agent | page / API | UI-verified (`verify-pending-ui.py`, `verify-guard-ui.py`) + store tests (TS = Rust) |
+
+Regression suite: `npm run check` (369 pass at `cef6493`).
+
+## 3. Works to make before declaring it usable (the user's criterion: whole making process, not tests)
+For each work type: make → edit by hand → add a new law, node or tool → play live → save → reopen → change →
+render → final file.
+
+| Work type | Closest existing trial | Status |
+|---|---|---|
+| Experimental electronic music | build-drop, fm-feedback, pluck-piece, sidechain | trials exist; **not yet made start-to-finish in the page** |
+| High-quality visual / spatial film | lanterns-pt, quicksilver-pt, still-life-pt | films rendered on the PC; **made by script, not in the page** |
+| Sound + vision + physics + time | Two Hands, struck-pile-film | script |
+| A new physical or mathematical law | Shown Material, Spiral Growth | script |
+| Interactive, sensor-driven | Two Hands (replayed hands), gesture-moment | replayed input only |
+| Hard to classify | — | not yet |
+
+**Next step of this check:** make each of these in the page itself, driven like a person (headless Chrome), from an
+empty folder to the final file. Then write down every place it was awkward, slow or impossible. Those findings,
+fixed, are the rest of the work before a freeze.
+
+## 4. What only the owner can check (please)
+1. Double-click `start-table.cmd`. Does the page open? How long did the first run take?
+2. Turn sound on and play `scripts/trials/drone-piece.ts` (or any trial). **Nobody has listened yet:** is the sound
+   clean (no clicks, no dropouts)?
+3. With a real camera: hands and pointing (the camera button). Does the mark follow your finger? What delay do you feel?
+4. With a real microphone: voice (the voice button). Is Korean recognised? Does your speech cut the AI's voice off?
+5. Make anything small from an empty work: add, connect, change, undo, save a version, close, reopen. Where did you
+   get stuck?
+
+## 5. Hardware (GTX 1660 SUPER 6 GB, i5-12400F, 16 GB)
+Measured values are in `docs/IMPLEMENTATION_STATUS.md` §2–3 and in the DECISIONS entries cited there. Known from
+those:
+- path-traced 720p films take about 4 s a frame (Lanterns: 22 min);
+- the co-creation model server fits beside Table on the GPU (deep answer 9.8 s).
+
+Not yet measured on this PC: the frame rate of the live 3D view with a full work and sound, and live hand tracking.
+
+## 6. Known limits (for the release notes; to be completed by the works in §3)
+- Owner listening, live camera and live microphone are unverified (§4).
+- Live 3D form changes: only `mesh_view`'s live controls change during play; a field's shape is recomputed per frame
+  through its own path, not every parameter live.
+- A deep AI answer needs the local model (CPU 42 s, GPU 9.8 s). Without the AI, everything else works.
+- Contract branches with RENAT AI (LCE draft.1 / draft.2) are recorded in IMPLEMENTATION_STATUS §4.
+
+## 7. AI contract (stable surface)
+`docs/AGENT_API.md` is the reference.
+- Read: `/api/context`, `/api/work`, `/api/probe`, `/api/presence`, SSE events.
+- Change: `/api/act`, `/api/commit` with `expected`, `fence`, `rebase`, `offer`.
+- Laws: `/api/renat-law`.
+- Speech: `/api/utterance`.
+- Modules: `/api/proposals` (LCE).
+- What an agent can never do: act as a person, resolve candidates, change protection.
+
+## 8. Stable version
+Not declared. It is proposed after §3 is done and §4 is answered; the user decides the freeze.
