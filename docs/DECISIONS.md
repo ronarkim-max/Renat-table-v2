@@ -1369,3 +1369,30 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   asked for, but it is unmeasured here (no speakers): headphones are safe until measured on the PC. The PC's speeds
   (making speech will be far faster than 4.5 s). Streaming partial text while speaking is in the worker (every 0.6 s)
   but unmeasured. SenseVoice puts spaces inside Korean words ("모서 리를"); the meaning is intact.
+
+### V2-IMPL-81 (2026-12-16) — Moments from a demonstration: poses, their arrival, and what came before
+- V2-IMPL-77 learned how much (a value following a body); a demonstration also says *when*. When the target the
+  person gave is a run of short rises (taps, a key, a hit in a take: ≥ 3 and high < 15 % of the time) the learner
+  looks for a moment instead (`learnEvents`, src/core/learn.ts; `learnRule` routes there by itself):
+  - which channels tell the marks from elsewhere (rank AUC just after each mark against the rest);
+  - a pose: one to three of them past thresholds together (a conjunction: "a pinch while the hand is high", not
+    "a pinch");
+  - hysteresis in value (on at one threshold, off at a relaxed one) and in time (once reached, let go only after it
+    has been gone for a release time chosen from 0–0.35 s: a pinch that parts for a frame is the same pinch) —
+    added after Gesture Moment's first run rang 33 times for 15 moments (precision 0.46: a trembling pinch);
+  - and, when no pose alone tells the moment (the same end pose reached another way is not it), a sequence: pose A,
+    then the pose within T (0.3–1.5 s) — a timer in the law's state.
+- Written as one `law` node (r.x fires once on arrival, r.y the sequence's timer, r.z the pose's hold) — the same
+  language, the same kernel, live and in renders; scored by matching its moments to the marks within ±150 ms on the
+  quarter it did not see; the law as run is checked against the search (identical in every case so far).
+- Checked: tests — "a pinch while the hand is high" among pinches low and hands high without one: channels r.pinch +
+  r.y found, held-out F1 1.0, train 0.96, timing 11 ms; "open, then a fist within a moment" against a slow close to
+  the same fist: a sequence (a pose alone cannot tell them), held-out F1 1.0 (the learned 'before' condition is
+  r.aim = 0, not r.open: it works on these data, a person reading the rule would choose the clearer one — the
+  front of alternatives for moments is still to do). Gesture Moment (`scripts/trials/gesture-moment.ts`): 60 s of a
+  right hand rising, falling, pinching, trembling; taps at the meant moments ±50 ms; learned in 0.38 s: r_pinch ≤
+  0.01 & r_ay ≥ 0.886 & r_vy ≤ 0.415; applied, taps silenced; a new performance never seen rings the bell 15 times for
+  15 meant moments (precision 1, recall 1, timing +16 ms); the bell's own audio shows 15 onsets.
+- Not yet: alternatives for moments shown as a front; moments and amounts from one demonstration into several media
+  at once (one rule → many targets is several law nodes today); a gesture's shape in time (a circle, a flick) beyond
+  pose → pose.

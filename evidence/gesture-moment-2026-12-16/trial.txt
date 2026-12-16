@@ -1,0 +1,40 @@
+{
+ "learn_ms": 380,
+ "ranked": [
+  "r_pinch 0.96",
+  "r_thumb 0.89",
+  "r_vy 0.87",
+  "r_ay 0.77"
+ ],
+ "moment": {
+  "family": "pose",
+  "conditions": [
+   "r_pinch ≤ 0.010 (off 0.127)",
+   "r_ay ≥ 0.886 (off 0.828)",
+   "r_vy ≤ 0.415 (off 0.786)"
+  ],
+  "heldout": {
+   "precision": 1,
+   "recall": 1,
+   "f1": 1
+  },
+  "as_run": {
+   "precision": 1,
+   "recall": 1,
+   "f1": 1
+  }
+ },
+ "applied": true,
+ "demo_moments": 17,
+ "new_performance": {
+  "meant": 15,
+  "rang": 15,
+  "precision": 1,
+  "recall": 1,
+  "f1": 1,
+  "timing_ms": 15.6
+ },
+ "spk": "spk.out_left audio 48000/s 60s | rms -29dB peak 0.21 pitch - zc 404Hz | rms/8: -29 -32 -32 -28 -27 -29 -29 -32 | pitch/8: - 833 - - 830 - 828 - | partials 880 2429 4752Hz @5 | onsets 15 (5 6.09 9.69 20.09 27.09 28.26 29.42 32.92 35.25 36.42 37.59 42.25 48.09 50.45 52.77)",
+ "act": "moment = law(law=\"vec3(step(s1, 0.01) * step(0.885751, s2) * step(s3, 0.414756) * (1.0 - step(0.000000001, r.z)), 0.0, max(step(s1, 0.01) * step(0.885751, s2) * step(s3, 0.414756), mix(max(r.z - 0.166"
+}
+ok f252baabd3930b08be71596fc5e2906a8752b4c730c080ced9ddfac0c47910b5

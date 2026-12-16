@@ -59,3 +59,60 @@ test('from a performance: two channels together, nonlinearly (a rule a line cann
   assert.ok(L.best.error < 0.06 && (!lin || L.best.error < lin.error * 0.6), `radial ${L.best.error} vs linear ${lin?.error}`)
   assert.ok(Math.abs(L.best.checked! - L.best.error) < 2e-3, `as run ${L.best.checked} vs ${L.best.error}`)
 })
+
+test('a moment from a demonstration: a pose of two channels together, fired once on arrival; tested on what it did not see', async () => {
+  const { learnEvents, onsets, matchEvents } = await import('../src/core/learn.ts')
+  const { HandTracker, HAND_CHANNELS } = await import('../src/core/hand.ts')
+  const { hand } = await import('./hand-fixture.ts')
+  // 60 s at 30 Hz: the right hand wanders; now and then it pinches (low or high) or rises (open). The intent: a pinch
+  // while the hand is high — marked by the person with ±50 ms of their own timing. Pinches low and rises without a
+  // pinch are not it.
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const rate = 30, n = 60 * rate, tr = new HandTracker(), ch: Record<string, number[]> = Object.fromEntries(HAND_CHANNELS.map(k => [k, [] as number[]]))
+  const marks: number[] = []; let y = 0.4, x = 0.7, pinchUntil = -1, wasIt = false
+  for (let i = 0; i < n; i++) {
+    if (i % 45 === 0) { const r = rnd(); y = r < 0.5 ? 0.25 + 0.15 * rnd() : 0.65 + 0.15 * rnd(); if (rnd() < 0.6) pinchUntil = i + 10 + Math.floor(rnd() * 15) + Math.floor(rnd() * 8) }
+    x = 0.7 + 0.05 * Math.sin(i / 23)
+    const pinch = i < pinchUntil && i % 45 > 6
+    const o = tr.frame([{ landmarks: hand({ x, y: y + 0.01 * Math.sin(i / 3), pinch, curl: 0 }) }], i / rate)
+    for (const k of HAND_CHANNELS) ch[k]!.push(o[k]!)
+    const it = pinch && y > 0.6
+    if (it && !wasIt) marks.push(Math.max(0, i + Math.round((rnd() - 0.5) * 3)))
+    wasIt = it
+  }
+  const used = Object.fromEntries(HAND_CHANNELS.filter(k => Math.max(...ch[k]!) - Math.min(...ch[k]!) > 1e-3).map(k => [k, ch[k]!]))
+  const r = learnEvents({ inputs: used, marks, rate }, (law, r0, sv) => run(law, r0, sv))
+  const b = r.best
+  assert.ok(marks.length >= 12, `marks ${marks.length}`)
+  assert.deepEqual([...b.channels].sort(), ['r.pinch', 'r.y'].sort(), `channels ${b.channels} (${JSON.stringify(b.conditions)})`)
+  assert.ok(b.heldout.f1 >= 0.9, `held-out ${JSON.stringify(b.heldout)}`)
+  assert.deepEqual(b.checked, b.heldout, 'the law as run fires exactly where the search said')
+  assert.ok(Math.abs(b.timing_ms) < 80, `timing ${b.timing_ms}`)
+  // pinches low are not it: none of its moments is more than 150 ms from a mark
+  assert.ok(b.precision >= 0.9, `precision ${b.precision}`)
+  if (process.env['SHOW']) console.log(JSON.stringify({ marks: marks.length, ranked: r.ranked.slice(0, 4), best: { ...b, law: b.law } }))
+  void onsets; void matchEvents
+})
+
+test('a moment that depends on what came before: open, then a fist within a moment — not a fist reached slowly', async () => {
+  const { learnEvents } = await import('../src/core/learn.ts')
+  const { HandTracker, HAND_CHANNELS } = await import('../src/core/hand.ts')
+  const { hand } = await import('./hand-fixture.ts')
+  // a grab: the open hand closes to a fist within ~0.3 s (marked); a slow close: the hand rests half closed for 2 s,
+  // then closes (not marked) — the same fist at the end, a different history
+  let seed = 11; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const rate = 30, tr = new HandTracker(), ch: Record<string, number[]> = Object.fromEntries(HAND_CHANNELS.map(k => [k, [] as number[]]))
+  const marks: number[] = []; let i = 0
+  const put = (curl: number) => { const o = tr.frame([{ landmarks: hand({ x: 0.7, y: 0.5, curl }) }], i / rate); for (const k of HAND_CHANNELS) ch[k]!.push(o[k]!); i++ }
+  for (let rep = 0; rep < 40; rep++) {
+    if (rnd() < 0.5) { for (let k = 0; k < 20; k++) put(0); for (let k = 0; k < 9; k++) put(k / 8); marks.push(i - 1 + Math.round((rnd() - 0.5) * 2)); for (let k = 0; k < 20; k++) put(1) }
+    else { for (let k = 0; k < 10; k++) put(0); for (let k = 0; k < 60; k++) put(0.55); for (let k = 0; k < 6; k++) put(0.55 + 0.45 * k / 5); for (let k = 0; k < 20; k++) put(1) }
+  }
+  const used = Object.fromEntries(HAND_CHANNELS.filter(k => Math.max(...ch[k]!) - Math.min(...ch[k]!) > 1e-3).map(k => [k, ch[k]!]))
+  const r = learnEvents({ inputs: used, marks, rate }, (law, r0, sv) => run(law, r0, sv))
+  const b = r.best
+  if (process.env['SHOW']) console.log(JSON.stringify({ marks: marks.length, best: b }))
+  assert.equal(b.family, 'sequence', `a pose alone cannot tell them apart: ${JSON.stringify({ f1: b.f1, conditions: b.conditions })}`)
+  assert.ok(b.heldout.f1 >= 0.9, `held-out ${JSON.stringify(b.heldout)}`)
+  assert.deepEqual(b.checked, b.heldout, 'the law as run fires exactly where the search said')
+})

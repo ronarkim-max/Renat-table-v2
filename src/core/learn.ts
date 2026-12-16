@@ -144,3 +144,120 @@ export function learn(d: Demo, run?: (law: string, r0: [number, number, number],
   }
   return { best: cands[0]!, front, ranked: ranked.slice(0, 8) }
 }
+
+// ---------------------------------------------------------------- moments (V2-IMPL-81)
+export type EventCandidate = { family: 'pose' | 'sequence'; channels: string[]; law: string; r0: [number, number, number]; conditions: { channel: string; above: boolean; on: number; off: number }[]; after?: { channel: string; above: boolean; on: number; off: number; within_s: number }; release_s?: number; precision: number; recall: number; f1: number; timing_ms: number; heldout: { precision: number; recall: number; f1: number }; checked?: { precision: number; recall: number; f1: number } }
+
+/** detected moments (rising edges of a 0/1 signal) against the marked ones: matched within `tol` samples, once each */
+export function matchEvents(found: number[], marked: number[], tol: number): { precision: number; recall: number; f1: number; timing: number } {
+  const used = new Set<number>(); let hit = 0, dt = 0
+  for (const m of marked) {
+    let best = -1, bd = Infinity
+    for (let k = 0; k < found.length; k++) { if (used.has(k)) continue; const d = Math.abs(found[k]! - m); if (d <= tol && d < bd) { bd = d; best = k } }
+    if (best >= 0) { used.add(best); hit++; dt += found[best]! - m }
+  }
+  const precision = found.length ? hit / found.length : marked.length ? 0 : 1, recall = marked.length ? hit / marked.length : 1
+  return { precision, recall, f1: precision + recall ? (2 * precision * recall) / (precision + recall) : 0, timing: hit ? dt / hit : 0 }
+}
+/** rising edges of a signal above 0.5 */
+export const onsets = (x: ArrayLike<number>) => { const o: number[] = []; for (let i = 1; i < x.length; i++) if (x[i]! > 0.5 && x[i - 1]! <= 0.5) o.push(i); if (x.length && x[0]! > 0.5) o.unshift(0); return o }
+
+/**
+ * A moment from a demonstration: the person performs and marks when something should happen (a tap, a key, a hit in
+ * a take — `marks`, sample indices). The learner finds a pose — one to three channels each past a threshold, together
+ * — whose arrival is the moment, with hysteresis (on at one threshold, off at a relaxed one, so a shaking hand does
+ * not fire twice) and fires once on each arrival. As a law: r.z holds the pose, r.x is 1 on the sample it is reached.
+ * Scored by matching its moments to the marks (within ±150 ms) on the demonstration's last quarter it did not see.
+ */
+export function learnEvents(d: { inputs: Record<string, ArrayLike<number>>; marks: number[]; rate: number }, run?: (law: string, r0: [number, number, number], s: number[][]) => number[]): { best: EventCandidate; ranked: { channel: string; separates: number }[] } {
+  const names = Object.keys(d.inputs), n = Math.min(...names.map(k => d.inputs[k]!.length)), cut = Math.floor(n * 0.75)
+  const tol = Math.round(0.15 * d.rate), near = Math.round(0.1 * d.rate)
+  const col = (k: string) => Array.from({ length: n }, (_, i) => Number(d.inputs[k]![i]))
+  const marks = [...d.marks].filter(i => i >= 0 && i < n).sort((a, b) => a - b), trainMarks = marks.filter(i => i < cut), testMarks = marks.filter(i => i >= cut)
+  // what each channel is like just after the marks against elsewhere (training part): how well a threshold separates
+  const isNear = new Uint8Array(n); for (const m of trainMarks) for (let i = m; i <= Math.min(n - 1, m + near); i++) isNear[i] = 1
+  const ranked = names.map(k => {
+    const x = col(k), pos: number[] = [], neg: number[] = []
+    for (let i = 0; i < cut; i++) (isNear[i] ? pos : neg).push(x[i]!)
+    if (!pos.length || !neg.length) return { channel: k, separates: 0 }
+    // AUC by ranks (how often a value near a mark exceeds one elsewhere), folded: 0.5 = none, 1 = perfect either way
+    const all = [...pos.map(v => [v, 1]), ...neg.map(v => [v, 0])].sort((a, b) => a[0]! - b[0]!)
+    let rk = 0, sp = 0; for (let i = 0; i < all.length; i++) { rk = i + 1; if (all[i]![1]) sp += rk }
+    const auc = (sp - (pos.length * (pos.length + 1)) / 2) / (pos.length * neg.length)
+    return { channel: k, separates: Math.max(auc, 1 - auc) }
+  }).sort((a, b) => b.separates - a.separates)
+  const top = ranked.filter(r => r.separates > 0.6).slice(0, 4).map(r => r.channel)
+  if (!top.length) top.push(ranked[0]!.channel)
+  // candidate conditions per channel: a direction and a threshold from the values near the marks
+  type Cond = { channel: string; above: boolean; on: number; off: number }
+  const conds: Cond[] = []
+  for (const k of top) {
+    const x = col(k), lo = Math.min(...x), hi = Math.max(...x), span = hi - lo || 1
+    const pv: number[] = []; for (let i = 0; i < cut; i++) if (isNear[i]) pv.push(x[i]!)
+    pv.sort((a, b) => a - b)
+    const qs = [0.1, 0.25, 0.5, 0.75, 0.9].map(q => pv[Math.floor(q * (pv.length - 1))]!)
+    for (const above of [true, false]) for (const on of qs) conds.push({ channel: k, above, on, off: above ? on - 0.1 * span : on + 0.1 * span })
+  }
+  // detection with hysteresis, as the law runs it: held = on-condition, or held before and still within off
+  const X: Record<string, number[]> = Object.fromEntries(top.map(k => [k, col(k)]))
+  // (and in time: once reached, the pose is let go only after it has been gone for `rel` seconds — a pinch that parts
+  // for a frame, a hand that shakes across the threshold, is still the same pose)
+  let rel = 0
+  const detect = (cs: Cond[], i0: number, i1: number, release = rel) => {
+    const out: number[] = []; let z = 0; const dec = release > 0 ? 1 / Math.max(1, release * d.rate) : 2
+    for (let i = i0; i < i1; i++) {
+      let on = 1, stay = 1
+      for (const c of cs) { const v = X[c.channel]![i]!; on *= (c.above ? v >= c.on : v <= c.on) ? 1 : 0; stay *= (c.above ? v >= c.off : v <= c.off) ? 1 : 0 }
+      if (on && z <= 1e-9) out.push(i)
+      z = Math.max(on, stay ? z : Math.max(z - dec, 0))
+    }
+    return out
+  }
+  let best: { cs: Cond[]; f1: number; size: number } = { cs: [conds[0]!], f1: -1, size: 1 }
+  const tryIt = (cs: Cond[]) => { const m = matchEvents(detect(cs, 0, cut), trainMarks, tol); if (m.f1 > best.f1 + 1e-9 || (Math.abs(m.f1 - best.f1) < 1e-9 && cs.length < best.size)) best = { cs, f1: m.f1, size: cs.length } }
+  for (const a of conds) tryIt([a])
+  // two and three together (different channels): greedy from the best singles
+  const singles = conds.map(c => ({ c, f: matchEvents(detect([c], 0, cut), trainMarks, tol).f1 })).sort((a, b) => b.f - a.f).slice(0, 16).map(x => x.c)
+  for (let i = 0; i < singles.length; i++) for (const b of conds) if (b.channel !== singles[i]!.channel) tryIt([singles[i]!, b])
+  if (best.cs.length === 2) for (const c of conds) if (!best.cs.some(x => x.channel === c.channel)) tryIt([...best.cs, c])
+  // the release time: the shortest that loses nothing on the training part (a longer one would merge true repeats)
+  { let bf = -1; for (const r of [0, 0.1, 0.2, 0.35]) { const f = matchEvents(detect(best.cs, 0, cut, r), trainMarks, tol).f1; if (f > bf + 1e-9) { bf = f; rel = r } } best.f1 = bf }
+  // a sequence (temporal dependency): pose A, then pose B within T — when no pose alone tells the moment (the same
+  // end pose reached another way is not it). A's last moment is remembered as a timer that runs down over T.
+  let seq: { a: Cond; cs: Cond[]; T: number; f1: number } | null = null
+  const detectSeq = (a: Cond, cs: Cond[], T: number, i0: number, i1: number) => {
+    const out: number[] = []; let z = 0, timer = 0; const dec = 1 / Math.max(1, T * d.rate), zdec = rel > 0 ? 1 / Math.max(1, rel * d.rate) : 2
+    for (let i = i0; i < i1; i++) {
+      const va = X[a.channel]![i]!, aon = (a.above ? va >= a.on : va <= a.on) ? 1 : 0
+      let on = 1, stay = 1
+      for (const c of cs) { const v = X[c.channel]![i]!; on *= (c.above ? v >= c.on : v <= c.on) ? 1 : 0; stay *= (c.above ? v >= c.off : v <= c.off) ? 1 : 0 }
+      if (on && z <= 1e-9 && timer > 0) out.push(i)
+      z = Math.max(on, stay ? z : Math.max(z - zdec, 0)); timer = Math.max(aon, timer - dec)
+    }
+    return out
+  }
+  if (best.f1 < 0.85) {
+    for (const a of conds) for (const T of [0.3, 0.6, 1.0, 1.5]) {
+      if (best.cs.some(c => c.channel === a.channel && c.above === a.above && c.on === a.on)) continue
+      const m = matchEvents(detectSeq(a, best.cs, T, 0, cut), trainMarks, tol)
+      if (m.f1 > (seq?.f1 ?? best.f1) + 0.05) seq = { a, cs: best.cs, T, f1: m.f1 }
+    }
+  }
+  const cs = best.cs, channels = [...new Set([...cs.map(c => c.channel), ...(seq ? [seq.a.channel] : [])])]
+  const S3 = (c: Cond, thr: number) => { const s = S(channels.indexOf(c.channel)); return c.above ? `step(${f6(thr)}, ${s})` : `step(${s}, ${f6(thr)})` }
+  const on = cs.map(c => S3(c, c.on)).join(' * '), stay = cs.map(c => S3(c, c.off)).join(' * ')
+  // r.z: the pose's hold (1 when reached; while gone, it runs down over the release time); r.x: 1 when reached anew
+  const zdec = rel > 0 ? 1 / Math.max(1, rel * d.rate) : 2
+  const hold = `max(${on}, mix(max(r.z - ${f6(zdec)}, 0.0), r.z, ${stay}))`
+  const fire = `${on} * (1.0 - step(0.000000001, r.z))`
+  const law = seq ? `vec3(${fire} * step(0.000001, r.y), max(${S3(seq.a, seq.a.on)}, max(r.y - ${f6(1 / Math.max(1, seq.T * d.rate))}, 0.0)), ${hold})` : `vec3(${fire}, 0.0, ${hold})`
+  const det = (i0: number, i1: number) => (seq ? detectSeq(seq.a, cs, seq.T, i0, i1) : detect(cs, i0, i1))
+  const tr = matchEvents(det(0, cut), trainMarks, tol), te = matchEvents(det(cut, n), testMarks, tol)
+  const cand: EventCandidate = { family: seq ? 'sequence' : 'pose', channels, law, r0: [0, 0, 0], conditions: cs, ...(seq ? { after: { ...seq.a, within_s: seq.T } } : {}), precision: tr.precision, recall: tr.recall, f1: tr.f1, timing_ms: (tr.timing / d.rate) * 1000, heldout: { precision: te.precision, recall: te.recall, f1: te.f1 }, release_s: rel }
+  if (run) {
+    const s = Array.from({ length: n }, (_, i) => [0, 1, 2, 3].map(j => (j < channels.length ? X[channels[j]!]![i]! : 0)))
+    const o = run(law, [0, 0, 0], s), found = onsets(o).filter(i => i >= cut)
+    const m = matchEvents(found, testMarks, tol); cand.checked = { precision: m.precision, recall: m.recall, f1: m.f1 }
+  }
+  return { best: cand, ranked: ranked.slice(0, 8) }
+}

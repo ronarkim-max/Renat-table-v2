@@ -1,4 +1,4 @@
-import { learn, type Candidate } from '../core/learn.ts'
+import { learn, learnEvents, onsets, type Candidate } from '../core/learn.ts'
 import { Law } from '../core/kernels.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
@@ -1356,6 +1356,27 @@ export class Session extends EventEmitter {
     for (const id of takes) { const o = r.nodes[id]?.outputs['out']; if (o instanceof Float64Array && o.length === y.length) inputs[id] = o }
     if (!Object.keys(inputs).length) return { ok: false, code: 'no-inputs', message: 'the takes and the target do not run at the same rate (both control-rate: put the target through to_control)' }
     const rate = c.clock.rate_hz
+    const runLaw = (law: string, r0: [number, number, number], sv: number[][]) => {
+      const k = new Law(); k.init({ law, r0x: r0[0], r0y: r0[1], r0z: r0[2] }, 0, rate, 4096)
+      const out: number[] = []
+      for (let i0 = 0; i0 < sv.length; i0 += 4096) {
+        const n = Math.min(4096, sv.length - i0), ins = [0, 1, 2, 3].map(j => Float64Array.from({ length: n }, (_, i) => sv[i0 + i]![j]!)), a = new Float64Array(n), b = new Float64Array(n)
+        k.process(ins, [n, n, n, n], [a, b], n); for (let i = 0; i < n; i++) out.push(a[i]!)
+      }
+      return out
+    }
+    // moments (V2-IMPL-81): a target that is mostly 0 with short rises (taps, hits, a key) asks for when, not how much
+    const marks = onsets(y), high = y.reduce((a, v) => a + (v > 0.5 ? 1 : 0), 0) / y.length
+    if (marks.length >= 3 && high < 0.15) {
+      const E = learnEvents({ inputs, marks, rate }, runLaw)
+      if (stopped()) return { ok: false, code: 'interrupted', message: 'the person interrupted: nothing learned' }
+      let id = 'moment', q = 2
+      while (c.nodes[id]) id = `moment_${q++}`
+      const e = E.best
+      const act = [`${id} = law(law=${JSON.stringify(e.law)}) @control  # learned moment: ${e.family} of ${e.channels.join(', ')}; held-out F1 ${e.heldout.f1.toFixed(2)}`,
+        ...e.channels.map((ch, j) => `${ch}.out -> ${id}.s${j + 1}`), ...(opts.into ? [`${id}.out -> ${opts.into}`] : [])].join('\n')
+      return { ok: true, ranked: E.ranked.map(r => ({ channel: r.channel, explains: r.separates })), best: e as unknown as Candidate, front: [], act, moment: e } as any
+    }
     const L = learn({ inputs, target: y, rate }, (law, r0, sv) => {
       const k = new Law(); k.init({ law, r0x: r0[0], r0y: r0[1], r0z: r0[2] }, 0, rate, 4096)
       const out: number[] = []
