@@ -18,7 +18,7 @@ The CLI emits typed operations, resulting graph and re-rendered Act text. An opt
 
 The production parser, lowering, reconciliation, rendering, typed document operations, port/unit checks, and graph layout are present. The package contains tests of the actual lowerer and document operations using a manifest-only adapter.
 
-No DSP, physics, rendering engine, model inference, device access, network access, stored-module loading, or Faust compilation. No full Table runtime or private AI weights are included. This is a standalone graph compiler, not a substitute creative engine. The upstream revision is recorded in PROVENANCE.json. Refresh from canonical sources instead of independently evolving these snapshots. Runtime tests have not yet been executed; the original 20-work tokenizer measurement has not been rerun by this package. See [recorded evidence](../act-evidence/README.md).
+No DSP, physics, rendering engine, model inference, device access, network access, stored-module loading, or Faust compilation. No full Table runtime or private AI weights are included. This is a standalone graph compiler, not a substitute creative engine. The upstream revision is recorded in PROVENANCE.json. Refresh from canonical sources instead of independently evolving these snapshots. The standalone tests and CLI demo passed on Node v22.23.5 in [GitHub Actions run 49800212981](https://github.com/ronarkim-max/Renat-table-v2/actions/runs/49800212981), tested commit `0339b68c3d0c133b9194d07308728438508e2030`. All eight extracted source blobs were verified identical to the recorded upstream revision. The original 20-work tokenizer measurement has not been rerun by this package. See [recorded evidence](../act-evidence/README.md).
 
 ## Licensing
 
