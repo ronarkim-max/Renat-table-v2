@@ -13,7 +13,7 @@
 //! function of the work (the mesh, the expression, the signal values per step): the same from the start
 //! or continued in pieces. [`run`] is the CPU reference; [`wgsl`] is the GPU kernel for the same steps.
 
-use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Expr, Inputs, NOISE_WGSL};
+use crate::{uses_neighbours, uses_noise, wgsl_fn, wgsl_fn_sig, Batch, Expr, Inputs, NOISE_WGSL};
 
 /// A solid the points cannot enter: a signed distance field written in the same language (a number of
 /// p, t, s1..s4; negative inside), e.g. `p.z + 1` (the ground at z = −1) or `length(p) - 0.5` (a ball).
@@ -86,12 +86,27 @@ const INV2H: f32 = 1.0 / (2.0 * H);
 /// Returns the speed into the surface when the point was inside (0 if it was moving out), else None.
 fn collide(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4], sp: [f32; 4], dt: f32) -> Option<f32> {
     let Some(se) = sd.e else { return None };
+    let d = se.eval(&Inputs { p: *p, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
+    collide_at(sd, p, v, t, s, sp, dt, d)
+}
+/// [`collide`] when the solid's distance at `p` is already known (computed for many points at once: V2-IMPL-122).
+#[allow(clippy::too_many_arguments)]
+fn collide_at(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, s: [f32; 4], sp: [f32; 4], dt: f32, d: f32) -> Option<f32> {
+    let Some(se) = sd.e else { return None };
     let f = |q: [f32; 3]| se.eval(&Inputs { p: q, n: [0.0; 3], t, s, r: [0.0; 3], l: [0.0; 3] }).as_f();
-    let d = f(*p);
+    if !(d < 0.0) { return None }
+    let mut fd = [[0f32; 2]; 3];
+    for c in 0..3 { let (mut a, mut b) = (*p, *p); a[c] += H; b[c] -= H; fd[c] = [f(a), f(b)] }
+    collide_with(sd, p, v, t, sp, dt, d, fd)
+}
+/// [`collide_at`] with the solid's values at p ± H on each axis already known (`fd[c] = [f(p + H e_c), f(p − H e_c)]`).
+#[allow(clippy::too_many_arguments)]
+fn collide_with(sd: &Solid, p: &mut [f32; 3], v: &mut [f32; 3], t: f32, sp: [f32; 4], dt: f32, d: f32, fd: [[f32; 2]; 3]) -> Option<f32> {
+    let Some(se) = sd.e else { return None };
     if !(d < 0.0) { return None }
     let d0 = if sd.moving { se.eval(&Inputs { p: *p, n: [0.0; 3], t: t - dt, s: sp, r: [0.0; 3], l: [0.0; 3] }).as_f() } else { d };
     let mut g = [0f32; 3];
-    for c in 0..3 { let (mut a, mut b) = (*p, *p); a[c] += H; b[c] -= H; g[c] = if sd.rev >= 1 { (f(a) - f(b)) * INV2H } else { (f(a) - f(b)) / (2.0 * H) } }
+    for c in 0..3 { let (fa, fb) = (fd[c][0], fd[c][1]); g[c] = if sd.rev >= 1 { (fa - fb) * INV2H } else { (fa - fb) / (2.0 * H) } }
     let gl = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
     if !(gl > 0.0) { return Some(0.0) }
     let nn = [g[0] / gl, g[1] / gl, g[2] / gl];
@@ -493,17 +508,10 @@ pub fn run_in(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[f32], 
         if let Some((off, nbr)) = nb { return run_coupled(e, solid, state, rest, off, nbr, dt, damp, from, sig) }
         if solid.is_some_and(|s| s.spacing > 0.0) { let off = vec![0u32; state.len() / STRIDE + 1]; return run_coupled(e, solid, state, rest, &off, &[], dt, damp, from, sig) }
     }
-    for (i, pt) in state.chunks_exact_mut(STRIDE).enumerate() {
-        let (mut p, mut v) = ([pt[0], pt[1], pt[2]], [pt[4], pt[5], pt[6]]);
-        let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
-        for (k, s) in sig.iter().enumerate() {
-            let t = (from + k as u32) as f32 * dt;
-            let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
-            for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-            if let Some(sd) = solid { collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); }
-        }
-        pt[0..3].copy_from_slice(&p); pt[4..7].copy_from_slice(&v);
-    }
+    // the same steps as Observer::step's (V2-IMPL-122: the law and the solid for all points at once, the same bits)
+    let mut o = Observer { state: state.to_vec(), touching: vec![false; state.len() / STRIDE], at: from, prev: solid.map_or([0.0; 4], |s| s.prev) };
+    o.step(e, solid, rest, None, dt, damp, sig);
+    state.copy_from_slice(&o.state);
 }
 
 /// Every point reads its neighbours' positions of the step before (Jacobi), as the GPU's one dispatch per step.
@@ -528,28 +536,57 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
     let threads = match THREADS.with(|t| t.get()) { 0 => if n * sig.len().min(64) >= 1 << 16 { std::thread::available_parallelism().map_or(1, |x| x.get()).min(16) } else { 1 }, f => f };
     let per = n.div_ceil(threads.max(1)).max(1);
     let mut hits: Vec<(Option<f32>, [f32; 3])> = vec![(None, [0.0; 3]); n];
+    let (mut bp, mut bv, mut bl, mut bacc) = (vec![[0f32; 3]; n], vec![[0f32; 3]; n], vec![[0f32; 3]; n], vec![[0f32; 3]; n]);
+    let br: Vec<[f32; 3]> = (0..n).map(|i| [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]]).collect();
+    let (bz, mut bdist, mut bfd) = (vec![[0f32; 3]; n], vec![[0f32; 3]; n], vec![[[0f32; 2]; 3]; n]);
+    let (mut binside, mut bsh, mut bzm, mut bfo): (Vec<usize>, Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (k, s) in sig.iter().enumerate() {
         let t = (from + k as u32) as f32 * dt;
         if spacing > 0.0 { grid = if use_grid { Grid::build(&prev, n, spacing, grid.take()) } else { None } }
         let sp_prev = if k == 0 { solid.map_or([0.0; 4], |sd| sd.prev) } else { sig[k - 1] };
-        let (prev_r, grid_r) = (&prev, &grid);
-        let step = |i: usize, cand: &mut NearCache, out: &mut [f32]| -> (Option<f32>, [f32; 3]) {
-            let prev = prev_r;
-            let p = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
-            let mut v = [prev[i * STRIDE + 4], prev[i * STRIDE + 5], prev[i * STRIDE + 6]];
-            let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
+        // the law for every point at once (V2-IMPL-122), from the step before: the same inputs, in the same
+        // arithmetic, as each point computed them itself (the neighbour term too), so the same bits
+        for i in 0..n {
+            bp[i] = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
+            bv[i] = [prev[i * STRIDE + 4], prev[i * STRIDE + 5], prev[i * STRIDE + 6]];
             let (a0, a1) = (off[i] as usize, off[i + 1] as usize);
             let mut l = [0f32; 3];
             if a1 > a0 {
                 let (mut sp, mut sr) = ([0f32; 3], [0f32; 3]);
                 for &q in &nbr[a0..a1] { let q = q as usize; for c in 0..3 { sp[c] += prev[q * STRIDE + c]; sr[c] += rest[q * 3 + c] } }
                 let cnt = (a1 - a0) as f32;
-                for c in 0..3 { l[c] = (sp[c] / cnt - p[c]) - (sr[c] / cnt - r[c]) }
+                for c in 0..3 { l[c] = (sp[c] / cnt - bp[i][c]) - (sr[c] / cnt - br[i][c]) }
             }
-            let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l }).as_v3();
-            let mut p2 = p;
-            for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p2[c] += v[c] * dt }
-            let hit = if let Some(sd) = solid { collide(sd, &mut p2, &mut v, t, *s, sp_prev, dt) } else { None };
+            bl[i] = l;
+        }
+        e.eval_batch(&Batch { p: &bp, n: &bv, r: &br, l: &bl, t, s: *s }, &mut bacc);
+        // each point's move before the solid (independent of the others), then the solid's distance and, for the
+        // points inside, its values at ±H on each axis, all at once (V2-IMPL-122; the same bits as point by point)
+        for i in 0..n { let a = bacc[i]; for c in 0..3 { bv[i][c] = (bv[i][c] + a[c] * dt) * damp; bp[i][c] += bv[i][c] * dt } }
+        let se = solid.and_then(|sd| sd.e);
+        if let Some(se) = se {
+            se.eval_batch(&Batch { p: &bp, n: &bz, r: &bz, l: &bz, t, s: *s }, &mut bdist);
+            binside.clear(); for i in 0..n { if bdist[i][0] < 0.0 { binside.push(i) } }
+            if !binside.is_empty() {
+                let m = binside.len();
+                for c in 0..3 { for (j, sgn) in [H, -H].into_iter().enumerate() {
+                    bsh.clear(); bsh.extend(binside.iter().map(|&i| { let mut q = bp[i]; q[c] += sgn; q }));
+                    bzm.resize(m, [0f32; 3]); bfo.resize(m, [0f32; 3]);
+                    se.eval_batch(&Batch { p: &bsh, n: &bzm, r: &bzm, l: &bzm, t, s: *s }, &mut bfo);
+                    for (jj, &i) in binside.iter().enumerate() { bfd[i][c][j] = bfo[jj][0] }
+                } }
+            }
+        }
+        let (moved_p, moved_v, dist_r, fd_r) = (&bp, &bv, &bdist, &bfd);
+        let (prev_r, grid_r) = (&prev, &grid);
+        let step = |i: usize, cand: &mut NearCache, out: &mut [f32]| -> (Option<f32>, [f32; 3]) {
+            let prev = prev_r;
+            let p = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
+            let mut v = [prev[i * STRIDE + 4], prev[i * STRIDE + 5], prev[i * STRIDE + 6]];
+            let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
+            let _ = (p, &mut v);
+            let (mut p2, mut v) = (moved_p[i], moved_v[i]);
+            let hit = if let Some(sd) = solid { if se.is_some() { collide_with(sd, &mut p2, &mut v, t, sp_prev, dt, dist_r[i][0], fd_r[i]) } else { None } } else { None };
             if spacing > 0.0 {
                 // the crowd: away from where the others were a step ago, not closer than at rest
                 let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
@@ -705,18 +742,45 @@ impl Observer {
         let moving = solid.is_some_and(|s| s.moving);
         let (state, touching, from) = (&mut self.state, &mut self.touching, self.at);
         if !coupled {
-            for i in 0..n {
-                let (mut p, mut v) = ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]]);
-                let r = [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]];
-                for (k, s) in sig.iter().enumerate() {
-                    let t = (from + k as u32) as f32 * dt;
-                    let a = e.eval(&Inputs { p, n: v, t, s: *s, r, l: [0.0; 3] }).as_v3();
+            // step by step over all points (V2-IMPL-122): the law once per step for every point (eval_batch: uniform
+            // parts once, the rest as columns; the same bits as eval point by point), then each point moves and
+            // meets the solid as before. Points are independent here, so the order of steps and points changes
+            // nothing in any point; the sums per step still add points in ascending order.
+            let (mut ps, mut vs): (Vec<[f32; 3]>, Vec<[f32; 3]>) = (0..n).map(|i| ([state[i * STRIDE], state[i * STRIDE + 1], state[i * STRIDE + 2]], [state[i * STRIDE + 4], state[i * STRIDE + 5], state[i * STRIDE + 6]])).unzip();
+            let rs: Vec<[f32; 3]> = (0..n).map(|i| [rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]]).collect();
+            let (zl, mut acc, mut dist) = (vec![[0f32; 3]; n], vec![[0f32; 3]; n], vec![[0f32; 3]; n]);
+            let (mut inside, mut sh, mut zm, mut fo, mut fdi): (Vec<usize>, Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[[f32; 2]; 3]>) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), vec![[[0f32; 2]; 3]; n]);
+            for (k, s) in sig.iter().enumerate() {
+                let t = (from + k as u32) as f32 * dt;
+                e.eval_batch(&Batch { p: &ps, n: &vs, r: &rs, l: &zl, t, s: *s }, &mut acc);
+                for i in 0..n {
+                    let (p, v, a) = (&mut ps[i], &mut vs[i], acc[i]);
                     for c in 0..3 { v[c] = (v[c] + a[c] * dt) * damp; p[c] += v[c] * dt }
-                    if let Some(sd) = solid { let c = collide(sd, &mut p, &mut v, t, *s, if k == 0 { sd.prev } else { sig[k - 1] }, dt); if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } } touching[i] = c.is_some() }
+                }
+                // the solid's distance at every moved point at once; only the points inside it look further
+                let se = solid.and_then(|sd| sd.e);
+                if let Some(se) = se { se.eval_batch(&Batch { p: &ps, n: &zl, r: &zl, l: &zl, t, s: *s }, &mut dist) }
+                // the points inside: the solid at ±H on each axis, for all of them at once (six batches)
+                inside.clear();
+                if let Some(se) = se {
+                    for i in 0..n { if dist[i][0] < 0.0 { inside.push(i) } }
+                    if !inside.is_empty() {
+                        let m = inside.len();
+                        for c in 0..3 { for (j, sgn) in [H, -H].into_iter().enumerate() {
+                            sh.clear(); sh.extend(inside.iter().map(|&i| { let mut q = ps[i]; q[c] += sgn; q }));
+                            zm.resize(m, [0f32; 3]); fo.resize(m, [0f32; 3]);
+                            se.eval_batch(&Batch { p: &sh, n: &zm, r: &zm, l: &zm, t, s: *s }, &mut fo);
+                            for (jj, &i) in inside.iter().enumerate() { fdi[i][c][j] = fo[jj][0] }
+                        } }
+                    }
+                }
+                for i in 0..n {
+                    let (p, v) = (&mut ps[i], &mut vs[i]);
+                    if let Some(sd) = solid { let c = if se.is_some() { collide_with(sd, p, v, t, if k == 0 { sd.prev } else { sig[k - 1] }, dt, dist[i][0], fdi[i]) } else { None }; if let Some(sp) = c { if !touching[i] && (sp > 0.0 || !moving) { hits[k] += 1; impact[k] += sp } } touching[i] = c.is_some() }
                     for c in 0..3 { sum[k][c] += p[c] as f64 }
                 }
-                state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&p); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&v);
             }
+            for i in 0..n { state[i * STRIDE..i * STRIDE + 3].copy_from_slice(&ps[i]); state[i * STRIDE + 4..i * STRIDE + 7].copy_from_slice(&vs[i]) }
         } else {
             // coupled (neighbours or the crowd): step by step over all points, the same path as run_in
             let empty = vec![0u32; n + 1];

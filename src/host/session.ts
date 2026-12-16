@@ -3,7 +3,8 @@ import { Law } from '../core/kernels.ts'
 import { resolveDeps } from './deps.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
-import { meshFeatures, meshPreview, partials, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
+import { meshFeatures, meshPreview, partials, pitchAt, powerDb, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
+import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, type GoalFeature, type ReachStep } from '../core/reach.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { motionPicture, sensePicture } from './sense-picture.ts'
@@ -108,7 +109,29 @@ export interface Sweep {
   /** a grid: the second value and its candidates (every pair is a candidate) */
   node2?: string; param2?: string; values2?: number[]; current2?: number
   output: { node: string; port: string }; from_s: number; to_s: number; by: string; at: string
+  /** a reach (V2-IMPL-121): candidate 0 is the work as it is, candidate 1 the best found for the drawn goal */
+  kind?: 'reach'
+  reach?: ReachInfo
   candidates: { value: number; value2?: number; ops: Op[]; features?: Omit<SignalFeatures, 'rms_db'> & { rms_db: number | null }; preview?: { lo: number[]; hi: number[]; from_s: number; to_s: number }; mesh?: MeshFeatures; meshPreview?: { points: [number, number][] }; port?: string; error?: string }[]
+}
+
+export interface ReachSpec {
+  output: { node: string; port?: string }; feature: GoalFeature; goal: [number, number][]
+  params?: { node: string; param: string }[]; over_time?: number; budget?: number; seed?: number
+}
+export interface ReachInfo {
+  feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number }[]
+  over_time: number; evals: number; seconds: number; base_distance: number; distance: number; selection_renders: number
+  measured_base: (number | null)[]; measured_best: (number | null)[]; history: ReachStep[]; stopped?: string
+}
+
+/** Spectral centroid (Hz) of samples [a, a + n), Hann-windowed, over the bins above -90 dB. */
+function centroidHz(v: Float64Array, rate: number, a: number, n: number): number | null {
+  let N = 1; while (N < n && N < 8192) N <<= 1
+  const db = powerDb(v, a, N)
+  let num = 0, den = 0
+  for (let k = 1; k < db.length; k++) { if (db[k]! < -90) continue; const p = 10 ** (db[k]! / 10); num += p * (k * rate / N); den += p }
+  return den > 0 ? num / den : null
 }
 
 /** Pieces at least this long get their jump checkpoints filled in the background (Session.warmSeek). */
@@ -1455,6 +1478,110 @@ export class Session extends EventEmitter {
     try { next = applyOps(this.store.load(sw.base_hash), c.ops, this.store.registry, 'human').next } catch { return null } // its base revision is gone (recovered work) or no longer applies
     return { content: next, render: await this.engine.render(next, { only: realtimeBatchNodes(next, this.store.registry), urgent: true }) }
   }
+  /**
+   * Reach a drawn goal (V2-IMPL-121): search values of the work (constant, or as ramps over `over_time` segments)
+   * so that an output's value, level, pitch or brightness follows the goal curve. Each try is a render of only what
+   * the output depends on, on the measuring engine; nothing in the work changes. The result is kept like a sweep:
+   * candidate 0 = the work as it is, candidate 1 = the best found, both listenable (realtime plan) and appliable.
+   * Protected values are never searched. `stop` ends it early (the best so far is kept).
+   */
+  async reach(spec: ReachSpec, by: string, onStep?: (s: ReachStep) => void, stop?: () => boolean): Promise<{ ok: true; sweep: Sweep } | { ok: false; code: string; message: string }> {
+    const { head, content } = this.store.current
+    const out = content.nodes[spec.output?.node ?? '']
+    if (!out) return { ok: false, code: 'unknown-node', message: `no node ${spec.output?.node}` }
+    if (!(['value', 'level', 'pitch', 'brightness'] as const).includes(spec.feature)) return { ok: false, code: 'invalid-command', message: 'feature is value, level, pitch or brightness' }
+    const d = content.clock.duration_s
+    const goal = (spec.goal ?? []).map(p => [Number(p[0]), Number(p[1])] as [number, number]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] >= 0 && p[0] <= d).slice(0, 64)
+    if (goal.length < 2) return { ok: false, code: 'invalid-command', message: 'a goal takes at least 2 points (time in s, value) within the work' }
+    const K = Math.max(0, Math.min(6, Math.round(Number(spec.over_time ?? 0))))
+    // the values to search: given, or the numeric, unprotected values with a range of every node the output depends on
+    // (nearest first: the output itself, then what feeds it, and so on back)
+    const deps: string[] = [out.id]
+    for (let i = 0; i < deps.length; i++) for (const e of Object.values(content.edges)) if (e.to.node === deps[i] && !deps.includes(e.from.node)) deps.push(e.from.node)
+    const wanted = spec.params?.length ? spec.params : deps.flatMap(id => {
+      const n = content.nodes[id]!, e = this.store.registry.get(n.module)
+      return e ? effectiveManifest(e.manifest, n).parameters.filter(p => p.type === 'number' || p.type === 'integer').map(p => ({ node: id, param: p.id })) : []
+    })
+    const params: ReachInfo['params'] = []
+    for (const w of wanted) {
+      const n = content.nodes[w.node], e = n && this.store.registry.get(n.module)
+      const ps = e ? paramSpec(effectiveManifest(e.manifest, n), w.param) : undefined
+      if (!n || !ps || (ps.type !== 'number' && ps.type !== 'integer') || n.protected.includes(w.param) || n.pinned) continue
+      const cur = Number(n.params[w.param] ?? ps.default ?? 0)
+      // a value with no declared range is searched around where it is: [0, 4×] for a positive one, ±(1 + 4|v|) else
+      let min = Number(ps.range?.[0] ?? NaN), max = Number(ps.range?.[1] ?? NaN)
+      if (!Number.isFinite(min)) min = cur > 0 ? 0 : cur - (1 + 4 * Math.abs(cur))
+      if (!Number.isFinite(max)) max = cur > 0 ? Math.max(1, 4 * cur) : cur + (1 + 4 * Math.abs(cur))
+      // a frequency is searched as it is heard: on a log scale, from 1 Hz up (a range from 0 would make it linear)
+      if (ps.unit === 'Hz' && min <= 0 && max > 10) min = Math.min(1, max / 1000)
+      if (!(max > min) || !Number.isFinite(cur)) continue
+      params.push({ node: w.node, param: w.param, min, max, from: Math.min(max, Math.max(min, cur)) })
+    }
+    if (!params.length) return { ok: false, code: 'nothing-to-do', message: 'no unprotected value to search (protected and pinned ones are left alone)' }
+    let scales = params.map(p => scaleOf(p.min, p.max))
+    const opsOf = (x: number[]): Op[] => params.flatMap((p, i) => {
+      const val = (u: number) => { const v = scales[i]!.from01(u); return Number((Math.round(v * 1e6) / 1e6).toPrecision(8)) }
+      if (!K) return [{ op: 'setParam', node: p.node, param: p.param, value: val(x[i]!) } as Op]
+      const knots = Array.from({ length: K + 1 }, (_, j) => val(x[i * (K + 1) + j]!))
+      // a value searched on a log scale (a frequency) ramps exponentially, as it is heard; others linearly
+      const exp = p.min > 0 && p.max / p.min > 100
+      const regions = Array.from({ length: K }, (_, j) => ({ from_s: (d * j) / K, to_s: (d * (j + 1)) / K, mode: 'ramp' as const, amount: knots[j]!, to: knots[j + 1]!, ...(exp ? { curve: 'exp' as const } : {}) }))
+      return [{ op: 'setRegions', node: p.node, param: p.param, regions } as Op]
+    })
+    const miss = FEATURE_UNIT[spec.feature].miss
+    const measure = async (c: WorkContent): Promise<(number | null)[]> => {
+      const r = await this.measuredRender(c, out.id)
+      const res = r.nodes[out.id], port = spec.output.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+      const v = res?.outputs[port]
+      if (!(v instanceof Float64Array)) throw new Error(res?.error ?? `${out.id} gives no signal`)
+      const rate = v.length / d
+      return goal.map(([t]) => featureAt(v, rate, t, spec.feature, (vv, rr, a, n) => pitchAt(vv, rr, a, n)?.hz ?? null, centroidHz))
+    }
+    const t0 = Date.now()
+    let measuredBase: (number | null)[]
+    try { measuredBase = await measure(content) } catch (e) { return { ok: false, code: 'render-failed', message: (e as Error).message } }
+    const baseDistance = goalDistance(goal, measuredBase, miss)
+    // not told which values: keep those that move the goal at all (each nudged both ways), the 6 that move it most
+    let tried = 0
+    if (!spec.params?.length && params.length > 1) {
+      params.splice(16)   // (the 16 nearest the output are tried; name others to search them)
+      const effect: number[] = []
+      for (const p of params) {
+        const sc = scaleOf(p.min, p.max), u = sc.to01(p.from)
+        let move = 0
+        for (const du of [-0.15, 0.15]) {
+          const v = sc.from01(Math.min(1, Math.max(0, u + du)))
+          try { move = Math.max(move, Math.abs(goalDistance(goal, await measure(applyOps(content, [{ op: 'setParam', node: p.node, param: p.param, value: v } as Op], this.store.registry, 'human').next), miss) - baseDistance)) } catch { /* that value does not apply */ }
+          tried++
+        }
+        effect.push(move)
+      }
+      const keep = params.map((p, i) => ({ p, e: effect[i]! })).filter(x => x.e > 1e-6).sort((a, b) => b.e - a.e).slice(0, 6).map(x => x.p)
+      if (!keep.length) return { ok: false, code: 'nothing-to-do', message: `no searchable value changes ${spec.feature} of ${out.id} (tried ${params.length})` }
+      params.splice(0, params.length, ...keep)
+    }
+    if (params.length * (K + 1) > 24) return { ok: false, code: 'invalid-command', message: `too many dimensions (${params.length * (K + 1)} > 24): pick fewer values or fewer segments` }
+    scales = params.map(p => scaleOf(p.min, p.max))
+    const x0 = params.flatMap((p, i) => Array.from({ length: K ? K + 1 : 1 }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
+    let stopped: string | undefined
+    const f = async (x: number[]) => {
+      try { return goalDistance(goal, await measure(applyOps(content, opsOf(x), this.store.registry, 'human').next), miss) }
+      catch { return miss * 2 }
+    }
+    const budget = Math.max(10, Math.min(400, Math.round(Number(spec.budget ?? 120))))
+    const res = await cmaes(f, x0, { budget, seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02,
+      onStep: st => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } } })
+    const bestOps = opsOf(res.x)
+    const measuredBest = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => goal.map(() => null))
+    const info: ReachInfo = { feature: spec.feature, unit: FEATURE_UNIT[spec.feature].unit, goal, params, over_time: K, evals: res.evals, seconds: (Date.now() - t0) / 1000,
+      base_distance: baseDistance, distance: goalDistance(goal, measuredBest, miss), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}) }
+    const sw: Sweep = { id: `r${head.revision}-${Date.now().toString(36)}`, kind: 'reach', reach: info, base_revision: head.revision, base_hash: head.hash, node: params[0]!.node, param: params[0]!.param, current: params[0]!.from, values: [],
+      output: { node: out.id, port: spec.output.port ?? '' }, from_s: 0, to_s: d, by, at: new Date().toISOString(),
+      candidates: [{ value: 0, ops: [] }, { value: 1, ops: bestOps }] }
+    appendLine(this.sweepLog, sw)
+    return { ok: true, sweep: sw }
+  }
+
   sweeps(): Sweep[] {
     const out: Sweep[] = []
     if (existsSync(this.sweepLog)) readJsonl<Sweep>(this.sweepLog, x => out.push(x))

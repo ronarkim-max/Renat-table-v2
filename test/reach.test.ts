@@ -1,0 +1,44 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { cmaes, eigSym, goalDistance, scaleOf, featureAt } from '../src/core/reach.ts'
+
+test('eigSym recovers a symmetric matrix', () => {
+  const C = [[4, 1, 0.5], [1, 3, 0.2], [0.5, 0.2, 2]]
+  const { d, B } = eigSym(C)
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    const v = B[i]!.reduce((a, b, k) => a + b * d[k]! * B[j]![k]!, 0)
+    assert.ok(Math.abs(v - C[i]![j]!) < 1e-9)
+  }
+})
+
+test('CMA-ES finds a point inside the unit box, deterministically', async () => {
+  const target = [0.2, 0.7, 0.45, 0.9]
+  const f = async (x: number[]) => x.reduce((a, v, i) => a + (v - target[i]!) ** 2, 0)
+  const r1 = await cmaes(f, [0.5, 0.5, 0.5, 0.5], { budget: 400, seed: 7 })
+  const r2 = await cmaes(f, [0.5, 0.5, 0.5, 0.5], { budget: 400, seed: 7 })
+  assert.ok(r1.f < 1e-4, `f = ${r1.f}`)
+  assert.deepEqual(r1.x, r2.x)
+  assert.ok(r1.evals <= 400)
+})
+
+test('CMA-ES handles a curved valley (Rosenbrock in the box) and a minimum on the edge', async () => {
+  const rosen = async (x: number[]) => { const a = x[0]! * 2 - 0.5, b = x[1]! * 2 - 0.5; return 100 * (b - a * a) ** 2 + (1 - a) ** 2 }
+  const r = await cmaes(rosen, [0.1, 0.9], { budget: 900, seed: 3 })
+  assert.ok(r.f < 1e-3, `rosen f = ${r.f}`)
+  const edge = async (x: number[]) => (x[0]! - 1.3) ** 2 + (x[1]! - 0.5) ** 2   // best inside the box is x0 = 1
+  const e = await cmaes(edge, [0.5, 0.5], { budget: 300, seed: 1 })
+  assert.ok(Math.abs(e.x[0]! - 1) < 1e-3 && Math.abs(e.x[1]! - 0.5) < 1e-2, JSON.stringify(e.x))
+})
+
+test('features, distances and scales', () => {
+  const rate = 1000, v = new Float64Array(2000).map((_, i) => (i < 1000 ? 0.1 : 0.5))
+  assert.ok(Math.abs(featureAt(v, rate, 0.5, 'value', () => null, () => null)! - 0.1) < 1e-9)
+  assert.ok(Math.abs(featureAt(v, rate, 1.5, 'value', () => null, () => null)! - 0.5) < 1e-9)
+  const lvl = featureAt(v, rate, 1.5, 'level', () => null, () => null)!
+  assert.ok(Math.abs(lvl - 20 * Math.log10(0.5)) < 1e-6)
+  assert.equal(goalDistance([[0, 1], [1, 3]], [1, 3], 9), 0)
+  assert.equal(goalDistance([[0, 0], [1, 0]], [3, null], 4), Math.sqrt((9 + 16) / 2))
+  const s = scaleOf(20, 20000)
+  assert.ok(Math.abs(s.from01(s.to01(440)) - 440) < 1e-9 && Math.abs(s.to01(632.4555) - 0.5) < 1e-3)
+  const l = scaleOf(0, 1); assert.equal(l.from01(0.25), 0.25)
+})
