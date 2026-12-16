@@ -1,0 +1,130 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "points over the view meet the form, and each drawn back lands where it was pointed (within a pixel)",
+   "passed": true,
+   "detail": {
+    "points": 400,
+    "hits": 27,
+    "worst_px": 0.0,
+    "view_px": [
+     868,
+     300
+    ]
+   }
+  },
+  {
+   "step": "the two things are told apart (the slab, part 0; the ball, part 1)",
+   "passed": true,
+   "detail": {
+    "parts": [
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "step": "a pick's cost (CPU, this mesh)",
+   "passed": true,
+   "detail": {
+    "ms_p50": 0.5,
+    "ms_max": 2.26,
+    "triangles": 48140
+   }
+  },
+  {
+   "step": "the mouse over the ball: the agent reads the person's point on it and 'this' = the ball",
+   "passed": true,
+   "detail": {
+    "at": 1797381984162,
+    "nodes": [
+     "ball"
+    ],
+    "view": "show",
+    "point": [
+     0.284,
+     0.077,
+     0.126
+    ]
+   }
+  },
+  {
+   "step": "…and the person's mark is on the form",
+   "passed": true
+  },
+  {
+   "step": "the mouse leaves the view: the pointing ends (back to the selection)",
+   "passed": true,
+   "detail": {
+    "at": 1797381984278,
+    "nodes": []
+   }
+  },
+  {
+   "step": "the agent's point is drawn at its place on the work, with its line",
+   "passed": true,
+   "detail": {
+    "off_px": 0.0
+   }
+  },
+  {
+   "step": "…POST → on screen within 150 ms at p95",
+   "passed": true,
+   "detail": {
+    "ms_p50": 5.5,
+    "ms_max": 7.4
+   }
+  },
+  {
+   "step": "a pointing hand: nothing at the first frame, the person's mark after 80 ms, 'this' = the ball",
+   "passed": true,
+   "detail": {
+    "first_frame": false,
+    "after": true,
+    "human": {
+     "at": 1797381984806,
+     "nodes": [
+      "ball"
+     ],
+     "view": "show",
+     "point": [
+      0.284,
+      0.077,
+      0.126
+     ]
+    },
+    "lane_under": "show",
+    "sc_now": [
+     16,
+     259.390625,
+     868,
+     300
+    ],
+    "sc": [
+     16,
+     259.390625,
+     868,
+     300
+    ]
+   }
+  },
+  {
+   "step": "the hand opens: the mark goes, the attention is the selection again",
+   "passed": true,
+   "detail": {
+    "at": 1797381984922,
+    "nodes": []
+   }
+  },
+  {
+   "step": "no page error",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "the work did not change",
+   "passed": true
+  }
+ ]
+}

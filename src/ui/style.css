@@ -255,3 +255,9 @@ a.button:hover { border-color: var(--dim); }
 #agent-presence[data-doing="trying"]::before, #agent-presence[data-doing="changing"]::before { content: "● "; }
 #time-wrap { position: relative; display: inline-flex; align-items: center; }
 #agent-time { position: absolute; top: -3px; height: 3px; background: var(--agent, #7b61ff); border-radius: 2px; pointer-events: none; }
+/* pointing at the work (V2-IMPL-78): the person's point and the agent's, on the form itself */
+.lane .point-mark { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; pointer-events: none; z-index: 3; }
+.lane .point-mark.human { border: 2px solid rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
+.lane .point-mark.agent { border: 2px solid var(--agent, #7b61ff); background: color-mix(in srgb, var(--agent, #7b61ff) 25%, transparent); }
+.lane .point-mark.agent span { position: absolute; left: 22px; top: -4px; white-space: nowrap; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: #fff; background: color-mix(in srgb, var(--agent, #7b61ff) 85%, black); padding: 2px 6px; border-radius: 4px; }
+.lane .point-mark.agent span:empty { display: none; }

@@ -17,6 +17,7 @@ import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js'
 import { StudioTracer } from './trace.ts'
+import { rayHit, faceOfTri } from '../core/pointer.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { StageEnvironment } from './stage-env.ts'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
@@ -902,6 +903,34 @@ export class StudioRenderer {
     return t.mat
   }
   private partTrace = new Map<number, { key: string; mat: any }>()
+  /**
+   * Pointing at the work (V2-IMPL-78): the place on the form under a point of the view as last drawn (nx, ny −1..1,
+   * y up), in the work's own coordinates, and which face and which part of a world (0: the view's own form, k: the
+   * k-th joined view) it is on. The form as the CPU has it: drawn from the CPU, the very triangles drawn; drawn from
+   * RENAT's GPU buffers, the form at rest (exact for still things; a moving thing is found where it rests).
+   */
+  pick(nx: number, ny: number): { point: [number, number, number]; face: number; part: number; ms: number } | null {
+    const t0 = performance.now()
+    const idx = this.geo.getIndex()?.array, pa = this.geo.getAttribute('position') as THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+    const pos = (pa as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? this.restAttr?.array : (pa as THREE.BufferAttribute).array
+    if (!idx || !pos) return null
+    this.mesh.updateMatrixWorld()
+    const o = this.camera.position.clone(), d = new THREE.Vector3(nx, ny, 0.5).unproject(this.camera).sub(o)
+    const inv = this.mesh.matrixWorld.clone().invert()
+    const lo = o.clone().applyMatrix4(inv), ld = d.clone().transformDirection(inv)
+    const h = rayHit([lo.x, lo.y, lo.z], [ld.x, ld.y, ld.z], pos, idx)
+    if (!h) return null
+    const w = new THREE.Vector3(...h.point).applyMatrix4(this.mesh.matrixWorld)
+    const face = this.triStart ? faceOfTri(this.triStart, h.tri) : h.tri
+    const k = this.partMats.findIndex(pm => face >= pm.range[0] && face < pm.range[0] + pm.range[1])
+    return { point: [w.x, w.y, w.z], face, part: k + 1, ms: performance.now() - t0 }
+  }
+  /** where a point of the work is in the view as last drawn: [x, y] from the top left, 0..1; null when behind the eye */
+  project(p: [number, number, number]): [number, number] | null {
+    const v = new THREE.Vector3(...p).project(this.camera)
+    if (!Number.isFinite(v.x) || v.z > 1 || v.z < -1) return null
+    return [(v.x + 1) / 2, (1 - v.y) / 2]
+  }
   /** for checks: one frame at the view's own size (as a lane draws), read in the same task */
   async drawAndRead(yaw: number, pitch: number): Promise<string> {
     await this.ready

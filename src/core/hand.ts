@@ -1,7 +1,7 @@
 /**
  * Hands as signals (E1 with a hand model): from MediaPipe Hand Landmarker's 21 landmarks per hand (Apache-2.0, run in
  * the workspace — src/ui/hands.ts), what a work can read of two hands: where each is, how big (near/far, relative),
- * its roll and which way the palm faces, how open, the pinch, each finger's curl, its speed; and the two together —
+ * its roll and which way the palm faces, how open, the pinch, each finger's curl, its speed, whether it points and where the index tip is; and the two together —
  * their span, tilt, twist. Not a list of commands: channels, read by laws and learned mappings like any signal.
  *
  * Frame of reference (stated, not calibrated): the camera image as the person sees themselves (mirrored), x 0..1
@@ -15,7 +15,7 @@ export type Landmark = { x: number; y: number; z: number }
 /** one detected hand: 21 landmarks in image coordinates (x right, y down, 0..1, not mirrored) */
 export type SeenHand = { landmarks: Landmark[]; score?: number }
 
-const PER_HAND = ['present', 'x', 'y', 'size', 'roll', 'facing', 'open', 'pinch', 'thumb', 'index', 'middle', 'ring', 'pinky', 'vx', 'vy', 'speed'] as const
+const PER_HAND = ['present', 'x', 'y', 'size', 'roll', 'facing', 'open', 'pinch', 'thumb', 'index', 'middle', 'ring', 'pinky', 'vx', 'vy', 'speed', 'aim', 'ax', 'ay'] as const
 const BOTH = ['span', 'tilt', 'twist', 'mx', 'my'] as const
 /** every channel, in order: `l.<name>`, `r.<name>`, then the two hands together */
 export const HAND_CHANNELS: string[] = [...PER_HAND.map(n => `l.${n}`), ...PER_HAND.map(n => `r.${n}`), ...BOTH]
@@ -39,7 +39,13 @@ export class HandTracker {
     // sides as the person's own: mirrored x; two hands — the one on their left is l; one hand — the nearer side's
     // last position decides (a hand that crosses the middle keeps its side while it is the only one)
     const mx = (h: SeenHand) => 1 - h.landmarks[9]!.x
-    const side: ('l' | 'r')[] = use.length === 2 ? (mx(use[0]!) < mx(use[1]!) ? ['l', 'r'] : ['r', 'l'])
+    // two hands both seen a frame ago keep their sides by nearness to where each was going (hands that cross keep who they
+    // are: by place alone they swapped as they passed); otherwise the one on the left is l
+    const my = (h: SeenHand) => 1 - h.landmarks[9]!.y, SL = this.s.l, SR = this.s.r
+    // (each where it would be now at its speed, and its shape: at the moment two hands pass, their places alone tie)
+    const dist = (h: SeenHand, st: HandState) => Math.hypot(mx(h) - st.x - st.vx * dt, my(h) - st.y - st.vy * dt) + 0.05 * Math.abs(this.measure(h.landmarks)['open']! - (st.held['open'] ?? 0))
+    const keep = use.length === 2 && SL.seen && SR.seen
+    const side: ('l' | 'r')[] = use.length === 2 ? (keep ? (dist(use[0]!, SL) + dist(use[1]!, SR) <= dist(use[0]!, SR) + dist(use[1]!, SL) ? ['l', 'r'] : ['r', 'l']) : mx(use[0]!) < mx(use[1]!) ? ['l', 'r'] : ['r', 'l'])
       : use.length === 1 ? [Math.abs(mx(use[0]!) - this.s.l.x) <= Math.abs(mx(use[0]!) - this.s.r.x) ? 'l' : 'r'] : []
     const out: HandSample = {}
     for (const k of ['l', 'r'] as const) {
@@ -85,6 +91,11 @@ export class HandTracker {
     }
     r['open'] = Math.min(1, Math.max(0, (open / 4 - 0.9) / 1.1))
     r['pinch'] = d2(P(4), P(8)) / palm
+    // pointing (V2-IMPL-78): the index straight while middle, ring and little finger are folded (the least folded of
+    // the three decides: a V or an open hand is not pointing); ax, ay where the index tip is
+    const cl = (v: number) => Math.min(1, Math.max(0, v))
+    r['aim'] = cl(1 - r['index']! / 0.25) * cl(Math.min(r['middle']!, r['ring']!, r['pinky']!) / 0.3)
+    const tip = P(8); r['ax'] = tip.x; r['ay'] = tip.y
     return r
   }
 }

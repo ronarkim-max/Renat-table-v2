@@ -1295,3 +1295,29 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   plays the drone through the rule alone, error 0.074 against the hidden intent (whose spread is 0.38).
 - Not yet: discrete gestures (a pose as an event), sequences (a gesture's order in time), rules across media from
   one demonstration (one rule → several targets is several law nodes today); finer search (the speeds are a grid).
+
+### V2-IMPL-78 (2026-12-16) — Pointing at the work: the person's hand and mouse, the agent's point, on the form itself
+- "This" is a place on the work, not a word. In a studio view the person's mouse (no button down) or pointing hand
+  picks the place on the form under it — in the work's own coordinates, with the face and the thing of a world it is
+  on (mesh_view 0.1.35 parts → their node). That place and thing are the person's attention for the agent
+  (`/api/presence`: `view`, `point`, `nodes` = the thing pointed at, while pointing; the selection otherwise). The
+  agent's own point (`view` + `point` + its line) is drawn on the form where it is, with what it says beside it, and
+  follows the camera (placed again after every studio frame). One presence channel (V2-IMPL-76), no second one.
+- Pointing hand: `src/core/hand.ts` gains per hand `aim` (index straight while the least folded of the other three
+  is folded: a V, an open hand or a fist do not aim), `ax`, `ay` (the index tip) — 43 channels. `src/core/pointer.ts`
+  `Pointing`: on above 0.55 held 80 ms, off under 0.35 or when the hand is lost (hysteresis); the pointing hand keeps
+  the pointer; its tip through the 1€ filter (Casiez, Roussel & Vogel 2012: still when still, quick when moving).
+  The screen is the mirror the person sees: the view under their fingertip's place is the one pointed at.
+- Crossed hands: the tracker kept l/r by place, so two hands passing swapped names (a test with a pointing hand and
+  an open one crossing failed at the crossing frame). Now two hands seen a frame ago keep their sides by where each
+  was going (place + velocity·dt) and their shape (openness); a fresh pair is still named by place.
+- The pick: `rayHit` (Möller–Trumbore, both faces, nearest) on the triangles as the CPU has them; drawn from RENAT's
+  GPU buffers, the form at rest — exact for still things, a moving thing found where it rests (to do: its pose).
+  `faceOfTri` maps a triangle to its face for a world's parts.
+- Checked (`scripts/verify-point-ui.py` on `scripts/trials/point-world.ts`, a slab and a ball in one world, WebGL 2
+  software): 400 points over the view, 27 on the form; each drawn back lands where it was pointed (worst 0.0 px);
+  the slab and the ball told apart; pick p50 0.55 ms, max 8.4 ms (48,140 triangles, CPU); the real mouse over the
+  ball → host has the person's point on it and nodes = ["ball"]; leaving → back to the selection; the agent's point
+  + line drawn at its place (0.0 px off), POST → on screen p50 4.5 ms, max 14 ms; a pointing hand at 30 Hz: no mark
+  on the first frame, the mark and "this" = the ball after 80 ms, gone when the hand opens; no page error; the work
+  unchanged. Evidence: `evidence/point-2026-12-16/`. Not yet with a real camera (needs the person's).

@@ -6,6 +6,7 @@
 import { BodyTracker, BODY_CHANNELS, type BodyChannel, type BodySample } from '../core/body.ts'
 import { HandTracker, HAND_CHANNELS, type HandSample } from '../core/hand.ts'
 import { handLandmarker, handFrame, handsOfImages } from './hands.ts'
+import { Pointing } from '../core/pointer.ts'
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
@@ -1249,7 +1250,7 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
       // while filming, the frame is drawn once, at the film's size, by the capture (no second render, no resize back and forth)
       if (!x.__film) await sr.draw(yaw, pitch, tint, scale)
     } catch (e) { el.querySelector('.why')!.textContent = `스튜디오 그리기 실패: ${(e as Error).message}` }
-    finally { x.__studioBusy = false; x.__studioDone = seq; if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
+    finally { x.__studioBusy = false; x.__studioDone = seq; placeMarks(el); if (x.__studioAgain) { x.__studioAgain = false; paintLane(el) } }
   })()
 }
 
@@ -1546,7 +1547,8 @@ function select(id: string | null) {
   selectedEdge = null
   drawGraph()
   drawInspector()
-  sayAttention({ nodes: id ? [id] : [] })
+  selNodes = id ? [id] : []
+  sayAttention(pointedAt ? { nodes: pointedAt.nodes, view: pointedAt.view, point: pointedAt.point } : { nodes: selNodes })
 }
 
 // ------------------------------------------------- working together (V2-IMPL-76)
@@ -1562,6 +1564,83 @@ function sayAttention(a: { nodes?: string[]; view?: string; point?: number[]; ti
   clearTimeout(attnTimer)
   attnTimer = window.setTimeout(() => void api('/api/presence', a), 100)
 }
+// ------------------------------------------------- pointing at the work (V2-IMPL-78)
+/** the person's selection (what they picked) and what they point at in a studio view (mouse or a pointing hand):
+ * the agent reads the pointed thing as "this" while it is pointed at, the selection otherwise */
+let selNodes: string[] = []
+let pointedAt: { view: string; point: [number, number, number]; nodes: string[]; by: 'mouse' | 'hand' } | null = null
+/** the marks over a studio lane: the person's point and the agent's (with what it says), at their places on the work */
+function marksOf(el: HTMLElement): { human: HTMLElement; agent: HTMLElement } {
+  const x = el as any
+  if (!x.__marks) {
+    const human = document.createElement('div'); human.className = 'point-mark human'; human.hidden = true
+    const agent = document.createElement('div'); agent.className = 'point-mark agent'; agent.hidden = true
+    agent.append(document.createElement('span'))
+    el.append(human, agent); x.__marks = { human, agent }
+  }
+  return x.__marks
+}
+const studioLaneOf = (node: string) => [...document.querySelectorAll<HTMLElement>('.lane.mesh.studio')].find(l => (l as any).__data?.node === node) ?? null
+/** puts each mark where its point is in the view as drawn now (called after each studio frame and on presence) */
+function placeMarks(el: HTMLElement) {
+  const x = el as any, sr = x.__studio as StudioRenderer | undefined, node = x.__data?.node
+  if (!sr || !node) return
+  const sc = el.querySelector('.studio-canvas') as HTMLCanvasElement | null
+  if (!sc) return
+  const put = (m: HTMLElement, p: [number, number, number] | undefined | null) => {
+    const q = p ? sr.project(p) : null
+    m.hidden = !q || !el.classList.contains('studio')
+    if (q) { m.style.left = `${sc.offsetLeft + q[0] * sc.clientWidth}px`; m.style.top = `${sc.offsetTop + q[1] * sc.clientHeight}px` }
+  }
+  const mk = marksOf(el), hp = pointedAt, ap = agentAt
+  put(mk.human, hp && hp.view === node ? hp.point : null)
+  put(mk.agent, ap && ap.view === node && ap.point?.length === 3 ? ap.point as [number, number, number] : null)
+  mk.agent.querySelector('span')!.textContent = agentAt?.say ?? ''
+}
+/** the place under (nx, ny) of a studio lane's view, as the person's attention: the point and the thing it is on */
+function pointAt(el: HTMLElement | null, nx: number, ny: number, by: 'mouse' | 'hand'): ReturnType<StudioRenderer['pick']> {
+  const x = el as any, sr = x?.__studio as StudioRenderer | undefined, node = x?.__data?.node as string | undefined
+  const hit = sr && node ? sr.pick(nx, ny) : null
+  if (!hit || !node) { if (pointedAt?.by === by) { pointedAt = null; if (el) placeMarks(el); sayAttention({ nodes: selNodes }) } return null }
+  const parts = (x.__studioMesh as { parts?: { at: number[] }[] } | undefined)?.parts
+  const thing = parts && parts.length > 1 && parts[hit.part] ? nodeAtPath(node, parts[hit.part]!.at) ?? node : node
+  const r3 = (v: number) => Math.round(v * 1000) / 1000
+  pointedAt = { view: node, point: hit.point.map(r3) as [number, number, number], nodes: [thing], by }
+  placeMarks(el!)
+  sayAttention({ nodes: pointedAt.nodes, view: node, point: pointedAt.point })
+  return hit
+}
+// the mouse over a studio view (no button down): pointing; leaving it stops (picked at most once a display frame)
+let mousePick = 0
+document.addEventListener('pointermove', e => {
+  if (e.buttons || e.pointerType === 'touch') return
+  const el = (e.target as HTMLElement | null)?.closest?.('.lane.mesh.studio') as HTMLElement | null
+  if (!el) { if (pointedAt?.by === 'mouse') { const l = studioLaneOf(pointedAt.view); pointedAt = null; if (l) placeMarks(l); sayAttention({ nodes: selNodes }) } return }
+  if (mousePick) return
+  const cx = e.clientX, cy = e.clientY
+  mousePick = requestAnimationFrame(() => {
+    mousePick = 0
+    const sc = el.querySelector('.studio-canvas') as HTMLCanvasElement | null, r = sc?.getBoundingClientRect()
+    if (!r || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return
+    pointAt(el, ((cx - r.left) / r.width) * 2 - 1, 1 - ((cy - r.top) / r.height) * 2, 'mouse')
+  })
+})
+/** a pointing hand (src/core/pointer.ts): the screen as the mirror the person sees; the studio view it covers */
+const pointing = new Pointing()
+function handPoints(hs: HandSample | null, now: number) {
+  const p = pointing.frame(hs ?? {}, now / 1000)
+  if (!p.on) { if (pointedAt?.by === 'hand') { const l = studioLaneOf(pointedAt.view); pointedAt = null; if (l) placeMarks(l); sayAttention({ nodes: selNodes }) } return }
+  const cx = p.x * innerWidth, cy = (1 - p.y) * innerHeight
+  // the view under that place of the screen (the one on top, as the mouse would find it)
+  const el = (document.elementFromPoint(cx, cy)?.closest('.lane.mesh.studio') as HTMLElement | null) ?? null
+  const r = el?.querySelector('.studio-canvas')?.getBoundingClientRect()
+  pointAt(el, r ? ((cx - r.left) / r.width) * 2 - 1 : 0, r ? 1 - ((cy - r.top) / r.height) * 2 : 0, 'hand')
+}
+// for browser checks: point at (nx, ny) of a node's studio view as the mouse or a hand would; where a work point is drawn
+;(window as any).__renatPoint = (node: string, nx: number, ny: number) => pointAt(studioLaneOf(node), nx, ny, 'mouse')
+;(window as any).__renatHandPoint = (ch: Record<string, number>, ms: number) => handPoints(ch, ms)
+;(window as any).__renatProject = (node: string, p: [number, number, number]) => (studioLaneOf(node) as any)?.__studio?.project(p) ?? null
+
 function showAgent() {
   const el = $('agent-presence')
   el.hidden = !agentAt
@@ -1572,6 +1651,7 @@ function showAgent() {
   if (agentAt?.time) { const a = Math.max(0, agentAt.time[0] / d), b = Math.min(1, agentAt.time[1] / d); band.style.left = `${a * 100}%`; band.style.width = `${Math.max(0.5, (b - a) * 100)}%` }
   // only the marks change (the whole graph is not drawn again for a line of attention)
   for (const g of document.querySelectorAll<SVGGElement>('#graph .gnode')) g.classList.toggle('agentfocus', !!agentAt?.nodes?.includes(g.dataset['node'] ?? ''))
+  for (const l of document.querySelectorAll<HTMLElement>('.lane.mesh.studio')) placeMarks(l)
 }
 $('stop-agent').onclick = async () => {
   const r = await api('/api/interrupt', { reason: '사람이 멈춤' })
@@ -3293,6 +3373,7 @@ async function startCamera() {
     for (const [k] of BODY_CHANNELS) c.ch[k].push(b[k])
     for (const n of HAND_CHANNELS) c.hand[n]!.push(hs?.[n] ?? 0)
     pushBody(c, b, hs, now)
+    handPoints(hs, now)
     next()
   }
   const next = () => ('requestVideoFrameCallback' in video ? (video as any).requestVideoFrameCallback((n: number) => frame(n)) : requestAnimationFrame(frame))
