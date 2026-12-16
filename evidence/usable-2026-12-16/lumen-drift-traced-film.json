@@ -1,0 +1,39 @@
+{
+ "work": "Lumen Drift",
+ "revision": 1,
+ "hash": "f3d5a54d89c2de1fdbdda3559dcacec10d021e56f2733e2378b091e04dfca767",
+ "node": "form",
+ "fps": 24,
+ "width": 1280,
+ "height": 720,
+ "camera": {
+  "yaw": 0.6,
+  "pitch": 0.5
+ },
+ "blur": 1,
+ "shutter": null,
+ "frames": 288,
+ "seconds": 12,
+ "frame_files": null,
+ "sound": "sound.wav",
+ "mp4": "film.mp4",
+ "encoder": "ffmpeg libx264 crf 16 + aac 320k",
+ "started": "2026-12-16T09:19:26.718Z",
+ "finished": "2026-12-16T09:32:28.340Z",
+ "pace": {
+  "first_s": 8.9,
+  "between_ms": {
+   "median": 2505,
+   "p90": 3305,
+   "max": 3578
+  },
+  "slowest": [
+   46,
+   4,
+   3,
+   165,
+   1
+  ]
+ },
+ "problems": []
+}
