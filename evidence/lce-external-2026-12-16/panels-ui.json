@@ -6,7 +6,8 @@
    "passed": true,
    "detail": [
     "방 평면",
-    "빈 방 → 가구 찬 방"
+    "빈 방 → 가구 찬 방",
+    "잔향 곡선 (끌어서 벽을 바꿈)"
    ]
   },
   {
@@ -55,10 +56,40 @@
    "passed": true
   },
   {
+   "step": "the module's own control (a decay curve) is in a sandboxed frame (scripts, no origin)",
+   "passed": true
+  },
+  {
+   "step": "dragging the curve sets the walls' absorption through the frame's request (one step)",
+   "passed": true,
+   "detail": {
+    "absorption": [
+     0.8,
+     0.705
+    ],
+    "revisions": [
+     10,
+     11
+    ]
+   }
+  },
+  {
+   "step": "the frame can only ask for what it declared: width untouched, absorption clamped to its range, no network",
+   "passed": true,
+   "detail": {
+    "width": [
+     7.534,
+     7.534
+    ],
+    "absorption": 0.99,
+    "network": "blocked"
+   }
+  },
+  {
    "step": "'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)",
    "passed": true,
    "detail": {
-    "id": "p-room-1-mxpvzh2f",
+    "id": "p-room-1-mxpy1z5q",
     "title": "빈 방 → 가구 찬 방",
     "origin": "human",
     "controls": [
@@ -102,7 +133,7 @@
      "node": "room",
      "param": "absorption",
      "from": 0.1,
-     "to": 0.8
+     "to": 0.99
     },
     {
      "node": "room",

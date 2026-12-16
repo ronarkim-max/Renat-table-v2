@@ -88,6 +88,31 @@ try:
         pg.locator("#undo").click(); pg.wait_for_timeout(900)
         p4, _ = params(launch)
         check("one undo takes the whole meaning step back", abs(p4.get("width", 0) - p2.get("width", 0)) < 1e-6 and abs(p4.get("absorption", 0.3) - p2.get("absorption", 0.3)) < 1e-6)
+        # a control no catalog has: the module's own page in a sandboxed frame
+        wbox = pg.locator(".panel[data-panel=widget]")
+        check("the module's own control (a decay curve) is in a sandboxed frame (scripts, no origin)", wbox.count() == 1 and wbox.locator("iframe").get_attribute("sandbox") == "allow-scripts")
+        fr = next(f for f in pg.frames if f != pg.main_frame and "흡음" in (f.content() or ""))
+        pw, rw = params(launch)
+        cv = wbox.locator("iframe")
+        bb = retry(pg, lambda: (cv.scroll_into_view_if_needed(timeout=2000), cv.bounding_box(timeout=2000))[1])
+        pg.wait_for_timeout(1500)  # the inspector may redraw after scrolling: let the frame settle and get its state
+        bb = cv.bounding_box(timeout=3000)
+        x, y = bb["x"] + bb["width"] / 2, bb["y"] + 20
+        pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + 100, steps=6)
+        pg.wait_for_timeout(300)  # let the frame draw the last move before letting go
+        pg.mouse.up(); pg.wait_for_timeout(1200)
+        pw2, rw2 = params(launch)
+        check("dragging the curve sets the walls' absorption through the frame's request (one step)", abs(pw2.get("absorption", 0.3) - pw.get("absorption", 0.3)) > 0.05 and rw2 == rw + 1,
+              {"absorption": [pw.get("absorption"), pw2.get("absorption")], "revisions": [rw, rw2]})
+        # what a hostile page could try: an undeclared parameter, an out-of-range value, the network
+        # the inspector redraws after a commit, and the frame with it: take the live one
+        live = lambda: next(f for f in pg.frames if f != pg.main_frame and not f.is_detached() and "흡음" in (f.content() or ""))
+        retry(pg, lambda: live().evaluate("() => parent.postMessage({ type: 'set', values: { width: 2, gain: 0.1, absorption: 5 } }, '*')")); pg.wait_for_timeout(1200)
+        pw3, rw3 = params(launch)
+        net = retry(pg, lambda: live().evaluate("async () => { try { await fetch('https://example.com/'); return 'reached' } catch (e) { return 'blocked' } }"))
+        check("the frame can only ask for what it declared: width untouched, absorption clamped to its range, no network",
+              pw3.get("width") == pw2.get("width") and abs(pw3.get("absorption", 0) - 0.99) < 1e-9 and net == "blocked",
+              {"width": [pw2.get("width"), pw3.get("width")], "absorption": pw3.get("absorption"), "network": net})
         # keep the meaning handle in the work: it becomes the person's own panel (stays when another node is selected)
         before = pg.locator(".panel[data-panel=macro]").count()
         keep = macro.locator("button.panel-keep"); retry(pg, lambda: keep.click(timeout=2000)); pg.wait_for_timeout(1000)

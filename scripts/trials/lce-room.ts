@@ -113,7 +113,7 @@ const num = (id: string, d: number, lo: number, hi: number, unit?: string) => ({
 const manifest = {
   lce: '01-draft.2',
   module: { id: 'ext.pyroomacoustics.room', version: '0.1.0', hash: '0'.repeat(64), title: 'Room (pyroomacoustics)' },
-  source: { files: [{ path: 'module.py', sha256: '0'.repeat(64) }, { path: 'surface.json', sha256: '0'.repeat(64) }], entrypoint: 'module:Room', runtime: 'python3', abi: 'renat-module-py/0' },
+  source: { files: [{ path: 'module.py', sha256: '0'.repeat(64) }, { path: 'surface.json', sha256: '0'.repeat(64) }, { path: 'decay.html', sha256: '0'.repeat(64) }], entrypoint: 'module:Room', runtime: 'python3', abi: 'renat-module-py/0' },
   capabilities: ['audio.space', 'audio.reverb'], project_revision: null,
   dependencies: { lock: LOCK },
   rights: { license: 'MIT', author: 'adapter: development session; acoustics: pyroomacoustics authors (MIT)', provenance: 'PyPI pyroomacoustics 0.11.0; scripts/trials/lce-room.ts', trust: 'third-party' },
@@ -148,12 +148,28 @@ const surface = { catalog: 'renat.panels/0.1', panels: [
   { kind: 'plane', title: '방 평면', width: { param: 'width' }, depth: { param: 'depth' },
     points: [{ label: '소리', x: { param: 'src_x' }, y: { param: 'src_y' } }, { label: '귀', x: { param: 'mic_x' }, y: { param: 'mic_y' } }] },
   { kind: 'macro', title: '빈 방 → 가구 찬 방', bind: [{ param: 'absorption', from: 0.1, to: 0.7 }, { param: 'order', from: 24, to: 6 }, { param: 'width', from: 8, to: 6 }] },
+  { kind: 'widget', title: '잔향 곡선 (끌어서 벽을 바꿈)', file: 'decay.html', binds: ['absorption'] },
 ] }
+// a control no catalog has: the room's decay drawn as a curve; dragging the curve down makes the walls softer
+const DECAY = `<!doctype html><style>body{margin:0;font:11px sans-serif;color:#cfd;background:transparent}canvas{width:100%;height:170px;touch-action:none;cursor:ns-resize}</style>
+<canvas id=c width=480 height=340></canvas><div id=t></div>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d'); let a = 0.3, lo = 0.01, hi = 0.99
+function draw() { g.clearRect(0, 0, 480, 340); g.strokeStyle = '#7fd'; g.lineWidth = 3; g.beginPath()
+  for (let x = 0; x <= 480; x += 4) { const t = x / 480 * 1.2, y = 20 + 300 * (1 - Math.exp(-t * 6.9 / Math.max(0.05, 0.16 * 60 / (-60 * Math.log(1 - a)) ))); x ? g.lineTo(x, y) : g.moveTo(x, y) }
+  g.stroke(); document.getElementById('t').textContent = '흡음 ' + a.toFixed(2) + ' — 아래로 끌면 부드러운 벽' }
+addEventListener('message', e => { const p = e.data && e.data.params && e.data.params.absorption; if (p) { a = p.value; lo = p.min; hi = p.max; draw() } })
+let down = false
+c.onpointerdown = e => { down = true; c.setPointerCapture(e.pointerId) }
+c.onpointermove = e => { if (!down) return; const r = c.getBoundingClientRect(); a = Math.min(hi, Math.max(lo, (e.clientY - r.top) / r.height)); draw() }
+c.onpointerup = () => { down = false; parent.postMessage({ type: 'set', values: { absorption: a } }, '*') }
+parent.postMessage({ type: 'ready' }, '*'); draw()
+</script>`
 const tmpDir = join(dir, '..', `${dir.split('/').pop()}-bundle`)
 rmSync(tmpDir, { recursive: true, force: true }); mkdirSync(tmpDir, { recursive: true })
-writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'module.json'), JSON.stringify(manifest, null, 1)); writeFileSync(join(tmpDir, 'fixture.json'), JSON.stringify(fixture)); writeFileSync(join(tmpDir, 'surface.json'), JSON.stringify(surface, null, 1))
+writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'module.json'), JSON.stringify(manifest, null, 1)); writeFileSync(join(tmpDir, 'fixture.json'), JSON.stringify(fixture)); writeFileSync(join(tmpDir, 'surface.json'), JSON.stringify(surface, null, 1)); writeFileSync(join(tmpDir, 'decay.html'), DECAY)
 execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'contracts/lce-01/tools'))}); import lce_conformance as c; c.seal(${JSON.stringify(tmpDir)})`])
-const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
+const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json', 'decay.html'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
 rmSync(tmpDir, { recursive: true, force: true })
 
 // 4. propose: Table validates it isolated (its fixture against the original), then a preview in a copy of the work

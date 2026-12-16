@@ -102,6 +102,9 @@ export type Panel =
   | { kind: 'plane'; title: string; width: PanelBind; depth: PanelBind; points: { label: string; x: PanelBind; y: PanelBind }[] }
   | { kind: 'xy'; title: string; x: PanelBind; y: PanelBind }
   | { kind: 'macro'; title: string; bind: { param: string; from: number; to: number }[] }
+  /** a control outside the catalog: the module's own page (sealed with it), run in a sandboxed frame with no network
+   *  and no access to Table; it can only ask to set the parameters it declares, within their ranges */
+  | { kind: 'widget'; title: string; file: string; binds: string[]; html?: string }
 
 export function validatePanels(spec: unknown, man: Manifest): { panels: Panel[]; errors: string[] } {
   const errors: string[] = [], panels: Panel[] = []
@@ -126,7 +129,13 @@ export function validatePanels(spec: unknown, man: Manifest): { panels: Panel[];
       if (b.length && b.every((q: any, k: number) => bound(q, `${at} bind ${k}`) && Number.isFinite((q as any).from) && Number.isFinite((q as any).to)))
         panels.push({ kind: 'macro', title, bind: b.map((q: any) => ({ param: q.param, from: Number(q.from), to: Number(q.to) })) })
       else if (b.length) errors.push(`${at}: every bind needs param, from and to`)
-    } else errors.push(`${at}: not in the catalog (plane, xy, macro)`)
+    } else if (p?.kind === 'widget') {
+      const declared = new Set(man.source.files.map(f => f.path))
+      const binds = Array.isArray(p.binds) ? p.binds.slice(0, 16) : []
+      if (typeof p.file !== 'string' || !/^[\w.-]+\.html$/.test(p.file) || !declared.has(p.file)) errors.push(`${at}: file must be an .html file sealed in source.files`)
+      else if (!binds.length || !binds.every((b: unknown) => bound({ param: b }, `${at} bind`))) errors.push(`${at}: binds must name numeric parameters`)
+      else panels.push({ kind: 'widget', title, file: p.file, binds: binds.map(String) })
+    } else errors.push(`${at}: not in the catalog (plane, xy, macro, widget)`)
   })
   return { panels, errors }
 }

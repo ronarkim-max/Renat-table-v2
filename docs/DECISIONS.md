@@ -1769,3 +1769,24 @@ deterministic realtime code without one.
     against the original;
   - one package was refused for having no wheel (cellpylib).
   The intelligence that chose and adapted them was the development session in all cases.
+
+### V2-IMPL-98 (2026-12-16) — Generative UI past the catalog: a module's own control page, sandboxed, that can only ask
+
+**Need.** The directive asks for controls invented for the purpose when the catalog (slider, knob, xy, plane, macro…) cannot express them, with a safe path.
+The room's reverb decay is such a case: the natural control is the decay curve itself, dragged to the sound you want.
+
+**Choice.** A fourth panel kind, `widget`: a sealed `.html` file in the module, with `binds` naming the numeric parameters it may change.
+- No new engine or layer: it is one more `renat.panels/0.1` entry, validated by the same `validatePanels` and sealed by LCE-01 like any module file.
+- It runs in an opaque-origin iframe (`sandbox="allow-scripts"`, no same-origin), with a CSP that forbids network, frames and outside resources.
+- It talks only through messages. Table sends the bound values with range and protection. The page may ask `set`.
+- Table accepts a request only from that frame, only for declared binds, numeric and finite, clamped to range, not protected, and commits it as the person's edit (one revision, undoable).
+
+**Rejected.** Running module JS in the page (would reach the API and the person's session); a server-side UI DSL (a second canon of controls).
+
+**Check.** `scripts/verify-panels-ui.py` (12 steps, all pass, twice in a row):
+- the curve is in a sandboxed frame;
+- dragging it moves `room.absorption` 0.8 → 0.705 in one revision;
+- from inside the frame, `set {width, gain, absorption:5}` leaves width untouched, clamps absorption to 0.99, and `fetch` is blocked.
+Evidence `evidence/lce-external-2026-12-16/panels-ui.json`.
+
+**Limits.** The page was written by the dev session for this trial (not by a model at run time). A widget cannot read other nodes or audio yet; a read-only scope feed is the next step if a module needs it.

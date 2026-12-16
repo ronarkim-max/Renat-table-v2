@@ -357,7 +357,18 @@ export class Session extends EventEmitter {
     const hit = this.panelCache.get(dir)
     if (hit) return hit
     let pn: Panel[] = []
-    try { const f = join(dir, 'surface.json'); if (existsSync(f)) pn = validatePanels(JSON.parse(readFileSync(f, 'utf8')), man).panels } catch { pn = [] }
+    try {
+      const f = join(dir, 'surface.json')
+      if (existsSync(f)) pn = validatePanels(JSON.parse(readFileSync(f, 'utf8')), man).panels
+      // a widget's page travels with the view (sealed with the module; at most 64 KB)
+      pn = pn.flatMap((x): Panel[] => {
+        if (x.kind !== 'widget') return [x]
+        const h = join(dir, x.file)
+        if (!existsSync(h)) return []
+        const html = readFileSync(h, 'utf8')
+        return html.length <= 65536 ? [{ ...x, html }] : []
+      })
+    } catch { pn = [] }
     this.panelCache.set(dir, pn)
     return pn
   }

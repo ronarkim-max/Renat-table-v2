@@ -2219,7 +2219,45 @@ function asWorkPanel(node: string, pn: Panel, i: number): PanelControl {
   const b = (x: { param: string }): Bind => ({ node, param: x.param })
   if (pn.kind === 'plane') return { kind: 'plane', id: `m${i}`, label: pn.title, width: b(pn.width), depth: b(pn.depth), points: pn.points.map(q => ({ label: q.label, x: b(q.x), y: b(q.y) })) }
   if (pn.kind === 'xy') return { kind: 'xy', id: `m${i}`, label: pn.title, x: b(pn.x), y: b(pn.y) }
+  if (pn.kind === 'widget') throw new Error('a widget is not a work panel')
   return { kind: 'macro', id: `m${i}`, label: pn.title, bind: pn.bind.map(x => ({ node, param: x.param, from: x.from, to: x.to })) }
+}
+
+/**
+ * A control outside the catalog (V2-IMPL-98): the module's own page, in a frame that can run its script but has no
+ * origin (no cookies, no Table API, no parent DOM) and a policy with no network at all. It receives the values and
+ * ranges of the parameters it declared and may only *ask* to set those: each request is checked here (declared,
+ * numeric, finite, within range, not protected) and becomes the same commit as a slider. Anything else is ignored.
+ */
+function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLElement {
+  const box = document.createElement('div'); box.className = 'panel'; box.dataset.panel = 'widget'
+  const h = document.createElement('div'); h.className = 'panel-title'; h.textContent = pn.title; box.append(h)
+  const f = document.createElement('iframe'); f.className = 'panel-widget'
+  f.setAttribute('sandbox', 'allow-scripts')   // no allow-same-origin: an opaque origin
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`
+  f.srcdoc = csp + (pn.html ?? '')
+  const ctl = (id: string) => view?.surfaces[node]?.controls.find(c => c.id === id)
+  const state = () => ({ type: 'state', params: Object.fromEntries(pn.binds.map(id => [id, { value: ctl(id)?.value, min: ctl(id)?.min, max: ctl(id)?.max, label: ctl(id)?.label, protected: ctl(id)?.protected }])) })
+  const onMsg = (e: MessageEvent) => {
+    if (e.source !== f.contentWindow) return
+    const d = e.data as { type?: string; values?: Record<string, unknown> }
+    if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); return }
+    if (d?.type !== 'set' || !d.values || typeof d.values !== 'object') return
+    const ops: Op[] = []
+    for (const [id, v] of Object.entries(d.values).slice(0, 16)) {
+      const c = ctl(id)
+      if (!pn.binds.includes(id) || !c || c.protected || (c.type !== 'number' && c.type !== 'integer') || typeof v !== 'number' || !Number.isFinite(v)) continue
+      const lo = Number(c.min ?? -Infinity), hi = Number(c.max ?? Infinity)
+      ops.push({ op: 'setParam', node, param: id, value: c.type === 'integer' ? Math.round(Math.min(hi, Math.max(lo, v))) : +Math.min(hi, Math.max(lo, v)).toFixed(4) } as Op)
+    }
+    if (ops.length) void commit(`${pn.title}`, ops)
+  }
+  window.addEventListener('message', onMsg)
+  // the frame leaves with its panel: the listener goes when the frame is no longer in the page
+  const gone = new MutationObserver(() => { if (!f.isConnected) { window.removeEventListener('message', onMsg); gone.disconnect() } })
+  gone.observe(document.body, { childList: true, subtree: true })
+  box.append(f)
+  return box
 }
 
 /**
@@ -2600,6 +2638,7 @@ async function drawInspector() {
   const studioCtl = selected && isMeshView(selected) ? s.controls.filter(c => studioIds.has(c.id)) : []
   for (const c of s.controls) if (!studioCtl.includes(c)) root.append(controlEl(selected, c))
   ;(s.panels ?? []).forEach((pn, i) => {
+    if (pn.kind === 'widget') { root.append(widgetEl(selected!, pn)); return }
     const wp = asWorkPanel(selected!, pn, i)
     // keep it in the work: then it is the person's (editable, combinable with other nodes' handles, removable)
     const keep = document.createElement('button'); keep.className = 'panel-keep'; keep.textContent = '작품 패널로 두기'

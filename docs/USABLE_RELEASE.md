@@ -24,6 +24,7 @@ result.
 | Ability | Where | Checked by |
 |---|---|---|
 | Add nodes from the palette, connect by dragging, edit values in the inspector, auto layout | page | UI-verified (`verify-workspace-ui.py`, `verify-layout-ui.py`, `verify-live-params-ui.py`) |
+| Controls invented for a module: a floor plan, one handle for many values, and the module's own page (a decay curve you drag) in a sandbox that can only ask for its declared values | inspector / work panel | UI-verified (`verify-panels-ui.py`, 12 steps, incl. the guard: undeclared value ignored, out-of-range clamped, network blocked) |
 | Write or replace parts of the work as text (Act), with preview and digest | Act panel | UI-verified (`verify-act-ui.py`) |
 | Undo / redo, selective revert, versions and A/B listening | page | UI-verified (`verify-revert-ui.py`, `verify-versions-ui.py`, `verify-version-listen-ui.py`) |
 | Sound on, play, seek, loop, edit while playing (plan reloads keep state) | page | UI-verified (`verify-seek-ui.py`, `verify-worklet-edit.py`, `verify-sound-out-ui.py`) |
