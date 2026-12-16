@@ -65,8 +65,12 @@ const EN: Record<string, string> = {
   'RENAT AI가 연결되어 있지 않습니다 — 작품은 모두 직접 편집할 수 있습니다': 'RENAT AI is not connected. Everything in the work can be edited by hand',
   '아직 제안이 없습니다. 입력줄에 아이디어를 적으면 RENAT AI가 연구해 새 모듈로 제안합니다.': 'No proposals yet. Write an idea in the input line and RENAT AI studies it and proposes a new module.',
   '재생 위치 ±1초': 'Playhead ±1 s', '× 비율 유지': '× keep ratio', '언어': 'Language', '영어로 보기': 'Show in English',
+  '화살표로 노드를 옮겨 고릅니다. Enter는 검사기로, Delete는 삭제. 연결은 Ctrl K에서 잇기로 찾습니다.': 'Arrows move the selection between nodes. Enter goes to the inspector, Delete removes. Find connections under Connect in Ctrl K.',
+  '잇기': 'Connect',
   // palette
-  '명령 찾기': 'Find a command', '노드 고르기': 'Select node', '보기': 'Go to',
+  '명령 찾기': 'Find a command', '무엇을 할까요? (예: 녹음, ㄴㅇ, wav, 노드 추가 필터)': 'What do you want to do? (e.g. record, wav, add node filter)',
+  '↑↓ 고르기 · Enter 실행 · Esc 닫기': '↑↓ choose · Enter run · Esc close', '맞는 것이 없습니다. 다른 말로 찾아보세요.': 'Nothing matches. Try other words.',
+  '노드 고르기': 'Select node', '보기': 'Go to',
 }
 
 /** Sentences built with values: the few the page shows all the time, by their shape. */

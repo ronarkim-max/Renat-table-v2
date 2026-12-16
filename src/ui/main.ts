@@ -3928,6 +3928,18 @@ function paletteItems(): PaletteItem[] {
   const where = selected && view?.content.nodes[selected] ? `고른 노드(${view.content.nodes[selected]!.label || selected}) 뒤 신호 길에 이어 넣습니다` : '구조에 새 노드로 넣습니다'
   for (const o of [...pal.options]) if (o.value) items.push({ id: `add:${o.value}`, group: '노드 추가', label: o.textContent ?? o.value, hint: where,
     run: () => { pal.value = o.value; ($('add') as HTMLButtonElement).click() } })
+  // wires from the selected node to every input of the others, and into it from every output: making connections
+  // by keyboard, and by name, without aiming at dots (a refused one says why, as a drag would)
+  if (view && selected && view.surfaces[selected]) {
+    const me = selected, label = (id: string) => view!.content.nodes[id]?.label || id
+    for (const [id, s] of Object.entries(view.surfaces)) {
+      if (id === me) continue
+      for (const o of view.surfaces[me]!.outputs) for (const i of s.inputs)
+        items.push({ id: `wire:${me}.${o.id}>${id}.${i.id}`, group: '잇기', label: `${label(me)}.${o.id} → ${label(id)}.${i.id}`, hint: `잇기 연결 · ${o.type} → ${i.type}`, run: () => void connectWire({ node: me, port: o.id }, { node: id, port: i.id }) })
+      for (const o of s.outputs) for (const i of view.surfaces[me]!.inputs)
+        items.push({ id: `wire:${id}.${o.id}>${me}.${i.id}`, group: '잇기', label: `${label(id)}.${o.id} → ${label(me)}.${i.id}`, hint: `잇기 연결 · ${o.type} → ${i.type}`, run: () => void connectWire({ node: id, port: o.id }, { node: me, port: i.id }) })
+    }
+  }
   for (const [id, n] of Object.entries(view?.content.nodes ?? {})) items.push({ id: `node:${id}`, group: '노드 고르기', label: n.label || id, hint: id, run: () => { select(id); drawGraph() } })
   items.push(LANG === 'en'
     ? { id: 'lang:ko', group: 'Language', label: '한국어', hint: 'Korean', run: () => setLang('ko') }
@@ -3935,6 +3947,37 @@ function paletteItems(): PaletteItem[] {
   for (const h of document.querySelectorAll<HTMLElement>('.side h2')) items.push({ id: `go:${h.textContent}`, group: '보기', label: h.textContent ?? '', run: () => h.scrollIntoView({ block: 'start', behavior: 'smooth' }) })
   return items
 }
+// the graph by keyboard (V2-IMPL-110): arrows move the selection to the nearest node that way, Enter goes to the
+// inspector; a screen reader hears the node's name and kind. Wires are made from the palette ("잇기").
+$('graph').addEventListener('keydown', e => {
+  if (!view) return
+  const nodes = Object.values(view.content.nodes)
+  if (!nodes.length) return
+  const dir = ({ ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] } as Record<string, number[]>)[e.key]
+  if (dir) {
+    e.preventDefault()
+    const from = selected ? view.content.nodes[selected] : undefined
+    let best: string | undefined, bestD = Infinity
+    if (!from) best = [...nodes].sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y)[0]!.id
+    else for (const n of nodes) {
+      if (n.id === from.id) continue
+      const dx = n.at.x - from.at.x, dy = n.at.y - from.at.y
+      const along = dx * dir[0]! + dy * dir[1]!, across = Math.abs(dx * dir[1]! - dy * dir[0]!)
+      if (along <= 0) continue
+      const d = along + 2 * across   // prefer what is straight ahead
+      if (d < bestD) { bestD = d; best = n.id }
+    }
+    if (best) {
+      select(best)
+      const n = view.content.nodes[best]!
+      $('graph-said').textContent = `${n.label || best}, ${view.surfaces[best]?.module.id.split('.').at(-1) ?? ''}`
+      document.querySelector(`#graph g.gnode[data-node="${CSS.escape(best)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  } else if (e.key === 'Enter' && selected) {
+    e.preventDefault()
+    ;(document.querySelector('#inspector input, #inspector select, #inspector button') as HTMLElement | null)?.focus()
+  }
+})
 $('find').onclick = () => openPalette(paletteItems)
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('find').querySelector('kbd')!.textContent = '⌘K'
 window.addEventListener('keydown', e => {

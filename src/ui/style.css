@@ -339,3 +339,6 @@ kbd { font: var(--weight-medium) var(--size-text-xs)/1 var(--font-sans); color: 
 @keyframes others { from { filter: drop-shadow(0 0 7px var(--color-ai)) drop-shadow(0 0 2px var(--color-ai)); } to { filter: none; } }
 /* without motion: the same nodes are outlined, still, for the same time (the page redraws them after it) */
 @media (prefers-reduced-motion: reduce) { #graph g.gnode.others rect { stroke: var(--color-ai); stroke-width: 2; } }
+/* for screen readers only (the graph's keys, and the node just reached by keyboard) */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#graph:focus-visible { outline: 2px solid var(--color-signal); outline-offset: -2px; }
