@@ -2279,28 +2279,75 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
     const ops = Object.values(pending); pending = {}
     if (ops.length && held()) void commit(`${pn.title}`, ops)
   }
-  const onMsg = (e: MessageEvent) => {
-    if (e.source !== f.contentWindow) return
-    const d = e.data as { type?: string; values?: Record<string, unknown> }
-    if (d?.type === 'gesture') {
-      if ((d as { active?: unknown }).active === true && !held()) return
-      // at most 10 s at a time, so a page that never lets go cannot freeze the inspector
-      widgetGesture = (d as { active?: unknown }).active === true ? Date.now() + 10_000 : 0
-      if (!widgetGesture && inspectorWaiting) { inspectorWaiting = false; setTimeout(() => { if (!widgetGesture) void drawInspector() }, 0) }
-      if (widgetGesture) setTimeout(() => { if (widgetGesture && widgetGesture <= Date.now() && inspectorWaiting) { widgetGesture = 0; inspectorWaiting = false; void drawInspector() } }, 10_050)
-      return
-    }
-    if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); if (pn.reads?.length) f.contentWindow?.postMessage(outputs(), '*'); return }
-    if (d?.type !== 'set' || !d.values || typeof d.values !== 'object' || !held()) return
+  // the bound values, checked and clamped, as edits (the same rules for both dialects)
+  const asOps = (values: Record<string, unknown>): Op[] => {
     const ops: Op[] = []
-    for (const [id, v] of Object.entries(d.values).slice(0, 16)) {
+    for (const [id, v] of Object.entries(values).slice(0, 16)) {
       const c = ctl(id)
       if (!pn.binds.includes(id) || !c || c.protected || (c.type !== 'number' && c.type !== 'integer') || typeof v !== 'number' || !Number.isFinite(v)) continue
       const lo = Number(c.min ?? -Infinity), hi = Number(c.max ?? Infinity)
       ops.push({ op: 'setParam', node, param: id, value: c.type === 'integer' ? Math.round(Math.min(hi, Math.max(lo, v))) : +Math.min(hi, Math.max(lo, v)).toFixed(4) } as Op)
     }
-    for (const o of ops) pending[(o as { param: string }).param] = o
-    if (ops.length && !flush) flush = window.setTimeout(write, 150)
+    return ops
+  }
+  const queue = (ops: Op[]) => { for (const o of ops) pending[(o as { param: string }).param] = o; if (ops.length && !flush) flush = window.setTimeout(write, 150) }
+  const holdGesture = (active: boolean) => {
+    if (active && !held()) return
+    // at most 10 s at a time, so a page that never lets go cannot freeze the inspector
+    widgetGesture = active ? Date.now() + 10_000 : 0
+    if (!widgetGesture && inspectorWaiting) { inspectorWaiting = false; setTimeout(() => { if (!widgetGesture) void drawInspector() }, 0) }
+    if (widgetGesture) setTimeout(() => { if (widgetGesture && widgetGesture <= Date.now() && inspectorWaiting) { widgetGesture = 0; inspectorWaiting = false; void drawInspector() } }, 10_050)
+  }
+  // MCP Apps (io.modelcontextprotocol/ui, spec 2026-01-26): a page written for any MCP Apps host, or with its SDK,
+  // runs here. The node is its "tool": tool-input = the bound values, tool-result = values + its own outputs; the
+  // page changes values by calling the tool `set_params`, under the same rules (in hand, declared, in range).
+  const send = (m: unknown) => f.contentWindow?.postMessage(m, '*')
+  const values = () => Object.fromEntries(pn.binds.map(id => [id, ctl(id)?.value]))
+  const toolSchema = { name: 'set_params', description: `Set ${pn.binds.join(', ')} of ${view?.content.nodes[node]?.label ?? node} (a person's edit; only while the person's hand is in this view)`,
+    inputSchema: { type: 'object', properties: { values: { type: 'object', properties: Object.fromEntries(pn.binds.map(id => [id, { type: 'number', ...(ctl(id)?.min !== undefined ? { minimum: Number(ctl(id)!.min) } : {}), ...(ctl(id)?.max !== undefined ? { maximum: Number(ctl(id)!.max) } : {}) }])) } }, required: ['values'] } }
+  const rpc = (d: { id?: number | string; method?: string; params?: any }) => {
+    const reply = (result: unknown) => d.id !== undefined && send({ jsonrpc: '2.0', id: d.id, result })
+    const fail = (message: string, code = -32000) => d.id !== undefined && send({ jsonrpc: '2.0', id: d.id, error: { code, message } })
+    switch (d.method) {
+      case 'ui/initialize': {
+        const w = f.getBoundingClientRect().width
+        return reply({ protocolVersion: '2026-01-26', hostInfo: { name: 'RENAT Table', version: '2' },
+          hostCapabilities: { serverTools: {}, logging: {}, sandbox: { permissions: {}, csp: {} } },
+          hostContext: { toolInfo: { id: node, tool: toolSchema }, theme: 'dark', displayMode: 'inline', availableDisplayModes: ['inline'],
+            containerDimensions: { width: Math.round(w), maxHeight: 600 }, locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            platform: 'web', deviceCapabilities: { touch: navigator.maxTouchPoints > 0, hover: matchMedia('(hover: hover)').matches } } })
+      }
+      case 'ui/notifications/initialized':
+        send({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: { values: values() } } })
+        send({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: JSON.stringify(values()) }], structuredContent: { params: state().params, ...(pn.reads?.length ? { outputs: outputs().outputs, duration_s: render?.clock.duration_s } : {}) } } })
+        return
+      case 'tools/list': return reply({ tools: [toolSchema] })
+      case 'tools/call': {
+        if (d.params?.name !== 'set_params') return fail(`only set_params is offered here`, -32601)
+        if (!held()) return fail('not now: the person\'s hand is not in this view')
+        const ops = asOps(d.params?.arguments?.values ?? {})
+        queue(ops)
+        return reply({ content: [{ type: 'text', text: ops.length ? `set ${ops.map(o => (o as { param: string }).param).join(', ')}` : 'nothing to set' }], structuredContent: { applied: Object.fromEntries(ops.map(o => [(o as any).param, (o as any).value])) } })
+      }
+      case 'ui/notifications/size-changed': { const hgt = Number(d.params?.height); if (Number.isFinite(hgt)) f.style.height = `${Math.max(60, Math.min(600, Math.round(hgt)))}px`; return }
+      case 'ui/request-display-mode': return reply({ mode: 'inline' })
+      case 'ui/update-model-context': return reply({})   // kept nowhere yet: the view may not speak to a model through Table
+      case 'ui/open-link': return fail('the workspace opens no links (it has no outside network)')
+      case 'ui/message': return fail('a view does not speak in the conversation')
+      case 'ping': return reply({})
+      case 'renat/notifications/gesture': return holdGesture(d.params?.active === true)
+      case 'notifications/message': return
+      default: return d.id !== undefined ? fail(`method not offered: ${String(d.method).slice(0, 60)}`, -32601) : undefined
+    }
+  }
+  const onMsg = (e: MessageEvent) => {
+    if (e.source !== f.contentWindow) return
+    const d = e.data as { type?: string; values?: Record<string, unknown>; jsonrpc?: string }
+    if (d && d.jsonrpc === '2.0') return rpc(d as any)
+    if (d?.type === 'gesture') return holdGesture((d as { active?: unknown }).active === true)
+    if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); if (pn.reads?.length) f.contentWindow?.postMessage(outputs(), '*'); return }
+    if (d?.type !== 'set' || !d.values || typeof d.values !== 'object' || !held()) return
+    queue(asOps(d.values))
   }
   window.addEventListener('message', onMsg)
   // the frame leaves with its panel: the listener goes when the frame is no longer in the page

@@ -43,5 +43,7 @@ $hold = 'C:\Users\User\AI-Work\renat-pc\gpu-hold.ps1'; $held = $false
   if (-not $srv.HasExited) { $srv.Kill() }
   Start-Sleep 1; Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
 } *>&1 | Out-File -Encoding utf8 (Join-Path $dir 'work-perf.log')
-if ($held) { & powershell -NoProfile -ExecutionPolicy Bypass -File $hold release *>&1 | Out-File -Append -Encoding utf8 (Join-Path $dir 'work-perf.log') }
+# released whether or not it was given: an acquire that timed out leaves its request in place, which would pause
+# the AI team's queue
+if (Test-Path $hold) { & powershell -NoProfile -ExecutionPolicy Bypass -File $hold release *>&1 | Out-File -Append -Encoding utf8 (Join-Path $dir 'work-perf.log') }
 'done' | Out-File -Encoding utf8 (Join-Path $dir 'work-perf.done')

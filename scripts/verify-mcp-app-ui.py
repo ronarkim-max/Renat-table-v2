@@ -1,0 +1,62 @@
+"""A view written for MCP Apps hosts, with the official SDK, works in Table under Table's rules (real Chrome).
+
+    python scripts/verify-mcp-app-ui.py [--chrome PATH] [--out evidence.json]
+
+scripts/trials/mcp-app-widget.ts: the fold's transfer curve, written with @modelcontextprotocol/ext-apps (App,
+ontoolresult, callServerTool), nothing Table-specific. In the page: the SDK's handshake (ui/initialize →
+initialized) completes; the view receives the node's values as a tool result and draws them; a tool call while the
+person's hand is not in the view is refused with an error the SDK surfaces; a drag (the hand in it) calls
+`set_params` and the work records the person's edit (one revision); an undeclared tool is refused.
+"""
+import json, re, subprocess, sys, tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+chrome, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--out")
+work = Path(tempfile.mkdtemp(prefix="renat-mcpapp-")) / "w"
+subprocess.run(["node", str(ROOT / "scripts/trials/mcp-app-widget.ts"), str(work)], check=True, stdout=subprocess.DEVNULL)
+srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
+launch = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+steps, ok = [], True
+def check(name, cond, detail=None):
+    global ok
+    steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})}); ok = ok and bool(cond)
+work_state = lambda pg: pg.evaluate("async () => { const w = await (await fetch('/api/work')).json(); return { rev: w.head.revision, drive: w.content.nodes.fx.params.drive } }")
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        pg.goto(launch); pg.wait_for_selector("#layout", timeout=10000); pg.wait_for_timeout(1500)
+        pg.click("#layout"); pg.wait_for_timeout(1500)
+        gn = pg.locator("#graph g.gnode")
+        node = next(gn.nth(i) for i in range(gn.count()) if gn.nth(i).locator("text").first.text_content() == "Fold")
+        node.locator("rect").first.click(position={"x": 40, "y": 12})
+        view = None
+        for _ in range(30):
+            view = next((f for f in pg.frames if f != pg.main_frame and not f.is_detached() and "drive" in (f.content() or "")), None)
+            if view and view.evaluate("document.body.dataset.connected") == "1": break
+            pg.wait_for_timeout(500)
+        txt = view.evaluate("document.getElementById('t').textContent") if view else None
+        check("the SDK's handshake completes and the view draws the node's values from the tool result", txt == "drive 1.00", txt)
+        w0 = work_state(pg)
+        pg.locator("#act-text").focus()
+        idle = view.evaluate("async () => { try { const r = await window.__app.callServerTool({ name: 'set_params', arguments: { values: { drive: 15 } } }); return JSON.stringify(r) } catch (e) { return 'error: ' + String(e && e.message || e) } }")
+        other = view.evaluate("async () => { try { const r = await window.__app.callServerTool({ name: 'delete_everything', arguments: {} }); return JSON.stringify(r) } catch (e) { return 'error: ' + String(e && e.message || e) } }")
+        pg.wait_for_timeout(800)
+        check("without the person's hand the call is refused (an error the SDK hands the page) and nothing changes; an undeclared tool is refused",
+              idle.startswith("error") and "hand" in idle and other.startswith("error") and work_state(pg) == w0, {"idle": idle[:160], "other_tool": other[:160]})
+        ifr = pg.locator('.panel[data-panel=widget] iframe').first
+        ifr.scroll_into_view_if_needed(); pg.wait_for_timeout(1500)
+        bb = ifr.bounding_box(); x = bb["x"] + bb["width"] / 2
+        pg.mouse.move(x, bb["y"] + 120); pg.mouse.down(); pg.mouse.move(x, bb["y"] + 30, steps=8); pg.wait_for_timeout(300); pg.mouse.up(); pg.wait_for_timeout(2500)
+        w1 = work_state(pg)
+        check("a drag in the view calls set_params and the work records it as the person's edit (one revision)", w1["drive"] > 5 and w1["rev"] == w0["rev"] + 1, {"before": w0, "after": w1})
+        b.close()
+finally:
+    srv.terminate()
+res = {"ok": ok, "steps": steps}
+print(json.dumps(res, indent=1, ensure_ascii=False))
+if out: Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False))
+sys.exit(0 if ok else 1)

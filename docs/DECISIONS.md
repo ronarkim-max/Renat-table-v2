@@ -1840,3 +1840,33 @@ Everything else was blocked by the opaque-origin sandbox and `default-src 'none'
 Evidence `evidence/widget-guard-2026-12-16/guard-workspace-window.json`.
 
 **Not yet run:** the launcher itself on the PC, with Edge and the profile directory. It is in the owner checks (it opens a window on the desktop).
+
+### V2-IMPL-101 (2026-12-16) — Module views speak MCP Apps: a view written for any MCP Apps host runs in Table
+
+**Survey (19:28 directive: absorb what exists).** MCP Apps (`io.modelcontextprotocol/ui`, SEP-1865) is the open standard for interactive UI from tools. Spec 2026-01-26 is stable and was folded into the MCP 2026-07-28 release; it was co-developed with the MCP-UI and Apps SDK maintainers. Its design matches the one Table arrived at for widgets: HTML in a sandboxed iframe, JSON-RPC 2.0 over postMessage, CSP declared by the resource, auditable messages. The SDK is `@modelcontextprotocol/ext-apps` (MIT); models and tools already write views for it. Keeping a private dialect would have been reinventing a solved thing and closing Table to those views.
+
+**Choice.** The widget host speaks the MCP Apps dialect beside the original small one (ready/state/set). There is no new layer: the same frame, rules and commit. The mapping:
+- the node is the view's "tool";
+- `ui/initialize` → host info, a dark theme, inline display only, and the tool `set_params` (an input schema built from the bound parameters' ranges);
+- `ui/notifications/initialized` → `tool-input` (the bound values) and `tool-result` (`structuredContent`: values with range and protection, plus the declared outputs);
+- `tools/call set_params` → the same check as before. The person's hand must be in the frame, the parameters must be declared and numeric, values are clamped and must not be protected, and writes are coalesced at 150 ms. Otherwise the call returns a JSON-RPC error the SDK hands to the page.
+
+Other requests are answered or refused, never ignored silently:
+- `tools/list` and `ping` are answered;
+- `size-changed` sets the frame height (60–600 px);
+- `ui/request-display-mode` answers inline;
+- `ui/open-link` and `ui/message` are refused (no outside network; a view does not speak in the conversation);
+- `ui/update-model-context` is accepted and kept nowhere yet.
+
+Table's gesture hold has a namespaced notification, `renat/notifications/gesture`. A page may now be up to 1 MB, so it can bundle the SDK (542 KB).
+
+**Check.** `scripts/trials/mcp-app-widget.ts` writes the fold's transfer-curve view as an MCP Apps author would: the SDK's `App`, `ontoolresult`, `callServerTool`, bundled with esbuild, nothing Table-specific. `scripts/verify-mcp-app-ui.py` (real Chrome) passes:
+- the SDK's handshake completes and the view draws `drive 1.00` from the tool result;
+- with no hand in the view the call fails with "not now: the person's hand is not in this view", an undeclared tool fails, and nothing changes;
+- a drag calls `set_params`, and drive goes from 1 to 15.97 in one revision.
+
+The original dialect and the red team still pass (`verify-widget-guard-ui.py`, `verify-panels-ui.py`, `verify-make-hybrid-ui.py`). Evidence `evidence/mcp-apps-2026-12-16/mcp-app-ui.json`.
+
+**For RENAT AI.** A model that can write an MCP App can now write a Table control. It needs no Table-specific UI dialect, only the node's parameters as the tool's schema. The view written by the development session here is marked as such (`origin: ai:dev-session`). What RENAT AI itself writes must be evaluated separately (V2-IMPL-102 prepares that).
+
+**Next.** Table as an MCP Apps *host* for whole tools (RENAT AI's own tool views) through the same frame. The web-host sandbox proxy (a second origin) would make `allow-same-origin` pages possible; Table does not need it while pages run opaque.

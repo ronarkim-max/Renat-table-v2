@@ -21,6 +21,7 @@
     "versions": "node scripts/versions.ts"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@types/node": "^24.0.0",
     "@types/three": "0.187.0",
     "esbuild": "0.28.2",

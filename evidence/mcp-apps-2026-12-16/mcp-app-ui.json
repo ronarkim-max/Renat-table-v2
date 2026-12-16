@@ -1,0 +1,32 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the SDK's handshake completes and the view draws the node's values from the tool result",
+   "passed": true,
+   "detail": "drive 1.00"
+  },
+  {
+   "step": "without the person's hand the call is refused (an error the SDK hands the page) and nothing changes; an undeclared tool is refused",
+   "passed": true,
+   "detail": {
+    "idle": "error: not now: the person's hand is not in this view",
+    "other_tool": "error: only set_params is offered here"
+   }
+  },
+  {
+   "step": "a drag in the view calls set_params and the work records it as the person's edit (one revision)",
+   "passed": true,
+   "detail": {
+    "before": {
+     "rev": 4,
+     "drive": 1
+    },
+    "after": {
+     "rev": 5,
+     "drive": 15.9688
+    }
+   }
+  }
+ ]
+}
