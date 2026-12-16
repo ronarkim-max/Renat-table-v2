@@ -1,0 +1,57 @@
+{
+ "discover_ms": 61,
+ "shown": {
+  "k": 9,
+  "c": 0.3,
+  "b": 60
+ },
+ "found": {
+  "k": 9.363,
+  "c": 0.338,
+  "b": 43.824
+ },
+ "terms": [
+  [
+   "r.y"
+  ],
+  [
+   "1.0",
+   "r.x",
+   "r.y",
+   "r.x * r.x * r.x"
+  ]
+ ],
+ "heldout_rollout_error": 0.3065,
+ "found_law_4th_crossing_s": {
+  "pull_0_1": 3.583,
+  "pull_0_6": 2.633
+ },
+ "material_4th_crossing_s": {
+  "pull_0_1": 3.633,
+  "pull_0_6": 2.417
+ },
+ "before": {
+  "failed": [],
+  "jelly_4th_crossing_s": 2.633,
+  "pitch_hz": {
+   "min": 220,
+   "max": 390
+  },
+  "pitch_follows_law": 0.981,
+  "glass_field_mean_range": 0.6267,
+  "glass_frames": 480
+ },
+ "edit": "stiffening halved in both texts",
+ "after": {
+  "failed": [],
+  "jelly_4th_crossing_s": 3.033,
+  "pitch_hz": {
+   "min": 220,
+   "max": 400
+  },
+  "pitch_follows_law": 0.983,
+  "glass_field_mean_range": 0.6273,
+  "glass_frames": 480
+ }
+}
+ok 3e991cc5ddec51ab9f4f7801adef2bdb6a592fcfdfb776af79bdb45e23a09fc3

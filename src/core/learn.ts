@@ -275,17 +275,20 @@ export type Dynamics = { law: string; flow: string; r0: [number, number, number]
  * signal — readable (its terms) and editable (its numbers).
  *   state: 1–3 channels (r.x, r.y, r.z), inputs: up to 4 (s1..s4), rate in steps per second.
  */
-export function discoverDynamics(d: { state: number[][]; inputs?: number[][]; rate: number; degree?: 1 | 2 }): Dynamics {
+export function discoverDynamics(d: { state: number[][]; inputs?: number[][]; rate: number; degree?: 1 | 2 | 3 }): Dynamics {
   const X = d.state, U = d.inputs ?? [], m = X.length, n = X[0]!.length, dt = 1 / d.rate, cut = Math.floor(n * 0.75)
   const R = ['r.x', 'r.y', 'r.z'], Sn = ['s1', 's2', 's3', 's4']
   // the library, as columns over time and as law text
   const lib: { name: string; col: (i: number) => number }[] = [{ name: '1.0', col: () => 1 }]
   for (let j = 0; j < m; j++) lib.push({ name: R[j]!, col: i => X[j]![i]! })
   for (let q = 0; q < U.length; q++) lib.push({ name: Sn[q]!, col: i => U[q]![i]! })
-  if ((d.degree ?? 2) === 2) {
+  if ((d.degree ?? 2) >= 2) {
     for (let j = 0; j < m; j++) for (let k = j; k < m; k++) lib.push({ name: `${R[j]} * ${R[k]}`, col: i => X[j]![i]! * X[k]![i]! })
     for (let j = 0; j < m; j++) for (let q = 0; q < U.length; q++) lib.push({ name: `${R[j]} * ${Sn[q]}`, col: i => X[j]![i]! * U[q]![i]! })
   }
+  // degree 3: the cubic terms — a stiffening or softening spring (Duffing), a self-limiting oscillation (van der Pol)
+  if (d.degree === 3) for (let j = 0; j < m; j++) for (let k = j; k < m; k++) for (let l = k; l < m; l++)
+    lib.push({ name: `${R[j]} * ${R[k]} * ${R[l]}`, col: i => X[j]![i]! * X[k]![i]! * X[l]![i]! })
   const L = lib.length
   // integral form over windows of w steps (trapezoid), on the training part
   const w = Math.max(2, Math.round(0.1 * d.rate)), rows: number[][] = [], rhs: number[][] = Array.from({ length: m }, () => [])

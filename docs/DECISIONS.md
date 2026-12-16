@@ -1527,3 +1527,38 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   words differently waits as an offer beside the law instead of replacing it; a cut-in during the deeper work still
   lands nothing. (Mock model run; the AI side decides *when* to offer — what Table guarantees is that an offer cannot
   change the work.)
+
+### V2-IMPL-90 (2026-12-16) — A material shown by hand becomes one law that glass, light and sound obey
+- The person's example: show the motion of a material that does not exist, and the work should find its law and
+  carry it into light, space and sound. `scripts/trials/shown-material.ts` does that end to end.
+  - The hand pulls an invisible jelly aside and releases it. Only the hand's position is seen, through the tracker.
+  - The jelly stiffens: the further it is pulled, the faster it wobbles.
+- **The law is found, not fitted to a template.**
+  - The library of `discoverDynamics` now goes to degree 3 (cubic terms: stiffening or softening springs,
+    self-limiting oscillations).
+  - From position alone (velocity read from it), the sparse law comes out as x' = v and v' = −k·x − c·v − b·x³.
+  - Unit test without the tracker: k 9.2 / c 0.31 / b 52, shown 9 / 0.3 / 60. Through the tracker's smoothing:
+    9.4 / 0.34 / 44.
+  - Found in 40–70 ms.
+  - The found law also predicts what it never saw: pulled twice as far as shown, it swings as fast as the material
+    would (the test checks this).
+- **One text, every medium, through the same graph.**
+  - The found flow lives on every point of a glass body (`mesh_view` bodies=field, transmission 1, ior 1.45). Each
+    point starts pulled by its height, so the top swings faster than the bottom. The stiffening is a twist of timing
+    across the form, and light refracts through the changing shape.
+  - The same law runs in a law node whose stretch drives a voice. The voice's pitch follows the law at r = 0.98
+    (zero-crossing pitch per 50 ms against 220·(1+1.5|x|)).
+- **Measured character.**
+  - 4th zero crossing for a big pull (0.6) vs a small one (0.1): found law 2.63 s vs 3.58 s; the material itself
+    2.42 s vs 3.63 s.
+  - The law node in the work gives 2.633 s, identical to the found law's own rollout.
+- **One edit, every medium.** The person halves the stiffening coefficient in the text (both the law and the flow,
+  one commit).
+  - The jelly's 4th crossing moves from 2.63 s to 3.03 s, and the voice follows (r = 0.98).
+  - Nothing else was touched.
+- Not yet:
+  - the optical change is measured as the field the glass carries, not as rendered refraction (that needs the GPU
+    film path);
+  - b is under-estimated through the tracker's smoothing (44 vs 60);
+  - the material does not yet push other matter in a world (Two Hands has that path for hands; joining them is
+    next).

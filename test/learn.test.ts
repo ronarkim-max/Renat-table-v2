@@ -143,3 +143,29 @@ test('a law of change from a shown motion: a hand spiralling out is found as rot
   const maxd = Math.max(...out.slice(0, 120).map((v, i) => Math.abs(v - D.rollout[0]![i + 1]!)))
   assert.ok(maxd < 1e-3, `law node vs rollout ${maxd}`)
 })
+
+test('a stiffening material shown by its motion: position alone, the cubic spring is found (degree 3) and predicts a bigger swing it never saw', async () => {
+  const { discoverDynamics } = await import('../src/core/learn.ts')
+  // x'' = −k x − c x' − b x³ (k 9, c 0.3, b 60): a jelly that wobbles at 3 rad/s small and much faster when pushed far
+  const k = 9, c = 0.3, b = 60, rate = 60, n = 10 * rate, dt = 1 / rate, sub = 20
+  const show = (x0: number) => { let x = x0, v = 0; const xs: number[] = [], vs: number[] = []
+    for (let i = 0; i < n; i++) { xs.push(x); vs.push(v); for (let s = 0; s < sub; s++) { const h = dt / sub, a = (p: number, q: number) => -k * p - c * q - b * p ** 3
+      const mx = x + 0.5 * h * v, mv = v + 0.5 * h * a(x, v); x += h * mv; v += h * a(mx, mv) } } return { xs, vs } }
+  let seed = 3; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const { xs } = show(0.3)
+  const seen = xs.map(x => x + (rnd() - 0.5) * 0.002)
+  // the velocity is not shown: it is read from the positions (central difference)
+  const vs = seen.map((_, i) => (seen[Math.min(i + 1, n - 1)]! - seen[Math.max(i - 1, 0)]!) / ((Math.min(i + 1, n - 1) - Math.max(i - 1, 0)) * dt))
+  const D = discoverDynamics({ state: [seen, vs], rate, degree: 3 })
+  const cx = (j: number, t: string) => { const q = D.terms[j]!.indexOf(t); return q < 0 ? 0 : D.coef[j]![q]! }
+  if (process.env['SHOW']) console.log(JSON.stringify({ terms: D.terms, coef: D.coef, heldout: D.heldout }))
+  assert.ok(Math.abs(cx(0, 'r.y') - 1) < 0.1, `x' = v: ${cx(0, 'r.y')}`)
+  assert.ok(Math.abs(cx(1, 'r.x') + k) < 1.5, `spring ${cx(1, 'r.x')}`)
+  assert.ok(Math.abs(cx(1, 'r.x * r.x * r.x') + b) < 15, `stiffening ${cx(1, 'r.x * r.x * r.x')}`)
+  // the found law, pushed twice as far as anything shown, swings as fast as the material would
+  const big = show(0.6).xs, cross = (a: number[]) => a.slice(1).filter((v, i) => Math.sign(v) !== Math.sign(a[i]!)).length
+  let x = 0.6, v = 0; const law: number[] = []
+  for (let i = 0; i < n; i++) { law.push(x); for (let s = 0; s < 20; s++) { const h = dt / 20, a = (p: number, q: number) => cx(1, 'r.x') * p + cx(1, 'r.y') * q + cx(1, 'r.x * r.x * r.x') * p ** 3
+    const mx = x + 0.5 * h * v, mv = v + 0.5 * h * a(x, v); x += h * mv; v += h * a(mx, mv) } }
+  assert.ok(Math.abs(cross(law.slice(0, 120)) - cross(big.slice(0, 120))) <= 1, `zero crossings in 2 s: law ${cross(law.slice(0, 120))} vs material ${cross(big.slice(0, 120))}`)
+})
