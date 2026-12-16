@@ -936,3 +936,61 @@ mod state_in_surfaces {
         assert!(compile("l", Ty::V3).is_err());
     }
 }
+
+// ---------------------------------------------------------------- laws over signals (V2-IMPL-77)
+
+/// A law over signals (the `law` node): the same language as forms, colours and motions, run once per sample with a
+/// state of its own. Each step reads `p` = (s1, s2, s3), `s` = (s1, s2, s3, s4), `t` (seconds), `r` = its state
+/// before, `n` = 0, and the law's value becomes the state (a vec3 law: the whole state; a number: r.x, the rest
+/// kept). Out: r.x and r.y per step. Memory, hysteresis, oscillation, any nonlinear map: one expression. This one
+/// function runs in the batch engine (native) and in the browser's audio thread (the same code as WebAssembly):
+/// the same bits in both.
+pub fn compile_law(src: &str) -> Result<Expr, CompileError> {
+    let e = compile(src, Ty::V3).or_else(|_| compile(src, Ty::F))?;
+    let mut bad = false;
+    walk(&e.root, &mut |n| if let Node::Var(Var::L) = n { bad = true });
+    if bad { return Err(CompileError { at: 0, message: "a law over signals has no neighbours (l)".into() }) }
+    Ok(e)
+}
+/// `n` steps: `s` holds 4 signals per step, `k0` the first step's index, `rate` steps per second; `r` the state (read
+/// and written); `out` 2 values per step (r.x, r.y). Non-finite values become 0 in the state (a law never poisons
+/// the graph downstream; the step is still counted).
+pub fn run_law(e: &Expr, s: &[f32], n: usize, k0: f64, rate: f64, r: &mut [f32; 3], out: &mut [f32]) {
+    for k in 0..n {
+        let sv = [s[4 * k], s[4 * k + 1], s[4 * k + 2], s[4 * k + 3]];
+        let t = ((k0 + k as f64) / rate) as f32;
+        let v = e.eval(&Inputs { p: [sv[0], sv[1], sv[2]], n: [0.0; 3], t, s: sv, r: *r, l: [0.0; 3] });
+        match v { Val::V(a) => *r = a, Val::F(x) => r[0] = x }
+        for q in r.iter_mut() { if !q.is_finite() { *q = 0.0 } }
+        out[2 * k] = r[0]; out[2 * k + 1] = r[1];
+    }
+}
+
+#[cfg(test)]
+mod law_tests {
+    use super::*;
+    #[test]
+    fn laws_over_signals_have_memory_and_state() {
+        // a smoothing with hysteresis: follows s1 slowly, faster when it rises (a law, not a mapping)
+        let e = compile_law("r.x + (s1 - r.x) * (0.05 + 0.3 * step(r.x, s1))").unwrap();
+        let mut r = [0.0f32; 3]; let mut out = vec![0.0f32; 2 * 4];
+        let s = [1.0, 0., 0., 0., 1.0, 0., 0., 0., 0.0, 0., 0., 0., 0.0, 0., 0., 0.];
+        run_law(&e, &s, 4, 0.0, 100.0, &mut r, &mut out);
+        assert!((out[0] - 0.35).abs() < 1e-6 && (out[2] - 0.5775).abs() < 1e-5, "{out:?}");
+        assert!(out[4] < out[2] && out[4] > out[2] * 0.9, "falls slowly: {out:?}");
+        // an oscillator in the state (rotation of r.xy by s1 radians per step): the law is the instrument
+        let o = compile_law("vec3(r.x * cos(s1) - r.y * sin(s1), r.x * sin(s1) + r.y * cos(s1), 0.0)").unwrap();
+        let mut r = [1.0f32, 0.0, 0.0]; let mut out = vec![0.0f32; 2 * 100];
+        let s: Vec<f32> = (0..100).flat_map(|_| [0.1f32, 0., 0., 0.]).collect();
+        run_law(&o, &s, 100, 0.0, 48000.0, &mut r, &mut out);
+        let a = (out[198] * out[198] + out[199] * out[199]).sqrt();
+        assert!((a - 1.0).abs() < 1e-3 && (out[198] - (10.0f32).cos()).abs() < 1e-3, "{a} {}", out[198]);
+        // a scalar law keeps the rest of the state; time is the step's own; l is refused; a blow-up becomes 0
+        let c = compile_law("t").unwrap(); let mut r = [0.0f32, 7.0, 0.0]; let mut out = vec![0.0f32; 4];
+        run_law(&c, &[0.0; 8], 2, 48.0, 48.0, &mut r, &mut out);
+        assert_eq!(out, vec![1.0, 7.0, 1.0 + 1.0 / 48.0, 7.0]);
+        assert!(compile_law("l.x").is_err());
+        let b = compile_law("r.x * 1e30 + 1e30").unwrap(); let mut r = [1e30f32, 0.0, 0.0]; let mut out = vec![0.0f32; 2];
+        run_law(&b, &[0.0; 4], 1, 0.0, 1.0, &mut r, &mut out); assert_eq!(out[0], 0.0);
+    }
+}

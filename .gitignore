@@ -5,4 +5,5 @@ node_modules/
 /.work/
 /rust/target/
 /rust/renat-fmath/target/
+/rust/renat-law/target/
 /scripts/windows/fmath.wasm
