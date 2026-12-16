@@ -199,7 +199,13 @@ async function refresh() {
     // meshes come once in a table; outputs refer to them
     for (const n of Object.values<any>(r.nodes ?? {})) for (const [k, o] of Object.entries<any>(n.outputs ?? {})) if (o?.kind === 'mesh' && o.ref !== undefined) n.outputs[k] = { kind: 'mesh', ...r.meshes[o.ref] }
     if (r.hash === view!.head.hash || !render) render = r
-    if (r.hash === view!.head.hash) { render = r; drawStage(); drawGraph(); drawInspector() }
+    if (r.hash === view!.head.hash) {
+      render = r
+      const mk = (window as any).__renatMark as ((w: string, ms?: number) => void) | undefined
+      let t = performance.now(); drawStage(); if (mk) { mk('draw stage (lanes)', performance.now() - t); t = performance.now() }
+      drawGraph(); if (mk) { mk('draw graph', performance.now() - t); t = performance.now() }
+      void drawInspector(); if (mk) mk('draw inspector', performance.now() - t)
+    }
   } finally {
     refreshing = false
     if (again) { again = false; refresh() }
@@ -1738,6 +1744,10 @@ function audibleTime(ctx: AudioContext): number {
 
 /** Each display frame: the playhead and the live views show the moment being heard, not the newest block. */
 function liveFrame() {
+  const t0 = performance.now()
+  try { liveFrameBody() } finally { const d = performance.now() - t0; if (d > 30) (window as any).__renatMark?.('live frame (views at the sound time)', d) }
+}
+function liveFrameBody() {
   live.frame = 0
   if (!audio || !view) return
   if (live.values && !seekingAudio) {

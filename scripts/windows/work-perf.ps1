@@ -19,6 +19,8 @@ $hold = 'C:\Users\User\AI-Work\renat-pc\gpu-hold.ps1'; $held = $false
   Push-Location rust; cargo build --release --quiet 2>&1 | Select-Object -Last 3; Pop-Location
   node $Trial $work 2>&1 | Select-Object -Last 2
   if (Test-Path $hold) { & powershell -NoProfile -ExecutionPolicy Bypass -File $hold acquire -WaitMinutes 5 -FreeMiB 3000; "gpu-hold acquire exit: $LASTEXITCODE"; $script:held = ($LASTEXITCODE -eq 0) }
+  # no hold, no run: the GPU is the AI team's while their job runs (measuring beside it would also be wrong)
+  if ((Test-Path $hold) -and -not $script:held) { 'not measured: the GPU hold was not given (an AI job is running); try later'; return }
   $si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/server.ts `"$work`" --port 0"
   $si.WorkingDirectory = $repo; $si.RedirectStandardOutput = $true; $si.UseShellExecute = $false; $si.CreateNoWindow = $true
   $srv = [System.Diagnostics.Process]::Start($si)
