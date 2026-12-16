@@ -1703,6 +1703,18 @@ export class Session extends EventEmitter {
       try {
         const o = this.proposalOps(p, entry, { connect: opts.connect, params: opts.params, surface: false })
         nodeId = o.nodeId
+        // an effect (audio in and out) is heard *in place* in the copy: what went from its source to a speaker now goes
+        // through it (V2-IMPL-96: the room could be measured but not heard while the speaker's input was taken)
+        const audioIn = p.manifest.ports.find(q => q.direction === 'in' && q.time_domain === 'audio')
+        const audioOut = p.manifest.ports.find(q => q.direction === 'out' && q.time_domain === 'audio')
+        const src = o.ops.find((op: any) => op.op === 'connect' && op.edge?.to?.node === nodeId && op.edge?.to?.port === audioIn?.id) as any
+        if (opts.connect && audioIn && audioOut && src) {
+          for (const e of Object.values(content.edges)) {
+            const to = content.nodes[e.to.node]
+            if (e.from.node === src.edge.from.node && e.from.port === src.edge.from.port && to && reg.get(to.module)?.manifest.module.id === 'renat.prim.audio_out')
+              o.ops.push({ op: 'disconnect', id: e.id } as Op, { op: 'connect', edge: { id: `${e.id}__try`, from: { node: nodeId, port: audioOut.id }, to: e.to } } as Op)
+          }
+        }
         // trying is not applying: the copy may go where the person's protections would stop an agent's command
         const unprotect: Op[] = Object.entries(content.nodes).filter(([, n]) => n.protected.length).map(([nid]) => ({ op: 'setProtected', node: nid, params: [] }) as Op)
         next = applyOps(content, [...unprotect, ...o.ops], reg, 'human').next

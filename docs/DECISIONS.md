@@ -1595,8 +1595,9 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - Times from start: validated 2.7 s, first preview 4.1 s, usable in the work 5.4 s, reopened 6.9 s. Table was not
     rebuilt or restarted.
 - Gaps found, kept open:
-  - the preview measures the new node's own output, but cannot put it on the speaker while the speaker's input is
-    taken (needs a merge in the preview copy);
+  - preview on the speaker: fixed the same day. An effect proposal (audio in and out) is now heard *in place* in
+    the preview copy: what went from its source to a speaker goes through it. The room preview's speaker:
+    silent blocks 0.22 → 0 (the tail fills the gaps), loudness −48.1 → −47.8 LUFS. The work does not change;
   - the UI is the derived controls (sliders) — no floor plan yet (Generative UI, next);
   - Windows: built the same day (`734da84`). WSL's Python (the Table venv there) installs into the Windows folder
     that WSL sees under /mnt, and the same folder is mounted for the worker. On the owner's PC: six 1.17.0 (MIT)

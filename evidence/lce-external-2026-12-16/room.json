@@ -1,12 +1,12 @@
 {
  "intelligence": "development session (search, choice, adapter); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen",
  "times_s": {
-  "work_ready": 0.25,
-  "dependencies_ready": 0.25,
-  "validated": 2.66,
-  "first_preview": 4.14,
-  "usable_in_work": 5.47,
-  "reopened": 8.54
+  "work_ready": 0.24,
+  "dependencies_ready": 0.24,
+  "validated": 2.86,
+  "first_preview": 4.34,
+  "usable_in_work": 5.67,
+  "reopened": 8.76
  },
  "dependencies": {
   "packages": [
@@ -27,7 +27,7 @@
  "validated": {
   "conformance": "passed",
   "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
-  "validate_ms": 1409
+  "validate_ms": 1465
  },
  "preview": {
   "ok": true,
@@ -35,6 +35,12 @@
   "node_outputs": [
    "out",
    "ir"
+  ],
+  "speaker_lufs_now": -48.09,
+  "speaker_lufs_with_room": -47.75,
+  "speaker_silent_blocks": [
+   0.216,
+   0
   ]
  },
  "original_rt60_s": 0.209,

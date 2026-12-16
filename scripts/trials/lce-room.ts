@@ -218,7 +218,7 @@ console.log(JSON.stringify({
   intelligence: 'development session (search, choice, adapter); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen',
   times_s: T, dependencies: { packages: deps.packages, megabytes: +(deps.bytes / 1e6).toFixed(1), cached: deps.cached },
   validated: { conformance: p.evidence.conformance ? 'passed' : null, isolation: p.evidence.isolation, validate_ms: p.evidence.validate_ms },
-  preview: trial ? { ok: trial.ok, error: trial.error ?? null, node_outputs: trial.outputs ? Object.keys(trial.outputs) : null } : null,
+  preview: trial ? { ok: trial.ok, error: trial.error ?? null, node_outputs: trial.outputs ? Object.keys(trial.outputs) : null, speaker_lufs_now: trial.speaker?.now?.integrated_lufs ?? null, speaker_lufs_with_room: trial.speaker?.with_proposal?.integrated_lufs ?? null, speaker_silent_blocks: [trial.speaker?.now?.silent_blocks, trial.speaker?.with_proposal?.silent_blocks] } : null,
   original_rt60_s: +orig.rt60.toFixed(3), work_rt60_s: rtWork, after_softer_walls_rt60_s: rtSoft, dry_peak: Math.max(...Array.from(dry.slice(0, 2000)).map(Math.abs)).toFixed(3),
   realtime, reopened, panels: panels.map(p => ({ kind: p.kind, title: p.title })),
 }, null, 1))
