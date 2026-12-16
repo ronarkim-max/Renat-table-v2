@@ -79,7 +79,7 @@ const man = {
 }
 writeFileSync(join(mdir, 'module.py'), CODE); writeFileSync(join(mdir, 'module.json'), JSON.stringify(man, null, 1))
 writeFileSync(join(mdir, 'fixture.json'), JSON.stringify({ id: 'test.fold_mcp_view', cases: [{ id: 'bounded', params: {}, n: 256, rate_hz: 48000, expect: { out: [{ check: 'finite' }] } }] }))
-writeFileSync(join(mdir, 'surface.json'), JSON.stringify({ catalog: 'renat.panels/0.1', panels: [{ kind: 'widget', title: OWN ? '생성된 조작 화면' : '접힘 곡선 (MCP Apps SDK로 쓴 화면)', file: 'curve.html', binds: OWN ? ['drive', 'mix'] : ['drive'], reads: ['out'] }] }))
+writeFileSync(join(mdir, 'surface.json'), JSON.stringify({ catalog: 'renat.panels/0.1', panels: [{ kind: 'widget', title: OWN ? '생성된 조작 화면' : '접힘 곡선 (MCP Apps SDK로 쓴 화면)', file: 'curve.html', binds: OWN ? ['drive', 'mix'] : ['drive'], ...(process.env.VIEW_SDK ? { sdk: 'mcp-apps' } : {}), reads: ['out'] }] }))
 writeFileSync(join(mdir, 'curve.html'), VIEW)
 execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'contracts/lce-01/tools'))}); import lce_conformance as c; c.seal(${JSON.stringify(mdir)})`])
 const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json', 'curve.html'].map(n => [n, readFileSync(join(mdir, n), 'utf8')]))

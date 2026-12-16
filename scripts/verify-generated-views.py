@@ -1,6 +1,8 @@
 """Controls written by a model, measured in the real page (real Chrome): do they work in Table?
 
-    python scripts/verify-generated-views.py <dir with view-*.html> [--origin ai:renat] [--chrome PATH] [--out e.json]
+    python scripts/verify-generated-views.py <dir with view-*.html> [--origin ai:renat] [--sdk] [--chrome PATH] [--out e.json]
+
+--sdk: the views are written against Table's copy of the MCP Apps SDK (window.McpApps; panel sdk "mcp-apps")
 
 For each page: the fold module of scripts/trials/mcp-app-widget.ts carries it (bound to drive and mix) and is
 proposed under --origin, so the capability report keeps it apart. In the page, measured from the outside only:
@@ -25,7 +27,7 @@ results = []
 for page in pages:
     r = {"page": page.name, "chars": len(page.read_text(encoding="utf-8"))}
     work = Path(tempfile.mkdtemp(prefix="renat-genview-")) / "w"
-    made = subprocess.run(["node", str(ROOT / "scripts/trials/mcp-app-widget.ts"), str(work)], env={**os.environ, "VIEW_HTML": str(page), "VIEW_ORIGIN": origin}, capture_output=True, text=True)
+    made = subprocess.run(["node", str(ROOT / "scripts/trials/mcp-app-widget.ts"), str(work)], env={**os.environ, "VIEW_HTML": str(page), "VIEW_ORIGIN": origin, **({"VIEW_SDK": "1"} if "--sdk" in sys.argv else {})}, capture_output=True, text=True)
     r["accepted"] = made.returncode == 0
     if not r["accepted"]:
         r["why"] = (made.stdout + made.stderr)[-300:]; results.append(r); continue
@@ -36,6 +38,8 @@ for page in pages:
             b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
             pg = b.new_page(viewport={"width": 1500, "height": 950})
             errs = []
+            pg.on("console", lambda m: errs.append(m.text[:120]) if m.type == "error" else None)
+            pg.on("pageerror", lambda e: errs.append("ERR " + str(e)[:120]))
             pg.add_init_script(TAP)
             pg.goto(launch); pg.wait_for_selector("#layout", timeout=10000); pg.wait_for_timeout(1500)
             state = lambda: pg.evaluate("async () => { const w = await (await fetch('/api/work')).json(); return { rev: w.head.revision, drive: w.content.nodes.fx.params.drive, mix: w.content.nodes.fx.params.mix } }")
@@ -44,10 +48,6 @@ for page in pages:
             node = next(gn.nth(i) for i in range(gn.count()) if gn.nth(i).locator("text").first.text_content() == "Fold")
             node.locator("rect").first.click(position={"x": 40, "y": 12}); pg.wait_for_timeout(5000)
             fr = next((f for f in pg.frames if f != pg.main_frame and not f.is_detached()), None)
-            if fr: fr.on("console", lambda m: errs.append(m.text[:120]) if m.type == "error" else None)
-            rpc = pg.evaluate("window.__rpc")
-            r["handshake"] = "ui/initialize" in rpc and "ui/notifications/initialized" in rpc
-            r["methods"] = sorted(set(rpc))
             if fr:
                 r["drawn"] = fr.evaluate("""() => { const c = document.querySelector('canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
                   const seen = new Set(); for (let i = 0; i < d.length; i += 4 * 97) seen.add(d[i] + ',' + d[i + 1] + ',' + d[i + 2] + ',' + d[i + 3]); return seen.size > 1 }""")
@@ -66,6 +66,9 @@ for page in pages:
                 r["works_by_hand"] = (w1["drive"] != w0["drive"] or w1["mix"] != w0["mix"]) and w1["rev"] == w0["rev"] + 1
                 r["values"] = {"before": w0, "after": w1}
                 r["in_range"] = 0 <= w1["drive"] <= 20 and 0 <= w1["mix"] <= 1
+            rpc = pg.evaluate("window.__rpc")  # everything the page sent, read after the drag
+            r["handshake"] = "ui/initialize" in rpc and "ui/notifications/initialized" in rpc
+            r["methods"] = sorted(set(rpc))
             r["page_errors"] = errs[:5]
             b.close()
     except Exception as e:

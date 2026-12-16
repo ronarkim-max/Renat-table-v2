@@ -2,7 +2,7 @@
   "name": "renat-table-v2",
   "private": true,
   "version": "0.1.0",
-  "description": "Renat Table V2 — AI-native independent creative execution and editing environment",
+  "description": "Renat Table V2 \u2014 AI-native independent creative execution and editing environment",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -21,7 +21,6 @@
     "versions": "node scripts/versions.ts"
   },
   "devDependencies": {
-    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@types/node": "^24.0.0",
     "@types/three": "0.187.0",
     "esbuild": "0.28.2",
@@ -36,6 +35,7 @@
     "oidn-webgpu": "0.7.1",
     "three": "0.187.0",
     "three-gpu-pathtracer": "0.0.31",
-    "three-mesh-bvh": "0.10.1"
+    "three-mesh-bvh": "0.10.1",
+    "@modelcontextprotocol/ext-apps": "^2.0.4"
   }
 }

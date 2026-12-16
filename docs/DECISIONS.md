@@ -1909,3 +1909,20 @@ The original dialect and the red team still pass (`verify-widget-guard-ui.py`, `
 **Not changed, on purpose.** Halving the pebble hull's points (96 → 32) makes the steps 1.8× faster (1091 → 623 ms) but changes the stones' shapes, so it is a fidelity question to settle with the person, not a free win. CCD costs almost nothing here (1068 ms without it). Jolt's thread pool and Rapier's parallel build would use the PC's cores; both are candidates, but their determinism across thread counts must be shown first.
 
 **Also (V2-IMPL-102's sibling, same day).** The render view no longer carries bulk values (39.7 → 8.1 MB for this work). `#perf` runs record long tasks, GPU pipeline compiles, the redraw after a render and long live frames on one clock. The PC run of that timeline waits for the GPU hold: AI jobs held it all evening, and the one run that went ahead without the hold is discarded (work-perf now refuses to run without it and always releases).
+
+### V2-IMPL-104 (2026-12-16) — Views may lean on Table's copy of the MCP Apps SDK; model-written views measured apart
+
+**Need.** The first measurement of views written by RENAT AI's model went into the AI team's record (private repo, `research/table/view-maker-2026-12-16`). It found that the protocol's handshake, not the drawing, is what the model gets wrong.
+
+**Choice.** A widget panel may say `sdk: "mcp-apps"`. Table then inlines its own copy of the official SDK (`@modelcontextprotocol/ext-apps`, MIT, built with the page into `dist/ui/mcp-apps-sdk.js`) as `window.McpApps` before the view's script. The view writes `new McpApps.App(…)`, `ontoolresult` and `callServerTool`, and the handshake is the SDK's. The rules are unchanged: same frame, guard and hand rule. The package is now a runtime dependency.
+
+**Two bugs found on the way, both in the frame's lifecycle.**
+- A frame appended before its document was set loaded twice and was taken for a navigation, so it was stopped.
+- The listener-removal watch could fire before the frame was in the page.
+
+Now a frame joins the page only with its document set, and the watch starts from then.
+
+**Check.**
+- `scripts/verify-generated-views.py --sdk` on a small control page using the shared SDK: accepted, handshake, drawn, shows values, works by hand (drive 1 → 16, one revision).
+- The red team, the panels and the SDK-bundled view still pass.
+- `verify-generated-views.py` measures any directory of model-written pages under its own origin, from the outside only.

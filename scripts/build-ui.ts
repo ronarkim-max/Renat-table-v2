@@ -14,6 +14,12 @@ await build({ entryPoints: [path(new URL('../src/ui/voice-worker.ts', import.met
 await build({ entryPoints: [path(new URL('../src/ui/voice-tap.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('voice-tap.js', out)), logLevel: 'warning' })
 await build({ entryPoints: [path(new URL('../src/ui/seek-worker.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('seek-worker.js', out)), logLevel: 'warning' })
 await build({ entryPoints: [path(new URL('../src/ui/gpu-bench.ts', import.meta.url))], bundle: true, format: 'esm', target: 'es2022', outfile: path(new URL('gpu-bench.js', out)), logLevel: 'warning', plugins: [vendorPatches()] })
+// the MCP Apps SDK (@modelcontextprotocol/ext-apps, MIT) for module views that ask for it (panel sdk: "mcp-apps"):
+// inlined into such a view's frame as the global McpApps, so a view need not carry its own copy (V2-IMPL-104)
+{
+  const r = await build({ stdin: { contents: "export * from '@modelcontextprotocol/ext-apps/app-with-deps'", resolveDir: path(new URL('..', import.meta.url)), loader: 'js' }, bundle: true, format: 'iife', globalName: 'McpApps', target: 'es2022', minify: true, write: false, logLevel: 'warning' })
+  writeFileSync(new URL('mcp-apps-sdk.js', out), r.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script'))
+}
 for (const f of ['index.html', 'style.css', 'gpu-bench.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
 // hand tracking (MediaPipe, Apache-2.0): its WASM runtime from the pinned package and the model from assets/mediapipe
 // (sha256 checked), served with the page — nothing is fetched from elsewhere while working

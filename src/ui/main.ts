@@ -2255,7 +2255,10 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
     const p = document.createElement('p'); p.className = 'quiet'; p.textContent = '이 조작 화면은 자기 틀 밖으로 나가려 해서 멈췄습니다(이 작업 동안). 모듈의 값은 그대로입니다.'
     box.append(p); return box
   }
-  f.srcdoc = csp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark"><style>html,body{background:transparent}</style>' + noRtc + (pn.html ?? '')
+  const head = csp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark"><style>html,body{background:transparent}</style>' + noRtc
+  // a view that asks for the MCP Apps SDK gets Table's copy inlined (window.McpApps), before its own script
+  // (the frame joins the page only with its document set: a load before it would read as a navigation)
+  const ready: Promise<void> = pn.sdk === 'mcp-apps' ? mcpAppsSdk().then(sdk => { f.srcdoc = head + `<script>${sdk}</script>` + (pn.html ?? '') }) : Promise.resolve(void (f.srcdoc = head + (pn.html ?? '')))
   // the page may not leave its frame: a second load is a navigation (meta refresh, location): the frame is stopped
   let loads = 0
   f.addEventListener('load', () => {
@@ -2352,8 +2355,8 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
   window.addEventListener('message', onMsg)
   // the frame leaves with its panel: the listener goes when the frame is no longer in the page
   const gone = new MutationObserver(() => { if (!f.isConnected) { window.removeEventListener('message', onMsg); gone.disconnect() } })
-  gone.observe(document.body, { childList: true, subtree: true })
-  box.append(f)
+  const watch = () => gone.observe(document.body, { childList: true, subtree: true })   // from when the frame is in the page
+  if (pn.sdk === 'mcp-apps') void ready.then(() => { box.append(f); watch() }); else { box.append(f); watch() }
   return box
 }
 
@@ -2634,6 +2637,9 @@ function drawPanels(root: HTMLElement) {
   }
 }
 
+/** the MCP Apps SDK served with the page (scripts/build-ui.ts), fetched once */
+let sdkText: Promise<string> | null = null
+const mcpAppsSdk = () => (sdkText ??= fetch('mcp-apps-sdk.js').then(r => (r.ok ? r.text() : '')))
 /** a module's page is mid-gesture (it said so): the inspector waits, so the frame is not rebuilt under the hand */
 let widgetGesture = 0, inspectorWaiting = false
 /** module pages that tried to navigate their frame: stopped for this session */

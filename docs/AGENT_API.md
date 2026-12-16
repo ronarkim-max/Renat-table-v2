@@ -138,7 +138,7 @@ Table에 없는 창작 기능은 모듈 묶음으로 제안한다(`POST /api/pro
     - `reads:[출력 포트…]`를 선언하면 자기 노드의 signal 출력만 읽기 전용으로 받는다: `{type:'outputs', duration_s, outputs:{id:{length,min,max,lo[],hi[],last}}}` (렌더가 올 때마다).
     - 끌기 중에는 `{type:'gesture', active:true}`, 놓으면 `active:false`를 보낸다. 그동안 검사기는 다시 그리지 않는다(최대 10초).
     - 값을 바꾸려면 `{type:'set', values}`를 보낸다. 사람의 손이 틀 안에 있을 때(틀이 포커스를 가질 때)만 읽고, 150 ms마다 한 편집으로 모아 쓴다.
-    - MCP Apps(`io.modelcontextprotocol/ui`, 2026-01-26) 방식으로도 말할 수 있다: `ui/initialize` → `ui/notifications/initialized` 후 `tool-input`/`tool-result`를 받고, `tools/call`의 `set_params {values}`로 값을 바꾼다(같은 규칙). 공식 SDK(`@modelcontextprotocol/ext-apps`)로 쓴 화면이 그대로 돈다. 끌기 붙잡기는 `renat/notifications/gesture {active}`.
+    - MCP Apps(`io.modelcontextprotocol/ui`, 2026-01-26) 방식으로도 말할 수 있다: `ui/initialize` → `ui/notifications/initialized` 후 `tool-input`/`tool-result`를 받고, `tools/call`의 `set_params {values}`로 값을 바꾼다(같은 규칙). 공식 SDK(`@modelcontextprotocol/ext-apps`)로 쓴 화면이 그대로 돈다. 패널에 `sdk: "mcp-apps"`를 쓰면 Table이 가진 SDK가 `window.McpApps`로 먼저 실린다(화면에 SDK를 넣지 않아도 됨). 끌기 붙잡기는 `renat/notifications/gesture {active}`.
     - 틀이 자기 자신을 다른 곳으로 이동시키면 그 자리에서 멈추고 이 작업 동안 다시 열지 않는다. WebRTC는 쓸 수 없다. Table은 선언한 파라미터만, 유한한 숫자만, 범위 안으로 잘라서, 보호되지 않은 것만 사람의 커밋으로 받는다.
 - **실시간:** Python은 일괄 렌더로 돈다. 오디오 스레드에서 들려야 하는 것은 두 가지 방법이 있다.
   - Faust나 식 언어 텍스트로 넣는다.
