@@ -106,6 +106,8 @@ input[type=range] { accent-color: var(--color-signal); }
 .gnode text.sub { fill: var(--dim); font-size: 11px; }
 .gnode { cursor: move; }
 .gnode text.pname { font-size: 9.5px; fill: var(--dim); }
+.gnode text.pmore { font-size: 10px; fill: var(--color-text-secondary); cursor: pointer; }
+.gnode text.pmore:hover { fill: var(--color-text); text-decoration: underline; }
 .port { fill: var(--raise); stroke: var(--dim); cursor: crosshair; }
 .port.out { fill: var(--signal); stroke: none; }
 .port.static { fill: var(--human); }

@@ -2581,8 +2581,9 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     }
     commit(out.length ? `${c.label} 구간 ${out.map(fmtR).join('; ')}` : `${c.label} 구간 해제`, [{ op: 'setRegions', node, param: c.id, regions: out }])
   }
-  if (!rel.disabled) tools.append(rel)
-  if (!reg.disabled) tools.append(reg)
+  // a tool that cannot apply now stays, greyed, with its reason in the tooltip: the person learns it exists (as a
+  // disabled menu item teaches more than a missing one)
+  tools.append(rel, reg)
   row.append(label, numIn, tools)
   // the curve over time: shown when the parameter has ranges, or opened with 곡선
   if (!reg.disabled && view) {
@@ -2922,6 +2923,24 @@ async function drawInspector() {
 // ---------------------------------------------------------------- structure graph
 const NW = 168, NH = 46
 function portY(i: number) { return 14 + i * 13 }
+/** A node with many ports on a side shows, until it is selected or opened, only the ports in use and a "+N" row:
+ *  a mesh view with twenty-five inputs was the tallest thing in the graph and hid the structure around it. Nothing is
+ *  lost: selecting the node, pressing "+N" or bringing a wire over it shows every port (Blender hides unused sockets
+ *  the same way, by choice; here it is by default only past MANY_PORTS). */
+const MANY_PORTS = 8
+const openNodes = new Set<string>(), wireOpened = new Set<string>()
+function shownPorts(id: string, dir: 'in' | 'out') {
+  const s = view!.surfaces[id]
+  const all = (dir === 'in' ? s?.inputs : s?.outputs) ?? []
+  if (all.length <= MANY_PORTS || selected === id || openNodes.has(id) || wireOpened.has(id)) return { ports: all, hidden: 0 }
+  const used = new Set(Object.values(view!.content.edges).filter(e => dir === 'in' ? e.to.node === id : e.from.node === id).map(e => dir === 'in' ? e.to.port : e.from.port))
+  const ports = all.filter(p => used.has(p.id))
+  return { ports, hidden: all.length - ports.length }
+}
+function nodeH(id: string) {
+  const i = shownPorts(id, 'in'), o = shownPorts(id, 'out')
+  return Math.max(NH, 10 + Math.max(i.ports.length + (i.hidden ? 1 : 0), o.ports.length + (o.hidden ? 1 : 0)) * 13 + 8)
+}
 
 function drawGraph() {
   loopNodes = loopOf(selectedEdge)
@@ -2933,14 +2952,13 @@ function drawGraph() {
   {
     const ns0 = Object.values(view.content.nodes)
     const w = ns0.length ? Math.max(...ns0.map(n => n.at.x)) + NW + 40 : 0
-    const h = ns0.length ? Math.max(...ns0.map(n => n.at.y + Math.max(NH, 10 + Math.max(view!.surfaces[n.id]?.inputs.length ?? 0, view!.surfaces[n.id]?.outputs.length ?? 0) * 13 + 8))) + 40 : 0
+    const h = ns0.length ? Math.max(...ns0.map(n => n.at.y + nodeH(n.id))) + 40 : 0
     svg.setAttribute('width', String(Math.max(w, 1))); svg.setAttribute('height', String(Math.max(h, 1)))
   }
   const surf = view.surfaces
   const pos = (id: string) => view!.content.nodes[id]!.at
   const pt = (node: string, port: string, dir: 'in' | 'out') => {
-    const s = surf[node]!
-    const list = dir === 'in' ? s.inputs : s.outputs
+    const list = shownPorts(node, dir).ports
     const i = Math.max(0, list.findIndex(p => p.id === port))
     const p = pos(node)
     return { x: p.x + (dir === 'in' ? 0 : NW), y: p.y + portY(i) }
@@ -2950,7 +2968,7 @@ function drawGraph() {
     const a = pt(e.from.node, e.from.port, 'out'), b = pt(e.to.node, e.to.port, 'in')
     // a wire that runs backwards (a feedback loop, usually) would hide behind its own nodes: route it underneath
     const back = b.x < a.x + 20
-    const nh = (id: string) => Math.max(NH, 10 + Math.max(surf[id]!.inputs.length, surf[id]!.outputs.length) * 13 + 8)
+    const nh = nodeH
     const bot = back ? Math.max(pos(e.from.node).y + nh(e.from.node), pos(e.to.node).y + nh(e.to.node)) + 22 : 0
     const d = back
       ? `M${a.x},${a.y} C${a.x + 50},${a.y} ${a.x + 50},${bot} ${a.x},${bot} L${b.x},${bot} C${b.x - 50},${bot} ${b.x - 50},${b.y} ${b.x},${b.y}`
@@ -2981,7 +2999,8 @@ function drawGraph() {
     g.dataset['node'] = n.id
     g.setAttribute('class', `gnode${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${agentAt?.nodes?.includes(n.id) ? ' agentfocus' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
-    const h = Math.max(NH, 10 + Math.max(s?.inputs.length ?? 0, s?.outputs.length ?? 0) * 13 + 8)
+    const h = nodeH(n.id)
+    const shIn = shownPorts(n.id, 'in'), shOut = shownPorts(n.id, 'out')
     const r = document.createElementNS(ns, 'rect')
     r.setAttribute('width', String(NW)); r.setAttribute('height', String(h)); r.setAttribute('rx', '8')
     // with many inputs (a mixer) or several outputs (value + gate) the dots alone don't say which is which: name them
@@ -3002,8 +3021,18 @@ function drawGraph() {
       if (id.length > 8) { const tt = document.createElementNS(ns, 'title'); tt.textContent = id; l.append(tt) }
       g.append(l)
     }
-    s?.inputs.forEach((p, i) => { if (nameIns) portName(9, i, p.label ?? p.id, false); g.append(portDot(ns, 0, portY(i), 'in', n.id, p)) })
-    s?.outputs.forEach((p, i) => { if (nameOuts) portName(NW - 9, i, p.id, true); g.append(portDot(ns, NW, portY(i), 'out', n.id, p)) })
+    shIn.ports.forEach((p, i) => { if (nameIns) portName(9, i, p.label ?? p.id, false); g.append(portDot(ns, 0, portY(i), 'in', n.id, p)) })
+    shOut.ports.forEach((p, i) => { if (nameOuts) portName(NW - 9, i, p.id, true); g.append(portDot(ns, NW, portY(i), 'out', n.id, p)) })
+    for (const [sh, x, end] of [[shIn, 9, false], [shOut, NW - 9, true]] as const) {
+      if (!sh.hidden) continue
+      const more = document.createElementNS(ns, 'text')
+      more.setAttribute('x', String(x)); more.setAttribute('y', String(portY(sh.ports.length) + 3)); more.setAttribute('class', 'pmore')
+      if (end) more.setAttribute('text-anchor', 'end')
+      more.textContent = `+${sh.hidden}`
+      const tt = document.createElementNS(ns, 'title'); tt.textContent = `쓰지 않는 포트 ${sh.hidden}개. 누르면 모두 보입니다`; more.append(tt)
+      more.addEventListener('pointerdown', ev => { ev.stopPropagation(); openNodes.add(n.id); drawGraph() })
+      g.append(more)
+    }
     // drag to move (layout is part of the work: an undoable, coalesced command)
     g.addEventListener('pointerdown', ev => {
       if ((ev.target as Element).classList.contains('port')) return
@@ -3300,14 +3329,20 @@ function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: stri
       ev.preventDefault()
       wireFrom = { node, port: p.id }
       const svg = $('graph') as unknown as SVGSVGElement
-      const wire = svg.querySelector('.wire')!
       const box = svg.getBoundingClientRect()
       const a = { x: view!.content.nodes[node]!.at.x + x, y: view!.content.nodes[node]!.at.y + y }
-      const move = (e: PointerEvent) => wire.setAttribute('d', `M${a.x},${a.y} L${e.clientX - box.left},${e.clientY - box.top}`)
+      const move = (e: PointerEvent) => {
+        // a node with hidden ports opens under a wire being brought to it (the graph is redrawn, so find the line again)
+        const over = (document.elementFromPoint(e.clientX, e.clientY) as Element | null)?.closest('g.gnode') as SVGGElement | null
+        const id = over?.dataset['node']
+        if (id && id !== node && shownPorts(id, 'in').hidden) { wireOpened.add(id); drawGraph() }
+        svg.querySelector('.wire')?.setAttribute('d', `M${a.x},${a.y} L${e.clientX - box.left},${e.clientY - box.top}`)
+      }
       const up = (e: PointerEvent) => {
         window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
-        wire.setAttribute('d', '')
-        if (e.type === 'pointercancel') { wireFrom = null; return }
+        svg.querySelector('.wire')?.setAttribute('d', '')
+        const reclose = wireOpened.size > 0
+        if (e.type === 'pointercancel') { wireFrom = null; wireOpened.clear(); if (reclose) drawGraph(); return }
         // the input under the pointer, even under an existing wire's wide hit area (an occupied input is often covered
         // by the very wire it takes: a drop there used to do nothing, silently)
         const target = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.hasAttribute('data-port')) ?? null
@@ -3316,6 +3351,7 @@ function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: stri
           void connectWire(wireFrom, { node: tnode, port: tport })
         }
         wireFrom = null
+        wireOpened.clear(); if (reclose) drawGraph()
       }
       // on the window, not the svg: a release over anything laid over the graph (or after a redraw mid-drag) used to be lost
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
