@@ -1992,3 +1992,17 @@ Checks: `npm run check` 379 pass. `npm run verify:ui`: 38 checks; the new compac
 - An English UI. The page is Korean; module names are English. A full string table is a separate piece of work.
 - Keyboard-only wiring in the graph. Act text and the palette cover it today.
 - Motion design beyond the existing transitions.
+
+### V2-IMPL-108 (2026-12-16) — English, as a layer the person chooses
+
+The page is written in Korean, and Korean stays the default. The checks drive it by its Korean words, and the owner works in Korean. English is now one choice away: `?lang=en`, or "English" in the palette (⌘/Ctrl+K). The choice is remembered in this browser and survives the launch link's redirect.
+
+- **How.** `src/ui/i18n.ts` is one table, from Korean string to English, plus a few patterns for sentences built with values ("7개 노드 · …", port lines, mesh info). In English, it replaces whole known strings in text, titles, placeholders and labels, now and in everything drawn later (a MutationObserver). Korean pays nothing: no observer runs. The source text is never edited to suit the layer, and a missing word is one line to add.
+- **The work's own text is never touched.** Textareas (Act, code) and the work's names, labels and module names are left alone.
+- **Checks.**
+  - `test/i18n.test.ts`: every Korean string of the page shell (text, title, placeholder, aria-label) has its English, so a new button without one fails. The patterns are checked too.
+  - `scripts/verify-language-ui.py`: in real Chrome, Korean by default and English when chosen, hints included. Editing works in English. The choice is remembered, and the palette switches back.
+- **Not yet in English.**
+  - Sentences built in code that have no entry: toasts with values, some inspector sections, the side panel's dynamic lines. They show in Korean.
+  - Module and port names, which are English already.
+  - The coverage grows by adding lines to the table; the test lists what the shell lacks.

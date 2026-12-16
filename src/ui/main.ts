@@ -14,6 +14,8 @@ import { StudioRenderer } from './studio.ts'
 import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
 import { openPalette, buttonsAsItems, type PaletteItem } from './palette.ts'
+import { startLang, setLang } from './i18n.ts'
+const LANG = startLang()   // Korean by default; English on the person's choice (V2-IMPL-108)
 import { frameVariables, mcpStyleVariables, viewBaseCss } from './tokens.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc, SurfaceControl } from '../core/types.ts'
 
@@ -3898,6 +3900,9 @@ function paletteItems(): PaletteItem[] {
   for (const o of [...pal.options]) if (o.value) items.push({ id: `add:${o.value}`, group: '노드 추가', label: o.textContent ?? o.value, hint: where,
     run: () => { pal.value = o.value; ($('add') as HTMLButtonElement).click() } })
   for (const [id, n] of Object.entries(view?.content.nodes ?? {})) items.push({ id: `node:${id}`, group: '노드 고르기', label: n.label || id, hint: id, run: () => { select(id); drawGraph() } })
+  items.push(LANG === 'en'
+    ? { id: 'lang:ko', group: 'Language', label: '한국어', hint: 'Korean', run: () => setLang('ko') }
+    : { id: 'lang:en', group: '언어', label: 'English', hint: '영어로 보기', run: () => setLang('en') })
   for (const h of document.querySelectorAll<HTMLElement>('.side h2')) items.push({ id: `go:${h.textContent}`, group: '보기', label: h.textContent ?? '', run: () => h.scrollIntoView({ block: 'start', behavior: 'smooth' }) })
   return items
 }

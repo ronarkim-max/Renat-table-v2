@@ -184,7 +184,9 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
             launchKeys.delete(k)
             const sid = randomBytes(24).toString('base64url')
             humanSessions.set(sid, Date.now())
-            res.writeHead(303, { location: '/', 'set-cookie': `renat_h=${sid}; HttpOnly; SameSite=Strict; Path=/`, 'cache-control': 'no-store' })
+            // (the page's language choice survives the launch hop; nothing else in the query does)
+            const lang = url.searchParams.get('lang'), to = lang === 'en' || lang === 'ko' ? `/?lang=${lang}` : '/'
+            res.writeHead(303, { location: to, 'set-cookie': `renat_h=${sid}; HttpOnly; SameSite=Strict; Path=/`, 'cache-control': 'no-store' })
             return res.end()
           }
           if (!isHuman) { res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Open the launch link printed by the Renat Table host.') }
