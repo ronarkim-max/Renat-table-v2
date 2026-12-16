@@ -7,7 +7,7 @@ import { vendorPatches } from './vendor-patches.ts'
 const path = (u: URL) => fileURLToPath(u) // URL.pathname is /C:/... on Windows
 const out = new URL('../dist/ui/', import.meta.url)
 mkdirSync(out, { recursive: true })
-await build({ entryPoints: [path(new URL('../src/ui/main.ts', import.meta.url))], bundle: true, format: 'esm', target: 'es2022', outfile: path(new URL('app.js', out)), sourcemap: true, minify: false, logLevel: 'warning', plugins: [vendorPatches()] })
+await build({ entryPoints: [path(new URL('../src/ui/main.ts', import.meta.url))], bundle: true, format: 'esm', target: 'es2022', outfile: path(new URL('app.js', out)), sourcemap: true, minify: true, logLevel: 'warning', plugins: [vendorPatches()] })
 await build({ entryPoints: [path(new URL('../src/ui/audio-worklet.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('worklet.js', out)), logLevel: 'warning' })
 await build({ entryPoints: [path(new URL('../src/ui/hand-worker.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('hand-worker.js', out)), logLevel: 'warning', plugins: [vendorPatches()] })
 await build({ entryPoints: [path(new URL('../src/ui/voice-worker.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('voice-worker.js', out)), logLevel: 'warning' })
@@ -19,6 +19,16 @@ await build({ entryPoints: [path(new URL('../src/ui/gpu-bench.ts', import.meta.u
 {
   const r = await build({ stdin: { contents: "export * from '@modelcontextprotocol/ext-apps/app-with-deps'", resolveDir: path(new URL('..', import.meta.url)), loader: 'js' }, bundle: true, format: 'iife', globalName: 'McpApps', target: 'es2022', minify: true, write: false, logLevel: 'warning' })
   writeFileSync(new URL('mcp-apps-sdk.js', out), r.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script'))
+}
+// the design tokens as CSS (src/ui/tokens.json, one source with the style variables module views receive)
+writeFileSync(new URL('tokens.css', out), (await import('../src/ui/tokens.ts')).tokenCss())
+// the type: Pretendard Variable (OFL-1.1), its dynamic subsets (each range loads only when a page shows it)
+{
+  const pd = new URL('../node_modules/pretendard/dist/web/variable/', import.meta.url)
+  mkdirSync(new URL('fonts/', out), { recursive: true })
+  cpSync(new URL('pretendardvariable-dynamic-subset.css', pd), new URL('fonts/pretendardvariable-dynamic-subset.css', out))
+  cpSync(new URL('woff2-dynamic-subset/', pd), new URL('fonts/woff2-dynamic-subset/', out), { recursive: true })
+  cpSync(new URL('../node_modules/pretendard/dist/LICENSE.txt', import.meta.url), new URL('fonts/LICENSE-Pretendard.txt', out))
 }
 for (const f of ['index.html', 'style.css', 'gpu-bench.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
 // hand tracking (MediaPipe, Apache-2.0): its WASM runtime from the pinned package and the model from assets/mediapipe

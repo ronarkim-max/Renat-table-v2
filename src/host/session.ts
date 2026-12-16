@@ -420,6 +420,9 @@ export class Session extends EventEmitter {
       hash: e.manifest.module.hash, id: e.manifest.module.id, version: e.manifest.module.version,
       title: e.manifest.module.title ?? e.manifest.module.id, runtime: e.manifest.source.runtime,
       capabilities: e.manifest.capabilities, trust: e.manifest.rights.trust,
+      // its ports, so the page can wire a new node in where the person is working (insert after the selected node)
+      ins: e.manifest.ports.filter(q => q.direction === 'in').map(q => ({ id: q.id, type: q.type, optional: Boolean((q as { optional?: boolean }).optional) })),
+      outs: e.manifest.ports.filter(q => q.direction === 'out').map(q => ({ id: q.id, type: q.type })),
     }))
     return { head, content, surfaces, palette, issues: this.store.issues(), history: this.store.history(), pending: this.store.pending(), recovered: this.store.recovered, ai: Boolean(process.env.RENAT_AI_URL) }
   }

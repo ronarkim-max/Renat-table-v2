@@ -13,6 +13,8 @@ import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
 import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
+import { openPalette, buttonsAsItems, type PaletteItem } from './palette.ts'
+import { frameVariables, mcpStyleVariables, viewBaseCss } from './tokens.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc, SurfaceControl } from '../core/types.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -21,7 +23,7 @@ interface View {
   head: WorkHead
   content: WorkContent
   surfaces: Record<string, NodeSurface>
-  palette: { hash: string; id: string; version: string; title: string; runtime: string; trust: string }[]
+  palette: { hash: string; id: string; version: string; title: string; runtime: string; trust: string; ins?: { id: string; type: string; optional: boolean }[]; outs?: { id: string; type: string }[] }[]
   issues: { errors: { code: string; message: string; at?: string }[]; warnings: { code: string; message: string; at?: string }[] }
   history: { undo: { label: string; origin: string; first: number; last: number }[]; redo: { label: string; origin: string }[] }
   /** conflict-pending candidates (store.ts): AI changes kept, not applied, until a human decides */
@@ -2255,7 +2257,11 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
     const p = document.createElement('p'); p.className = 'quiet'; p.textContent = '이 조작 화면은 자기 틀 밖으로 나가려 해서 멈췄습니다(이 작업 동안). 모듈의 값은 그대로입니다.'
     box.append(p); return box
   }
-  const head = csp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark"><style>html,body{background:transparent}</style>' + noRtc
+  // Table's design tokens in the frame (as MCP Apps style variables, under their standard names and Table's own) and
+  // a base style in Table's type and shapes: a view looks like Table unless it chooses otherwise
+  const vars = Object.entries(frameVariables()).map(([k, v]) => `${k}:${v}`).join(';')
+  const head = csp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark">' +
+    `<style>:root{${vars}}${viewBaseCss()}</style>` + noRtc
   // a view that asks for the MCP Apps SDK gets Table's copy inlined (window.McpApps), before its own script
   // (the frame joins the page only with its document set: a load before it would read as a navigation)
   const ready: Promise<void> = pn.sdk === 'mcp-apps' ? mcpAppsSdk().then(sdk => { f.srcdoc = head + `<script>${sdk}</script>` + (pn.html ?? '') }) : Promise.resolve(void (f.srcdoc = head + (pn.html ?? '')))
@@ -2316,7 +2322,7 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
         const w = f.getBoundingClientRect().width
         return reply({ protocolVersion: '2026-01-26', hostInfo: { name: 'RENAT Table', version: '2' },
           hostCapabilities: { serverTools: {}, logging: {}, sandbox: { permissions: {}, csp: {} } },
-          hostContext: { toolInfo: { id: node, tool: toolSchema }, theme: 'dark', displayMode: 'inline', availableDisplayModes: ['inline'],
+          hostContext: { toolInfo: { id: node, tool: toolSchema }, theme: 'dark', styles: { variables: mcpStyleVariables() }, displayMode: 'inline', availableDisplayModes: ['inline'],
             containerDimensions: { width: Math.round(w), maxHeight: 600 }, locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             platform: 'web', deviceCapabilities: { touch: navigator.maxTouchPoints > 0, hover: matchMedia('(hover: hover)').matches } } })
       }
@@ -3243,7 +3249,13 @@ function defaultDelay(from: { node: string; port: string }): { n: number; rate: 
 async function connectWire(from: { node: string; port: string }, to: { node: string; port: string }, delay?: number) {
   if (!view) return
   const replace = Object.values(view.content.edges).filter(x => x.to.node === to.node && x.to.port === to.port)
-  const ops: Op[] = [...replace.map(x => ({ op: 'disconnect' as const, id: x.id })),
+  // the domain follows the signal: wiring sound into a node that runs at either rate (a filter, a delay…) makes it run
+  // at audio rate, as writing the same wire in Act does — not a refusal in the language of rates
+  const fromAudio = view.content.nodes[from.node]?.domain === 'audio' || view.surfaces[from.node]?.outputs.find(o => o.id === from.port)?.domain === 'audio'
+  const tNode = view.content.nodes[to.node]
+  const poly = (h?: string) => !!h && (view!.palette.find(x => x.hash === h) as { capabilities?: string[] } | undefined)?.capabilities?.includes('signal.domain-polymorphic')
+  const lift: Op[] = fromAudio && tNode && tNode.domain !== 'audio' && poly(tNode.module) ? [{ op: 'setDomain', node: to.node, domain: 'audio' } as Op] : []
+  const ops: Op[] = [...lift, ...replace.map(x => ({ op: 'disconnect' as const, id: x.id })),
     { op: 'connect', edge: { id: `e${Date.now().toString(36)}`, from, to, ...(delay ? { delay } : {}) } }]
   const label = `연결 ${from.node}.${from.port} → ${to.node}.${to.port}${delay ? ` (지연 ${delay})` : ''}`
   const r = await api('/api/commit', { commandId: cid(), expectedRevision: view.head.revision, expectedHash: view.head.hash, origin: 'human', label, ops })
@@ -3262,8 +3274,12 @@ function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: stri
   c.setAttribute('class', `port ${dir}${p.domain === 'static' ? ' static' : ''}`)
   const t = document.createElementNS(ns, 'title'); t.textContent = `${p.id}: ${p.type} [${p.unit}] ${portDomain(node, p)}`; c.append(t)
   if (dir === 'out') {
+    c.setAttribute('data-out-port', p.id)   // (for finding it; a wire is dropped only on inputs: data-port)
     c.addEventListener('pointerdown', ev => {
       ev.stopPropagation()
+      // no native drag or text selection from here: a selection left by an earlier gesture made the browser start its own
+      // drag-and-drop on the second wire and cancel the pointer (pointercancel), so the drop never came
+      ev.preventDefault()
       wireFrom = { node, port: p.id }
       const svg = $('graph') as unknown as SVGSVGElement
       const wire = svg.querySelector('.wire')!
@@ -3271,16 +3287,20 @@ function portDot(ns: string, x: number, y: number, dir: 'in' | 'out', node: stri
       const a = { x: view!.content.nodes[node]!.at.x + x, y: view!.content.nodes[node]!.at.y + y }
       const move = (e: PointerEvent) => wire.setAttribute('d', `M${a.x},${a.y} L${e.clientX - box.left},${e.clientY - box.top}`)
       const up = (e: PointerEvent) => {
-        svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up)
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
         wire.setAttribute('d', '')
-        const target = (document.elementFromPoint(e.clientX, e.clientY) as Element | null)
+        if (e.type === 'pointercancel') { wireFrom = null; return }
+        // the input under the pointer, even under an existing wire's wide hit area (an occupied input is often covered
+        // by the very wire it takes: a drop there used to do nothing, silently)
+        const target = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.hasAttribute('data-port')) ?? null
         const tnode = target?.getAttribute('data-node'), tport = target?.getAttribute('data-port')
         if (wireFrom && tnode && tport) {
           void connectWire(wireFrom, { node: tnode, port: tport })
         }
         wireFrom = null
       }
-      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up)
+      // on the window, not the svg: a release over anything laid over the graph (or after a redraw mid-drag) used to be lost
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
     })
   } else {
     c.setAttribute('data-node', node)
@@ -3584,8 +3604,24 @@ $('add').onclick = async () => {
   const n = Object.keys(view.content.nodes).length
   const ops: Op[] = []
   if (!view.content.modules[hash]) ops.push({ op: 'pinModule', pin: { id: m.id, version: m.version, hash, runtime: m.runtime as any } })
-  ops.push({ op: 'addNode', node: { id, module: hash, label: m.title, params: {}, seed: 0, protected: [], state: null, at: { x: 40 + (n % 5) * 200, y: 30 + Math.floor(n / 5) * 90 } } })
-  if (await commit(`${m.title} 추가`, ops)) select(id)
+  // with a node selected, the new one goes in after it, in its signal path (one undo takes both back): the selected
+  // node's first output of a type the new node takes feeds it, and whatever that output fed is fed by the new node
+  // instead, as inserting an operator on a wire does in node tools. Without a fit, it is only added.
+  const after = selected ? view.content.nodes[selected] : undefined
+  const outP = after ? view.surfaces[after.id]?.outputs.find(o => m.ins?.some(i => i.type === o.type)) : undefined
+  const inP = outP ? (m.ins?.find(i => i.type === outP.type && !i.optional) ?? m.ins?.find(i => i.type === outP.type)) : undefined
+  const myOut = outP ? m.outs?.find(o => o.type === outP.type) : undefined
+  const at = after && outP ? { x: after.at.x + 220, y: after.at.y + 40 } : { x: 40 + (n % 5) * 200, y: 30 + Math.floor(n / 5) * 90 }
+  const audio = !!(after && outP && (after.domain === 'audio' || outP.domain === 'audio') && (m as { capabilities?: string[] }).capabilities?.includes('signal.domain-polymorphic'))
+  ops.push({ op: 'addNode', node: { id, module: hash, label: m.title, params: {}, seed: 0, protected: [], state: null, at, ...(audio ? { domain: 'audio' as const } : {}) } })
+  let how = ''
+  if (after && outP && inP) {
+    const fed = Object.values(view.content.edges).filter(e => e.from.node === after.id && e.from.port === outP.id)
+    if (myOut) for (const e of fed) ops.push({ op: 'disconnect', id: e.id }, { op: 'connect', edge: { id: `${e.id}_via_${id}`, from: { node: id, port: myOut.id }, to: e.to, ...(e.delay ? { delay: e.delay } : {}) } })
+    ops.push({ op: 'connect', edge: { id: `${after.id}_${outP.id}_${id}`, from: { node: after.id, port: outP.id }, to: { node: id, port: inP.id } } })
+    how = ` (${after.label || after.id} 뒤에 이어 넣음)`
+  }
+  if (await commit(`${m.title} 추가${how}`, ops)) select(id)
 }
 async function historyMove(direction: 'undo' | 'redo') {
   if (!await flushControls() || !view) return
@@ -3797,7 +3833,24 @@ $('intent').addEventListener('submit', async e => {
   if (r.ok === false || r.status >= 400) toast(refusal(r, 'RENAT AI에 전달하지 못했습니다'), true)
   else { toast('RENAT AI가 연구를 시작했습니다. 제안이 오면 오른쪽에 표시됩니다.'); input.value = '' }
 })
+/** everything the workspace can do, for the command palette (Ctrl/⌘+K): the page's buttons, adding any module,
+ * choosing any node, and going to any panel */
+function paletteItems(): PaletteItem[] {
+  const groupOf = (b: HTMLElement) => (b.closest('.tgroup') as HTMLElement | null)?.getAttribute('aria-label')
+    ?? (b.closest('#inspector') ? (view?.content.nodes[selected ?? '']?.label ?? '노드') : b.closest('.side') ? '작품' : b.closest('.structure') ? '구조' : b.closest('.deck') ? '재생' : '작업')
+  const items = buttonsAsItems(document, groupOf)
+  const pal = $('palette') as HTMLSelectElement
+  const where = selected && view?.content.nodes[selected] ? `고른 노드(${view.content.nodes[selected]!.label || selected}) 뒤 신호 길에 이어 넣습니다` : '구조에 새 노드로 넣습니다'
+  for (const o of [...pal.options]) if (o.value) items.push({ id: `add:${o.value}`, group: '노드 추가', label: o.textContent ?? o.value, hint: where,
+    run: () => { pal.value = o.value; ($('add') as HTMLButtonElement).click() } })
+  for (const [id, n] of Object.entries(view?.content.nodes ?? {})) items.push({ id: `node:${id}`, group: '노드 고르기', label: n.label || id, hint: id, run: () => { select(id); drawGraph() } })
+  for (const h of document.querySelectorAll<HTMLElement>('.side h2')) items.push({ id: `go:${h.textContent}`, group: '보기', label: h.textContent ?? '', run: () => h.scrollIntoView({ block: 'start', behavior: 'smooth' }) })
+  return items
+}
+$('find').onclick = () => openPalette(paletteItems)
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $('find').querySelector('kbd')!.textContent = '⌘K'
 window.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(paletteItems); return }
   const typing = (e.target as HTMLElement).matches('input, select, textarea')
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click() }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); $('redo').click() }
