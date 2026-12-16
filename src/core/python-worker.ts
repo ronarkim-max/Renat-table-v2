@@ -13,6 +13,7 @@
  * Environment is not inherited (no secrets/tokens reach module code).
  * Resource requests are clamped to Table's ceilings, whatever the manifest asks for.
  */
+import { createHash } from 'node:crypto'
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -30,6 +31,8 @@ export const LIMITS = { wall_s: 600, cpu_s: 600, mem_mb: 8192 }
  *   system       /usr /lib* /bin /sbin /etc read-only (+ the interpreter prefix if outside /usr)
  *   /module      the module directory, read-only + noexec;  /host  the shared reference host, ditto
  *   /venv        Table's own Python environment if present ($HOME/.renat-table/py), read-only
+ *   /deps        the module's own resolved dependencies (wheels only, resolved when it was proposed), read-only;
+ *                a module puts it on sys.path itself (the shared host runs with -I)
  *   /tmp         private tmpfs, noexec;  /proc  of the new pid namespace;  /dev  null/zero/urandom
  * Not visible: the work directory and its token, $HOME, Windows drives (/mnt/c...), WSL interop
  * sockets (/run/WSL), any other process.
@@ -44,6 +47,7 @@ while [ "$1" != "--" ]; do bindro "$1" "$1"; shift; done; shift
 [ -d "$MODULE_DIR" ] || { echo "module dir missing: $MODULE_DIR" >&2; exit 3; }
 bindro "$MODULE_DIR" /module ,nosuid,nodev,noexec
 bindro "$HOST_DIR" /host ,nosuid,nodev,noexec
+[ -n "\${DEPS_DIR:-}" ] && bindro "$DEPS_DIR" /deps ,nosuid,nodev
 # interpreter: a Table-owned venv (bound at /venv) when present, else the system python3
 VENV="\${RENAT_VENV:-\${HOME:-/nonexistent}/.renat-table/py}"
 PYBIN=python3
@@ -77,6 +81,19 @@ function pythonPaths(): string[] {
   const sys = ['/usr', '/lib', '/lib64', '/bin', '/etc']
   pyPaths = all.filter(p => p.startsWith('/') && !p.startsWith('/mnt/') && !sys.some(d => p === d || p.startsWith(d + '/')) && (WSL || existsSync(p)))
   return pyPaths
+}
+
+/** Where a manifest's resolved dependencies live (content-addressed by its lock), if they were resolved. */
+export function depsDirFor(man: Manifest): string | null {
+  const lock = (man.dependencies?.lock ?? []).filter(d => !BASE_PACKAGES.has(d.name.toLowerCase()))
+  if (!lock.length) return null
+  const dir = join(depsRoot(), depsKey(lock))
+  return existsSync(join(dir, '.resolved.json')) ? dir : null
+}
+export const BASE_PACKAGES = new Set(['numpy'])
+export const depsRoot = (): string => process.env.RENAT_DEPS_ROOT ?? join(process.env.HOME ?? process.env.USERPROFILE ?? '.', '.renat-table', 'deps')
+export function depsKey(lock: { name: string; version: string }[]): string {
+  return createHash('sha256').update(JSON.stringify(lock.map(d => `${d.name.toLowerCase()}${d.version}`).sort())).digest('hex').slice(0, 24)
 }
 
 const HOST_DIR = fileURLToPath(new URL('../../contracts/lce-01/tools', import.meta.url))
@@ -120,13 +137,13 @@ export interface OpRecord { op: string | null; ok: boolean; value?: any; error?:
  * unshare+script inside WSL2; MODULE_DIR/HOST_DIR travel through WSLENV with path translation (/p),
  * nothing else of the Windows environment crosses.
  */
-export function sandboxCommand(inner: string[], moduleDir: string, limits: { mem_mb: number; cpu_s: number } | null): { cmd: string; args: string[]; env: Record<string, string> } {
+export function sandboxCommand(inner: string[], moduleDir: string, limits: { mem_mb: number; cpu_s: number } | null, depsDir?: string | null): { cmd: string; args: string[]; env: Record<string, string> } {
   const rl = limits ? [`--as=${limits.mem_mb * 1024 * 1024}`, `--cpu=${Math.ceil(limits.cpu_s)}`, '--nofile=256', '--nproc=64'] : ['--nofile=64']
   const ns = ['unshare', '--user', '--map-root-user', '--net', '--pid', '--mount', '--fork', '--kill-child',
     'sh', '-c', SANDBOX_SH, 'sandbox', ...pythonPaths(), '--', 'prlimit', ...rl, ...inner]
-  const env: Record<string, string> = { MODULE_DIR: resolve(moduleDir), HOST_DIR }
+  const env: Record<string, string> = { MODULE_DIR: resolve(moduleDir), HOST_DIR, ...(depsDir ? { DEPS_DIR: resolve(depsDir) } : {}) }
   if (WSL) {
-    Object.assign(env, { SYSTEMROOT: process.env.SYSTEMROOT ?? 'C:\\Windows', PATH: process.env.PATH ?? '', WSLENV: 'MODULE_DIR/p:HOST_DIR/p' })
+    Object.assign(env, { SYSTEMROOT: process.env.SYSTEMROOT ?? 'C:\\Windows', PATH: process.env.PATH ?? '', WSLENV: `MODULE_DIR/p:HOST_DIR/p${depsDir ? ':DEPS_DIR/p' : ''}` })
     const [cmd, ...pre] = wslPrefix()
     return { cmd: cmd!, args: [...pre, ...ns], env }
   }
@@ -212,7 +229,7 @@ export class PythonWorker {
       args = ['-I', '-B', MODHOST, '--serve']
       env = { PATH: process.env.PATH ?? '', ...(process.platform === 'win32' ? { SYSTEMROOT: process.env.SYSTEMROOT ?? '' } : {}) }
     } else {
-      ({ cmd, args, env } = sandboxCommand([SANDBOX_PYTHON, '-I', '-B', '/host/modhost.py', '--serve'], this.moduleDir, this.limits))
+      ({ cmd, args, env } = sandboxCommand([SANDBOX_PYTHON, '-I', '-B', '/host/modhost.py', '--serve'], this.moduleDir, this.limits, depsDirFor(this.man)))
     }
     // module code sees no inherited secrets; threads pinned for predictable cost
     Object.assign(env, { PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', MKL_NUM_THREADS: '1' })

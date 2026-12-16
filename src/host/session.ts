@@ -1,5 +1,6 @@
 import { learn, learnEvents, onsets, type Candidate } from '../core/learn.ts'
 import { Law } from '../core/kernels.ts'
+import { resolveDeps } from './deps.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
@@ -69,7 +70,7 @@ export interface Proposal {
   module?: { id: string; version: string; hash: string; title?: string; runtime: string; trust: string }
   manifest?: Manifest
   suggest?: ProposalInput['suggest']
-  evidence: { shared_tool?: string; conformance?: ConformanceReport; isolation?: string; validate_ms?: number }
+  evidence: { shared_tool?: string; conformance?: ConformanceReport; isolation?: string; validate_ms?: number; dependencies?: { packages: { name: string; version: string; license: string }[]; seconds: number; cached: boolean; bytes: number } }
   error?: string
   created: string
   appliedAt?: { revision: number; node: string }
@@ -1503,6 +1504,10 @@ export class Session extends EventEmitter {
       p.evidence.shared_tool = 'schema+hash ok'
       const man = verifyStored(dir)
       if (man.source.runtime !== 'python3') throw new Error(`runtime ${man.source.runtime} not executable by this Table build`)
+      // its own dependencies, resolved now (wheels only, licences read) — never while a work plays
+      const deps = await resolveDeps(man)
+      if (!deps.ok) throw new Error(`${deps.code}: ${deps.message}`)
+      if (deps.packages.length) p.evidence.dependencies = { packages: deps.packages, seconds: deps.seconds, cached: deps.cached, bytes: deps.bytes }
       const r = man.resources
       if (r.wall_s > LIMITS.wall_s || r.cpu_s > LIMITS.cpu_s || r.mem_mb > LIMITS.mem_mb) {
         throw new Error(`module asks for more than Table's limits (wall ${LIMITS.wall_s} s, cpu ${LIMITS.cpu_s} s, ${LIMITS.mem_mb} MB)`)
