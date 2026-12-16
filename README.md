@@ -13,7 +13,7 @@ npm start -- work-example                         # 터미널에 출력된 실�
 
 ## 시작
 
-**Windows:** 폴더 맨 위의 `RENAT Table 시작.cmd`를 두 번 누르면 시작 화면이 열립니다. 시작 화면에는 예제 여섯 개와 내 작품 목록, 새 작품 만들기가 있습니다. 다른 OS에서는 `npm run home`을 실행하고 출력된 링크를 엽니다. 자세한 내용은 [USABLE_RELEASE §1](docs/USABLE_RELEASE.md#1-start)에 있습니다.
+**Windows:** 폴더 맨 위의 `RENAT Table 시작.cmd`를 두 번 누르면 시작 화면이 열립니다. 시작 화면에는 예제 여섯 개와 내 작품 목록, 새 작품 만들기가 있습니다. 다른 OS에서는 `npm run home`을 실행하고 출력된 링크를 엽니다. 자세한 내용은 [USABLE_RELEASE §1](docs/USABLE_RELEASE.md#1-start)에, 화면별 사용법은 [GUIDE](docs/GUIDE.md)에 있습니다.
 개발 에이전트: [AGENTS](AGENTS.md) → [NEXT](NEXT.md). 전체 방향: [VISION](docs/VISION.md) / [ROADMAP](docs/ROADMAP.md) / [DECISIONS](docs/DECISIONS.md). main은 설계 중심이며 실제 구현 브랜치와 검증 현황은 NEXT의 링크에서 확인한다.
 
 ## 상세 문서 지도

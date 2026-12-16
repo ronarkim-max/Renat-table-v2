@@ -150,3 +150,36 @@ Run twice: on the before build (`15cc20c`, started with `start-table.ps1` from t
 **Read the results against.**
 - The automated numbers in 6.1. Where people and scripts disagree, people win.
 - Every word searched for and not found goes into the palette glossary (`ALSO` in `src/ui/palette.ts`) or into a button's name.
+
+## 7. The structure, reviewed against what a person does (12-17)
+
+The directive asks whether the present structure (graph, lanes, result, inspector, palette, AI line, text) is the right one, without assuming it is.
+
+**What a person does, and where it happens now.**
+
+| Act | Where | Since |
+|---|---|---|
+| Express an idea at once | starters in an empty work; the palette ("필터" + Enter puts it after the selection); Act text; voice; the AI line when RENAT AI is connected | 116, 106, earlier |
+| Understand structure and cause | the graph with the selected node's chain lit and the rest stepped back; the node's lanes marked; ports as a table with what each is wired to; AI changes glowing where they happen | 119, 117, 109 |
+| Explore possibilities | "값 탐색 · 영향 보기" (a value swept, its effect heard and seen); relations fixed between values; fragments | earlier |
+| Compare results | versions A/B by ear at the same point in time; captured moments | earlier |
+| Combine laws and media | wires across sound, form, motion and law; the rate follows the signal | 106 |
+| Step into the AI's work | the AI's changes glow; candidates wait when they meet protected values; "AI 멈춤"; protection per value and per node | 109, earlier |
+| Go back without cost | undo and redo; selective revert of one step; versions; starters undone in one step | earlier |
+
+**Alternatives considered.**
+- **Timeline first** (Logic, Ableton's arrangement): time is the main axis. Table's lanes already are a timeline of every output. Making the timeline the main surface would bury structure, which is what most of Table's works are about (laws, physics, cross-media wiring).
+- **One spatial canvas** (Figma, TouchDesigner's network with viewers inside the nodes): results inside the graph. It is attractive for small works. With a mesh view of 37 ports and 300 px renders it crowds the graph, and Table already has the views.
+- **Notebook** (Observable, Jupyter): text and results interleaved. Act text gives text-first editing, and a notebook would be a second canon.
+
+**Decision.** Keep one canonical work with three representations (graph, lanes and views, text), because each serves a different act. What was missing was the link between them and the right thing first in each:
+- one selection seen everywhere (V2-IMPL-119);
+- views before the forms they are made from, and steps on the way folded (117);
+- the work's own properties when nothing is selected (117);
+- the side columns folded away for focus (117).
+
+No new per-medium editor was added.
+
+**Not done.**
+- Linking the selection into the Act text (the selected node's lines) and into the views (pointing at a node's output in a studio view).
+- A side-by-side visual comparison of two versions (it is by ear today).
