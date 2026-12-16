@@ -71,7 +71,19 @@ those:
 - path-traced 720p films take about 4 s a frame (Lanterns: 22 min);
 - the co-creation model server fits beside Table on the GPU (deep answer 9.8 s).
 
-Not yet measured on this PC: the frame rate of the live 3D view with a full work and sound, and live hand tracking.
+**Measured 12-16 (`scripts/windows/work-perf.ps1`, evidence `evidence/pc-perf-2026-12-16/shown-material.log`).**
+The work was *Shown Material*: a glass body carrying a law on every point, a voice, and a world of twenty pebbles
+on a slate with its own sound (11 nodes, 68 lanes). The workspace page ran in Chrome, sound on, playing for 20 s,
+measured by the page itself.
+- **Frames:** 27.9 fps, p50 33.3 ms, p95 33.4 ms. This monitor runs at 30 Hz (IMPLEMENTATION_STATUS §3), so this
+  is the display's own pace. 28 frames late, one stall of 0.9 s.
+- **Audio:** 1 underrun of 10 ms, in the first second while starting; none during the 20 s of play. Output latency
+  46 ms.
+- **GPU:** 37–39% while playing. VRAM 2.8 GB of 6 GB, of which 2.0 GB was used before the page opened (other
+  programs).
+- **CPU:** 1–3.6 cores of 12 (page + host). **RAM:** 1.6–2.1 GB (page + host). JS heap 100 MB.
+- Not yet measured: live hand tracking on this PC, and a heavier work. The 0.9 s stall is not explained yet (it
+  looks like a first render landing).
 
 ## 6. Known limits (for the release notes; to be completed by the works in §3)
 - Owner listening, live camera and live microphone are unverified (§4).

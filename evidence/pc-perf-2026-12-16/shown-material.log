@@ -1,0 +1,42 @@
+﻿commit:
+7e9ea94
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+}
+ok 55065918039e26b943ed98759a3e288cb3dc66a4f602dd919225eeb0c6dc8b25
+acquired after 0.3 min; GPU used 2009/6144 MiB
+gpu-hold acquire exit: 0
+perf (page):
+{
+ "frames": 559,
+ "fps": 27.9,
+ "p50_ms": 33.33,
+ "p95_ms": 33.4,
+ "max_ms": 899.98,
+ "over_33ms": 28,
+ "audio_state": "running",
+ "audio_before": {
+  "underrunDuration": 0.01,
+  "underrunEvents": 1,
+  "totalDuration": 0.99642,
+  "averageLatency": 0.0456,
+  "minimumLatency": 0,
+  "maximumLatency": 0.051315
+ },
+ "audio_after": {
+  "underrunDuration": 0.01,
+  "underrunEvents": 1,
+  "totalDuration": 21.060735,
+  "averageLatency": 0.04657,
+  "minimumLatency": 0,
+  "maximumLatency": 0.051315
+ },
+ "heap_mb": 99.6,
+ "nodes": 11,
+ "lanes": 68,
+ "at": "2026-12-16T09:02:44.255Z"
+}
+samples (1 s apart: gpu %, vram MiB, cpu cores used over the second, ram MB of page + host):
+[{"t":0.5,"gpu_util":7,"vram_mib":2009,"cpu_cores":0,"ram_mb":353},{"t":1.8,"gpu_util":15,"vram_mib":2401,"cpu_cores":2.39,"ram_mb":857},{"t":3.1,"gpu_util":2,"vram_mib":2401,"cpu_cores":1.67,"ram_mb":952},{"t":4.4,"gpu_util":7,"vram_mib":2321,"cpu_cores":1.94,"ram_mb":951},{"t":5.7,"gpu_util":19,"vram_mib":2590,"cpu_cores":1.98,"ram_mb":1279},{"t":7.1,"gpu_util":7,"vram_mib":2873,"cpu_cores":3.09,"ram_mb":1741},{"t":8.5,"gpu_util":15,"vram_mib":2938,"cpu_cores":3.61,"ram_mb":1904},{"t":9.8,"gpu_util":33,"vram_mib":2909,"cpu_cores":2.77,"ram_mb":1982},{"t":11.2,"gpu_util":31,"vram_mib":2875,"cpu_cores":2.98,"ram_mb":1764},{"t":12.5,"gpu_util":37,"vram_mib":2843,"cpu_cores":3.05,"ram_mb":2128},{"t":13.9,"gpu_util":38,"vram_mib":2764,"cpu_cores":2.98,"ram_mb":1729},{"t":15.2,"gpu_util":37,"vram_mib":2764,"cpu_cores":3.55,"ram_mb":1757},{"t":16.5,"gpu_util":37,"vram_mib":2764,"cpu_cores":1.36,"ram_mb":1758},{"t":17.8,"gpu_util":36,"vram_mib":2764,"cpu_cores":0.97,"ram_mb":1768},{"t":19,"gpu_util":37,"vram_mib":2764,"cpu_cores":1.33,"ram_mb":1794},{"t":20.3,"gpu_util":39,"vram_mib":2764,"cpu_cores":1.03,"ram_mb":1800},{"t":21.6,"gpu_util":38,"vram_mib":2863,"cpu_cores":1.16,"ram_mb":1790},{"t":22.9,"gpu_util":37,"vram_mib":2863,"cpu_cores":1.02,"ram_mb":1572},{"t":24.2,"gpu_util":38,"vram_mib":2863,"cpu_cores":1.16,"ram_mb":1565},{"t":25.5,"gpu_util":39,"vram_mib":2863,"cpu_cores":1.08,"ram_mb":1572}]
+released
