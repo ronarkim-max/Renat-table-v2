@@ -1,0 +1,39 @@
+{
+ "work": "Shown Material",
+ "revision": 4,
+ "hash": "55065918039e26b943ed98759a3e288cb3dc66a4f602dd919225eeb0c6dc8b25",
+ "node": "glass",
+ "fps": 24,
+ "width": 1280,
+ "height": 720,
+ "camera": {
+  "yaw": 0.6,
+  "pitch": 0.5
+ },
+ "blur": 1,
+ "shutter": null,
+ "frames": 192,
+ "seconds": 8,
+ "frame_files": null,
+ "sound": "sound.wav",
+ "mp4": "film.mp4",
+ "encoder": "ffmpeg libx264 crf 16 + aac 320k",
+ "started": "2026-12-16T09:34:28.430Z",
+ "finished": "2026-12-16T09:34:50.392Z",
+ "pace": {
+  "first_s": 0.4,
+  "between_ms": {
+   "median": 101,
+   "p90": 129,
+   "max": 160
+  },
+  "slowest": [
+   1,
+   97,
+   40,
+   112,
+   189
+  ]
+ },
+ "problems": []
+}
