@@ -123,11 +123,11 @@ Not declared. It is proposed after §3 is done and §4 is answered; the user dec
 | Independent professional environment (no AI, no outside app) | Every work type in §3 made in the page from an empty folder and reopened with no agent; the workspace window has no outside network | §3; V2-IMPL-100 | **Owner checks (§4): nobody has listened, watched or used a real camera or microphone** |
 | Multimedia fusion | sound ↔ physics ↔ light ↔ law ↔ ALife in one graph (Struck Pile, Shown Material, Murmur, Listening Glass) | §3 | taste: unjudged by a person |
 | Stable save and recover | the journal replays; a new host reopens to the same bytes in every §3 check | §3; recovery tests in `npm run check` | a crash mid-write on the PC not tried by hand |
-| Human–AI co-creation | offers, sovereignty, fast/deep paths (mock model and a local model) | V2-IMPL-89; AI repo cocreation-v2 | a re-check with the current real model |
+| Human–AI co-creation | offers, sovereignty, fast/deep paths; **re-checked 12-16 20:57 with the real local model on the PC's CPU through RENAT AI's current bridge: 9/9** (the fast answer applied in 0.44 s; the second wish offered in 0.06 s, listened to and adopted; the deep answer 43.7 s later stayed an offer; the person's cut-in law stood) | V2-IMPL-89; `evidence/cocreation-2026-12-16/real-model-a62224e.json` | the deep answer's speed on the CPU (the GPU path measured 9.8 s earlier) |
 | Real LCE | four first-seen open-source packages to a usable node in 1.9–11.8 s, reopened without AI | V2-IMPL-91…97 | the intelligence was the development session's, not RENAT AI's |
 | Dynamic algorithms, nodes, parameters, UIs | modules, panels, sandboxed views (own dialect + MCP Apps) | V2-IMPL-92, 98, 99, 101 | no view yet invented by RENAT AI at run time |
 | A future AI extends Table without changing its core | LCE-01 modules + MCP Apps views + Act + capability report, all without a Table rebuild | V2-IMPL-101, 102 | per-agent keys if authorship must be proven |
 | Safety of what is generated | red team in real Chrome: no route out, no change without a hand | V2-IMPL-99 | one self-navigation request in an ordinary browser (closed only in the workspace window) |
 | Efficiency | PC: 29.6 fps on a 30 Hz monitor, no underrun, longest stall 0.2 s | §5 | a heavier work; physics on more cores (determinism first) |
 
-The development session's view: the core blockers to everyday use are now the owner's own checks (§4) and one real-model co-creation pass. The freeze is the user's decision.
+The development session's view: the core blocker to everyday use is now the owner's own checks (§4). The freeze is the user's decision.

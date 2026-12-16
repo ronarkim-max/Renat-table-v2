@@ -1,0 +1,85 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the person points at the drone and speaks: RENAT's law is applied to it",
+   "passed": true,
+   "detail": {
+    "seconds": 0.438
+   }
+  },
+  {
+   "step": "…wired into the drone, its law in Table's language, moving",
+   "passed": true,
+   "detail": {
+    "law": "vec3(abs((r.z - r.y)), r.y + 0.03 * ((2.73 * (1.0 - 2.0 / (exp(2.0 * clamp(s1, -20.0, 20.0)) + 1.0))) - (0.35 * r.y)), r.z + 0.03 * ((1.51 * (1.0 - 2.0 / (exp(2.0 * clamp(sign((((-0.88) + r.z) + r.y)), -20.0, 20.0)) + 1.0))) - (0.74 * r.z)))",
+    "edges": [
+     "pulse.out -> renat_law.s1",
+     "renat_law.out -> drone.k1"
+    ],
+    "probe": "renat_law.out control 100/s 12s | rms 7dB peak 3.32 pitch - zc 0Hz | rms/8: 8 8 -5 9 5 2 10 -1 | onsets 9 (0 0.05 3.43 3.76 3.81 7.51 7.72 11.51 11.71)"
+   }
+  },
+  {
+   "step": "RENAT's deeper work on the same wish finished on the same work",
+   "passed": true,
+   "detail": {
+    "seconds_after_line": 43.693,
+    "replaced": false
+   }
+  },
+  {
+   "step": "RENAT said what it would do",
+   "passed": true,
+   "detail": [
+    "우선 비슷한 법칙으로 해 봤어요. 더 맞는 걸 찾는 중이에요.",
+    "말씀을 조금 다르게도 읽을 수 있어서 다른 안을 제안으로 두었어요."
+   ]
+  },
+  {
+   "step": "…the deeper answer either refined the same reading or waits as an offer (the law unchanged)",
+   "passed": true,
+   "detail": {
+    "replaced": false,
+    "offers": [
+     "다르게 읽었습니다: step, gain"
+    ]
+   }
+  },
+  {
+   "step": "the second wish: RENAT's first answer came at once — as an offer, the work unchanged",
+   "passed": true,
+   "detail": {
+    "seconds": 0.058,
+    "why": "말씀하신 것 중 일부만 확실해서 먼저 들어 보시라고 제안합니다"
+   }
+  },
+  {
+   "step": "…the person listened to the offer (measured without changing the work) and adopted it",
+   "passed": true,
+   "detail": {
+    "measure": true,
+    "adopted": true
+   }
+  },
+  {
+   "step": "the person cut in during RENAT's deeper work and edited the law",
+   "passed": true,
+   "detail": {
+    "while": "thinking",
+    "fence": 1,
+    "human_edit": true
+   }
+  },
+  {
+   "step": "…nothing of the deeper work landed over it: the person's law stands, no other law came",
+   "passed": true,
+   "detail": {
+    "law_now": "vec3(0.77, 0.0, 0.0)",
+    "laws": 2,
+    "waited_s": 20.01
+   }
+  }
+ ],
+ "note": "real local model (on the CPU) through RENAT AI bridge v2; model details are the AI team's and not recorded here"
+}
