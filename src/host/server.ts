@@ -557,7 +557,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (p === '/api/learn') {
         // a new rule from a demonstration (V2-IMPL-77): candidates and their Act text; applying is a separate commit
         if (typeof b?.target !== 'string') return json(400, { ok: false, code: 'invalid-command', message: 'target "node.port" required' })
-        const r = await session.learnRule(b.target, { ...(Array.isArray(b.inputs) ? { inputs: b.inputs.map(String) } : {}), ...(typeof b.into === 'string' ? { into: b.into } : {}) })
+        const r = await session.learnRule(b.target, { by: principal, ...(Array.isArray(b.inputs) ? { inputs: b.inputs.map(String) } : {}), ...(typeof b.into === 'string' ? { into: b.into } : {}) })
         return json(r.ok ? 200 : 422, r)
       }
       if (p === '/api/interrupt') {

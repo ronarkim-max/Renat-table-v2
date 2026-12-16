@@ -1317,13 +1317,17 @@ export class Session extends EventEmitter {
    * those takes to `into` ("node.port", or left for the person to connect). Nothing changes until that text is applied
    * like any other (preview, protection, fence, undo).
    */
-  async learnRule(target: string, opts: { inputs?: string[]; into?: string } = {}): Promise<{ ok: true; ranked: { channel: string; explains: number }[]; best: Candidate; front: Candidate[]; act: string } | { ok: false; code: string; message: string }> {
+  async learnRule(target: string, opts: { inputs?: string[]; into?: string; by?: 'human' | 'agent' } = {}): Promise<{ ok: true; ranked: { channel: string; explains: number }[]; best: Candidate; front: Candidate[]; act: string } | { ok: false; code: string; message: string }> {
+    // an agent's request ends at the person's interruption: its render and search stop there, and nothing comes back
+    // that was made before it (V2-IMPL-77)
+    const fence0 = this.fenceN, stopped = () => opts.by === 'agent' && this.fenceN !== fence0
     const c = this.store.current.content, [tn, tp] = target.split('.')
     if (!tn || !c.nodes[tn]) return { ok: false, code: 'unknown-node', message: `no node ${tn}` }
     const takes = (opts.inputs?.length ? opts.inputs : Object.values(c.nodes).filter(n => /^(body|hand)\./.test(String(n.params['source'] ?? ''))).map(n => n.id))
       .filter(id => c.nodes[id] && id !== tn)
     if (!takes.length) return { ok: false, code: 'no-inputs', message: 'no body or hand takes: record a performance first (the camera button)' }
     const r = await this.render()
+    if (stopped()) return { ok: false, code: 'interrupted', message: 'the person interrupted: nothing learned' }
     const y = r.nodes[tn]?.outputs[tp ?? 'out']
     if (!(y instanceof Float64Array)) return { ok: false, code: 'no-target', message: `${target} has no signal in the render` }
     const inputs: Record<string, Float64Array> = {}
@@ -1339,6 +1343,7 @@ export class Session extends EventEmitter {
       }
       return out
     })
+    if (stopped()) return { ok: false, code: 'interrupted', message: 'the person interrupted: nothing learned' }
     let id = 'rule', q = 2
     while (c.nodes[id]) id = `rule_${q++}`
     const b = L.best

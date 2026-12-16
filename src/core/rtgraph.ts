@@ -148,6 +148,7 @@ export const STATE_FIELDS: Record<string, string[]> = {
   Oscillator: ['phase'], Noise: ['t', 'k'], Integrator: ['y'], Biquad: ['x1', 'x2', 'y1', 'y2'], Delay: ['w', 'buf'],
   Adsr: ['v', 'stage', 'gate'], Slew: ['y'], ToAudio: ['ai', 'cBase', 'last', 'before'], ToControl: ['k', 'ai', 'acc', 'peak', 'cnt', 'held'],
   Steps: ['idx', 'prev', 'prevR'], Faust: ['t', 'cBase', 'cLast', 'dsp'], Chance: ['k', 'since', 'left', 'prev', 'val'], Place: ['w', 'buf', 'dh', 'qh', 'sx', 'sy', 'sz', 'ux', 'uy', 'uz', 'primed', 'hl', 'hr', 'pn', 'fb', 'fw'],
+  Law: ['r', 'k'],
 }
 
 /**

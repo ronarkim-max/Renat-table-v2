@@ -78,3 +78,11 @@ test('the person interrupts: the agent\'s commands are refused until it reads th
   assert.deepEqual(sent.map(x => x[0]), ['presence', 'presence', 'interrupt'])
   assert.equal(sent[2][1].reason, '그만')
 })
+
+test('the person interrupts while the agent is learning: its render and search end there, nothing comes back', async t => {
+  const s = await work(t)
+  const pending = s.learnRule('a.out', { inputs: ['b'], by: 'agent' })
+  s.interrupt('그만')
+  const r = await pending
+  assert.equal(r.ok, false); assert.equal((r as any).code, 'interrupted')
+})

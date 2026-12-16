@@ -809,7 +809,7 @@ function lawExports(): LawExports {
 }
 export class Law implements RtKernel {
   private h = -1; private err = ''
-  private r0 = [0, 0, 0]; private k = 0; private rate = 48000
+  private r0 = [0, 0, 0]; k = 0; private rate = 48000
   private cap = 0; private sp = 0; private rp = 0; private op = 0
   private buf: ArrayBuffer | null = null; private S = new Float32Array(0); private R = new Float32Array(0); private O = new Float32Array(0)
   init(p: Record<string, any>, _seed: number, rate: number, maxBlock: number) {
@@ -843,7 +843,10 @@ export class Law implements RtKernel {
     for (let i = 0; i < n; i++) { a[i] = O[2 * i]!; b[i] = O[2 * i + 1]! }
     this.k += n
   }
-  snapshot() { return { r: Array.from(this.R), k: this.k } }
+  /** the state as a field (a plan swap copies it by name, as the Rust kernel's `r`) */
+  get r(): number[] { this.views(); return Array.from(this.R) }
+  set r(v: number[]) { this.views(); for (let j = 0; j < 3; j++) this.R[j] = Number(v?.[j] ?? 0) }
+  snapshot() { return { r: this.r, k: this.k } }
   restore(s: any) { this.views(); const r = Array.isArray(s?.r) ? s.r : this.r0; for (let j = 0; j < 3; j++) this.R[j] = Number(r[j] ?? 0); this.k = Number(s?.k ?? 0) }
   reset() { this.views(); this.R.set(this.r0); this.k = 0 }
   error(): string { return this.err }
