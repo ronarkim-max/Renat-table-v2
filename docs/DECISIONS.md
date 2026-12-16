@@ -1940,3 +1940,36 @@ Now a frame joins the page only with its document set, and the watch starts from
 - **Three checks still expected the product as it was.** The oscillator is now 0.1.3 and its `smooth_s` is a numeric value in the sensitivity list; the camera gives eight body channels, brightness and movement among them. The checks now follow the product.
 
 **State at the end of this phase.** `npm run check` passes and the real-browser suite is green. PC measurements are in USABLE_RELEASE §5. The owner's own checks (§4) are unchanged: listening, a real camera and microphone, and opening the new workspace window.
+
+### V2-IMPL-106 (2026-12-16) — UI/UX, first pass: one design grammar, a command palette, and two real defects in wiring
+
+Directive 12-16 21:59, step 2. The research basis, the rules and the measures are in [INTERACTION_DESIGN](INTERACTION_DESIGN.md); this entry records what changed and why.
+
+**One grammar for the page and for generated views.**
+- `src/ui/tokens.json` is a DTCG 2025.10 token file: colour in OKLCH, type sizes and weights, spacing, radius, control height, motion. `tokens.ts` derives the page CSS, the variables given to widget frames, and the MCP Apps `hostContext.styles.variables`.
+- The MCP variables use only the standard key names; the SDK refuses a handshake with others (found when `verify-mcp-app-ui` failed). Frames get both the standard names and the Table names, plus a small base stylesheet, so a generated view looks like the page without being told to.
+- `test/tokens.test.ts` checks 4.5:1 for every text colour on every surface, by computing luminance from the OKLCH values.
+- Type: Pretendard Variable (OFL-1.1, dynamic subsets, licence copied beside it) for Korean and Latin with tabular figures. The browser loads only the subsets the page uses (440 KB on first load).
+- Fonts inside generated frames are not possible under their sandbox (no network); they fall back to the system font.
+
+**Structure.** The transport row is a deck (play, sound, time, clock, level) and named tool groups (입력, 듣기, 남기기, 재생 중 편집, AI). Every id is unchanged, so every check and every agent path still works.
+
+**A command palette (Ctrl/⌘+K, "찾기").** `src/ui/palette.ts` covers:
+- every button, by its words;
+- "add a node" for every module;
+- the side sections.
+Matching takes Korean initials (ㄴㅇ → 녹음) and a small bilingual glossary (필터 → Filter). It is a way to find things, and it removes nothing.
+
+**Insert after.** With a node selected, adding a node puts it after the selection and takes over its wires, setting audio rate where needed. One step for what was add, place and two drags.
+
+**Two real defects, found by the task script.**
+- Wiring sound into a filter was refused ("time domain audio cannot feed control"). Now the domain follows the signal, as in Act: `setDomain audio` goes in the same commit as the wire when the target is domain-polymorphic.
+- The second wire of a session was lost: the browser started its own drag and sent `pointercancel`. A wire start now prevents the native drag. The release is heard on the window, and the drop target is found with `elementsFromPoint` (a wire's wide hit area covers the input it feeds). The graph has `user-select: none`.
+
+**Measured (automated, real Chrome).**
+- Task T1 "filter between oscillator and speaker" failed in the old UI and now passes by both routes: 5 actions with the menus, 4 actions and 2.8 s with the palette.
+- app.js went from 5.55 MB to 2.77 MB (minified); time to first lanes went from 1.24 s to 0.97 s.
+- No text is below 4.5:1 in either build.
+- `npm run check`: 379 pass; `npm run verify:ui`: 37 pass, 0 fail (9 need a prepared work).
+
+**Not measured.** People: discoverability, errors, felt load. The protocol is in INTERACTION_DESIGN §6, and the sessions are the owner's.

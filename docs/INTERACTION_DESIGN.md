@@ -69,3 +69,32 @@ measured. Decisions are recorded in [DECISIONS](DECISIONS.md) (V2-IMPL-106…). 
   - bytes loaded and time to first render.
 - `scripts/ux-tasks.py <checkout>`: the same creation tasks done the shortest way each build offers, by a script. It counts actions and time, and checks the resulting graph.
 - **Not measured by these:** human time on task, errors, felt load, discoverability by people who do not know the words. Those need the owner's sessions (USABLE_RELEASE §4). The protocol: the same three tasks, think-aloud, before and after builds, NASA-TLX short form.
+
+### 6.1 First results, 2026-12-16 (automated, not people)
+
+Real Chrome, 1500×950, the same fresh work in both builds. The "before" build is `15cc20c`.
+
+| Measure | Before | After |
+|---|---|---|
+| Controls visible at first glance | 28 | 29 |
+| Text below WCAG 4.5:1 | 0 | 0 |
+| Of 24 stated intents: reachable on screen / in the palette's top 3 | 24 / none (no palette) | 24 / 23 |
+| Script bytes (app.js) | 5.55 MB | 2.77 MB (minified; 672 KB gzip) |
+| Font bytes on first load | 0 (system font) | 440 KB (Pretendard subsets, only the ones the page uses) |
+| Seconds to the first drawn lanes | 1.24 | 0.97 |
+
+Tasks done by script (`ux-tasks.py`): actions / seconds / done.
+
+| Task | Before, menus | After, menus | After, palette |
+|---|---|---|---|
+| T1 put a filter between the oscillator and the speaker | 5 / 5.7 / **failed** | 5 / 5.9 / done | 4 / 2.8 / done |
+| T2 start recording | 1 / 2.4 / done | 1 / 2.4 / done | 3 / 2.5 / done |
+| T3 save a version | 2 / 1.6 / done | 2 / 1.6 / done | 4 / 1.7 / done |
+
+What this says, and what it does not:
+- **T1 failed in the old UI for two real reasons**, both fixed:
+  - wiring sound into a filter was refused in the language of rates ("time domain audio cannot feed control"). Now the filter follows the signal and runs at audio rate, as the same wire written in Act does;
+  - the second wire of a session was lost: a selection left by the first gesture let the browser start its own drag and cancel the pointer. A wire now starts with no native drag and survives anything laid over the graph.
+- With a node selected, "Filter" from the palette goes in **after** it and takes over its wires. One step instead of add, place and two drags.
+- For T2 and T3 the palette is slower than a known button. It is a way to find, not a replacement for buttons that are on screen.
+- A script knows where everything is. It says nothing about discoverability, errors or felt load for people; that needs the owner's sessions (protocol above).
