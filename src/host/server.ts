@@ -718,7 +718,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const dir = resolve(args[0] ?? 'work')
   const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined }
   // --recover: a person chose to open a damaged work at its last readable revision (see WorkStore.open)
-  const session = opt('--create') ? Session.create(dir, opt('--create')!, opt('--title')) : Session.open(dir, { recover: args.includes('--recover') })
+  // a folder with no work in it becomes a new, empty work (named after the folder): starting is one command, no flags
+  const fresh = !opt('--create') && !existsSync(join(dir, 'journal.jsonl')) && !existsSync(join(dir, 'work.json'))
+  const name = dir.split(sep).pop() || 'work', id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'work'
+  const session = opt('--create') ? Session.create(dir, opt('--create')!, opt('--title'))
+    : fresh ? Session.create(dir, id, name) : Session.open(dir, { recover: args.includes('--recover') })
+  if (fresh) console.log(`new work "${name}" in ${dir}`)
   if (opt('--library')) session.library = new FragmentLibrary(resolve(opt('--library')!))
   const { ready } = startServer(session, Number(opt('--port') ?? 4870))
   ready.then(({ launch }) => console.log(`Renat Table V2 — open ${launch}  (work: ${dir})`))
