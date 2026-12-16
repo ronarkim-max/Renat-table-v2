@@ -1686,3 +1686,29 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - the person moved the cut aside and enlarged it: 0.0825 m³;
   - reopened with no AI: same head, same volume, panels present.
 - Times: validated 1.1 s, first preview 1.5 s, usable 1.9 s (dependencies cached from a first resolve of 1.1 s).
+
+### V2-IMPL-95 (2026-12-16) — Where an extension runs: the map, measured against the code (analysis, no new runtime)
+The user asked for extension paths beyond Python (Faust, Rust, WASM, shaders, common IR) with realtime never blocked.
+What the code does today (`src/core/rtplan.ts`, `engine.ts`, `kernels.ts`):
+
+| Extension written as | Where it runs | Realtime? | Who can add one, without rebuilding Table |
+|---|---|---|---|
+| **Faust code** (a `faust` node's `code`) | compiled to WASM on the host, run **inside the audio thread** | yes, sample-accurate | anyone (Act, the inspector, an agent): a new DSP algorithm is text |
+| **Field-language law** (`law`, `field_mesh`, mesh_view motion, surface laws) | renat-ir: native in Rust and as WASM in the audio thread; GPU shader for fields and forms | yes, at control or frame rate | anyone (text) |
+| **Python module** (LCE, with its own dependencies since V2-IMPL-91) | isolated worker on the host, in batch | its rendered output plays; a parameter change re-renders | proposed → validated → a person applies |
+| Native Rust kernel (`dsp.native`: Plaits, Rings, spectral field) | the Rust engine, in batch | rendered output plays | only by a Table build (first-party) |
+
+**Rule this sets for LCE.**
+- An external algorithm that must answer in the audio thread is brought in as **Faust or field-language text**, or
+  as a Python module that *computes data* (an impulse response, a table, a law's coefficients, a mesh) for a
+  realtime node to use.
+- Heavy Python never runs in the audio thread. A change to it re-renders in batch while the last rendering keeps
+  playing (V2-P0 edit-while-playing), so it cannot block sound.
+
+**Gap.** The "Python computes data, a realtime node uses it" hand-off has no general path yet:
+- the room's IR reaches the sound only through the module's own batch convolution;
+- the next step is a realtime convolution node fed by a module's IR output, and the same hand-off for wavetables
+  and law coefficients.
+
+No WASM runtime for third-party binaries is added: Faust and the field language already give sandboxed,
+deterministic realtime code without one.
