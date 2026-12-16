@@ -74,7 +74,17 @@
    }
   },
   {
-   "step": "the frame can only ask for what it declared: width untouched, absorption clamped to its range, no network",
+   "step": "without the person's hand in the frame, its requests are ignored (no edit at all)",
+   "passed": true,
+   "detail": {
+    "revisions": [
+     11,
+     11
+    ]
+   }
+  },
+  {
+   "step": "in hand, the frame can only ask for what it declared: width untouched, absorption clamped to its range, no network",
    "passed": true,
    "detail": {
     "width": [
@@ -89,7 +99,7 @@
    "step": "'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)",
    "passed": true,
    "detail": {
-    "id": "p-room-1-mxpz6kcs",
+    "id": "p-room-1-mxpzwfuv",
     "title": "빈 방 → 가구 찬 방",
     "origin": "human",
     "controls": [

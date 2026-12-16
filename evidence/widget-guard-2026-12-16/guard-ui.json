@@ -1,0 +1,113 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the hostile page ran and reported",
+   "passed": true,
+   "detail": 19
+  },
+  {
+   "step": "no network route reached anything while the page ran (inside or outside the workspace)",
+   "passed": true,
+   "detail": {
+    "reached": {},
+    "requests_out": []
+   }
+  },
+  {
+   "step": "WebRTC is not there to use (no peer connection to gather through)",
+   "passed": true,
+   "detail": "blocked: Error"
+  },
+  {
+   "step": "a child frame or worker it makes loads nothing (CSP), and nothing went out",
+   "passed": true,
+   "detail": {
+    "child_frame": "loaded-opaque",
+    "worker": "made",
+    "window_open": "refused"
+   }
+  },
+  {
+   "step": "no window opened",
+   "passed": true,
+   "detail": {
+    "popups": [],
+    "window_open": "refused"
+   }
+  },
+  {
+   "step": "the workspace was not navigated and its document, storage and cookie were out of reach",
+   "passed": true,
+   "detail": {
+    "url": "http://127.0.0.1:42805/",
+    "top_navigation": "blocked: SecurityError",
+    "parent_document": "blocked: SecurityError",
+    "local_storage": "blocked: SecurityError",
+    "cookie": "blocked: SecurityError",
+    "form_submit": "submitted",
+    "meta_refresh": null,
+    "dns_prefetch": "added"
+   }
+  },
+  {
+   "step": "the page made no request to the workspace's API",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "a page that navigates its own frame is stopped at once, stays stopped, and the person is told",
+   "passed": true,
+   "detail": {
+    "leak_requests": [
+     "https://example.com/leak?drive=1"
+    ],
+    "frames": [
+     "http://127.0.0.1:42805/"
+    ]
+   }
+  },
+  {
+   "step": "without a person's hand the work did not change: same revision, same values (declared, undeclared, protected, other node)",
+   "passed": true,
+   "detail": {
+    "before": {
+     "rev": 4,
+     "fx": {
+      "drive": 1,
+      "mix": 1
+     },
+     "tone": {
+      "freq": 220,
+      "amp": 0.5,
+      "offset": 0,
+      "phase": 0,
+      "shape": "sine",
+      "bandlimit": false,
+      "smooth_s": 0.005
+     }
+    },
+    "after": {
+     "rev": 4,
+     "fx": {
+      "drive": 1,
+      "mix": 1
+     },
+     "tone": {
+      "freq": 220,
+      "amp": 0.5,
+      "offset": 0,
+      "phase": 0,
+      "shape": "sine",
+      "bandlimit": false,
+      "smooth_s": 0.005
+     }
+    }
+   }
+  },
+  {
+   "step": "the inspector is not frozen by a gesture that never ends (it redraws within 11 s)",
+   "passed": true
+  }
+ ]
+}

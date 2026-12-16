@@ -2235,8 +2235,21 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
   const f = document.createElement('iframe'); f.className = 'panel-widget'
   f.setAttribute('sandbox', 'allow-scripts')   // no allow-same-origin: an opaque origin
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`
-  // the page's own colour scheme, so the frame is see-through on the dark inspector (a scheme mismatch paints it white)
-  f.srcdoc = csp + '<meta name="color-scheme" content="dark"><style>html,body{background:transparent}</style>' + (pn.html ?? '')
+  // the page's own colour scheme, so the frame is see-through on the dark inspector (a scheme mismatch paints it white).
+  // Before the module's script: WebRTC removed (the one route out CSP does not govern).
+  const noRtc = `<script>for (const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver','RTCSessionDescription','RTCIceCandidate','RTCDtlsTransport','RTCIceTransport','RTCSctpTransport']) { try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }) } catch {} }</script>`
+  const key = `${node}|${pn.file}`
+  if (leftFrame.has(key)) {
+    const p = document.createElement('p'); p.className = 'quiet'; p.textContent = '이 조작 화면은 자기 틀 밖으로 나가려 해서 멈췄습니다(이 작업 동안). 모듈의 값은 그대로입니다.'
+    box.append(p); return box
+  }
+  f.srcdoc = csp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark"><style>html,body{background:transparent}</style>' + noRtc + (pn.html ?? '')
+  // the page may not leave its frame: a second load is a navigation (meta refresh, location): the frame is stopped
+  let loads = 0
+  f.addEventListener('load', () => {
+    if (++loads < 2) return
+    leftFrame.add(key); f.remove(); toast(`"${pn.title}" 조작 화면이 자기 틀 밖으로 나가려 해서 멈췄습니다`, true); void drawInspector()
+  })
   const ctl = (id: string) => view?.surfaces[node]?.controls.find(c => c.id === id)
   const state = () => ({ type: 'state', params: Object.fromEntries(pn.binds.map(id => [id, { value: ctl(id)?.value, min: ctl(id)?.min, max: ctl(id)?.max, label: ctl(id)?.label, protected: ctl(id)?.protected }])) })
   // its own outputs, as the inspector's lanes have them (≤ 1500 min/max buckets), read-only
@@ -2244,10 +2257,21 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
     const o = render?.nodes[node]?.outputs[id]
     return [id, o && o.kind === 'signal' ? { length: o.length, min: o.min, max: o.max, lo: o.lo, hi: o.hi, last: o.last } : null]
   })) })
+  // a page may ask only while the person's hand is in it: the frame has the focus (a click or touch in it gave it;
+  // a page cannot take it for itself) — not at load, not from the background, not after the hand left
+  const held = () => document.activeElement === f
+  // requests are gathered and written at most every 150 ms as one edit (a page cannot flood the history)
+  let pending: Record<string, Op> = {}, flush = 0
+  const write = () => {
+    flush = 0
+    const ops = Object.values(pending); pending = {}
+    if (ops.length && held()) void commit(`${pn.title}`, ops)
+  }
   const onMsg = (e: MessageEvent) => {
     if (e.source !== f.contentWindow) return
     const d = e.data as { type?: string; values?: Record<string, unknown> }
     if (d?.type === 'gesture') {
+      if ((d as { active?: unknown }).active === true && !held()) return
       // at most 10 s at a time, so a page that never lets go cannot freeze the inspector
       widgetGesture = (d as { active?: unknown }).active === true ? Date.now() + 10_000 : 0
       if (!widgetGesture && inspectorWaiting) { inspectorWaiting = false; setTimeout(() => { if (!widgetGesture) void drawInspector() }, 0) }
@@ -2255,7 +2279,7 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
       return
     }
     if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); if (pn.reads?.length) f.contentWindow?.postMessage(outputs(), '*'); return }
-    if (d?.type !== 'set' || !d.values || typeof d.values !== 'object') return
+    if (d?.type !== 'set' || !d.values || typeof d.values !== 'object' || !held()) return
     const ops: Op[] = []
     for (const [id, v] of Object.entries(d.values).slice(0, 16)) {
       const c = ctl(id)
@@ -2263,7 +2287,8 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
       const lo = Number(c.min ?? -Infinity), hi = Number(c.max ?? Infinity)
       ops.push({ op: 'setParam', node, param: id, value: c.type === 'integer' ? Math.round(Math.min(hi, Math.max(lo, v))) : +Math.min(hi, Math.max(lo, v)).toFixed(4) } as Op)
     }
-    if (ops.length) void commit(`${pn.title}`, ops)
+    for (const o of ops) pending[(o as { param: string }).param] = o
+    if (ops.length && !flush) flush = window.setTimeout(write, 150)
   }
   window.addEventListener('message', onMsg)
   // the frame leaves with its panel: the listener goes when the frame is no longer in the page
@@ -2552,6 +2577,8 @@ function drawPanels(root: HTMLElement) {
 
 /** a module's page is mid-gesture (it said so): the inspector waits, so the frame is not rebuilt under the hand */
 let widgetGesture = 0, inspectorWaiting = false
+/** module pages that tried to navigate their frame: stopped for this session */
+const leftFrame = new Set<string>()
 async function drawInspector() {
   if (widgetGesture > Date.now()) { inspectorWaiting = true; return }
   const root = $('inspector')

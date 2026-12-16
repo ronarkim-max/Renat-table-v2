@@ -107,10 +107,18 @@ try:
         # what a hostile page could try: an undeclared parameter, an out-of-range value, the network
         # the inspector redraws after a commit, and the frame with it: take the live one
         live = lambda: next(f for f in pg.frames if f != pg.main_frame and not f.is_detached() and "흡음" in (f.content() or ""))
+        # without the person's hand in it (no focus), a request is not even read
+        pg.locator("#act-text").focus()
         retry(pg, lambda: live().evaluate("() => parent.postMessage({ type: 'set', values: { width: 2, gain: 0.1, absorption: 5 } }, '*')")); pg.wait_for_timeout(1200)
+        pw_idle, rw_idle = params(launch)
+        check("without the person's hand in the frame, its requests are ignored (no edit at all)", rw_idle == rw2 and pw_idle == pw2, {"revisions": [rw2, rw_idle]})
+        # with the hand in it (a click gives the frame the focus), only what it declared, inside its range
+        ifr = pg.locator('.panel[data-panel=widget] iframe').first
+        retry(pg, lambda: ifr.focus()); pg.wait_for_timeout(300)
+        retry(pg, lambda: live().evaluate("() => parent.postMessage({ type: 'set', values: { width: 2, gain: 0.1, absorption: 5 } }, '*')")); pg.wait_for_timeout(1500)
         pw3, rw3 = params(launch)
         net = retry(pg, lambda: live().evaluate("async () => { try { await fetch('https://example.com/'); return 'reached' } catch (e) { return 'blocked' } }"))
-        check("the frame can only ask for what it declared: width untouched, absorption clamped to its range, no network",
+        check("in hand, the frame can only ask for what it declared: width untouched, absorption clamped to its range, no network",
               pw3.get("width") == pw2.get("width") and abs(pw3.get("absorption", 0) - 0.99) < 1e-9 and net == "blocked",
               {"width": [pw2.get("width"), pw3.get("width")], "absorption": pw3.get("absorption"), "network": net})
         # keep the meaning handle in the work: it becomes the person's own panel (stays when another node is selected)
