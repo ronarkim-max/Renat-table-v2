@@ -66,6 +66,14 @@ def _load(module_dir: str, entrypoint: str):
     return getattr(mod, cls_name)()
 
 
+def _input(v):
+    """An input as the module sees it: a geometry.mesh stays {vertices, faces} (as arrays); anything else is a
+    float array (or a handle to one)."""
+    if isinstance(v, dict) and "vertices" in v and "faces" in v and "$npy" not in v:
+        return {"vertices": np.asarray(v["vertices"], dtype=float), "faces": np.asarray(v["faces"], dtype=np.int64)}
+    return _arr(v)
+
+
 def _arr(v):
     if isinstance(v, dict) and set(v) == {"$npy"}:
         name = v["$npy"]
@@ -101,7 +109,7 @@ def apply_op(inst, ctx: _Ctx, op: dict) -> dict:
             extra = set(inputs) - ctx.declared_in
             if extra:
                 raise ValueError(f"undeclared input ports {sorted(extra)}")
-            arrays = {k: _arr(v) for k, v in inputs.items()}
+            arrays = {k: _input(v) for k, v in inputs.items()}
             val = fn(arrays, int(op.get("n", 1)), float(op.get("rate_hz", 0) or 0))
             if not isinstance(val, dict):
                 raise TypeError("step must return {port: value}")

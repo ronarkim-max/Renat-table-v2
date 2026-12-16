@@ -1,0 +1,50 @@
+{
+ "intelligence": "development session (search, choice, adapter, panels); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen",
+ "times_s": {
+  "work_ready": 0.11,
+  "dependencies_ready": 0.11,
+  "validated": 1.11,
+  "first_preview": 1.52,
+  "usable_in_work": 1.92,
+  "reopened": 2.4
+ },
+ "dependencies": {
+  "packages": [
+   {
+    "name": "manifold3d",
+    "version": "4.0.0",
+    "license": "Apache Software License"
+   }
+  ],
+  "megabytes": 4.1
+ },
+ "original_volume_cube_minus_sphere": 0.206945,
+ "validated": {
+  "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
+  "validate_ms": 755
+ },
+ "preview": {
+  "ok": true,
+  "error": null
+ },
+ "carved": {
+  "failed": [],
+  "vertices": 6307,
+  "faces": 12610,
+  "volume_m3": 0.095515
+ },
+ "moved_and_bigger": {
+  "failed": [],
+  "vertices": 4927,
+  "faces": 9862,
+  "volume_m3": 0.082492
+ },
+ "reopened": {
+  "same_head": true,
+  "same_volume": true,
+  "panels": [
+   "어디를 파낼지",
+   "살짝 홈 → 깊게 관통"
+  ]
+ }
+}

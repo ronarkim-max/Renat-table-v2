@@ -1655,3 +1655,28 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - The cause was not the control range. A one-sample impulse barely excites a marimba model.
   - The voice is now excited by a short noise burst (0.5 ms attack, 12 ms decay) scaled by √(strike).
   - Light chain: peak 0.11, rms 0.003. Heavy chain: peak 0.21, rms 0.016.
+
+### V2-IMPL-94 (2026-12-16) — LCE, geometry → light: exact solid booleans from manifold3d on meshes other nodes made
+- The need: carve a ring out of a slab, exactly, as a clean solid, then light it as glass. Table's field language can
+  combine distance fields, but it cannot do exact booleans between meshes that other nodes produced.
+- What did the intelligence: the development session, again. It searched and chose (PyPI manifold3d 4.0.0,
+  Apache-2.0), wrote the adapter, and invented two panels: "어디를 파낼지" (xy: where the cut goes) and
+  "살짝 홈 → 깊게 관통" (the cutter's size).
+  - The session tried cellpylib (cellular automata) first. It was refused: it has no wheel, only source, and
+    building that would run its code here. The resolver's message for this is pip's "from versions: none"; a clearer
+    message is to do.
+- **A contract gap found and closed.** The shared module host (`contracts/lce-01/tools/modhost.py`) turned every
+  input into a float array, so a Python module could output geometry but never receive it.
+  - A `geometry.mesh` input now arrives as `{vertices, faces}` arrays. Everything else is unchanged.
+  - The contract file is re-listed in `SHA256SUMS` (`scripts/versions.ts --write`).
+  - **RENAT AI's copy of the host needs the same change**; recorded for the AI team.
+- Table's part (`scripts/trials/lce-carve.ts`, evidence `evidence/lce-external-2026-12-16/carve.json`):
+  - resolved manifold3d (4.1 MB);
+  - validated isolated: the fixture is a cube minus a sphere made by the library itself, and the volume through the
+    module equals the library's own (0.206945 m³);
+  - previewed, applied, and fed the carved solid to a glass view (studio, transmission 1, ior 1.5);
+  - checked the volume: the slab is 0.1176 m³, the carved result 0.0955 m³. The difference, 0.0221, matches the
+    ring's own volume (2π²Rr² = 0.0213, its faceting aside);
+  - the person moved the cut aside and enlarged it: 0.0825 m³;
+  - reopened with no AI: same head, same volume, panels present.
+- Times: validated 1.1 s, first preview 1.5 s, usable 1.9 s (dependencies cached from a first resolve of 1.1 s).
