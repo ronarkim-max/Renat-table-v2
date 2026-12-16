@@ -1,5 +1,5 @@
 {
- "discover_ms": 61,
+ "discover_ms": 80,
  "shown": {
   "k": 9,
   "c": 0.3,
@@ -39,7 +39,20 @@
   },
   "pitch_follows_law": 0.981,
   "glass_field_mean_range": 0.6267,
-  "glass_frames": 480
+  "glass_frames": 480,
+  "pebble_strikes": 130
+ },
+ "jelly_held_still": {
+  "failed": [],
+  "jelly_4th_crossing_s": null,
+  "pitch_hz": {
+   "min": 220,
+   "max": 220
+  },
+  "pitch_follows_law": null,
+  "glass_field_mean_range": 0.6267,
+  "glass_frames": 480,
+  "pebble_strikes": 20
  },
  "edit": "stiffening halved in both texts",
  "after": {
@@ -51,7 +64,8 @@
   },
   "pitch_follows_law": 0.983,
   "glass_field_mean_range": 0.6273,
-  "glass_frames": 480
+  "glass_frames": 480,
+  "pebble_strikes": 129
  }
 }
-ok 3e991cc5ddec51ab9f4f7801adef2bdb6a592fcfdfb776af79bdb45e23a09fc3
+ok 55065918039e26b943ed98759a3e288cb3dc66a4f602dd919225eeb0c6dc8b25

@@ -1560,5 +1560,7 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - the optical change is measured as the field the glass carries, not as rendered refraction (that needs the GPU
     film path);
   - b is under-estimated through the tracker's smoothing (44 vs 60);
-  - the material does not yet push other matter in a world (Two Hands has that path for hands; joining them is
-    next).
+  - (added the same day) **the material now pushes other matter**: the jelly's stretch is `s1` of a world of twenty
+    pebbles on a slate (`jelly.out -> show.s1`; the force law reads it). Over 8 s, 130 strikes with the jelly moving
+    vs 20 with it held still (the landing alone). The world rings through the same world sound. The 129 strikes
+    after the stiffening edit show the push changing with the law, not the count.

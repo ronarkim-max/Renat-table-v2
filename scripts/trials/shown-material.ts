@@ -48,6 +48,11 @@ process = os.osc(220 * (1 + 1.5 * a)) * (0.03 + 0.4 * a) <: _, _;`
 // every point of the glass starts pulled aside by its height: 0.1 at the bottom .. 0.6 at the top
 const START = 'vec3(0.35 + 0.625 * p.z, 0.0, 0.0)'
 const DUR = 8
+// the other matter: twenty pebbles on a slate; the jelly's stretch (s1 of the world they are in) pushes them out from
+// the centre when it swells and draws them in when it swings back — the material's law as a force on other things
+const tree = (xs: string[]): string => xs.length === 1 ? xs[0]! : `min(${tree(xs.slice(0, xs.length >> 1))}, ${tree(xs.slice(xs.length >> 1))})`
+const PEBBLES = tree(Array.from({ length: 20 }, (_, i) => `length(p - vec3(${(0.3 * Math.cos(i * 2.4) * Math.sqrt(i / 20)).toFixed(3)}, ${(0.3 * Math.sin(i * 2.4) * Math.sqrt(i / 20)).toFixed(3)}, 0.03)) - 0.025`))
+const PUSH = 'normalize(vec3(p.x, p.y + 0.0001, 0.0)) * 12.0 * s1 * step(0.0, p.z - 0.005) + vec3(0.0, 0.0, -9.8) - 0.6 * v'
 const piece = (law: string, flow: string) => `title "Shown Material"
 clock rate=${rate} duration=${DUR} audio=48000
 jelly = law(law=${JSON.stringify(law)}, r0x=0.6, r0y=0) @control
@@ -57,7 +62,19 @@ jelly.out -> voice.x
 voice.out1 -> spk.left; voice.out2 -> spk.right
 glassm = field_mesh(field="length(p) - 0.4", size=0.5, res=40)
 glass = mesh_view(bodies=field, motion=${JSON.stringify(flow)}, field_start=${JSON.stringify(START)}, field_height=0.25, field_sub=4, motion_hz=60, render="studio", environment=stage, transmission=1, ior=1.45, thickness=0.4, roughness=0.05, surface=${JSON.stringify('mix(vec3(0.75, 0.9, 1.0), vec3(1.0, 0.7, 0.5), smoothstep(0.0, 0.3, abs(r.x)))')}, tilt=20)
-glassm -> glass.mesh`
+glassm -> glass.mesh
+slabm = field_mesh(field="max(max(abs(p.x) - 0.5, abs(p.y) - 0.5), abs(p.z + 0.02) - 0.02)", size=0.6, res=40)
+pebm = field_mesh(field=${JSON.stringify(PEBBLES)}, size=0.4, res=96)
+pebs = mesh_view(motion=${JSON.stringify(PUSH)}, bodies=pieces, bounce=0.35, friction=0.4, sound="stone")
+pebm -> pebs.mesh
+jelly.out -> show.s1
+show = mesh_view(sound="slate", motion_hz=${rate})
+slabm -> show.mesh
+pebs.thing -> show.with1
+world = world_sound(gain=1)
+show.sounds -> world.sounds
+wspk = audio_out(gain=0.8)
+world.left -> wspk.left; world.right -> wspk.right`
 
 const s = Session.create(process.argv[2] ?? 'trial-shown-material', 'shown-material', 'Shown Material')
 async function put(text: string, label: string, origin: 'human' = 'human') {
@@ -91,10 +108,17 @@ async function measure() {
   // the pitch the law asks for, window by window (control rate 60: 3 steps per 50 ms window)
   const want = pt.map((_, i) => 220 * (1 + 1.5 * Math.abs(jelly[Math.min(jelly.length - 1, i * 3 + 1)]!)))
   const fa = r.nodes['glass']?.outputs['field_a'] as Float64Array | undefined
+  const hits = r.nodes['show']?.outputs['hits'] as Float64Array | undefined
+  const strikes = hits ? Array.from(hits).reduce((x, y) => x + y, 0) : null
   return { failed, jelly_4th_crossing_s: kth(jelly, 4), pitch_hz: { min: Math.round(Math.min(...pt.slice(2))), max: Math.round(Math.max(...pt.slice(2))) },
-    pitch_follows_law: +corr(pt.slice(2), want.slice(2)).toFixed(3), glass_field_mean_range: fa ? +(Math.max(...fa) - Math.min(...fa)).toFixed(4) : null, glass_frames: fa?.length ?? 0 }
+    pitch_follows_law: +corr(pt.slice(2), want.slice(2)).toFixed(3), glass_field_mean_range: fa ? +(Math.max(...fa) - Math.min(...fa)).toFixed(4) : null, glass_frames: fa?.length ?? 0, pebble_strikes: strikes }
 }
 const before = await measure()
+{ const h = s.store.current.head
+  s.commit({ commandId: 'still', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'the jelly held still', ops: [{ op: 'setParam', node: 'jelly', param: 'law', value: 'vec3(0.0, 0.0, 0.0)' }] }) }
+const still = await measure()
+{ const h = s.store.current.head
+  s.commit({ commandId: 'moving', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'the jelly moving again', ops: [{ op: 'setParam', node: 'jelly', param: 'law', value: D.law }] }) }
 // the person's edit: halve the stiffening, in the law text itself (the one coefficient of r.x³) — both texts
 const coefText = D.coef[1]![D.terms[1]!.indexOf('r.x * r.x * r.x')]!
 // the coefficient as the law text writes it (5 decimals), every occurrence (the midpoint step repeats it)
@@ -115,7 +139,7 @@ console.log(JSON.stringify({
   // the 4th zero crossing: a big pull comes back sooner (stiffer) — in the found law as in the material
   found_law_4th_crossing_s: { pull_0_1: kth(lawSwing(0.1, found), 4), pull_0_6: kth(lawSwing(0.6, found), 4) },
   material_4th_crossing_s: { pull_0_1: kth(sim(0.1, K, Cd, B, 4 * rate), 4), pull_0_6: kth(sim(0.6, K, Cd, B, 4 * rate), 4) },
-  before, edit: law2 && flow2 ? 'stiffening halved in both texts' : 'coefficient literal not found', after,
+  before, jelly_held_still: still, edit: law2 && flow2 ? 'stiffening halved in both texts' : 'coefficient literal not found', after,
 }, null, 1))
 console.log('ok', s.store.current.head.hash)
 s.close()
