@@ -7,3 +7,4 @@ node_modules/
 /rust/renat-fmath/target/
 /rust/renat-law/target/
 /scripts/windows/fmath.wasm
+/vendor/voice/

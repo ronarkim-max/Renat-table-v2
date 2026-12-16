@@ -118,6 +118,8 @@ const SURFACE_LAWS = ['surface', 'bump', 'solid_surface', 'solid_bump', 'pin', '
 const MOTION_LAWS = ['world_field']
 
 /** What one side attends to (V2-IMPL-76): any of nodes, a place on a view (work coordinates), a time span, a line */
+/** A line said in the session (V2-IMPL-80): its order, who, when, the fence it was said under, what it was about */
+export type Utterance = { n: number; who: 'human' | 'agent'; at: number; text: string; fence: number; speak?: boolean; lang?: string; nodes?: string[]; view?: string; point?: [number, number, number]; heard?: { seconds?: number; ms?: number } }
 export type Presence = { at?: number; nodes?: string[]; view?: string; point?: [number, number, number]; time?: [number, number]; say?: string; doing?: 'looking' | 'thinking' | 'trying' | 'changing' | 'listening' | 'done' }
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
@@ -386,6 +388,26 @@ export class Session extends EventEmitter {
     return keep
   }
   attention(): { human: Presence | null; agent: Presence | null; fence: number } { return { ...this.presence, fence: this.fenceN } }
+  // ------------------------------------------------- talking (V2-IMPL-80)
+  private said: Utterance[] = []
+  private saidN = 0
+  /**
+   * A line said by either side (the person's speech as recognised on their machine, or typed; the agent's words, to
+   * be spoken by the page when `speak`). The person's line carries what they attended to when they began (their
+   * pointing or selection, unless given): "this" in what they say means that. Kept in order (the last 200).
+   */
+  utter(who: 'human' | 'agent', u: { text: string; speak?: boolean; lang?: string; nodes?: string[]; view?: string; point?: [number, number, number]; heard?: { seconds?: number; ms?: number } }): Utterance {
+    const att = who === 'human' && !u.nodes && !u.point ? this.presence.human : null
+    const keep: Utterance = { n: ++this.saidN, who, at: Date.now(), text: String(u.text).slice(0, 2000), fence: this.fenceN,
+      ...(u.speak ? { speak: true } : {}), ...(u.lang ? { lang: String(u.lang).slice(0, 8) } : {}),
+      ...(u.nodes ? { nodes: u.nodes.slice(0, 32).map(String) } : att?.nodes ? { nodes: att.nodes } : {}),
+      ...(u.view ? { view: u.view } : att?.view ? { view: att.view } : {}), ...(u.point ? { point: u.point } : att?.point ? { point: att.point } : {}),
+      ...(u.heard ? { heard: u.heard } : {}) }
+    this.said.push(keep); if (this.said.length > 200) this.said.shift()
+    this.emit('utterance', keep)
+    return keep
+  }
+  utterances(since = 0): Utterance[] { return this.said.filter(u => u.n > since) }
   /** The person stops the agent: its commands made before this are refused until it reads the new fence. */
   interrupt(reason = ''): { fence: number } {
     this.fenceN++

@@ -86,3 +86,20 @@ test('the person interrupts while the agent is learning: its render and search e
   const r = await pending
   assert.equal(r.ok, false); assert.equal((r as any).code, 'interrupted')
 })
+
+test('talking: lines in order with the fence they were said under; the person\'s "this" is what they attended to', async t => {
+  const s = await work(t)
+  const sent: any[] = []; s.on('utterance', e => sent.push(e))
+  s.attend('human', { nodes: ['a'], view: 'v', point: [0.1, 0.2, 0.3] })
+  const u1 = s.utter('human', { text: '이거 좀 더 밝게', heard: { seconds: 1.2, ms: 300 } })
+  assert.deepEqual([u1.n, u1.who, u1.nodes, u1.view, u1.point, u1.fence], [1, 'human', ['a'], 'v', [0.1, 0.2, 0.3], 0], 'its attention when said')
+  const u2 = s.utter('human', { text: '아니 저거', nodes: ['b'] })
+  assert.deepEqual([u2.nodes, u2.point], [['b'], undefined], 'what was given is taken over the attention')
+  s.interrupt('말을 시작함')
+  const u3 = s.utter('agent', { text: '네, b를 밝게 할게요', speak: true, lang: 'ko' })
+  assert.deepEqual([u3.n, u3.who, u3.speak, u3.fence, u3.nodes], [3, 'agent', true, 1, undefined], 'the agent\'s line carries no person\'s attention')
+  assert.deepEqual(s.utterances(1).map(u => u.n), [2, 3])
+  assert.deepEqual(sent.map(u => u.n), [1, 2, 3])
+  for (let i = 0; i < 210; i++) s.utter('agent', { text: String(i) })
+  assert.equal(s.utterances().length, 200, 'the last 200 kept')
+})

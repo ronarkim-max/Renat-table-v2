@@ -1337,3 +1337,35 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   16.7 ms per frame (p95 16.7, no frame over 50 ms) while hands arrive as fast as the model reads them (software:
   380 ms each — the hand rate here is the model's, not the page's); no other host asked; no page error.
   Evidence: `evidence/hands-worker-2026-12-16/`. Hardware numbers (the PC's GPU) still to measure.
+
+### V2-IMPL-80 (2026-12-16) — Talking with the agent, on this machine: speech in, speech out, cutting in
+- Absorbed, not rebuilt: sherpa-onnx's own WebAssembly builds (k2-fsa, Apache-2.0) — Silero VAD + SenseVoice Small
+  int8 for listening (Korean among five languages), Supertonic 3 int8 for speaking (Supertone, 31 languages incl.
+  Korean). Pinned release archives, sha256-checked, fetched once by hand (`scripts/fetch-voice.ts` → `vendor/voice/`,
+  not in git) and served by the host; rights in `docs/VOICE.md`. The browser's own speech service was not used: it
+  sends audio to Google. Nothing here sends anything anywhere.
+- Shape: each side in its own worker (`src/ui/voice-worker.ts`); the microphone goes from an AudioWorklet
+  (`voice-tap.ts`) straight to the listening worker over a MessagePort — the page's thread never carries audio.
+  Speech is made clause by clause (the first sound after the first clause, not the whole text) and played as made.
+- Cutting in, for real: the moment the person begins to speak (VAD), the agent's voice is cut — what was scheduled
+  stops and, if more is still being made, the speaking worker is ended (the model stops mid-sentence; it does not
+  finish the sentence it was on: the generation callback alone only stopped between sentences, 8.7 s later here) and a
+  fresh one starts for the next line. If the agent was speaking or at work, the host is interrupted (V2-IMPL-76's
+  fence): what it prepared before is refused.
+- What was said goes to the host as an utterance (`POST /api/utterance`, `GET /api/utterances?since=`, SSE
+  `utterance`) carrying what the person attended to when they began — their pointing (V2-IMPL-78) or selection — so
+  "this" in what they say is that. The agent's lines come the same way; `speak: true` and the page says them. One
+  session, one fence, one attention: no second channel.
+- Checked (`scripts/verify-voice-ui.py`, this container: 2 cores, no GPU): two Korean sentences spoken by the speaking
+  worker and fed back as microphone frames are heard back exactly (similarity 1.0 without spaces); speech detected
+  197/210 ms after its sound begins; recognising an utterance 0.47–0.51 s (3.4–4.4 s of speech); making a sentence
+  4.5 s here (first sound = first clause). Cut-in while the agent spoke with 2.96 s scheduled and more being made:
+  silent in 0.16 ms, making ended in 0.16 ms (worker ended), sources left 0, a fresh speaker in 1.0 s. With Chrome's
+  fake microphone playing a Korean sentence: pressing 말로 and speaking raised the host's fence (the agent at work was
+  interrupted), the agent's earlier command came back `interrupted`, the host got "이 모서리를 조금 더 둥글게 만들어
+  줘." (similarity 1.0) with nodes = the selected node, the page showed it; no other host asked; no page error; the
+  work unchanged. Evidence: `evidence/voice-2026-12-16/`.
+- Not yet: echo — the agent's own voice from speakers can reach the microphone; the browser's echo cancellation is
+  asked for, but it is unmeasured here (no speakers): headphones are safe until measured on the PC. The PC's speeds
+  (making speech will be far faster than 4.5 s). Streaming partial text while speaking is in the worker (every 0.6 s)
+  but unmeasured. SenseVoice puts spaces inside Korean words ("모서 리를"); the meaning is intact.

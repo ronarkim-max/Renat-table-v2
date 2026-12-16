@@ -7,6 +7,7 @@ import { BodyTracker, BODY_CHANNELS, type BodyChannel, type BodySample } from '.
 import { HandTracker, HAND_CHANNELS, type HandSample } from '../core/hand.ts'
 import { handLandmarker, handFrame, handsOfImages, HandWorker, handCost, handsOfImagesInWorker } from './hands.ts'
 import { Pointing } from '../core/pointer.ts'
+import { Voice, voiceRoundTrip, voiceBargeIn } from './voice.ts'
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
@@ -1278,6 +1279,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
 // for browser checks: still images through the hand model and tracker the camera uses
 ;(window as any).__renatHands = (urls: string[], prefer?: ('GPU' | 'CPU')[]) => handsOfImages(urls, prefer)
 ;(window as any).__renatHandsWorker = (urls: string[], prefer?: ('GPU' | 'CPU')[]) => handsOfImagesInWorker(urls, prefer)
+;(window as any).__renatVoiceRoundTrip = (text: string, lang?: string, keep?: boolean) => voiceRoundTrip(text, lang, keep)
+;(window as any).__renatVoiceBargeIn = (text: string, lang?: string, ms?: number) => voiceBargeIn(text, lang, ms)
 ;(window as any).__renatHandCost = (url: string, how: 'inline' | 'worker', seconds?: number) => handCost(url, how, seconds)
 // for browser checks: one raster and one path traced frame of a studio view at the drawn instant (the same work state
 // and laws: V2-IMPL-71), as PNG data URLs, and what the trace cost
@@ -1655,6 +1658,41 @@ function showAgent() {
   for (const g of document.querySelectorAll<SVGGElement>('#graph .gnode')) g.classList.toggle('agentfocus', !!agentAt?.nodes?.includes(g.dataset['node'] ?? ''))
   for (const l of document.querySelectorAll<HTMLElement>('.lane.mesh.studio')) placeMarks(l)
 }
+// ------------------------------------------------- talking (V2-IMPL-80)
+let voice: Voice | null = null
+/** the agent counts as busy (to be interrupted when the person begins to speak) while it speaks or says it is at work */
+const agentBusy = () => !!voice?.speaking || ['thinking', 'trying', 'changing'].includes(agentAt?.doing ?? '')
+function caption(text: string, who: 'human' | 'agent', partial = false) {
+  const el = $('voice-caption'); el.hidden = !text; el.textContent = text; el.dataset['who'] = who
+  if (partial) el.dataset['partial'] = ''; else delete el.dataset['partial']
+}
+/** what the person attended to when they began to speak: that is "this" in what they say */
+let speechAttention: { nodes?: string[]; view?: string; point?: [number, number, number] } | null = null
+$('voice').onclick = async () => {
+  if (voice) { voice.close(); voice = null; $('voice').setAttribute('aria-pressed', 'false'); caption('', 'human'); return }
+  const v = new Voice()
+  v.onLoading = (what, f) => caption(`${what === 'listen' ? '듣기' : '말하기'} 준비 ${Math.round(f * 100)}%`, 'human', true)
+  v.onSpeech = on => {
+    if (!on) return
+    speechAttention = pointedAt ? { nodes: pointedAt.nodes, view: pointedAt.view, point: pointedAt.point } : { nodes: selNodes }
+    // the person begins to speak: the agent's voice has already stopped (Voice.hush); its work stops too
+    if (agentBusy() || agentAt) void api('/api/interrupt', { reason: '사람이 말을 시작함' })
+    caption('…', 'human', true)
+  }
+  v.onHeard = h => {
+    caption(h.text, 'human', !h.final)
+    if (h.final && h.text) void api('/api/utterance', { text: h.text, ...(speechAttention ?? {}), heard: { seconds: h.seconds, ms: h.ms } })
+  }
+  try {
+    await v.speaker('ko'); await v.listen(true, 'auto')
+    voice = v; $('voice').setAttribute('aria-pressed', 'true'); caption('듣고 있습니다', 'human', true)
+  } catch (e) {
+    v.close(); caption('', 'human')
+    const missing = !(await fetch('voice/asr/SHA256').then(r => r.ok, () => false))
+    toast(missing ? '음성 파일이 아직 없습니다. 한 번만 node scripts/fetch-voice.ts 를 실행하세요 (이 컴퓨터 안에서만 씁니다)' : `말로 작업할 수 없습니다: ${(e as Error).message}`, true)
+  }
+}
+
 $('stop-agent').onclick = async () => {
   const r = await api('/api/interrupt', { reason: '사람이 멈춤' })
   if (r?.fence !== undefined) toast('AI를 멈췄습니다. 준비하던 변경은 적용되지 않습니다')
@@ -3488,7 +3526,14 @@ es.addEventListener('change', () => scheduleRefresh())
 es.addEventListener('proposal', () => loadProposals())
 es.addEventListener('pending', () => scheduleRefresh())
 es.addEventListener('presence', ev => { const p = JSON.parse((ev as MessageEvent).data); if (p.who === 'agent') { agentAt = p; showAgent() } })
-es.addEventListener('interrupt', () => { agentAt = null; showAgent() })
+es.addEventListener('interrupt', () => { agentAt = null; showAgent(); voice?.hush('interrupt') })
+// the agent's words: shown, and spoken when it asks (V2-IMPL-80)
+es.addEventListener('utterance', ev => {
+  const u = JSON.parse((ev as MessageEvent).data)
+  if (u.who !== 'agent') return
+  caption(u.text, 'agent')
+  if (u.speak && voice) void voice.say(u.text, u.lang ?? 'ko')
+})
 
 refresh()
 loadProposals()

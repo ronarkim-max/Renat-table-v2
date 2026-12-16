@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
  *   node src/host/server.ts <workDir> [--port 4870] [--create <workId> [--title T]]
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { chmodSync, existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { chmodSync, createReadStream, existsSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +33,7 @@ import { noteOf, pitchAt } from '../core/features.ts'
 /** command ids the host makes for itself (store.ts adopt/revert, session.ts frag/tool/layout/capture/apply) */
 export const RESERVED_COMMAND_ID = /^(adopt|revert|frag|tool|layout|capture|apply|version)-/
 const UI_DIR = fileURLToPath(new URL('../../dist/ui', import.meta.url))
+const VOICE_DIR = fileURLToPath(new URL('../../vendor/voice', import.meta.url))
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json', '.tza': 'application/octet-stream', '.wasm': 'application/wasm', '.task': 'application/octet-stream' }
 
 /** Signals are sent decimated (min/max per bucket, ≤ maxPoints) plus exact stats; meshes as-is (capped). */
@@ -147,6 +148,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   session.on('pending', p => send('pending', p))
   session.on('presence', p => send('presence', p))
   session.on('interrupt', p => send('interrupt', p))
+  session.on('utterance', p => send('utterance', p))
   const cookieOf = (req: IncomingMessage) => /(?:^|;\s*)renat_h=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]
 
   const server = createServer(async (req, res) => {
@@ -171,6 +173,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
           if (!isHuman) { res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Open the launch link printed by the Renat Table host.') }
         }
         const file = p === '/' ? 'index.html' : p.slice(1)
+        // local voice (V2-IMPL-80): the pinned sherpa-onnx builds in vendor/voice (scripts/fetch-voice.ts), streamed
+        // (the models are hundreds of MB) and cached — they never change under their name
+        if (file.startsWith('voice/')) {
+          const vf = resolve(VOICE_DIR, file.slice(6))
+          if (!vf.startsWith(VOICE_DIR + sep) || !existsSync(vf)) { res.writeHead(404); return res.end('not found (run node scripts/fetch-voice.ts)') }
+          res.writeHead(200, { 'content-type': TYPES[extname(vf)] ?? 'application/octet-stream', 'content-length': String(statSync(vf).size), 'cache-control': 'max-age=31536000, immutable', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
+          createReadStream(vf).pipe(res); return
+        }
         const full = resolve(UI_DIR, file)
         if (!full.startsWith(UI_DIR + sep) || !existsSync(full)) { res.writeHead(404); return res.end('not found') }
         // cross-origin isolation: lets the page share a buffer with the audio thread (live view taps); the page loads nothing from other origins
@@ -308,6 +318,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       if (req.method === 'GET' && p === '/api/render') { const t = await renderViewJson(await session.render()); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(t) }
       // working together (V2-IMPL-76): what each side attends to, and the interruption fence agents must carry
       if (req.method === 'GET' && p === '/api/presence') return json(200, session.attention())
+      if (req.method === 'GET' && p === '/api/utterances') return json(200, { utterances: session.utterances(Number(url.searchParams.get('since') ?? 0) || 0), fence: session.fence })
       if (req.method === 'GET' && p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
         res.write(': connected\n\n')
@@ -553,6 +564,12 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const tm = Array.isArray(b?.time) && b.time.length === 2 && b.time.every((x: unknown) => Number.isFinite(Number(x))) ? b.time.map(Number) as [number, number] : undefined
         const doing = ['looking', 'thinking', 'trying', 'changing', 'listening', 'done'].includes(b?.doing) ? b.doing : undefined
         return json(200, session.attend(principal, { ...(Array.isArray(b?.nodes) ? { nodes: b.nodes } : {}), ...(typeof b?.view === 'string' ? { view: b.view } : {}), ...(pt ? { point: pt } : {}), ...(tm ? { time: tm } : {}), ...(typeof b?.say === 'string' ? { say: b.say } : {}), ...(doing ? { doing } : {}) }))
+      }
+      if (p === '/api/utterance') {
+        // a line said (V2-IMPL-80): the person's recognised speech or typing; the agent's words (speak: the page says them)
+        if (typeof b?.text !== 'string' || !b.text.trim()) return json(400, { ok: false, code: 'invalid-command', message: 'text required' })
+        const pt = Array.isArray(b?.point) && b.point.length === 3 && b.point.every((x: unknown) => Number.isFinite(Number(x))) ? b.point.map(Number) as [number, number, number] : undefined
+        return json(200, session.utter(principal, { text: b.text, ...(b.speak ? { speak: true } : {}), ...(typeof b.lang === 'string' ? { lang: b.lang } : {}), ...(Array.isArray(b.nodes) ? { nodes: b.nodes.map(String) } : {}), ...(typeof b.view === 'string' ? { view: b.view } : {}), ...(pt ? { point: pt } : {}), ...(b.heard && typeof b.heard === 'object' ? { heard: { seconds: Number(b.heard.seconds) || 0, ms: Number(b.heard.ms) || 0 } } : {}) }))
       }
       if (p === '/api/learn') {
         // a new rule from a demonstration (V2-IMPL-77): candidates and their Act text; applying is a separate commit

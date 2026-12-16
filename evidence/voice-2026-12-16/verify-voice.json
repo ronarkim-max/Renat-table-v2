@@ -1,0 +1,130 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "said and heard back (Korean, no microphone): what is heard is what was said",
+   "passed": true,
+   "detail": {
+    "said": [
+     "이 모서리를 조금 더 둥글게 만들어 줘.",
+     "저 빨간 구슬이 떨어질 때 소리를 더 밝게 해 봐."
+    ],
+    "heard": [
+     [
+      "이 모서 리를 조금 더 둥글 게 만 들어 줘."
+     ],
+     [
+      "저 빨간 구슬 이 떨어질 때 소리 를 더 밝 게 해 봐."
+     ]
+    ],
+    "similarity_without_spaces": [
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "step": "the detector hears speech begin within 300 ms of the sound",
+   "passed": true,
+   "detail": [
+    197,
+    210
+   ]
+  },
+  {
+   "step": "costs here (2 cores): making speech, recognising an utterance",
+   "passed": true,
+   "detail": [
+    {
+     "speech_s": 3.35,
+     "made_ms": 4494,
+     "first_audio_ms": 4493,
+     "recognise_ms": 468,
+     "speak_ready_ms": 1387,
+     "listen_ready_ms": 1666
+    },
+    {
+     "speech_s": 4.4,
+     "made_ms": 4623,
+     "first_audio_ms": 4622,
+     "recognise_ms": 511,
+     "speak_ready_ms": 1320,
+     "listen_ready_ms": 1432
+    }
+   ]
+  },
+  {
+   "step": "the person cuts in while the agent speaks and more is being made: silent at once, the making ended (the worker with it), a fresh speaker after",
+   "passed": true,
+   "detail": {
+    "hushed_after_s": 3.8692549999998884,
+    "scheduled_ahead_s": 2.960136054421769,
+    "cut_s": 2.960136054421769,
+    "silent_ms": 0.1600000001490116,
+    "worker_ended": true,
+    "synthesis_ended_ms": 0.1600000001490116,
+    "sources_left": 0,
+    "speaker_ready_again_ms": 1032
+   }
+  },
+  {
+   "step": "A: nothing asked of any other host; no page error",
+   "passed": true,
+   "detail": {
+    "hosts": [],
+    "errors": []
+   }
+  },
+  {
+   "step": "the person begins to speak: the agent is interrupted (the host's fence rises)",
+   "passed": true,
+   "detail": {
+    "fence_before": 0,
+    "fence_after": 1
+   }
+  },
+  {
+   "step": "…its command prepared before is refused",
+   "passed": true,
+   "detail": "interrupted"
+  },
+  {
+   "step": "the host gets what the person said, recognised on this machine",
+   "passed": true,
+   "detail": {
+    "utterance": {
+     "n": 1,
+     "who": "human",
+     "at": 1797384790730,
+     "text": "이 모서리 를 조금 더 둥글 게 만 들어줘.",
+     "fence": 1,
+     "nodes": [
+      "b"
+     ],
+     "heard": {
+      "seconds": 2.33,
+      "ms": 379.589999999851
+     }
+    },
+    "similarity": 1.0
+   }
+  },
+  {
+   "step": "…with 'this' = what they had selected when they began",
+   "passed": true,
+   "detail": [
+    "b"
+   ]
+  },
+  {
+   "step": "the page shows what was heard",
+   "passed": true,
+   "detail": "이 모서리 를 조금 더 둥글 게 만 들어줘."
+  },
+  {
+   "step": "B: no page error; the work unchanged",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}
