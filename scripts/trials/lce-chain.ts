@@ -28,7 +28,8 @@ const PEBBLES = tree(Array.from({ length: 12 }, (_, i) => `length(p - vec3(${(0.
 const PUSH = 'normalize(vec3(p.x, p.y + 0.0001, 0.0)) * 6.0 * s1 * step(0.0, p.z - 0.005) + vec3(0.0, 0.0, -9.8) - 0.6 * v'
 const BELL = `import("stdfaust.lib");
 g = hslider("hit",0,0,50,0.001);
-process = (g : ba.impulsify) * min(1, 4 * sqrt(g)) : pm.marimbaModel(900, 2) * 0.6;`
+trig = g > 0.00001;
+process = no.noise * en.ar(0.0005, 0.012, trig) * min(1, 4 * sqrt(g)) : pm.marimbaModel(900, 2) * 0.6;`
 const s = Session.create(dir, 'lce-chain', 'Necklace')
 { const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, `title "Necklace"
 clock rate=${RATE} duration=${DUR} audio=48000

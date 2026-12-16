@@ -1651,5 +1651,7 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
     voice louder.
   - Reopened with no AI: same head, same chain, panels present.
 - Times: validated 1.5 s, first preview 7.4 s, usable 9.4 s.
-- Not right yet: a light chain's strikes are nearly silent (peak 0.0005). The strike-to-voice mapping did not change
-  with the gain formula, which suggests the Faust control's range normalisation. To look at.
+- Fixed the same day: a light chain's strikes were nearly silent (peak 0.0005).
+  - The cause was not the control range. A one-sample impulse barely excites a marimba model.
+  - The voice is now excited by a short noise burst (0.5 ms attack, 12 ms decay) scaled by √(strike).
+  - Light chain: peak 0.11, rms 0.003. Heavy chain: peak 0.21, rms 0.016.
