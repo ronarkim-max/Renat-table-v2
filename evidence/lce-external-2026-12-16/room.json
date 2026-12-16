@@ -1,0 +1,48 @@
+{
+ "intelligence": "development session (search, choice, adapter); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen",
+ "times_s": {
+  "work_ready": 0.24,
+  "dependencies_ready": 0.24,
+  "validated": 2.71,
+  "first_preview": 4.1,
+  "usable_in_work": 5.35,
+  "reopened": 6.85
+ },
+ "dependencies": {
+  "packages": [
+   {
+    "name": "pyroomacoustics",
+    "version": "0.11.0",
+    "license": "MIT"
+   },
+   {
+    "name": "scipy",
+    "version": "1.18.1",
+    "license": "BSD License"
+   }
+  ],
+  "megabytes": 116.3,
+  "cached": true
+ },
+ "validated": {
+  "conformance": "passed",
+  "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
+  "validate_ms": 1451
+ },
+ "preview": {
+  "ok": true,
+  "error": null,
+  "node_outputs": [
+   "out"
+  ]
+ },
+ "original_rt60_s": 0.209,
+ "work_rt60_s": 0.248,
+ "after_softer_walls_rt60_s": 0.088,
+ "dry_peak": "0.073",
+ "reopened": {
+  "same_head": true,
+  "same_sound": true,
+  "absorption": 0.8
+ }
+}

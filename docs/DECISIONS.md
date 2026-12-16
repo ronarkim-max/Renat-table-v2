@@ -1564,3 +1564,40 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
     pebbles on a slate (`jelly.out -> show.s1`; the force law reads it). Over 8 s, 130 strikes with the jelly moving
     vs 20 with it held still (the landing alone). The world rings through the same world sound. The 129 strikes
     after the stiffening edit show the push changing with the law, not the count.
+
+### V2-IMPL-91 (2026-12-16) — LCE with open source Table had never seen: dependencies are a module's own, resolved when it is proposed
+- The user's 16:53 directive makes LCE and Generative UI the core before any freeze. The missing piece was the middle
+  of the path: a generated module could only use what was already installed in Table's one Python. Now a module's
+  `dependencies.lock` is resolved **when it is proposed** (`src/host/deps.ts`), never while a work plays:
+  - wheels only (`--only-binary=:all:`: no package build code runs here);
+  - each installed distribution's licence is read from its own metadata. Copyleft or unknown refuses the module,
+    with the names, for a person to review;
+  - the folder is content-addressed by the lock and reused by every module that asks for the same lock;
+  - the base numpy is the interpreter's own (pinned, not copied);
+  - the sandbox mounts the folder read-only at `/deps` (`python-worker.ts`). Workers still have no network.
+  - Found on the first real package: scipy writes its whole BSD text in `License:`. The licence reader now prefers
+    an identifier, then classifiers, then recognises standard texts (`test/deps.test.ts`).
+- **First end to end** (`scripts/trials/lce-room.ts`, evidence `evidence/lce-external-2026-12-16/room.json`):
+  - The need: the click should sound as if struck in a room whose size and walls can be changed. Table had no room
+    acoustics.
+  - The search, the choice (pyroomacoustics, MIT: image-source room impulse responses) and the adapter (a
+    Module-Protocol class, audio in → the library's RIR → audio out with an overlap tail) were done by **the
+    development session, not RENAT AI**.
+  - Table did the rest:
+    - resolved pyroomacoustics + scipy (116 MB, 1.5–2.8 s cold);
+    - validated isolated (user/net/pid/mount namespaces, read-only root): its fixture puts an impulse through the
+      module and compares it to the library's own RIR to 1e-9, and it passed;
+    - previewed it in a copy of the work;
+    - a person applied it and routed the click through it;
+    - the room rings (T30-based RT60 0.25 s; the library's own measure of its RIR 0.21 s);
+    - a person softened the walls (absorption 0.3 → 0.8): RT60 0.09 s;
+    - closed, reopened with no AI: same head, same sound, the edit kept.
+  - Times from start: validated 2.7 s, first preview 4.1 s, usable in the work 5.4 s, reopened 6.9 s. Table was not
+    rebuilt or restarted.
+- Gaps found, kept open:
+  - the preview measures the new node's own output, but cannot put it on the speaker while the speaker's input is
+    taken (needs a merge in the preview copy);
+  - the UI is the derived controls (sliders) — no floor plan yet (Generative UI, next);
+  - Windows resolves inside WSL — not built yet;
+  - a Python node renders in batch; realtime plays its pre-rendered output (a convolution on the audio thread would
+    be the Rust/WASM path).

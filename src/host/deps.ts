@@ -42,8 +42,13 @@ export function licenseOf(meta: string): string {
   if (expr) return expr
   const lic = /^License:\s*(.+)$/m.exec(meta)?.[1]?.trim()
   const cls = [...meta.matchAll(/^Classifier:\s*License :: (.+)$/gm)].map(m => m[1]!.split(' :: ').pop()!.trim()).filter(c => c !== 'OSI Approved')
-  if (lic && lic.length < 80 && lic !== 'UNKNOWN') return lic
-  return cls.join(' OR ') || (lic ? lic.slice(0, 80) : 'unknown')
+  // a short identifier beats classifiers; a licence *text* (scipy puts its whole BSD text there) does not
+  if (lic && lic.length < 40 && !/copyright/i.test(lic) && lic !== 'UNKNOWN') return lic
+  if (cls.length) return cls.join(' OR ')
+  const text = meta.split(/\n\n/)[0] ?? ''
+  if (/Redistribution and use in source and binary forms/i.test(text)) return 'BSD (from licence text)'
+  if (/Permission is hereby granted, free of charge/i.test(text)) return 'MIT (from licence text)'
+  return lic ? lic.slice(0, 80) : 'unknown'
 }
 
 export function permissive(license: string): boolean { return PERMISSIVE.test(license) && !COPYLEFT.test(license) }
