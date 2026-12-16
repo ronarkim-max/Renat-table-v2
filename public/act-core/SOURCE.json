@@ -1,0 +1,61 @@
+{
+  "upstream": "ronarkim-max/Renat-table-v2",
+  "source_ref": "claude/v2-p0-03",
+  "retrieved": "2026-12-16",
+  "files": [
+    {
+      "upstream_path": "src/core/act.ts",
+      "release_path": "src/act.ts",
+      "blob": "e0348f25a1c6760051e98828d76b7c6f85316565",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/document.ts",
+      "release_path": "src/document.ts",
+      "blob": "b264d7fdcef10c9f3aeaf715c751b0f6f945710b",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/contract.ts",
+      "release_path": "src/contract.ts",
+      "blob": "0f87e13a696385ea4c0ac245f26420e2012139f4",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/units.ts",
+      "release_path": "src/units.ts",
+      "blob": "626dcdcd603d48ec566036d98ed73c021dbb3f6c",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/diff.ts",
+      "release_path": "src/diff.ts",
+      "blob": "053723766f05346d05cfd93cac5b8aebeaaff3f3",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/jcs.ts",
+      "release_path": "src/jcs.ts",
+      "blob": "993951f15fa650052c191e436b7a2f9d06229108",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/layout.ts",
+      "release_path": "src/layout.ts",
+      "blob": "31707cff5e156178fcd0a924bdaddefffde705d1",
+      "byte_identical": true
+    },
+    {
+      "upstream_path": "src/core/types.ts",
+      "release_path": "src/types.ts",
+      "blob": "81290595081bbdd29faea1f9ffc6660fa597fecc",
+      "byte_identical": true
+    }
+  ],
+  "adapters": [
+    "src/registry.ts",
+    "src/kernels.ts",
+    "src/index.ts"
+  ],
+  "scope": "Frozen release snapshot. Production implementation remains canonical upstream. No executable kernels, WASM, AI models or external npm packages are distributed."
+}
