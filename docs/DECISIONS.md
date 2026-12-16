@@ -1491,3 +1491,23 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   Evidence: `evidence/cocreation-2026-12-16/verify-cocreation-pc.json`.
 - The whole turn took 148 s on the CPU — not yet a conversation. The GPU after the film, shorter contexts and a
   faster model path are next; the AI side's quality findings went to the AI team.
+
+### V2-IMPL-88 (2026-12-16) — An answer at once and a deeper answer on the same work: co-creation as two paths, not one wait
+- 148 s from the person's line to any change was not a conversation, and a faster GPU alone would not make it one.
+  The AI's side now answers twice on the same work, under the same fence: first at once, from what it already knows
+  and verified (no model call: the person's words → what behaviour they ask for, the pointed part → what to drive),
+  then again when its slower thinking (reading the wish with a model, inventing, testing) finds something better —
+  replacing its own first answer through an ordinary edit, which the fence refuses if the person cut in or changed it.
+- Table's side needed nothing new: `/api/context` (what can be driven on the pointed part), `/api/renat-law`, `/api/act`
+  / `/api/commit` with fence and rebase, presence and speech were enough for both paths. The co-creation check
+  (`scripts/verify-cocreation.ts`) now plays the whole exchange: first answer → deeper answer finished on the same work
+  → second wish → the person cuts in *during* the deeper work and edits the law the AI just placed → nothing of the
+  deeper work lands, the person's law stands.
+- Measured on the PC (driver clock, real models, all 7 checks passed): line → first change **0.46 s** (was 148 s);
+  a second wish → **0.056 s**; the deeper answer **42 s** on the CPU and **9.8 s** on the GPU (taken under the GPU
+  hold, released after), cut-in during it cancelled within 1 s, nothing landed. The AI side's per-phase costs and
+  quality findings are with the AI team.
+- Found on the way: earlier PC runs of this check left their model servers running (a PowerShell scope fault in the
+  untracked launcher hid the handles from the stop loop) — three of this session's own were found and stopped, and
+  the numbers measured against them discarded; the launcher now refuses a taken port. Also the archived
+  `spectral_field@0.1.1` file had been committed without its archive index entry; registered.
