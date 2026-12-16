@@ -2101,3 +2101,21 @@ Before, an empty work said "작품이 비어 있습니다. 아래 구조 영역�
 - 글로 쓰기.
 
 The first three are Act text, applied as if typed in the Act panel. So each is one undo step, stays editable as text and as nodes, and hides nothing. Each was checked to lower and render with no failed node.
+
+### V2-IMPL-117 (2026-12-17) — The workspace, reviewed from screenshots: what shows first, what folds, what was broken
+
+Each change came from looking at real captures of Murmur, Pulse Lattice and a new work, and checking them against how other tools handle the same moment.
+- **Nothing selected → the work's own inspector.** It shows the name, the length, and the control and audio rates, which were reachable only by writing Act text. It also shows what the work is made of, by kind; a kind steps through its nodes. Figma, Keynote and Bitwig all show the document's properties when nothing is selected; before, a third of the width held one hint sentence.
+- **Focus (\\ key, or the palette).** The side columns fold, and the result and the structure take the width. Selecting a node brings the inspector back while the selection lasts. This is Figma UI3's Minimize UI (Shift+\\): Figma kept panels docked and resizable after finding that floating panels slowed people down, and added collapsing for focus. The choice is remembered.
+- **The stage shows what the work shows first:** views, then the forms they are made from, then signals.
+  - A form that only feeds a view is folded to its header; the view already shows it.
+  - An output nothing uses, on a node whose other outputs are used (a faust voice's spare out2), is folded too.
+  - Folded lanes draw nothing (no GPU work). One click opens a lane; the choice is kept for that lane.
+- **Inspector of a node.**
+  - Ports are a table (name · kind · unit · rate · wired to), folded past 12. Before, they were sentences like "입력 in1: signal [1] audio (선택)".
+  - "출처와 실행" (author, licence, run time, source) is folded: it matters for trust, not while making. Deleting the node stays visible at the end.
+  - A "관계 고정" heading with nothing under it is gone.
+  - An empty `<details>` showed the browser's own English word "Details"; it is gone.
+- **The AI line.** Without RENAT AI, the line is narrow and says "RENAT AI 연결 안 됨". A control that cannot act should not be the widest thing on screen.
+- **A real defect.** Since the OKLCH tokens (V2-IMPL-106), wave fills were drawn black. A hex alpha appended to an `oklch()` colour makes an invalid colour, which a canvas silently ignores. The fix is `withAlpha()`; three places were affected.
+- **Language rule recorded.** Module and parameter names are the module's own words (Freq, Q, Code, signal, control). They are precise terms and stay as they are in both languages; the page around them is in the chosen language.

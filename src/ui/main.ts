@@ -226,7 +226,10 @@ async function refresh() {
     }
     drawAll()
     drawApplyAt()
-    ;($('intent-text') as HTMLInputElement).placeholder = (view as any).ai ? '만들고 싶은 것을 말하세요 — RENAT AI가 연구해 새 기능으로 제안합니다' : 'RENAT AI가 연결되어 있지 않습니다 — 작품은 모두 직접 편집할 수 있습니다'
+    ;($('intent-text') as HTMLInputElement).placeholder = (view as any).ai ? '만들고 싶은 것을 말하세요 — RENAT AI가 연구해 새 기능으로 제안합니다' : 'RENAT AI 연결 안 됨'
+    // without RENAT AI the line is narrow: a control that cannot act now should not be the widest thing on screen
+    $('intent').classList.toggle('offline', !(view as any).ai)
+    $('intent-text').title = (view as any).ai ? '' : 'RENAT AI가 연결되어 있지 않습니다. 작품은 모두 직접 편집할 수 있습니다'
     // the sound first: the realtime plan needs only a partial render; ask for it before the full one so it
     // never queues behind it (the engine runs one render at a time)
     if (audio && view && planHead !== view.head.hash) await loadPlan()
@@ -510,7 +513,12 @@ function drawStage() {
     // (a view as a thing for another world, 0.1.35, is its own world again: one lane, `shown`)
     for (const [port, out] of outs) if (out.kind !== 'value' && !(port === 'thing' && isMeshView(id))) want.push({ key: `${id}:${port}`, node: id, port, out, status: n })
   }
-  want.sort((a, b) => Number(b.out?.kind === 'mesh') - Number(a.out?.kind === 'mesh'))
+  // what the work shows comes first: views, then the forms they are made from, then signals (V2-IMPL-117)
+  const rank = (w: { node: string; out: any }) => w.out?.kind === 'mesh' ? (isMeshView(w.node) ? 0 : 1) : 2
+  want.sort((a, b) => rank(a) - rank(b))
+  // a form that only feeds a view is folded to its header until opened: the view already shows it, under light
+  // and in motion; the raw form is a step on the way (opened by a click, kept open for this lane while the page lives)
+  const feedsView = (node: string, port: string) => Object.values(view!.content.edges).some(e => e.from.node === node && e.from.port === port && isMeshView(e.to.node))
   // reuse lane elements (keeps canvases stable while scrubbing)
   const existing = new Map([...lanes.querySelectorAll<HTMLElement>('.lane')].map(e => [e.dataset.key!, e]))
   lanes.querySelector('.empty')?.remove()
@@ -531,6 +539,18 @@ function drawStage() {
     el.querySelector('.n')!.innerHTML = `<b></b> ${w.port}`
     el.querySelector('.n b')!.textContent = label
     el.classList.toggle('mesh', w.out?.kind === 'mesh')
+    // also folded: an output nothing uses, on a node whose other outputs are used (a faust voice's spare out2)
+    const used = (port: string) => Object.values(view!.content.edges).some(e => e.from.node === w.node && e.from.port === port)
+    const spare = w.out?.kind === 'signal' && !used(w.port) && Object.keys(render!.nodes[w.node]?.outputs ?? {}).some(p => p !== w.port && used(p))
+    const foldable = (w.out?.kind === 'mesh' && !isMeshView(w.node) && feedsView(w.node, w.port)) || spare
+    el.classList.toggle('folded', foldable && laneOpen.get(w.key) !== true)
+    let fold = el.querySelector<HTMLButtonElement>('.fold')
+    if (foldable && !fold) {
+      fold = document.createElement('button'); fold.className = 'fold ghost'; fold.type = 'button'
+      fold.onclick = ev => { ev.stopPropagation(); laneOpen.set(w.key, el.classList.contains('folded')); drawStage() }
+      el.querySelector('header')!.prepend(fold)
+    }
+    if (fold) { fold.hidden = !foldable; fold.textContent = el.classList.contains('folded') ? '펼치기' : '접기'; fold.setAttribute('aria-expanded', String(!el.classList.contains('folded'))); fold.title = spare ? '쓰이지 않는 출력입니다. 볼 때 펼칩니다' : '이 형태는 아래 보기에 쓰입니다. 원래 형태를 따로 볼 때 펼칩니다' }
     if (w.out?.kind === 'mesh' && !el.querySelector('.studio-toggle')) {
       // a view setting (not part of the work): the form drawn by Three.js with physical light (studio.ts)
       const b = document.createElement('button'); b.className = 'studio-toggle'; b.textContent = '스튜디오'
@@ -873,6 +893,14 @@ function fit(cv: HTMLCanvasElement) {
 }
 
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+/** A token colour with an alpha, for a canvas. The tokens are OKLCH since V2-IMPL-106: appending a hex alpha ("…55")
+ *  made an invalid colour, which a canvas silently ignores (the wave fills turned black). */
+function withAlpha(c: string, a: number): string {
+  const m = /^(oklch|oklab|rgb|hsl)\((.*)\)$/i.exec(c)
+  if (m) return `${m[1]}(${m[2]!.split('/')[0]!.trim()} / ${a})`
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c + Math.round(a * 255).toString(16).padStart(2, '0')
+  return c
+}
 
 // ---------------------------------------------------------------- live mesh views (mesh_view nodes)
 const VIEW_KEYS = ['turn', 'scale', 'swell', 'hue', 's1', 's2', 's3', 's4', 'sun_elevation', 'sun_azimuth', 'orbit', 'tilt', 'aim', 'zoom'] as const
@@ -1452,7 +1480,9 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
     tone: ((t => (t === 'neutral' || t === 'aces' ? t : 'agx'))(surf?.controls.find(x => x.id === 'tone')?.value)) as 'agx' | 'neutral' | 'aces' }
 }
 
+const laneOpen = new Map<string, boolean>()
 function paintLane(el: HTMLElement) {
+  if (el.classList.contains('folded')) return   // (a folded lane draws nothing: no GPU work for what is not seen)
   const w = (el as any).__data
   if (w?.out?.kind === 'mesh') {
     // studio when the work says so (mesh_view render = studio), unless this lane's view was switched by hand
@@ -1543,7 +1573,7 @@ function paintLane(el: HTMLElement) {
       const span = s.max - s.min || 1
       const y = (v: number) => H - 6 - ((v - s.min) / span) * (H - 12)
       if (s.min < 0 && s.max > 0) { o.strokeStyle = css('--line'); o.beginPath(); o.moveTo(0, y(0)); o.lineTo(W, y(0)); o.stroke() }
-      o.fillStyle = css('--signal') + '55'
+      o.fillStyle = withAlpha(css('--signal'), 0.33)
       o.strokeStyle = css('--signal')
       o.beginPath()
       for (let i = 0; i < n; i++) o.lineTo((i / Math.max(1, n - 1)) * W, y(s.hi[i]!))
@@ -1554,7 +1584,7 @@ function paintLane(el: HTMLElement) {
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wave.bmp, 0, 0); g.restore()
     // the repeated section, when on
     const lr = (loopOn || sweep) && view ? loopRange() : null
-    if (lr) { const d = view!.content.clock.duration_s, x0 = u2x(lr[0] / d, W), x1 = u2x(lr[1] / d, W); g.fillStyle = css('--human') + '22'; g.fillRect(x0, 0, x1 - x0, H) }
+    if (lr) { const d = view!.content.clock.duration_s, x0 = u2x(lr[0] / d, W), x1 = u2x(lr[1] / d, W); g.fillStyle = withAlpha(css('--human'), 0.13); g.fillRect(x0, 0, x1 - x0, H) }
     const x = u2x(t01, W)
     g.strokeStyle = css('--text'); g.lineWidth = 1
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke()
@@ -1593,7 +1623,15 @@ function paintLane(el: HTMLElement) {
 }
 
 // ---------------------------------------------------------------- inspector
+function setFocusMode(on: boolean) {
+  document.body.classList.toggle('focus-mode', on)
+  try { localStorage.setItem('renat.focus', on ? '1' : '0') } catch { /* this visit only */ }
+  $('graph-said').textContent = on ? '집중 보기: 옆 패널을 접었습니다(\\ 로 다시 폅니다)' : '옆 패널을 다시 폈습니다'
+  requestAnimationFrame(() => drawStage())
+}
+try { if (localStorage.getItem('renat.focus') === '1') document.body.classList.add('focus-mode') } catch { /* fine */ }
 function select(id: string | null) {
+  document.body.classList.toggle('peek', !!id)
   selected = id
   selectedEdge = null
   drawGraph()
@@ -2692,6 +2730,54 @@ const mcpAppsSdk = () => (sdkText ??= fetch('mcp-apps-sdk.js').then(r => (r.ok ?
 let widgetGesture = 0, inspectorWaiting = false
 /** module pages that tried to navigate their frame: stopped for this session */
 const leftFrame = new Set<string>()
+/** Nothing selected: the inspector shows the work itself (V2-IMPL-117), as a document's properties show when no
+ *  layer is selected (Figma, Keynote, Bitwig's project panel). Its name, its length and its rates were only
+ *  reachable by writing Act text; what it is made of is counted by kind, each kind one click from its nodes. */
+function workInspector(v: View): HTMLElement {
+  const box = document.createElement('div'); box.className = 'work-inspector'
+  const h = document.createElement('h2'); h.textContent = '이 작품'
+  const c = v.content.clock
+  const field = (label: string, unit: string, value: string, tip: string, apply: (raw: string) => Op | null, wide = false) => {
+    const row = document.createElement('div'); row.className = 'ctl wctl'
+    const l = document.createElement('label'); l.textContent = label; l.title = tip
+    const inp = document.createElement('input'); inp.type = wide ? 'text' : 'number'; inp.value = value; inp.setAttribute('aria-label', label)
+    if (wide) inp.className = 'wide'
+    const u = document.createElement('span'); u.className = 'unit'; u.textContent = unit
+    const go = () => { if (inp.value === value) return; const op = apply(inp.value.trim()); if (op) void commit(`작품: ${label}`, [op]); else { inp.value = value; toast(`${label}: 쓸 수 없는 값입니다`, true) } }
+    inp.addEventListener('change', go); inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.value = value; inp.blur() } })
+    row.append(l, inp, u); return row
+  }
+  const clockOp = (k: 'duration_s' | 'rate_hz' | 'audio_hz', x: number): Op | null => {
+    if (!Number.isFinite(x) || x <= 0) return null
+    const next = { ...c, [k]: k === 'audio_hz' ? Math.round(x) : x }
+    return { op: 'setClock', rate_hz: next.rate_hz, duration_s: next.duration_s, ...(next.audio_hz ? { audio_hz: next.audio_hz } : {}), ...(next.frame_hz ? { frame_hz: next.frame_hz } : {}) } as Op
+  }
+  box.append(h,
+    field('이름', '', v.content.title, '작품의 이름. 시작 화면과 창 제목에 씁니다', t => t && t.length <= 200 ? { op: 'setTitle', title: t } as Op : null, true),
+    field('길이', 's', String(c.duration_s), '작품 전체의 길이(초)', t => clockOp('duration_s', Number(t))),
+    field('제어 표본률', 'Hz', String(c.rate_hz), '제어 신호를 계산하는 빠르기(초당 횟수)', t => clockOp('rate_hz', Number(t))),
+    field('오디오 표본률', 'Hz', String(c.audio_hz ?? 48000), '소리를 계산하는 빠르기. 보통 48000', t => clockOp('audio_hz', Number(t))))
+  // what the work is made of, by kind: each kind selects its first node (the graph shows where)
+  const kinds = new Map<string, string[]>()
+  for (const [id, s] of Object.entries(v.surfaces)) { const k = s.module.id.split('.').at(-1) ?? s.module.id; kinds.set(k, [...(kinds.get(k) ?? []), id]) }
+  if (kinds.size) {
+    const h3 = document.createElement('h3'); h3.textContent = `구성 · 노드 ${Object.keys(v.content.nodes).length}개`
+    const ul = document.createElement('ul'); ul.className = 'kinds'
+    for (const [k, ids] of [...kinds].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
+      const li = document.createElement('li'); const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost'
+      b.textContent = k; const n = document.createElement('span'); n.className = 'unit'; n.textContent = String(ids.length)
+      b.append(' ', n); b.title = ids.map(id => v.content.nodes[id]?.label || id).join(', ')
+      b.onclick = () => { const i = ids.indexOf(selected ?? '') ; select(ids[(i + 1) % ids.length]!) }
+      li.append(b); ul.append(li)
+    }
+    box.append(h3, ul)
+  }
+  const p = document.createElement('p'); p.className = 'quiet'
+  p.textContent = '노드나 결과를 고르면 그 조작 도구가 여기에 나옵니다.'
+  box.append(p)
+  return box
+}
+
 async function drawInspector() {
   if (widgetGesture > Date.now()) { inspectorWaiting = true; return }
   const root = $('inspector')
@@ -2737,10 +2823,7 @@ async function drawInspector() {
     return
   }
   if (!view || !selected || !view.surfaces[selected]) {
-    const p = document.createElement('p')
-    p.className = 'quiet'
-    p.textContent = '노드나 결과를 선택하면 조작 도구가 여기에 생깁니다. 모든 조작 도구는 모듈 명세에서 자동으로 만들어집니다.'
-    root.append(p)
+    if (view) root.append(workInspector(view))
     return
   }
   const s = view.surfaces[selected]!
@@ -2872,17 +2955,28 @@ async function drawInspector() {
     root.append(b)
   }
 
-  const ports = document.createElement('div')
-  ports.className = 'block'
-  ports.innerHTML = '<h3>포트</h3>'
-  const ul = document.createElement('ul')
-  ul.className = 'ports'
-  for (const p of [...s.inputs.map(x => ({ ...x, d: '입력' })), ...s.outputs.map(x => ({ ...x, d: '출력' }))]) {
-    const li = document.createElement('li')
-    li.textContent = `${p.d} ${p.id}${p.label ? ` (${p.label})` : ''}: ${p.type} [${p.unit}] ${p.domain}${p.optional ? ' (선택)' : ''}`
-    ul.append(li)
+  // ports as a table to scan down (name · kind · unit · rate), inputs then outputs, with where each is wired;
+  // folded when there are many (a mesh view has dozens). The words are the engine's own: precise terms stay.
+  const ports = document.createElement('details')
+  ports.className = 'block ports-block'
+  const all = [...s.inputs.map(x => ({ ...x, d: 'in' as const })), ...s.outputs.map(x => ({ ...x, d: 'out' as const }))]
+  ports.open = all.length <= 12 || portsOpen
+  ports.addEventListener('toggle', () => { portsOpen = ports.open })
+  const sum = document.createElement('summary'); sum.innerHTML = `<h3>포트 <span class="unit"></span></h3>`
+  sum.querySelector('.unit')!.textContent = `입력 ${s.inputs.length} · 출력 ${s.outputs.length}`
+  const tbl = document.createElement('table'); tbl.className = 'ports'
+  tbl.innerHTML = '<thead><tr><th scope="col">이름</th><th scope="col">종류</th><th scope="col">단위</th><th scope="col">빠르기</th><th scope="col">연결</th></tr></thead>'
+  const tb = document.createElement('tbody')
+  const edges = Object.values(view!.content.edges), lbl = (id: string) => view!.content.nodes[id]?.label || id
+  for (const p of all) {
+    const tr = document.createElement('tr'); tr.className = p.d
+    const wired = p.d === 'in' ? edges.filter(e => e.to.node === nd.id && e.to.port === p.id).map(e => `← ${lbl(e.from.node)}.${e.from.port}`)
+      : edges.filter(e => e.from.node === nd.id && e.from.port === p.id).map(e => `→ ${lbl(e.to.node)}.${e.to.port}`)
+    const cells = [`${p.id}${p.label && p.label !== p.id ? ` · ${p.label}` : ''}`, p.type, p.unit === '1' ? '' : p.unit, p.domain, wired.join(', ') || (p.d === 'in' && p.optional ? '선택' : '')]
+    for (const [i, t] of cells.entries()) { const td = document.createElement(i ? 'td' : 'th'); if (!i) td.setAttribute('scope', 'row'); td.textContent = t; tr.append(td) }
+    tb.append(tr)
   }
-  ports.append(ul)
+  tbl.append(tb); ports.append(sum, tbl)
   root.append(ports)
   // the sense itself (the same pictures and samples an agent gets): look at / listen to an output, or the motion
   // the outputs that carry the work (connected, or sound); all of them when none is
@@ -2927,9 +3021,10 @@ async function drawInspector() {
     root.append(sense)
   }
 
-  const prov = document.createElement('div')
-  prov.className = 'block'
-  prov.innerHTML = '<h3>출처와 실행</h3>'
+  // where the module comes from and how it ran: folded (it matters for trust and debugging, not for making)
+  const prov = document.createElement('details')
+  prov.className = 'block prov'
+  prov.innerHTML = '<summary><h3>출처와 실행</h3></summary>'
   const pv = document.createElement('p')
   pv.className = 'quiet'
   pv.textContent = `${s.provenance.author} · ${s.provenance.license}. ${s.provenance.provenance}. 실행: ${rs ? `${rs.status}, ${rs.ms} ms, 격리 ${rs.isolation}` : '—'}`
@@ -2947,8 +3042,11 @@ async function drawInspector() {
   const del = document.createElement('button')
   del.textContent = '노드 삭제'
   del.onclick = () => commit(`${node.label} 삭제`, [{ op: 'removeNode', id: selected! }]).then(ok => ok && select(null))
-  prov.append(pv, src, ' ', del, pre)
+  prov.append(pv, src, pre)
   root.append(prov)
+  // deleting the node stays visible, at the end of the inspector (Delete does the same)
+  const delRow = document.createElement('div'); delRow.className = 'block del-row'; delRow.append(del)
+  root.append(delRow)
 }
 
 // ---------------------------------------------------------------- structure graph
@@ -3101,13 +3199,14 @@ let wireFrom: { node: string; port: string } | null = null
  * Explore one value (ACS S1): render a few candidates on the host's engine, see each one's picture and
  * measured features side by side, adopt one as a normal command (Undo works). Nothing changes until then.
  */
-let sweepOpen = false
+let sweepOpen = false, portsOpen = false
 function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
   // folded by default (the inspector stays short); once opened it stays open while editing
   const box = document.createElement('details'); box.className = 'sweep'; box.open = sweepOpen
   box.addEventListener('toggle', () => { sweepOpen = box.open })
   const nums = controls.filter(c => (c.type === 'number' || c.type === 'integer') && c.control !== 'text')
-  if (!nums.length || !view) return box
+  // (nothing numeric to explore: no block at all; an empty <details> showed the browser's own word "Details")
+  if (!nums.length || !view) { box.hidden = true; return box }
   const h = document.createElement('summary'); h.textContent = '값 탐색 · 영향 보기'; box.append(h)
   const row = document.createElement('div'); row.className = 'ctl'
   const sel = document.createElement('select'); sel.className = 'sweep-param'
@@ -3230,7 +3329,7 @@ function sweepBlock(node: string, controls: ControlSpec[]): HTMLElement {
       const g = cv.getContext('2d')!, P = cand.preview, mn = Math.min(...P.lo), mx = Math.max(...P.hi), sp = mx - mn || 1
       // the same picture as a lane: the min..max band, outlined
       const X = (i: number) => (i / Math.max(1, P.lo.length - 1)) * 159, Y = (v: number) => 34 - ((v - mn) / sp) * 32
-      g.fillStyle = css('--signal') + '55'; g.strokeStyle = css('--signal'); g.lineWidth = 1
+      g.fillStyle = withAlpha(css('--signal'), 0.33); g.strokeStyle = css('--signal'); g.lineWidth = 1
       g.beginPath(); for (let i = 0; i < P.hi.length; i++) g.lineTo(X(i), Y(P.hi[i])); for (let i = P.lo.length - 1; i >= 0; i--) g.lineTo(X(i), Y(P.lo[i])); g.closePath(); g.fill(); g.stroke()
       const ft = cand.features
       f.textContent = `${ft.rms_db === null ? '무음' : ft.rms_db.toFixed(1) + ' dB'} · 최대 ${fmt(ft.peak)}${ft.pitch_hz ? ` · ${ft.pitch_hz.toFixed(1)} Hz` : ` · 교차 ${ft.crossings_hz.toFixed(1)} Hz`}`
@@ -3491,7 +3590,7 @@ function constraintBlock(nodeId: string): HTMLElement {
   const nums = (id: string) => (view!.surfaces[id]?.controls ?? []).filter(c => c.type === 'number' || c.type === 'integer')
   const mine = nums(nodeId)
   const others = Object.values(view.content.nodes).filter(n => n.id !== nodeId && nums(n.id).length)
-  if (!mine.length || !others.length) return b
+  if (!mine.length || !others.length) { if (!b.querySelector('.state-row')) b.hidden = true; return b }   // (a heading over nothing says nothing)
   const f = document.createElement('div')
   f.className = 'new-constraint'
   const sel = (opts: [string, string][]) => { const s = document.createElement('select'); for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.append(o) } return s }
@@ -3947,6 +4046,7 @@ function paletteItems(): PaletteItem[] {
     }
   }
   for (const [id, n] of Object.entries(view?.content.nodes ?? {})) items.push({ id: `node:${id}`, group: '노드 고르기', label: n.label || id, hint: id, run: () => { select(id); drawGraph() } })
+  items.push({ id: 'focus-mode', group: '보기', label: document.body.classList.contains('focus-mode') ? '옆 패널 펴기' : '집중 보기 (옆 패널 접기)', hint: '\\ 키', run: () => setFocusMode(!document.body.classList.contains('focus-mode')) })
   items.push(LANG === 'en'
     ? { id: 'lang:ko', group: 'Language', label: '한국어', hint: 'Korean', run: () => setLang('ko') }
     : { id: 'lang:en', group: '언어', label: 'English', hint: '영어로 보기', run: () => setLang('en') })
@@ -4036,6 +4136,9 @@ window.addEventListener('keydown', e => {
     if (e.key === '0') setWindow(0, 1)
     else { const f = e.key === '-' ? 1 / 0.7 : 0.7, span = (win.b - win.a) * f; setWindow(t01 - (t01 - win.a) * f, t01 - (t01 - win.a) * f + span) }
   }
+  // \ : focus on the work (V2-IMPL-117): the side columns fold away, the result and the structure take the width; a
+  // selection brings the inspector back while it lasts (Figma's Minimize UI, Shift+\, works the same way)
+  if (e.key === '\\' && !typing && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setFocusMode(!document.body.classList.contains('focus-mode')) }
   // Space: sound on / off (not while typing, and not on a focused button, which Space presses itself)
   if (e.key === ' ' && !typing && !(e.target as HTMLElement).matches('button, a, [role=button]') && !e.repeat) { e.preventDefault(); $('sound').click() }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {

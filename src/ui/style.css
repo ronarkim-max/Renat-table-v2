@@ -48,6 +48,7 @@ input[type=range] { accent-color: var(--color-signal); }
 .home:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 1px; }
 .work-title { font-weight: var(--weight-medium, 520); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .intent { flex: 1; display: flex; gap: var(--size-space-4); }
+.intent.offline { flex: 0 1 30ch; margin-right: auto; }
 .intent input { flex: 1; min-height: 34px; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--size-radius-md); padding: 0 var(--size-space-5); }
 .intent input:focus { border-color: var(--color-ai); outline: none; box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-ai) 25%, transparent); }
 .intent input::placeholder { color: var(--color-text-tertiary); }
@@ -365,3 +366,44 @@ kbd { font: var(--weight-medium) var(--size-text-xs)/1 var(--font-sans); color: 
 .starters-row .st-t { font-weight: 600; color: var(--color-text); }
 .starters-row .st-d { font-size: var(--size-text-xs); color: var(--color-text-secondary); line-height: 1.4; }
 .starters-tail { margin: var(--size-space-4, 12px) 0 0; font-size: var(--size-text-sm); color: var(--color-text-tertiary); }
+/* the work's own properties, when nothing is selected (V2-IMPL-117) */
+.work-inspector h3 { font-size: var(--size-text-sm); font-weight: 600; color: var(--color-text-secondary); margin: var(--size-space-6, 20px) 0 var(--size-space-2, 4px); }
+.work-inspector .wctl { grid-template-columns: minmax(0, 1fr) auto 3ch; }
+.work-inspector .wctl input.wide { width: 18ch; text-align: left; }
+.work-inspector .kinds { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.work-inspector .kinds button { height: 26px; padding: 0 8px; font-size: var(--size-text-sm); }
+.work-inspector .quiet { margin-top: var(--size-space-6, 20px); }
+/* focus on the work (\ ): the side columns fold; a selection brings the inspector back as long as it lasts */
+body.focus-mode .table { grid-template-columns: minmax(0, 1fr) 0 0; }
+body.focus-mode .side, body.focus-mode .inspector { display: none; }
+body.focus-mode.peek .table { grid-template-columns: minmax(0, 1fr) 340px 0; }
+body.focus-mode.peek .inspector { display: block; grid-row: 1 / span 2; }
+@media (max-width: 1399px) { body.focus-mode .table { grid-template-columns: minmax(0, 1fr) 0; } body.focus-mode.peek .table { grid-template-columns: minmax(0, 1fr) 340px; } }
+/* a form that only feeds a view: folded to its header until opened (V2-IMPL-117) */
+.lane.folded canvas, .lane.folded .studio-canvas, .lane.folded .studio-toggle, .lane.folded .film-button { display: none !important; }
+.lane.folded { opacity: 0.85; }
+.lane .fold { height: 24px; padding: 0 8px; margin-right: 8px; font-size: var(--size-text-xs); }
+.lane header { align-items: center; }
+/* ports as a table (V2-IMPL-117) */
+.ports-block summary, .prov summary { cursor: pointer; list-style: none; }
+.ports-block summary::-webkit-details-marker, .prov summary::-webkit-details-marker { display: none; }
+.ports-block summary h3, .prov summary h3 { display: inline-flex; gap: 8px; align-items: baseline; }
+.ports-block summary h3::before, .prov summary h3::before { content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); align-self: center; transition: transform var(--motion-fast, 120ms) ease-out; }
+.ports-block[open] summary h3::before, .prov[open] summary h3::before { transform: rotate(45deg); }
+.ports-block summary .unit { font-weight: 400; color: var(--color-text-tertiary); }
+table.ports { width: 100%; border-collapse: collapse; font-size: var(--size-text-xs); font-variant-numeric: tabular-nums; }
+table.ports th, table.ports td { text-align: left; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--color-line); vertical-align: top; }
+table.ports thead th { color: var(--color-text-tertiary); font-weight: 500; }
+table.ports tbody th { font-weight: 520; color: var(--color-text); white-space: nowrap; }
+table.ports td { color: var(--color-text-secondary); }
+table.ports tr.out th { color: var(--color-signal); }
+table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
+.del-row { margin-top: var(--size-space-6, 20px); }
+.lane header { justify-content: flex-start; }
+.lane header .v { margin-left: auto; }
+.lane .fold { order: 0; height: 22px; padding: 0 6px 0 4px; margin: 0; color: var(--color-text-tertiary); background: transparent; border-color: transparent; }
+.lane .fold::before { content: ""; display: inline-block; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); margin-right: 6px; vertical-align: 1px; }
+.lane:not(.folded) .fold::before { transform: rotate(45deg); vertical-align: 3px; }
+.lane .fold:hover { color: var(--color-text); border-color: var(--color-line); }
+.lane.folded { margin-bottom: -4px; }
+.lane.folded header { margin-bottom: 0; }
