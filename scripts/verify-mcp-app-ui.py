@@ -40,6 +40,12 @@ try:
             pg.wait_for_timeout(500)
         txt = view.evaluate("document.getElementById('t').textContent") if view else None
         check("the SDK's handshake completes and the view draws the node's values from the tool result", txt == "drive 1.00", txt)
+        # the view keeps its own look where it sets one (this one colours its text), and what it leaves unstyled is drawn
+        # in the page's tokens: a plain button in it looks like the page's buttons (V2-IMPL-106)
+        page_btn = pg.evaluate("(() => { const b = document.createElement('button'); document.body.append(b); const s = getComputedStyle(b); const r = [s.backgroundColor, s.borderRadius]; b.remove(); return r })()")
+        view_btn = view.evaluate("(() => { const b = document.createElement('button'); document.body.append(b); const s = getComputedStyle(b); const r = [s.backgroundColor, s.borderRadius]; b.remove(); return r })()") if view else None
+        sv = view.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--color-text').trim()") if view else ""
+        check("a generated view gets the page's tokens: its unstyled controls look like the page's, its own styles stay", view_btn == page_btn and sv != "" and view.evaluate("getComputedStyle(document.body).color") == "rgb(255, 221, 204)", {"page": page_btn, "view": view_btn, "--color-text": sv})
         w0 = work_state(pg)
         pg.locator("#act-text").focus()
         idle = view.evaluate("async () => { try { const r = await window.__app.callServerTool({ name: 'set_params', arguments: { values: { drive: 15 } } }); return JSON.stringify(r) } catch (e) { return 'error: ' + String(e && e.message || e) } }")
