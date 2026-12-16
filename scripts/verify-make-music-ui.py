@@ -86,7 +86,7 @@ try:
         b.close()
 finally:
     srv.terminate()
-res = {"ok": ok, "steps": steps, "seconds": round(time.time() - t0, 1), "wavs": str(wav_dir)}
+res = {"ok": ok, "steps": steps, "seconds": round(time.time() - t0, 1), "wavs": str(wav_dir), "work": str(work)}
 print(json.dumps(res, indent=1, ensure_ascii=False))
 if out: Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False))
 sys.exit(0 if ok else 1)

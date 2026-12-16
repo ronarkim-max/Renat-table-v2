@@ -1,0 +1,106 @@
+﻿commit:
+32e2309
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+}
+ok 55065918039e26b943ed98759a3e288cb3dc66a4f602dd919225eeb0c6dc8b25
+acquired after 0.3 min; GPU used 1960/6144 MiB
+gpu-hold acquire exit: 0
+perf (page):
+{
+ "frames": 593,
+ "fps": 29.6,
+ "p50_ms": 33.33,
+ "p95_ms": 33.4,
+ "max_ms": 199.97,
+ "over_33ms": 31,
+ "long_frames": [
+  {
+   "at": 5761,
+   "ms": 200
+  },
+  {
+   "at": 12861,
+   "ms": 133
+  }
+ ],
+ "audio_state": "running",
+ "audio_before": {
+  "underrunDuration": 0,
+  "underrunEvents": 0,
+  "totalDuration": 0.983755,
+  "averageLatency": 0.045595,
+  "minimumLatency": 0,
+  "maximumLatency": 0.05131
+ },
+ "audio_after": {
+  "underrunDuration": 0,
+  "underrunEvents": 0,
+  "totalDuration": 21.04807,
+  "averageLatency": 0.046575000000000005,
+  "minimumLatency": 0,
+  "maximumLatency": 0.05131
+ },
+ "heap_mb": 84,
+ "timeline": [
+  {
+   "at": 980,
+   "what": "sound on"
+  },
+  {
+   "at": 3481,
+   "what": "play"
+  },
+  {
+   "at": 3652,
+   "what": "long task",
+   "ms": 60
+  },
+  {
+   "at": 3724,
+   "what": "render view fetched and parsed",
+   "ms": 2970
+  },
+  {
+   "at": 3794,
+   "what": "draw stage (lanes)",
+   "ms": 69
+  },
+  {
+   "at": 3797,
+   "what": "draw graph",
+   "ms": 3
+  },
+  {
+   "at": 3797,
+   "what": "draw inspector",
+   "ms": 0
+  },
+  {
+   "at": 3819,
+   "what": "long task",
+   "ms": 72
+  },
+  {
+   "at": 4576,
+   "what": "long task",
+   "ms": 166
+  },
+  {
+   "at": 5032,
+   "what": "long task",
+   "ms": 76
+  },
+  {
+   "at": 5613,
+   "what": "measure"
+  }
+ ],
+ "nodes": 11,
+ "lanes": 68,
+ "at": "2026-12-16T11:43:45.141Z"
+}
+samples (1 s apart: gpu %, vram MiB, cpu cores used over the second, ram MB of page + host):
+[{"t":0.8,"gpu_util":1,"vram_mib":1960,"cpu_cores":0,"ram_mb":348},{"t":2.1,"gpu_util":7,"vram_mib":2537,"cpu_cores":2.5,"ram_mb":873},{"t":3.4,"gpu_util":0,"vram_mib":2316,"cpu_cores":1.52,"ram_mb":897},{"t":4.7,"gpu_util":8,"vram_mib":2452,"cpu_cores":1.86,"ram_mb":1071},{"t":6.1,"gpu_util":14,"vram_mib":2943,"cpu_cores":2.81,"ram_mb":1555},{"t":7.5,"gpu_util":11,"vram_mib":2874,"cpu_cores":3.66,"ram_mb":1615},{"t":9,"gpu_util":32,"vram_mib":3144,"cpu_cores":3.59,"ram_mb":1558},{"t":10.4,"gpu_util":27,"vram_mib":2965,"cpu_cores":3.3,"ram_mb":1974},{"t":11.8,"gpu_util":32,"vram_mib":2947,"cpu_cores":3.16,"ram_mb":2162},{"t":13.2,"gpu_util":37,"vram_mib":2735,"cpu_cores":3.38,"ram_mb":1970},{"t":14.5,"gpu_util":29,"vram_mib":2625,"cpu_cores":3.2,"ram_mb":1714},{"t":15.8,"gpu_util":37,"vram_mib":2821,"cpu_cores":1.45,"ram_mb":1668},{"t":17.1,"gpu_util":33,"vram_mib":2821,"cpu_cores":1.27,"ram_mb":1651},{"t":18.4,"gpu_util":37,"vram_mib":2633,"cpu_cores":1.22,"ram_mb":1647},{"t":19.7,"gpu_util":38,"vram_mib":2606,"cpu_cores":1.36,"ram_mb":1652},{"t":20.9,"gpu_util":38,"vram_mib":2649,"cpu_cores":1.44,"ram_mb":1650},{"t":22.3,"gpu_util":38,"vram_mib":2785,"cpu_cores":1.5,"ram_mb":1440},{"t":23.6,"gpu_util":38,"vram_mib":2786,"cpu_cores":1.12,"ram_mb":1445},{"t":24.8,"gpu_util":35,"vram_mib":2813,"cpu_cores":1.31,"ram_mb":1443},{"t":26.1,"gpu_util":38,"vram_mib":2746,"cpu_cores":1.28,"ram_mb":1441}]
+released

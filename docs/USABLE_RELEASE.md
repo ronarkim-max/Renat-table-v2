@@ -88,8 +88,13 @@ measured by the page itself.
 - **GPU:** 37–39% while playing. VRAM 2.8 GB of 6 GB, of which 2.0 GB was used before the page opened (other
   programs).
 - **CPU:** 1–3.6 cores of 12 (page + host). **RAM:** 1.6–2.1 GB (page + host). JS heap 100 MB.
-- Not yet measured: live hand tracking on this PC, and a heavier work. The 0.9 s stall is not explained yet (it
-  looks like a first render landing).
+- **Re-measured 12-16 at `32e2309`** (evidence `evidence/pc-perf-2026-12-16/work-perf-32e2309.log`; the GPU hold given; the same work and PC):
+  - frames 29.6 fps; the longest stall went from 0.9 s to **0.2 s**; 31 late frames;
+  - **no underrun at all**, the start included (was 1);
+  - JS heap 84 MB (was 100). GPU 32–38%, VRAM 2.6–3.1 GB, CPU 1.1–3.7 cores, RAM 1.4–2.2 GB.
+  - What changed: the render view no longer carries the world's sound buffers (39.7 → 8.1 MB; V2-IMPL-103 addendum), and the world itself renders faster (surfaces by FFT: `show` 2.36 → 1.54 s).
+  - The page's timeline shows the render view arriving 3.7 s after the page opened, the lanes drawn in 69 ms, and then long tasks of 72–166 ms. No GPU pipeline compile was over 8 ms on the main thread. The remaining 0.2 s stall is not attributed: it may be GPU-side.
+- Not yet measured: live hand tracking on this PC, and a heavier work.
 
 ## 6. Known limits (for the release notes; to be completed by the works in §3)
 - Owner listening, live camera and live microphone are unverified (§4).
