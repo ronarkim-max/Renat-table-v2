@@ -172,6 +172,12 @@ async function run() {
   // same device, against the read-back path: the same picture? how long a frame takes each way?
   // ?studio-live: where the studio's frame time goes while 64 voices play (the full chain, without occlusion, without
   // occlusion and shadows, and the plain view)
+  // ?hands: what reading hands costs the page's thread, on this machine's GPU — inline against the worker (V2-IMPL-79)
+  if (qs.has('hands')) {
+    const { handCost } = await import('./hands.ts')
+    for (const how of ['inline', 'worker', 'inline', 'worker'] as const) { const k = `hands_${how}`; try { (r[k] ??= []).push(await handCost('hand.jpg', how, 8)) } catch (e) { (r[k] ??= []).push({ error: String(e) }) } }
+    await fetch('/result', { method: 'POST', body: JSON.stringify(r) }); return
+  }
   if (dev && qs.has('studio-live')) {
     for (const v of ['full', 'lens', 'sky-still', 'sky-moving', 'no-ao', 'no-ao-no-shadow', false] as const) {
       const k = `live_${v === false ? 'plain' : v}`

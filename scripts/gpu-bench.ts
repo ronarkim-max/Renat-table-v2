@@ -118,10 +118,18 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
         e => { console.error(e); res.writeHead(500); res.end(String(e)) })
       return
     }
+    // ?hands (V2-IMPL-79): a still photograph of a hand named by RENAT_HAND_IMAGE (a local file), moved on a canvas
+    if (url.pathname === '/hand.jpg') {
+      const img = process.env['RENAT_HAND_IMAGE']
+      if (!img) { res.writeHead(404); return res.end() }
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cross-origin-resource-policy': 'same-origin' }); return res.end(readFileSync(img))
+    }
     const f = url.pathname === '/' ? 'gpu-bench.html' : url.pathname.slice(1)
-    if (!['gpu-bench.html', 'gpu-bench.js', 'worklet.js', 'seek-worker.js'].includes(f)) { res.writeHead(404); return res.end() }
+    const media = ['mediapipe/vision_wasm_internal.js', 'mediapipe/vision_wasm_internal.wasm', 'mediapipe/hand_landmarker.task']
+    if (!['gpu-bench.html', 'gpu-bench.js', 'worklet.js', 'seek-worker.js', 'hand-worker.js', ...media].includes(f)) { res.writeHead(404); return res.end() }
     // cross-origin isolated like the workspace, so the page can share the tap buffer with the audio thread
-    res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
+    const type = f.endsWith('.js') ? 'text/javascript' : f.endsWith('.wasm') ? 'application/wasm' : f.endsWith('.task') ? 'application/octet-stream' : 'text/html'
+    res.writeHead(200, { 'content-type': type, 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' })
     res.end(readFileSync(new URL(f, dir)))
   })
   srv.listen(port, '127.0.0.1', () => console.log(`open http://127.0.0.1:${port}/`))

@@ -45,6 +45,8 @@ $smi = @("$env:SystemRoot\System32\nvidia-smi.exe", "$env:ProgramFiles\NVIDIA Co
     }
   }
   Start-Sleep -Seconds 3 # idle baseline samples
+  # ?hands reads a photograph of a hand kept next to this script (_hand\pointing_up.jpg, MediaPipe's own test image)
+  $env:RENAT_HAND_IMAGE = Join-Path $dir '_hand\pointing_up.jpg'
   $p = Start-Process node -ArgumentList @('scripts/gpu-bench.ts', '--out', $out) -PassThru -WindowStyle Hidden
   Start-Sleep -Seconds 2
   # a mode for this run (e.g. ?studio): written by the agent next to this script as gpu-bench.query, else the full run
