@@ -1454,3 +1454,24 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   Not yet: the agent (RENAT) choosing the mapping ("make this the material's growth" → which state goes where); two
   hands' relation as a space warp driving sound and physics; laws with library terms beyond polynomials (sin, products
   with signals) chosen by an LLM as in LaSR.
+
+### V2-IMPL-86 (2026-12-16) — Pointing where things are now, and where the hand is now
+- On the GPU: `StudioRenderer.pickGpu` draws the one pixel under the pointer again — the form only, each fragment's
+  world position and part (a per-vertex `partid`) as its colour — and reads it back. What moves, deforms and grows
+  on the GPU is found where it is (the CPU pick found a moving thing where it rests). Checked on the point world: the
+  GPU pick agrees with the CPU's triangles on a still world (27 places, worst 4 mm, the same part every time); the
+  pointing check passes with it (pick ~40 ms on software GL; to measure on the PC).
+- In time: the pointing tip's 1€ filter retuned for screen units (a 1 Hz sweep lagged by 0.053 of the screen with
+  (1.2, 1.5, 1); 0.031 with (1, 30, 3)) and carried forward by its velocity over the hands' age plus one display
+  frame (0.018 at 60 ms), jitter at rest within the hand's own. Fed only on new hand readings (the same reading fed
+  twice reads as a hand standing still).
+
+### V2-IMPL-87 (2026-12-16) — Two hands as a warp of the world: hands → space → physics → sound, the causality a text
+- Two Hands (`scripts/trials/two-hands.ts`): twenty pebbles on a slate; the space between two hands is a force law of
+  the world — a vortex at the hands' midpoint (their twist), out or in by their span — and every strike rings as
+  stone. Replayed hands through the tracker. Measured causally, against the same world with the hands held still:
+  strikes in 3–16 s: 42 with the hands moving, 0 held still; the person edits the law (the vortex reversed, the air
+  thicker): 35, with different dynamics; the sound follows the strikes (world sound).
+- Found on the way: a part of a world reads the signals of the world it is in (`show.s1..s4`), not its own node's —
+  wired to the part's own inputs, the hands did nothing (strikes identical with and without them). Stated in the
+  trial; making a part's own inputs reach its law is a small engine change to weigh (two places a person might wire).
