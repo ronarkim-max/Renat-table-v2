@@ -16,7 +16,7 @@ The examples use synthetic module manifests. The compiler generates typed graph 
 
 ## Evidence and limits
 
-The historical [20-case Act results](../act-evidence/README.md) are from the upstream Table implementation, not a new benchmark of this extracted package. The test suite included here is a proposed standalone regression suite; its native Node status must be checked before describing this release as validated.
+The historical [20-case Act results](../act-evidence/README.md) are from the upstream Table implementation, not a new benchmark of this extracted package. The standalone regression suite and demo passed in GitHub Actions on 2026-12-16 (Node.js v24.22.3, 5 tests passed, 0 failed). [Verification run](https://github.com/ronarkim-max/Renat-table-v2/actions/runs/49796235004); tested commit `a3a2e1d16401b2939e60ca94ea48ab0615449f2c`. The checks cover graph lowering/rendering, loop expansion, selectors, scoped rendering, grammar, invalid edits without mutation, reconciliation and rejection of unsupported Faust/duplicate manifests. They are not a rerun of the historical 20-case experiment or independent human validation.
 
 The compiler source credits ideas from Sculta (statement form, selectors, transactions, loops), code-mode research and HDSL-style retrieval; the unit table identifies adaptation from RENAT Table V1; canonicalization follows RFC 8785. Those original comments are preserved. Source-level screening identified no bundled external libraries in the eight-file set. Full historical authorship and license audit has not been performed. The MIT permission covers RENAT's own rights in this directory only, not third-party rights, the entire Table repository, or RENAT AI. No npm registry publication is enabled.
 
