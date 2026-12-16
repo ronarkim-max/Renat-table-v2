@@ -2156,3 +2156,10 @@ Selecting a node now lights its chain in the graph: every node it depends on, ev
 - **Why.** "Understanding the work's internal structure and causation" (directive item 2) was asked of a person reading wires by eye. This is linked selection across views ("brushing and linking", Becker & Cleveland 1987). Houdini and TouchDesigner highlight a node's dependencies the same way.
 - **Nothing changes in the work;** selecting nothing undoes it.
 - **Check:** `scripts/verify-chain-ui.py`, on Pulse Lattice. Selecting echo lights hat, mx and spk with their 4 wires, dims kick, bass and sweep, and marks echo's lane. Selecting nothing clears it.
+
+### V2-IMPL-120 (2026-12-17) — The guide for view authors, measured with a model and tightened
+
+Table's guide (`GET /api/views/guide`) was given to RENAT AI's model in its prompt, and its views were measured by Table, first as written and again after one round of Table's own observations. The numbers and pages are in the private AI repository, as all RENAT AI evaluation is.
+- **Effect.** Stated contract and design knowledge, plus measured observations, increased the share of views that work by hand. Every remaining failure was code the model wrote.
+- **One misreading** of "use Table's tokens" was seen several times: pages redefining them as themselves (`--color-text: var(--color-text)`), which empties the variable. The guide now says that the tokens are already defined in the frame and must not be redefined.
+- **Extraction.** The guide's skeleton ends without `</html>` (valid HTML), and the model followed it. The AI side's page extraction accepts that now (AI repository, `html_of`).

@@ -183,3 +183,11 @@ No new per-medium editor was added.
 **Not done.**
 - Linking the selection into the Act text (the selected node's lines) and into the views (pointing at a node's output in a studio view).
 - A side-by-side visual comparison of two versions (it is by ear today).
+
+## 8. Status (12-17 08:21)
+
+By the user's decision, design research stops here. What was built is kept and maintained; new design work happens only where a core feature needs it. Open items, kept for later:
+- people's usability sessions (§6.2);
+- linking the selection into the Act text and the views;
+- visual comparison of versions;
+- the AI stop control's visibility rules.

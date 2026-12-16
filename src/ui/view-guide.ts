@@ -25,7 +25,7 @@ export const VIEW_RULES = [
   'One call per pointermove while pressed is fine (Table coalesces); also call on pointerup so the last value lands.',
   'Use pointer events with setPointerCapture on the element (this.setPointerCapture / el.setPointerCapture(e.pointerId)), and touch-action: none on the drawing.',
   'Keyboard: make the drawing focusable (tabindex="0") and let arrow keys move the value a step (Shift for ten), calling set_params the same way.',
-  'Use Table\'s tokens (CSS variables below): text in var(--color-text), quiet text in var(--color-text-secondary), lines in var(--color-line), the value being edited in var(--color-human), signals in var(--color-signal). Your own colours are allowed where the meaning needs them.',
+  'Table\'s tokens are already defined in the frame: use them, never redefine them (a line like --color-text: var(--color-text) empties the variable). Text in var(--color-text), quiet text in var(--color-text-secondary), lines in var(--color-line), the value being edited in var(--color-human), signals in var(--color-signal). Your own colours are allowed where the meaning needs them.',
   'Keep text at 12–14 px (var(--size-text-sm) / var(--size-text-md)); labels in sentence case; no ALL CAPS.',
   'Respect prefers-reduced-motion: no animation that runs on its own when it is set.',
   'Wrap your code so one error does not stop the rest (try/catch around drawing); Table reports what your page throws.',
