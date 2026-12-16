@@ -1511,3 +1511,19 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   untracked launcher hid the handles from the stop loop) — three of this session's own were found and stopped, and
   the numbers measured against them discarded; the launcher now refuses a taken port. Also the archived
   `spectral_field@0.1.1` file had been committed without its archive index entry; registered.
+
+### V2-IMPL-89 (2026-12-16) — Offers: the AI's quick answer must not overrule the person's intent
+- V2-IMPL-88 let the AI's first answer land at once and its deeper answer replace it seconds later. When the two read
+  the person's words differently (measured: they did — "follows the pulse" read as *up* by one, *loose* by the
+  other), the person heard a change they had not chosen, then another. Speed must not cost authorship.
+- An agent's command may now carry `offer: true` (and a short `rationale`) on `/api/commit` and `/api/act`. The store
+  checks it exactly as a commit (an offer that could not apply is refused the same way), then keeps it as a candidate
+  instead of applying it — the existing conflict-pending path, with reason `offered`: the work does not move, the
+  person can listen to it (`/api/pending/:id/measure`), adopt it whole or in part, or reject it; only a person can.
+  A person's own `offer` flag is meaningless (their edit is theirs). TypeScript and Rust stores give the same answers
+  (`test/offer.test.ts`). The page names it "AI의 제안(들어 보고 채택하거나 거절)".
+- The co-creation check now plays it: a clear wish lands at once; a vaguer one ("이번엔 거칠고 빠르게 떨리게") comes back
+  as an offer in 0.06 s with the work unchanged, the person measures it and adopts it; a deeper answer that read the
+  words differently waits as an offer beside the law instead of replacing it; a cut-in during the deeper work still
+  lands nothing. (Mock model run; the AI side decides *when* to offer — what Table guarantees is that an offer cannot
+  change the work.)
