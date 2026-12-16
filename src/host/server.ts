@@ -42,6 +42,17 @@ export function renderView(r: RenderResult, maxPoints = 1500) { return renderVie
 function finishView(r: RenderResult, nodes: Record<string, unknown>, meshes: unknown[]) {
   return { hash: r.hash, clock: r.clock, order: r.order, ms: Math.round(r.ms * 10) / 10, nodes, meshes }
 }
+/** A value with its bulk replaced by a description: typed arrays and arrays longer than 1024 become
+ * {omitted: type, length}; `cut.n` counts what was replaced. */
+function valueShape(v: unknown, cut: { n: number }, depth = 0): unknown {
+  if (ArrayBuffer.isView(v)) { cut.n++; return { omitted: v.constructor.name, length: (v as unknown as { length?: number }).length ?? v.byteLength } }
+  if (Array.isArray(v)) {
+    if (v.length > 1024) { cut.n++; return { omitted: 'Array', length: v.length } }
+    return depth > 8 ? v : v.map(x => valueShape(x, cut, depth + 1))
+  }
+  if (v && typeof v === 'object' && depth <= 8) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, valueShape(x, cut, depth + 1)]))
+  return v
+}
 /** Builds the view node by node; yields `null` between nodes (so a caller can give the event loop a turn), then the view. */
 function* renderViewSteps(r: RenderResult, maxPoints = 1500, pause = false): Generator<ReturnType<typeof finishView> | null> {
   const nodes: Record<string, unknown> = {}
@@ -71,7 +82,12 @@ function* renderViewSteps(r: RenderResult, maxPoints = 1500, pause = false): Gen
           if (k === undefined) { k = meshes.length; meshes.push({ vertices: m.vertices, faces: m.faces, ...(Array.isArray((m as any).parts) ? { parts: (m as any).parts } : {}) }); meshIndex.set(m, k) }
           outputs[port] = { kind: 'mesh', ref: k }
         }
-      } else outputs[port] = { kind: 'value', value: v }
+      } else {
+        // a value is sent as it is, except bulk data (a world's sound buffers, long lists): its shape instead.
+        // The page draws no value; an agent reads the data where it is meant to (probe, listen, look)
+        const cut = { n: 0 }, shown = valueShape(v, cut)
+        outputs[port] = cut.n ? { kind: 'value', value: shown, omitted: cut.n } : { kind: 'value', value: v }
+      }
     }
     nodes[id] = { status: n.status, stale: n.stale, error: n.error, ms: Math.round(n.ms * 10) / 10, runtime: n.runtime, isolation: n.isolation, outputs }
     if (pause) yield null

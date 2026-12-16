@@ -192,7 +192,9 @@ async function refresh() {
     // the sound first: the realtime plan needs only a partial render; ask for it before the full one so it
     // never queues behind it (the engine runs one render at a time)
     if (audio && view && planHead !== view.head.hash) await loadPlan()
+    const tr = performance.now()
     const r = await api('/api/render')
+    ;(window as any).__renatMark?.('render view fetched and parsed', performance.now() - tr)
     if (r.status === 0) return
     // meshes come once in a table; outputs refer to them
     for (const n of Object.values<any>(r.nodes ?? {})) for (const [k, o] of Object.entries<any>(n.outputs ?? {})) if (o?.kind === 'mesh' && o.ref !== undefined) n.outputs[k] = { kind: 'mesh', ...r.meshes[o.ref] }
@@ -3863,6 +3865,7 @@ void actLoad()
   const d = t.slice(1).map((v, i) => v - t[i]!).sort((x, y) => x - y), q = (p: number) => +(d[Math.min(d.length - 1, Math.floor(p * d.length))] ?? 0).toFixed(2)
   const mem = (performance as any).memory
   return { frames: d.length, fps: +(d.length / secs).toFixed(1), p50_ms: q(0.5), p95_ms: q(0.95), max_ms: q(1), over_33ms: d.filter(x => x > 33.4).length,
+    long_frames: t.slice(1).map((v, i) => ({ at: Math.round(t[i]!), ms: Math.round(v - t[i]!) })).filter(x => x.ms > 50).slice(0, 40),
     audio_state: ctx?.state ?? null, audio_before: a0, audio_after: st(), heap_mb: mem ? +(mem.usedJSHeapSize / 1e6).toFixed(1) : null }
 }
 // a measurement asked for in the address (#perf=<seconds>): sound on, play, measure as a person would see it, and
@@ -3871,14 +3874,28 @@ void actLoad()
   const m = /perf=(\d+)/.exec(decodeURIComponent(location.hash))
   if (m) {
     const secs = Math.max(3, Math.min(120, Number(m[1])))
+    // where the time goes (to find a stall's cause): the browser's long tasks, GPU pipeline compiles (which block
+    // the page when made synchronously) and the page's own steps, all on one clock (ms since the page started)
+    const timeline: { at: number; what: string; ms?: number }[] = []
+    const markT = (what: string, ms?: number) => timeline.length < 400 && timeline.push({ at: Math.round(performance.now()), what, ...(ms !== undefined ? { ms: Math.round(ms) } : {}) })
+    ;(window as any).__renatMark = markT
+    try { new PerformanceObserver(l => { for (const e of l.getEntries()) markT('long task', e.duration) }).observe({ type: 'longtask', buffered: true }) } catch { /* not offered */ }
+    const G = (globalThis as any).GPUDevice?.prototype
+    if (G) for (const k of ['createRenderPipeline', 'createComputePipeline', 'createShaderModule']) {
+      const f = G[k]
+      G[k] = function (this: unknown, ...a: unknown[]) { const t = performance.now(); const r = f.apply(this, a); const d = performance.now() - t; if (d > 8) markT(`gpu ${k}`, d); return r }
+    }
     const go = async () => {
       if (!view) { setTimeout(() => void go(), 500); return }
+      markT('sound on')
       ;($('sound') as HTMLButtonElement).click()
       await new Promise(r => setTimeout(r, 2500))
+      markT('play')
       ;($('play') as HTMLButtonElement).click()
       await new Promise(r => setTimeout(r, 2000))
+      markT('measure')
       const r = await (window as any).__renatPerf(secs)
-      await api('/api/perf', { ...r, nodes: Object.keys(view.content.nodes).length, lanes: document.querySelectorAll('.lane').length, at: new Date().toISOString() })
+      await api('/api/perf', { ...r, timeline, nodes: Object.keys(view.content.nodes).length, lanes: document.querySelectorAll('.lane').length, at: new Date().toISOString() })
       document.title = 'perf done'
     }
     void go()
