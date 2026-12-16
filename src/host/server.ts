@@ -1,3 +1,4 @@
+import { toTableLaw } from '../core/renat-law.ts'
 import { createHash } from 'node:crypto'
 /**
  * Local Table host: serves the workspace UI and the command/observation API that the UI, RENAT AI and
@@ -565,6 +566,18 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const tm = Array.isArray(b?.time) && b.time.length === 2 && b.time.every((x: unknown) => Number.isFinite(Number(x))) ? b.time.map(Number) as [number, number] : undefined
         const doing = ['looking', 'thinking', 'trying', 'changing', 'listening', 'done'].includes(b?.doing) ? b.doing : undefined
         return json(200, session.attend(principal, { ...(Array.isArray(b?.nodes) ? { nodes: b.nodes } : {}), ...(typeof b?.view === 'string' ? { view: b.view } : {}), ...(pt ? { point: pt } : {}), ...(tm ? { time: tm } : {}), ...(typeof b?.say === 'string' ? { say: b.say } : {}), ...(doing ? { doing } : {}) }))
+      }
+      if (p === '/api/renat-law') {
+        // a law in RENAT AI's own form (its JSON expression tree) → Act text for a law node in Table's language, wired
+        // from `input` and into `into` (V2-IMPL-85). Nothing is changed: applying it is an /api/act like any edit
+        const t = toTableLaw(b?.law)
+        if (!t.ok) return json(422, { ok: false, code: 'law-error', message: t.message })
+        const c = session.store.current.content
+        let id = typeof b.id === 'string' && /^[a-z_][a-z0-9_]*$/.test(b.id) ? b.id : 'renat_law', q = 2
+        while (c.nodes[id]) id = `${b.id ?? 'renat_law'}_${q++}`
+        const act = [`${id} = law(law=${JSON.stringify(t.law)}) @control  # RENAT AI law (${t.states} states)`,
+          ...(typeof b.input === 'string' ? [`${b.input} -> ${id}.s1`] : []), ...(typeof b.into === 'string' ? [`${id}.out -> ${b.into}`] : [])].join('\n')
+        return json(200, { ok: true, id, law: t.law, act })
       }
       if (p === '/api/utterance') {
         // a line said (V2-IMPL-80): the person's recognised speech or typing; the agent's words (speak: the page says them)
