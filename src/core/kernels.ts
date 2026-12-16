@@ -852,6 +852,109 @@ export class Law implements RtKernel {
   error(): string { return this.err }
 }
 
+
+/** in-place complex radix-2 FFT (n a power of two); inverse when inv (unscaled) */
+function cfft(re: Float64Array, im: Float64Array, inv: boolean): void {
+  const n = re.length
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1
+    while (j & bit) { j ^= bit; bit >>= 1 }
+    j ^= bit
+    if (i < j) { let t = re[i]!; re[i] = re[j]!; re[j] = t; t = im[i]!; im[i] = im[j]!; im[j] = t }
+  }
+  // twiddles by half-angle steps from exact values (+, ×, ÷, √ are correctly rounded everywhere): the Rust twin
+  // gets the same bits, where cos/sin of two libraries may differ in the last place
+  let c = -1, sn = 0
+  for (let len = 2; len <= n; len <<= 1) {
+    if (len === 4) { c = 0; sn = 1 } else if (len > 4) { const c2 = Math.sqrt((1 + c) / 2); sn = sn / (2 * c2); c = c2 }
+    const wr = c, wi = inv ? sn : -sn
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0
+      for (let k = 0; k < len >> 1; k++) {
+        const a = i + k, b = a + (len >> 1)
+        const xr = re[b]! * cr - im[b]! * ci, xi = re[b]! * ci + im[b]! * cr
+        re[b] = re[a]! - xr; im[b] = im[a]! - xi; re[a] = re[a]! + xr; im[a] = im[a]! + xi
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t
+      }
+    }
+  }
+}
+
+/**
+ * Convolution in the audio thread (V2-IMPL-96): `in` convolved with an impulse response that arrives on the `ir`
+ * input — the first `length_s` of it, captured as it comes (a module computes the response, this node plays it).
+ * Uniformly partitioned overlap-save, partitions of B = 128 samples: a fixed latency of B samples (declared, so
+ * Table aligns it), constant work per block whatever the response's length. Partition k of the response is ready by
+ * block k, which is the first block that needs it: exact from the start.
+ */
+export class Convolve implements RtKernel {
+  static readonly B = 128
+  p: any = {}
+  L = 0; P = 0
+  ir = new Float64Array(0); irN = 0
+  Hr: Float64Array[] = []; Hi: Float64Array[] = []; ready = 0
+  Xr: Float64Array[] = []; Xi: Float64Array[] = []; head = 0; blocks = 0
+  inBuf = new Float64Array(2 * Convolve.B); fill = 0
+  out = new Float64Array(Convolve.B); dry = new Float64Array(Convolve.B); outPos = 0
+  wr = new Float64Array(2 * Convolve.B); wi = new Float64Array(2 * Convolve.B); ar = new Float64Array(2 * Convolve.B); ai = new Float64Array(2 * Convolve.B)
+  init(p: any, _s: number, rate: number) {
+    this.p = { ...p }
+    const B = Convolve.B
+    this.L = Math.max(B, Math.min(Math.round(4 * rate), Math.round(Number(p.length_s) * rate)))
+    this.P = Math.ceil(this.L / B)
+    this.ir = new Float64Array(this.P * B); this.irN = 0; this.ready = 0
+    this.Hr = Array.from({ length: this.P }, () => new Float64Array(2 * B)); this.Hi = Array.from({ length: this.P }, () => new Float64Array(2 * B))
+    this.Xr = Array.from({ length: this.P }, () => new Float64Array(2 * B)); this.Xi = Array.from({ length: this.P }, () => new Float64Array(2 * B))
+    this.reset()
+  }
+  set(id: string, v: any) { if (id === 'mix' || id === 'gain') this.p[id] = v }
+  private partition(k: number) {
+    const B = Convolve.B, hr = this.Hr[k]!, hi = this.Hi[k]!
+    hr.fill(0); hi.fill(0)
+    for (let i = 0; i < B; i++) hr[i] = this.ir[k * B + i]!
+    cfft(hr, hi, false)
+  }
+  private block() {
+    const B = Convolve.B, N = 2 * B
+    // the newest frame: the last 2B input samples
+    this.head = (this.head + this.P - 1) % this.P
+    const xr = this.Xr[this.head]!, xi = this.Xi[this.head]!
+    xr.set(this.inBuf); xi.fill(0)
+    cfft(xr, xi, false)
+    const ar = this.ar, ai = this.ai
+    ar.fill(0); ai.fill(0)
+    const use = Math.min(this.ready, this.blocks + 1)
+    for (let k = 0; k < use; k++) {
+      const f = (this.head + k) % this.P, X_r = this.Xr[f]!, X_i = this.Xi[f]!, H_r = this.Hr[k]!, H_i = this.Hi[k]!
+      for (let j = 0; j < N; j++) { ar[j] = ar[j]! + X_r[j]! * H_r[j]! - X_i[j]! * H_i[j]!; ai[j] = ai[j]! + X_r[j]! * H_i[j]! + X_i[j]! * H_r[j]! }
+    }
+    cfft(ar, ai, true)
+    for (let i = 0; i < B; i++) { this.out[i] = ar[B + i]! / N; this.dry[i] = this.inBuf[B + i]! }
+    this.inBuf.copyWithin(0, B); this.fill = 0; this.blocks++
+  }
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const x = ins[0], h = ins[1], y = outs[0]!, B = Convolve.B
+    const mix = Number(this.p.mix), gain = Number(this.p.gain)
+    for (let i = 0; i < n; i++) {
+      if (this.irN < this.ir.length) {
+        this.ir[this.irN] = this.irN < this.L && h ? h[i]! : 0
+        this.irN++
+        if (this.irN % B === 0) this.partition((this.irN / B) - 1), this.ready = this.irN / B
+      }
+      y[i] = (1 - mix) * this.dry[this.outPos]! + mix * gain * this.out[this.outPos]!
+      this.inBuf[B + this.fill] = x ? x[i]! : 0
+      this.fill++; this.outPos++
+      if (this.fill === B) { this.block(); this.outPos = 0 }
+    }
+  }
+  reset() {
+    for (const a of this.Xr) a.fill(0)
+    for (const a of this.Xi) a.fill(0)
+    this.inBuf.fill(0); this.out.fill(0); this.dry.fill(0); this.fill = 0; this.outPos = 0; this.head = 0; this.blocks = 0
+    this.irN = 0; this.ready = 0; this.ir.fill(0)
+  }
+}
+
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place, Faust, Law,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Convolve, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place, Faust, Law,
 }

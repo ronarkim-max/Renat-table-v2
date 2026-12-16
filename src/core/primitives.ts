@@ -395,6 +395,14 @@ const DEFS: Def[] = [
     parameters: [num('delay_s', 0.25, [0, 60], 's'), num('max_delay_s', 2, [0.001, 60], 's', 'rebuild'), num('feedback', 0.4, [-0.999, 0.999]), num('mix', 0.5, [0, 1])],
   },
   {
+    // V2-IMPL-96: a response computed elsewhere (a module, a recording) played in the audio thread: `ir`'s first
+    // length_s is the response; partitioned FFT, 128 samples of latency (aligned by Table)
+    name: 'convolve', title: 'Convolve (impulse response)', kernel: 'Convolve', capabilities: ['signal.process', 'dsp.convolution'], stateful: true,
+    state_schema: { ir: 'response captured so far', frames: 'input spectra' },
+    ports: [audio('in', 'in', '1', { optional: true }), audio('ir', 'in', '1', { optional: true }), audio('out', 'out')],
+    parameters: [num('length_s', 1, [0.01, 4], 's', 'rebuild'), num('mix', 1, [0, 1]), num('gain', 1, [0, 4])],
+  },
+  {
     name: 'envelope', title: 'Envelope (ADSR)', kernel: 'Adsr', capabilities: ['signal.envelope', POLY], stateful: true,
     state_schema: { v: 'level', stage: 'stage', gate: 'gate' },
     ports: [sig('gate', 'in', '1', { optional: true }), sig('out', 'out')],

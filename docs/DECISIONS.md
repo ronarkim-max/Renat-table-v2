@@ -1712,3 +1712,22 @@ What the code does today (`src/core/rtplan.ts`, `engine.ts`, `kernels.ts`):
 
 No WASM runtime for third-party binaries is added: Faust and the field language already give sandboxed,
 deterministic realtime code without one.
+
+### V2-IMPL-96 (2026-12-16) — "Python computes, the audio thread plays": a convolution node fed by a module's response
+- This closes the V2-IMPL-95 gap for the commonest case. `convolve` is a new native primitive: `in` is convolved
+  with the impulse response arriving on `ir` (its first `length_s`, captured as it comes).
+  - Uniformly partitioned overlap-save, 128-sample partitions: constant work per block whatever the length, and 128
+    samples of latency, declared so Table aligns it.
+  - Partition k of the response is ready by block k, the first block that needs it, so the result is exact from
+    the start with any block sizes.
+  - TypeScript (audio thread) and Rust (engine) are twins. Their FFTs build twiddles by half-angle steps from exact
+    values (+ × ÷ √ only, correctly rounded everywhere): **the Rust render equals the TypeScript graph bit for bit**
+    (`test/convolve.test.ts`). Against direct convolution the worst error is < 1e-9, with block sizes 1, 37, 128,
+    200 and 5 mixed.
+- The room module now also outputs its response (`ir`). In the trial the person routes the click through `convolve`
+  fed by `room.ir`:
+  - the sound equals the module's own batch convolution to 1.1e-16, 128 samples later;
+  - the convolution runs in the audio thread's plan;
+  - a change to the room re-renders the response in batch while the last one keeps playing.
+  - Evidence: `evidence/lce-external-2026-12-16/room.json` → `realtime`.
+- The same hand-off pattern stands for wavetables and law coefficients next.

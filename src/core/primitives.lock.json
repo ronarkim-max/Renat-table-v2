@@ -31,6 +31,10 @@
   "version": "0.1.0",
   "sha256": "6f83880bcbc61933ecc5d4760d6c5dc23b0afa2a541b294ca8ae320c9bf1659e"
  },
+ "convolve": {
+  "version": "0.1.0",
+  "sha256": "ab466a8cf0b6b40732ddc7f60de2d54531031994680e79f23f1b9d5be7f45fe2"
+ },
  "envelope": {
   "version": "0.1.0",
   "sha256": "3599e72d0d3bf8fc58c46c694b97b9d717adbcb214121a66303ec41ffa262a60"

@@ -1,12 +1,12 @@
 {
  "intelligence": "development session (search, choice, adapter); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen",
  "times_s": {
-  "work_ready": 0.32,
-  "dependencies_ready": 0.32,
-  "validated": 3.24,
-  "first_preview": 4.74,
-  "usable_in_work": 6.05,
-  "reopened": 7.55
+  "work_ready": 0.25,
+  "dependencies_ready": 0.25,
+  "validated": 2.66,
+  "first_preview": 4.14,
+  "usable_in_work": 5.47,
+  "reopened": 8.54
  },
  "dependencies": {
   "packages": [
@@ -27,19 +27,25 @@
  "validated": {
   "conformance": "passed",
   "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
-  "validate_ms": 1738
+  "validate_ms": 1409
  },
  "preview": {
   "ok": true,
   "error": null,
   "node_outputs": [
-   "out"
+   "out",
+   "ir"
   ]
  },
  "original_rt60_s": 0.209,
  "work_rt60_s": 0.248,
  "after_softer_walls_rt60_s": 0.088,
  "dry_peak": "0.073",
+ "realtime": {
+  "worst_difference": 1.11e-16,
+  "relative": 3.71e-15,
+  "in_audio_thread_plan": true
+ },
  "reopened": {
   "same_head": true,
   "same_sound": true,

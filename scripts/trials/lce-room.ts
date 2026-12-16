@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { lowerAct, lowerActReady } from '../../src/core/act.ts'
 import { resolveDeps } from '../../src/host/deps.ts'
 import { Session } from '../../src/host/session.ts'
+import { buildRtPlan } from '../../src/core/rtplan.ts'
 
 const dir = process.argv[2] ?? 'trial-lce-room'
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -72,7 +73,7 @@ def room_rir(p, fs):
 class Room:
     def init(self, params, seed):
         self.p = dict(params)
-        self.rir, self.fs, self.tail = None, None, np.zeros(0)
+        self.rir, self.fs, self.tail, self.pos = None, None, np.zeros(0), 0
         return {"ready": True}
 
     def step(self, inputs, n, rate_hz):
@@ -88,17 +89,23 @@ class Room:
                 y = np.concatenate([y, self.tail[len(y):]])
         self.tail = y[n:].copy()
         w = float(self.p["wet"])
-        return {"out": (1.0 - w) * x + w * y[:n]}
+        # the response itself, from the start (for a realtime convolution node to play: Python computes, it plays)
+        ir = np.zeros(n)
+        if self.pos < len(self.rir):
+            m = min(n, len(self.rir) - self.pos)
+            ir[:m] = self.rir[self.pos:self.pos + m]
+        self.pos += n
+        return {"out": (1.0 - w) * x + w * y[:n], "ir": ir}
 
     def reset(self):
-        self.tail = np.zeros(0)
+        self.tail, self.pos = np.zeros(0), 0
         return {"reset": True}
 
     def snapshot(self):
-        return {"tail": self.tail.tolist()}
+        return {"tail": self.tail.tolist(), "pos": self.pos}
 
     def restore(self, state):
-        self.tail = np.asarray(state["tail"], dtype=float)
+        self.tail, self.pos = np.asarray(state["tail"], dtype=float), int(state["pos"])
         return {"restored": True}
 `
 const port = (id: string, direction: 'in' | 'out', extra = {}) => ({ id, direction, type: 'signal', unit: '1', time_domain: 'audio', timestamp: 'sample-index', latency_s: 0, buffering: 'block', ...extra })
@@ -112,7 +119,7 @@ const manifest = {
   rights: { license: 'MIT', author: 'adapter: development session; acoustics: pyroomacoustics authors (MIT)', provenance: 'PyPI pyroomacoustics 0.11.0; scripts/trials/lce-room.ts', trust: 'third-party' },
   permissions: { network: false, filesystem: 'none', subprocess: false, devices: [] },
   resources: { cpu_s: 30, mem_mb: 1024, wall_s: 30 }, side_effects: [],
-  ports: [port('in', 'in', { optional: true }), port('out', 'out')],
+  ports: [port('in', 'in', { optional: true }), port('out', 'out'), port('ir', 'out')],
   parameters: [num('width', 6, 1, 40, 'm'), num('depth', 4, 1, 40, 'm'), num('height', 3, 1, 20, 'm'), num('absorption', 0.3, 0.01, 0.99),
     num('src_x', 0.3, 0, 1), num('src_y', 0.3, 0, 1), num('mic_x', 0.7, 0, 1), num('mic_y', 0.6, 0, 1),
     { id: 'order', type: 'integer', default: 12, range: [0, 40], update: 'rebuild', modulatable: false }, num('wet', 1, 0, 1)],
@@ -181,9 +188,24 @@ h = s.store.current.head
 s.commit({ commandId: 'walls', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'softer walls', ops: [{ op: 'setParam', node: 'room', param: 'absorption', value: 0.8 }] })
 const r2 = await s.render()
 const rtSoft = rt(r2.nodes['spk']!.outputs['out_left'] as Float64Array, 0, 24000)
+// the realtime path: the module computes the response, a native convolution node plays it in the audio thread
+const outBatch = r2.nodes['spk']!.outputs['out_left'] as Float64Array
+h = s.store.current.head
+const rtc = s.commit({ commandId: 'rt', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'play the room in the audio thread',
+  ops: [{ op: 'pinModule', pin: s.store.registry.pinOf(s.store.registry.native('renat.prim.convolve').manifest.module.hash) }, { op: 'addNode', node: { id: 'conv', module: s.store.registry.native('renat.prim.convolve').manifest.module.hash, label: 'conv', params: { length_s: 1, mix: 1, gain: 1 }, seed: 0, protected: [], state: null, at: { x: 0, y: 0 } } },
+    { op: 'disconnect', id: 'rl' }, { op: 'disconnect', id: 'rr' },
+    { op: 'connect', edge: { id: 'k1', from: { node: 'src', port: 'out1' }, to: { node: 'conv', port: 'in' } } }, { op: 'connect', edge: { id: 'k2', from: { node: 'room', port: 'ir' }, to: { node: 'conv', port: 'ir' } } },
+    { op: 'connect', edge: { id: 'k3', from: { node: 'conv', port: 'out' }, to: { node: 'spk', port: 'left' } } }] as any })
+if (!rtc.ok) throw new Error(JSON.stringify(rtc))
+const r4 = await s.render()
+const outRt = r4.nodes['spk']!.outputs['out_left'] as Float64Array
+// same sound as the module's own convolution, 128 samples later (the declared latency), up to the response length
+let rtWorst = 0, rtPeak = 0
+for (let i = 0; i + 128 < outRt.length && i < 48000 * 3; i++) { rtWorst = Math.max(rtWorst, Math.abs(outRt[i + 128]! - outBatch[i]!)); rtPeak = Math.max(rtPeak, Math.abs(outBatch[i]!)) }
+const realtime = { worst_difference: +rtWorst.toExponential(2), relative: +(rtWorst / (rtPeak || 1)).toExponential(2), in_audio_thread_plan: buildRtPlan(s.store.current.content, s.store.registry, r4, true).nodes.some((q: any) => q.id === 'conv') }
 const headBefore = s.store.current.head.hash
 const sum = (a: ArrayLike<number>) => { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i]!); return +t.toFixed(6) }
-const out2 = sum(r2.nodes['spk']!.outputs['out_left'] as Float64Array)
+const out2 = sum(outRt)
 s.close()
 // 7. no AI anywhere: reopen the folder and render — the module, its dependencies and the person's edit are there
 const s2 = Session.open(dir)
@@ -198,5 +220,5 @@ console.log(JSON.stringify({
   validated: { conformance: p.evidence.conformance ? 'passed' : null, isolation: p.evidence.isolation, validate_ms: p.evidence.validate_ms },
   preview: trial ? { ok: trial.ok, error: trial.error ?? null, node_outputs: trial.outputs ? Object.keys(trial.outputs) : null } : null,
   original_rt60_s: +orig.rt60.toFixed(3), work_rt60_s: rtWork, after_softer_walls_rt60_s: rtSoft, dry_peak: Math.max(...Array.from(dry.slice(0, 2000)).map(Math.abs)).toFixed(3),
-  reopened, panels: panels.map(p => ({ kind: p.kind, title: p.title })),
+  realtime, reopened, panels: panels.map(p => ({ kind: p.kind, title: p.title })),
 }, null, 1))

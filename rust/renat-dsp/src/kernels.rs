@@ -295,6 +295,94 @@ impl Kernel for Biquad {
     }
 }
 
+
+/// in-place complex radix-2 FFT (same butterflies and order as kernels.ts cfft); inverse unscaled
+fn cfft(re: &mut [f64], im: &mut [f64], inv: bool) {
+    let n = re.len();
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 { j ^= bit; bit >>= 1 }
+        j ^= bit;
+        if i < j { re.swap(i, j); im.swap(i, j) }
+    }
+    let mut len = 2;
+    let (mut c, mut sn) = (-1.0f64, 0.0f64);
+    while len <= n {
+        if len == 4 { c = 0.0; sn = 1.0 } else if len > 4 { let c2 = ((1.0 + c) / 2.0).sqrt(); sn /= 2.0 * c2; c = c2 }
+        let (wr, wi) = (c, if inv { sn } else { -sn });
+        let mut i = 0;
+        while i < n {
+            let (mut cr, mut ci) = (1.0f64, 0.0f64);
+            for k in 0..len / 2 {
+                let a = i + k; let b = a + len / 2;
+                let xr = re[b] * cr - im[b] * ci; let xi = re[b] * ci + im[b] * cr;
+                re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+                let t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+}
+
+/// Convolution with a response arriving on `ir` (V2-IMPL-96; the twin of kernels.ts Convolve: uniformly
+/// partitioned overlap-save, B = 128, latency B)
+pub struct Convolve { mix: f64, gain: f64, l: usize, p: usize, ir: Vec<f64>, ir_n: usize, hr: Vec<Vec<f64>>, hi: Vec<Vec<f64>>, ready: usize,
+    xr: Vec<Vec<f64>>, xi: Vec<Vec<f64>>, head: usize, blocks: usize, in_buf: Vec<f64>, fill: usize, out: Vec<f64>, dry: Vec<f64>, out_pos: usize,
+    ar: Vec<f64>, ai: Vec<f64> }
+const CB: usize = 128;
+impl Convolve {
+    pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
+        let l = ((p_num(p, "length_s") * rate).round().min((4.0 * rate).round()) as usize).max(CB);
+        let parts = l.div_ceil(CB);
+        Convolve { mix: p_num(p, "mix"), gain: p_num(p, "gain"), l, p: parts, ir: vec![0.0; parts * CB], ir_n: 0, hr: vec![vec![0.0; 2 * CB]; parts], hi: vec![vec![0.0; 2 * CB]; parts], ready: 0,
+            xr: vec![vec![0.0; 2 * CB]; parts], xi: vec![vec![0.0; 2 * CB]; parts], head: 0, blocks: 0, in_buf: vec![0.0; 2 * CB], fill: 0, out: vec![0.0; CB], dry: vec![0.0; CB], out_pos: 0,
+            ar: vec![0.0; 2 * CB], ai: vec![0.0; 2 * CB] }
+    }
+    fn partition(&mut self, k: usize) {
+        let (hr, hi) = (&mut self.hr[k], &mut self.hi[k]);
+        hr.iter_mut().for_each(|v| *v = 0.0); hi.iter_mut().for_each(|v| *v = 0.0);
+        hr[..CB].copy_from_slice(&self.ir[k * CB..(k + 1) * CB]);
+        cfft(hr, hi, false);
+    }
+    fn block(&mut self) {
+        let n = 2 * CB;
+        self.head = (self.head + self.p - 1) % self.p;
+        { let (xr, xi) = (&mut self.xr[self.head], &mut self.xi[self.head]); xr.copy_from_slice(&self.in_buf); xi.iter_mut().for_each(|v| *v = 0.0); cfft(xr, xi, false); }
+        self.ar.iter_mut().for_each(|v| *v = 0.0); self.ai.iter_mut().for_each(|v| *v = 0.0);
+        let used = self.ready.min(self.blocks + 1);
+        for k in 0..used {
+            let f = (self.head + k) % self.p;
+            for j in 0..n {
+                let (xr, xi, hr, hi) = (self.xr[f][j], self.xi[f][j], self.hr[k][j], self.hi[k][j]);
+                self.ar[j] = self.ar[j] + xr * hr - xi * hi; self.ai[j] = self.ai[j] + xr * hi + xi * hr;
+            }
+        }
+        cfft(&mut self.ar, &mut self.ai, true);
+        for i in 0..CB { self.out[i] = self.ar[CB + i] / n as f64; self.dry[i] = self.in_buf[CB + i] }
+        self.in_buf.copy_within(CB.., 0); self.fill = 0; self.blocks += 1;
+    }
+}
+impl Kernel for Convolve {
+    fn as_any(&self) -> &dyn Any { self }
+    fn set(&mut self, id: &str, v: &Value) { match id { "mix" => self.mix = num(v), "gain" => self.gain = num(v), _ => {} } }
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let x = ins.first().copied().flatten(); let h = ins.get(1).copied().flatten();
+        for i in 0..n {
+            if self.ir_n < self.ir.len() {
+                self.ir[self.ir_n] = if self.ir_n < self.l { h.map_or(0.0, |h| h[i]) } else { 0.0 };
+                self.ir_n += 1;
+                if self.ir_n % CB == 0 { let k = self.ir_n / CB - 1; self.partition(k); self.ready = self.ir_n / CB }
+            }
+            outs[0][i] = (1.0 - self.mix) * self.dry[self.out_pos] + self.mix * self.gain * self.out[self.out_pos];
+            self.in_buf[CB + self.fill] = x.map_or(0.0, |x| x[i]);
+            self.fill += 1; self.out_pos += 1;
+            if self.fill == CB { self.block(); self.out_pos = 0 }
+        }
+    }
+}
+
 pub struct Delay { delay_s: f64, feedback: f64, mix: f64, pub buf: Vec<f64>, pub w: usize, rate: f64 }
 impl Delay {
     pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
@@ -937,6 +1025,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "Integrator" => Box::new(Integrator::new(p, rate)),
         "Biquad" => Box::new(Biquad::new(p, rate)),
         "Delay" => Box::new(Delay::new(p, rate)),
+        "Convolve" => Box::new(Convolve::new(p, rate)),
         "Adsr" => Box::new(Adsr::new(p, rate)),
         "Shaper" => Box::new(Shaper::new(p)),
         "Slew" => Box::new(Slew::new(p, rate, version)),
