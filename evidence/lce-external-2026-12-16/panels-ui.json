@@ -89,7 +89,7 @@
    "step": "'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)",
    "passed": true,
    "detail": {
-    "id": "p-room-1-mxpy1z5q",
+    "id": "p-room-1-mxpz6kcs",
     "title": "빈 방 → 가구 찬 방",
     "origin": "human",
     "controls": [

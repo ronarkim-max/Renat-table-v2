@@ -104,7 +104,7 @@ export type Panel =
   | { kind: 'macro'; title: string; bind: { param: string; from: number; to: number }[] }
   /** a control outside the catalog: the module's own page (sealed with it), run in a sandboxed frame with no network
    *  and no access to Table; it can only ask to set the parameters it declares, within their ranges */
-  | { kind: 'widget'; title: string; file: string; binds: string[]; html?: string }
+  | { kind: 'widget'; title: string; file: string; binds: string[]; reads?: string[]; html?: string }
 
 export function validatePanels(spec: unknown, man: Manifest): { panels: Panel[]; errors: string[] } {
   const errors: string[] = [], panels: Panel[] = []
@@ -134,7 +134,13 @@ export function validatePanels(spec: unknown, man: Manifest): { panels: Panel[];
       const binds = Array.isArray(p.binds) ? p.binds.slice(0, 16) : []
       if (typeof p.file !== 'string' || !/^[\w.-]+\.html$/.test(p.file) || !declared.has(p.file)) errors.push(`${at}: file must be an .html file sealed in source.files`)
       else if (!binds.length || !binds.every((b: unknown) => bound({ param: b }, `${at} bind`))) errors.push(`${at}: binds must name numeric parameters`)
-      else panels.push({ kind: 'widget', title, file: p.file, binds: binds.map(String) })
+      else {
+        // what the page may see of its node: its own signal outputs (read-only; never other nodes)
+        const outs = new Set(man.ports.filter(q => q.direction === 'out' && q.type === 'signal').map(q => q.id))
+        const reads = Array.isArray(p.reads) ? p.reads.slice(0, 8) : []
+        if (!reads.every((r: unknown) => typeof r === 'string' && outs.has(r))) errors.push(`${at}: reads must name this module's signal outputs`)
+        else panels.push({ kind: 'widget', title, file: p.file, binds: binds.map(String), ...(reads.length ? { reads: reads.map(String) } : {}) })
+      }
     } else errors.push(`${at}: not in the catalog (plane, xy, macro, widget)`)
   })
   return { panels, errors }

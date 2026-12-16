@@ -114,7 +114,7 @@ const num = (id: string, d: number, lo: number, hi: number, unit?: string) => ({
 const manifest = {
   lce: '01-draft.2',
   module: { id: 'ext.mesa.flock', version: '0.1.0', hash: '0'.repeat(64), title: 'Flock (Mesa)' },
-  source: { files: [{ path: 'module.py', sha256: '0'.repeat(64) }, { path: 'surface.json', sha256: '0'.repeat(64) }], entrypoint: 'module:Flock', runtime: 'python3', abi: 'renat-module-py/0' },
+  source: { files: [{ path: 'module.py', sha256: '0'.repeat(64) }, { path: 'surface.json', sha256: '0'.repeat(64) }, { path: 'murmur.html', sha256: '0'.repeat(64) }], entrypoint: 'module:Flock', runtime: 'python3', abi: 'renat-module-py/0' },
   capabilities: ['alife.agents', 'signal.generate'], project_revision: null, dependencies: { lock: LOCK },
   rights: { license: 'Apache-2.0', author: 'adapter: development session; agents: Mesa authors (Apache-2.0)', provenance: 'PyPI Mesa 3.5.4; scripts/trials/lce-flock.ts', trust: 'third-party' },
   permissions: { network: false, filesystem: 'none', subprocess: false, devices: [] },
@@ -127,7 +127,30 @@ const manifest = {
 }
 const surface = { catalog: 'renat.panels/0.1', panels: [
   { kind: 'macro', title: '흩어진 무리 → 한 몸처럼', bind: [{ param: 'alignment', from: 0.0, to: 0.3 }, { param: 'cohesion', from: 0.0, to: 0.05 }, { param: 'radius', from: 0.6, to: 2.5 }] },
-  { kind: 'xy', title: '빠르기와 시야', x: { param: 'speed' }, y: { param: 'radius' } }] }
+  { kind: 'xy', title: '빠르기와 시야', x: { param: 'speed' }, y: { param: 'radius' } },
+  { kind: 'widget', title: '무리의 시간 (위로 끌면 한 몸처럼)', file: 'murmur.html', binds: ['alignment'], reads: ['together', 'crowd'] }] }
+// a view no catalog has, drawn from the flock's own outputs: togetherness over time as a ribbon whose width is the
+// crowding; dragging up asks for a more aligned flock (the page only asks; Table decides and records it)
+const MURMUR = `<!doctype html><style>body{margin:0;font:11px sans-serif;color:#dcf;background:transparent}canvas{width:100%;height:150px;touch-action:none;cursor:ns-resize}</style>
+<canvas id=c width=480 height=300></canvas><div id=t>무리를 기다리는 중</div>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d'); let al = 0.08, lo = 0, hi = 0.5, tg = null, cr = null, dur = 0
+const at = (o, i, n) => { if (!o) return 0; const k = Math.min(o.lo.length - 1, Math.floor(i / n * o.lo.length)); return (o.lo[k] + o.hi[k]) / 2 }
+function draw() { g.clearRect(0, 0, 480, 300)
+  const y = 290 - 280 * (al - lo) / (hi - lo); g.strokeStyle = '#a7f'; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(0, y); g.lineTo(480, y); g.stroke(); g.setLineDash([])
+  if (tg) { const cmax = cr ? Math.max(1, cr.max) : 1
+    for (let x = 0; x < 480; x += 3) { const v = at(tg, x, 480), w = 2 + 26 * at(cr, x, 480) / cmax; g.fillStyle = 'hsla(' + (260 - 140 * v) + ',80%,65%,0.8)'; g.fillRect(x, 290 - 280 * v - w / 2, 3, w) }
+    document.getElementById('t').textContent = '뭉침 ' + tg.last.toFixed(2) + ' · 붐빔 ' + (cr ? cr.last.toFixed(1) : '-') + ' · 정렬 ' + al.toFixed(2) + ' (' + dur + ' s)' } }
+addEventListener('message', e => { const d = e.data || {}
+  if (d.type === 'state' && d.params && d.params.alignment) { al = d.params.alignment.value; lo = d.params.alignment.min; hi = d.params.alignment.max }
+  if (d.type === 'outputs' && d.outputs) { tg = d.outputs.together; cr = d.outputs.crowd; dur = d.duration_s }
+  draw() })
+let down = false
+c.onpointerdown = e => { down = true; c.setPointerCapture(e.pointerId); parent.postMessage({ type: 'gesture', active: true }, '*') }
+c.onpointermove = e => { if (!down) return; const r = c.getBoundingClientRect(); al = Math.min(hi, Math.max(lo, lo + (hi - lo) * (1 - (e.clientY - r.top) / r.height))); draw() }
+c.onpointerup = () => { if (!down) return; down = false; parent.postMessage({ type: 'gesture', active: false }, '*'); parent.postMessage({ type: 'set', values: { alignment: al } }, '*') }
+parent.postMessage({ type: 'ready' }, '*'); draw()
+</script>`
 const deps = await resolveDeps(manifest as any)
 if (!deps.ok) throw new Error(JSON.stringify(deps))
 mark('dependencies_ready')
@@ -142,9 +165,9 @@ const fixture = { id: 'ext.mesa.flock', description: 'The flock in the sandbox i
   cases: [{ id: 'wind', params: {}, inputs: { wind: windIn }, n: N, rate_hz: RATE, expect: { together: [{ check: 'approx', value: orig.together, atol: 1e-9 }], crowd: [{ check: 'approx', value: orig.crowd, atol: 1e-9 }] } }] }
 const tmpDir = join(dir, '..', `${dir.split('/').pop()}-bundle`)
 rmSync(tmpDir, { recursive: true, force: true }); mkdirSync(tmpDir, { recursive: true })
-writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'module.json'), JSON.stringify(manifest, null, 1)); writeFileSync(join(tmpDir, 'fixture.json'), JSON.stringify(fixture)); writeFileSync(join(tmpDir, 'surface.json'), JSON.stringify(surface, null, 1))
+writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'module.json'), JSON.stringify(manifest, null, 1)); writeFileSync(join(tmpDir, 'fixture.json'), JSON.stringify(fixture)); writeFileSync(join(tmpDir, 'surface.json'), JSON.stringify(surface, null, 1)); writeFileSync(join(tmpDir, 'murmur.html'), MURMUR)
 execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'contracts/lce-01/tools'))}); import lce_conformance as c; c.seal(${JSON.stringify(tmpDir)})`])
-const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
+const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json', 'murmur.html'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
 rmSync(tmpDir, { recursive: true, force: true })
 // the bundle alone (for scripts/verify-make-hybrid-ui.py, where an agent proposes it to a work made in the page)
 if (process.env.BUNDLE_OUT) { writeFileSync(process.env.BUNDLE_OUT, JSON.stringify({ files, deps_dir: deps.dir })); process.exit(0) }

@@ -20,7 +20,7 @@
    "detail": {
     "status": "validated",
     "error": null,
-    "seconds": 1.2,
+    "seconds": 1.3,
     "dependencies": {
      "packages": [
       {
@@ -75,7 +75,7 @@
   {
    "step": "the person measures it before applying (a copy of the work; nothing changes)",
    "passed": true,
-   "detail": "Flock (Mesa)“a flock I can calm into one body or scatter; its togetherness is the brightness; crowding pushes the pebbles” — ai:dev-session1/1 시험 통과 · 격리 linux-ns(user,net,pid,mount)+ro-root+rlimits · 1142 ms작품에 적용적용 전에 듣기적용 전에 재기거절미리 잰 값: 음량 -21.9 → -21.9 LUFS · 최고 -13.1 dBTP · 밝기(영교차) ×1.00"
+   "detail": "Flock (Mesa)“a flock I can calm into one body or scatter; its togetherness is the brightness; crowding pushes the pebbles” — ai:dev-session1/1 시험 통과 · 격리 linux-ns(user,net,pid,mount)+ro-root+rlimits · 1249 ms작품에 적용적용 전에 듣기적용 전에 재기거절미리 잰 값: 음량 -21.9 → -21.9 LUFS · 최고 -13.1 dBTP · 밝기(영교차) ×1.00"
   },
   {
    "step": "the person applies it: the flock is a node of the work",
@@ -109,7 +109,22 @@
    }
   },
   {
-   "step": "the person calms the flock into one body (alignment 0.3) and the sound changes",
+   "step": "the flock's own view (a page it ships) draws its togetherness and crowding over time, read-only",
+   "passed": true,
+   "detail": "뭉침 0.45 · 붐빔 6.4 · 정렬 0.08 (8 s)"
+  },
+  {
+   "step": "dragging the view up asks for a more aligned flock, and the work records it",
+   "passed": true,
+   "detail": {
+    "alignment": [
+     0.08,
+     0.4501
+    ]
+   }
+  },
+  {
+   "step": "the person sets the flock exactly in the Act text (alignment 0.3) and the sound differs from before the flock was aligned",
    "passed": true,
    "detail": {
     "alignment": 0.3,
@@ -121,6 +136,6 @@
    "passed": true
   }
  ],
- "seconds": 53.7,
+ "seconds": 65.2,
  "wavs": "/tmp/mu"
 }

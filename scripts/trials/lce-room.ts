@@ -160,9 +160,9 @@ function draw() { g.clearRect(0, 0, 480, 340); g.strokeStyle = '#7fd'; g.lineWid
   g.stroke(); document.getElementById('t').textContent = '흡음 ' + a.toFixed(2) + ' — 아래로 끌면 부드러운 벽' }
 addEventListener('message', e => { const p = e.data && e.data.params && e.data.params.absorption; if (p) { a = p.value; lo = p.min; hi = p.max; draw() } })
 let down = false
-c.onpointerdown = e => { down = true; c.setPointerCapture(e.pointerId) }
+c.onpointerdown = e => { down = true; c.setPointerCapture(e.pointerId); parent.postMessage({ type: 'gesture', active: true }, '*') }
 c.onpointermove = e => { if (!down) return; const r = c.getBoundingClientRect(); a = Math.min(hi, Math.max(lo, (e.clientY - r.top) / r.height)); draw() }
-c.onpointerup = () => { down = false; parent.postMessage({ type: 'set', values: { absorption: a } }, '*') }
+c.onpointerup = () => { if (!down) return; down = false; parent.postMessage({ type: 'gesture', active: false }, '*'); parent.postMessage({ type: 'set', values: { absorption: a } }, '*') }
 parent.postMessage({ type: 'ready' }, '*'); draw()
 </script>`
 const tmpDir = join(dir, '..', `${dir.split('/').pop()}-bundle`)

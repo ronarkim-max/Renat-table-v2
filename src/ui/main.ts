@@ -2235,13 +2235,26 @@ function widgetEl(node: string, pn: Extract<Panel, { kind: 'widget' }>): HTMLEle
   const f = document.createElement('iframe'); f.className = 'panel-widget'
   f.setAttribute('sandbox', 'allow-scripts')   // no allow-same-origin: an opaque origin
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`
-  f.srcdoc = csp + (pn.html ?? '')
+  // the page's own colour scheme, so the frame is see-through on the dark inspector (a scheme mismatch paints it white)
+  f.srcdoc = csp + '<meta name="color-scheme" content="dark"><style>html,body{background:transparent}</style>' + (pn.html ?? '')
   const ctl = (id: string) => view?.surfaces[node]?.controls.find(c => c.id === id)
   const state = () => ({ type: 'state', params: Object.fromEntries(pn.binds.map(id => [id, { value: ctl(id)?.value, min: ctl(id)?.min, max: ctl(id)?.max, label: ctl(id)?.label, protected: ctl(id)?.protected }])) })
+  // its own outputs, as the inspector's lanes have them (≤ 1500 min/max buckets), read-only
+  const outputs = () => ({ type: 'outputs', duration_s: render?.clock.duration_s, outputs: Object.fromEntries((pn.reads ?? []).map(id => {
+    const o = render?.nodes[node]?.outputs[id]
+    return [id, o && o.kind === 'signal' ? { length: o.length, min: o.min, max: o.max, lo: o.lo, hi: o.hi, last: o.last } : null]
+  })) })
   const onMsg = (e: MessageEvent) => {
     if (e.source !== f.contentWindow) return
     const d = e.data as { type?: string; values?: Record<string, unknown> }
-    if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); return }
+    if (d?.type === 'gesture') {
+      // at most 10 s at a time, so a page that never lets go cannot freeze the inspector
+      widgetGesture = (d as { active?: unknown }).active === true ? Date.now() + 10_000 : 0
+      if (!widgetGesture && inspectorWaiting) { inspectorWaiting = false; setTimeout(() => { if (!widgetGesture) void drawInspector() }, 0) }
+      if (widgetGesture) setTimeout(() => { if (widgetGesture && widgetGesture <= Date.now() && inspectorWaiting) { widgetGesture = 0; inspectorWaiting = false; void drawInspector() } }, 10_050)
+      return
+    }
+    if (d?.type === 'ready') { f.contentWindow?.postMessage(state(), '*'); if (pn.reads?.length) f.contentWindow?.postMessage(outputs(), '*'); return }
     if (d?.type !== 'set' || !d.values || typeof d.values !== 'object') return
     const ops: Op[] = []
     for (const [id, v] of Object.entries(d.values).slice(0, 16)) {
@@ -2537,7 +2550,10 @@ function drawPanels(root: HTMLElement) {
   }
 }
 
+/** a module's page is mid-gesture (it said so): the inspector waits, so the frame is not rebuilt under the hand */
+let widgetGesture = 0, inspectorWaiting = false
 async function drawInspector() {
+  if (widgetGesture > Date.now()) { inspectorWaiting = true; return }
   const root = $('inspector')
   root.innerHTML = ''
   drawPanels(root)

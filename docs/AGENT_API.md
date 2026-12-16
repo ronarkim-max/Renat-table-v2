@@ -135,6 +135,8 @@ Table에 없는 창작 기능은 모듈 묶음으로 제안한다(`POST /api/pro
   - 목록에 없는 조작은 `widget`이다: `{kind:'widget', title, file:'<sealed .html>', binds:[숫자 파라미터…]}`.
     - 페이지는 출처 없는 샌드박스 iframe(`allow-scripts`만)에서 돌고, CSP가 네트워크·외부 자원을 막는다(64 KB까지).
     - 페이지는 `{type:'ready'}`를 보내면 `{type:'state', params}`(값, 범위, 보호 여부)를 받는다.
+    - `reads:[출력 포트…]`를 선언하면 자기 노드의 signal 출력만 읽기 전용으로 받는다: `{type:'outputs', duration_s, outputs:{id:{length,min,max,lo[],hi[],last}}}` (렌더가 올 때마다).
+    - 끌기 중에는 `{type:'gesture', active:true}`, 놓으면 `active:false`를 보낸다. 그동안 검사기는 다시 그리지 않는다(최대 10초).
     - 값을 바꾸려면 `{type:'set', values}`를 보낸다. Table은 선언한 파라미터만, 유한한 숫자만, 범위 안으로 잘라서, 보호되지 않은 것만 사람의 커밋으로 받는다.
 - **실시간:** Python은 일괄 렌더로 돈다. 오디오 스레드에서 들려야 하는 것은 두 가지 방법이 있다.
   - Faust나 식 언어 텍스트로 넣는다.

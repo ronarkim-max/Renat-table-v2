@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-chrome, out, wav_dir = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), Path(arg("--wav-dir", tempfile.mkdtemp(prefix="renat-wav-")))
+chrome, out, shot, wav_dir = arg("--chrome", "/usr/bin/google-chrome"), arg("--out"), arg("--shot"), Path(arg("--wav-dir", tempfile.mkdtemp(prefix="renat-wav-")))
 wav_dir.mkdir(parents=True, exist_ok=True)
 tmp = Path(tempfile.mkdtemp(prefix="renat-make-")); work = tmp / "Murmur"
 PIECE = (ROOT / "scripts/pieces/murmur.act").read_text()
@@ -91,10 +91,34 @@ try:
         check("every node renders, the flock in its sandbox included", all(v == "ok" for v in st.values()), {k: v for k, v in st.items() if v != "ok"} or len(st))
         raw1 = wav(pg, "murmur-1.wav")
         check("the WAV link gives the whole piece (8 s)", raw1[:4] == b"RIFF" and len(raw1) >= 8 * 48000 * 2 * 4, {"bytes": len(raw1)})
+        # the flock's own view, drawn in its sandboxed page from its outputs; dragging it up asks for one body
+        pg.click("#layout"); pg.wait_for_timeout(1500)
+        gn = pg.locator("#graph g.gnode")
+        node = next(gn.nth(i) for i in range(gn.count()) if gn.nth(i).locator("text").first.text_content() == "Flock")
+        node.locator("rect").first.click(position={"x": 40, "y": 12}); pg.wait_for_timeout(3000)
+        live = lambda: next(f for f in pg.frames if f != pg.main_frame and not f.is_detached() and "뭉침" in (f.content() or ""))
+        seen = None
+        for _ in range(15):
+            try: seen = live().evaluate("() => document.getElementById('t').textContent"); break
+            except Exception: pg.wait_for_timeout(1000)
+        check("the flock's own view (a page it ships) draws its togetherness and crowding over time, read-only", seen is not None and "붐빔" in seen, seen)
+        a0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).content.nodes.flock.params.alignment ?? null")
+        cv = pg.locator('.panel[data-panel=widget] iframe').first
+        cv.scroll_into_view_if_needed(timeout=5000); pg.wait_for_timeout(1500)
+        # wait until the inspector holds still (no frame has been rebuilt for 2 s)
+        pg.evaluate("() => { window.__ready = Date.now(); addEventListener('message', e => { if (e.data && e.data.type === 'ready') window.__ready = Date.now() }) }")
+        for _ in range(30):
+            if pg.evaluate("Date.now() - window.__ready") > 2000: break
+            pg.wait_for_timeout(500)
+        bb = cv.bounding_box(timeout=3000); x, y = bb["x"] + bb["width"] / 2, bb["y"] + 130  # low on the drawing (150 px tall)
+        pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, bb["y"] + 15, steps=8); pg.wait_for_timeout(300); pg.mouse.up(); pg.wait_for_timeout(3000)
+        a1 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).content.nodes.flock.params.alignment ?? null")
+        check("dragging the view up asks for a more aligned flock, and the work records it", a1 is not None and a1 > (a0 if a0 is not None else 0.08) + 0.1, {"alignment": [a0, a1]})
+        if shot: pg.screenshot(path=shot)
         res2 = act(pg, lambda t: re.sub(r"^(flock = \w+\()", r"\1alignment=0.3, ", re.sub(r"(^flock = [^\n]*?)alignment=[\d.]+, ?", r"\1", t, flags=re.M), flags=re.M))
         al = pg.evaluate("async () => (await (await fetch('/api/work')).json()).content.nodes.flock.params.alignment")
         raw2 = wav(pg, "murmur-2-one-body.wav")
-        check("the person calms the flock into one body (alignment 0.3) and the sound changes", al == 0.3 and raw2 != raw1, {"alignment": al, "result": res2})
+        check("the person sets the flock exactly in the Act text (alignment 0.3) and the sound differs from before the flock was aligned", al == 0.3 and raw2 != raw1, {"alignment": al, "result": res2})
         b.close()
     srv.terminate(); srv.wait()
     srv, launch = host()
