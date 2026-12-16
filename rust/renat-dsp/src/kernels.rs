@@ -891,6 +891,41 @@ impl Kernel for TimeLens {
     }
 }
 
+// ---------------------------------------------------------------- Law (kernels.ts Law): a law over signals
+/// The `law` node (V2-IMPL-77): renat-ir's run_law over s1..s4, once per sample of its domain, with its own state r;
+/// out = r.x, aux = r.y. The audio thread runs the same function as WebAssembly (rust/renat-law): the same bits.
+/// A law that does not compile is silent, with its message (the node fails in the render; never a panic).
+pub struct Law { e: Option<renat_ir::Expr>, pub r: [f32; 3], r0: [f32; 3], pub k: f64, rate: f64, s: Vec<f32>, o: Vec<f32>, pub err: Option<String> }
+impl Law {
+    pub fn new(p: &Map<String, Value>, rate: f64) -> Self {
+        let r0 = [p_num(p, "r0x") as f32, p_num(p, "r0y") as f32, p_num(p, "r0z") as f32];
+        let (e, err) = match renat_ir::compile_law(p_str(p, "law")) { Ok(e) => (Some(e), None), Err(x) => (None, Some(format!("law at {}: {}", x.at, x.message))) };
+        Law { e, r: r0, r0, k: 0.0, rate, s: Vec::new(), o: Vec::new(), err }
+    }
+}
+impl Kernel for Law {
+    fn as_any(&self) -> &dyn Any { self }
+    fn copy_state(&mut self, from: &dyn Kernel) { if let Some(o) = from.as_any().downcast_ref::<Law>() { self.r = o.r; self.k = o.k } }
+    fn set(&mut self, _id: &str, _v: &Value) {}
+    fn process(&mut self, ins: &Ins, _in_n: &[usize], outs: &mut [&mut [f64]], n: usize) {
+        let Some(e) = &self.e else { for o in outs.iter_mut() { o[..n].fill(0.0) } self.k += n as f64; return };
+        if self.s.len() < 4 * n { self.s.resize(4 * n, 0.0); self.o.resize(2 * n, 0.0) }
+        for i in 0..n { for j in 0..4 { self.s[4 * i + j] = ins.get(j).copied().flatten().map_or(0.0, |x| x[i] as f32) } }
+        renat_ir::run_law(e, &self.s[..4 * n], n, self.k, self.rate, &mut self.r, &mut self.o[..2 * n]);
+        for i in 0..n { outs[0][i] = self.o[2 * i] as f64; outs[1][i] = self.o[2 * i + 1] as f64 }
+        self.k += n as f64;
+    }
+    fn fields(&self) -> Map<String, Value> { obj(json!({ "r": self.r.to_vec(), "k": self.k })) }
+    fn set_fields(&mut self, s: &Map<String, Value>) { self.restore(&Value::Object(s.clone())) }
+    fn restore(&mut self, s: &Value) {
+        if let Some(o) = s.as_object() {
+            if let Some(a) = o.get("r").and_then(|v| v.as_array()) { for j in 0..3 { self.r[j] = a.get(j).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32 } }
+            self.k = o.get("k").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        }
+    }
+    fn error(&self) -> Option<String> { self.err.clone() }
+}
+
 pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Option<f64>) -> Option<Box<dyn Kernel>> {
     let (base, version) = match key.split_once('@') { Some((b, v)) => (b, v), None => (key, "") };
     Some(match base {
@@ -919,6 +954,7 @@ pub fn make(key: &str, p: &Map<String, Value>, seed: f64, rate: f64, in_rate: Op
         "RingsVoice" => Box::new(RingsVoice::new(p, seed)),
         "SpectralField" => Box::new(SpectralField::new(p, rate)),
         "TimeLens" => Box::new(TimeLens::new(p, seed, rate)),
+        "Law" => Box::new(Law::new(p, rate)),
         _ => return None,
     })
 }

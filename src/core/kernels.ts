@@ -20,6 +20,7 @@ export interface RtKernel {
   reset?(): void
 }
 
+import { LAW_WASM } from './law-wasm.ts'
 const TAU = 2 * Math.PI
 
 /** PolyBLEP residual for band-limited saw/square at audio rate (cheap; exact enough for synthesis). */
@@ -786,6 +787,68 @@ export class Faust implements RtKernel {
   error(): string { return this.err }
 }
 
+/**
+ * A law over signals (V2-IMPL-77): renat-ir's run_law — the batch engine's own Rust code, as WebAssembly
+ * (rust/renat-law, src/core/law-wasm.ts) — over s1..s4 once per sample, its own state r; out = r.x, aux = r.y. The
+ * same bits as the batch render. One module per realm; each node compiles its law once (init), runs blocks after.
+ * No allocation in process: buffers are taken at init and the evaluator warmed there.
+ */
+type LawExports = { memory: WebAssembly.Memory; law_alloc(n: number): number; law_compile(p: number, len: number): number; law_error_len(): number; law_error_ptr(): number; law_free(h: number): void; law_run(h: number, s: number, n: number, k0: number, rate: number, r: number, out: number): number }
+let lawMod: LawExports | null = null
+function lawExports(): LawExports {
+  if (lawMod) return lawMod
+  const b64 = LAW_WASM, A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', v = new Uint8Array(128)
+  for (let i = 0; i < 64; i++) v[A.charCodeAt(i)] = i
+  const s = b64.replace(/=+$/, ''), bytes = new Uint8Array((s.length * 3) >> 2)
+  for (let i = 0, o = 0; i < s.length; i += 4) {
+    const n = (v[s.charCodeAt(i)]! << 18) | (v[s.charCodeAt(i + 1)]! << 12) | ((v[s.charCodeAt(i + 2)] ?? 0) << 6) | (v[s.charCodeAt(i + 3)] ?? 0)
+    bytes[o++] = n >> 16; if (o < bytes.length) bytes[o++] = (n >> 8) & 255; if (o < bytes.length) bytes[o++] = n & 255
+  }
+  lawMod = new WebAssembly.Instance(new WebAssembly.Module(bytes as BufferSource), {}).exports as unknown as LawExports
+  return lawMod
+}
+export class Law implements RtKernel {
+  private h = -1; private err = ''
+  private r0 = [0, 0, 0]; private k = 0; private rate = 48000
+  private cap = 0; private sp = 0; private rp = 0; private op = 0
+  private buf: ArrayBuffer | null = null; private S = new Float32Array(0); private R = new Float32Array(0); private O = new Float32Array(0)
+  init(p: Record<string, any>, _seed: number, rate: number, maxBlock: number) {
+    const L = lawExports(), src = new TextEncoder().encode(String(p['law'] ?? ''))
+    this.rate = rate; this.r0 = [Number(p['r0x'] ?? 0), Number(p['r0y'] ?? 0), Number(p['r0z'] ?? 0)]
+    const sp = L.law_alloc(Math.max(1, src.length)); new Uint8Array(L.memory.buffer, sp, src.length).set(src)
+    this.h = L.law_compile(sp, src.length)
+    if (this.h < 0) this.err = 'law ' + new TextDecoder().decode(new Uint8Array(L.memory.buffer, L.law_error_ptr(), L.law_error_len()))
+    this.cap = Math.max(1, maxBlock)
+    this.sp = L.law_alloc(16 * this.cap); this.op = L.law_alloc(8 * this.cap); this.rp = L.law_alloc(12)
+    this.views()
+    if (this.h >= 0) { this.S.fill(0); this.R.set(this.r0); L.law_run(this.h, this.sp, 1, 0, this.rate, this.rp, this.op); this.views() } // warm (its scratch grows once here)
+    this.R.set(this.r0)
+  }
+  private views() {
+    const L = lawExports()
+    if (this.buf === L.memory.buffer) return
+    this.buf = L.memory.buffer
+    this.S = new Float32Array(this.buf, this.sp, 4 * this.cap); this.O = new Float32Array(this.buf, this.op, 2 * this.cap); this.R = new Float32Array(this.buf, this.rp, 3)
+  }
+  set(_id: string, _v: any) {}
+  process(ins: (Float64Array | null)[], _n: number[], outs: Float64Array[], n: number) {
+    const a = outs[0]!, b = outs[1]!
+    if (this.h < 0 || n > this.cap) { a.fill(0, 0, n); b.fill(0, 0, n); this.k += n; return }
+    this.views()
+    const S = this.S
+    for (let j = 0; j < 4; j++) { const x = ins[j]; for (let i = 0; i < n; i++) S[4 * i + j] = x ? x[i]! : 0 }
+    lawExports().law_run(this.h, this.sp, n, this.k, this.rate, this.rp, this.op)
+    this.views()
+    const O = this.O
+    for (let i = 0; i < n; i++) { a[i] = O[2 * i]!; b[i] = O[2 * i + 1]! }
+    this.k += n
+  }
+  snapshot() { return { r: Array.from(this.R), k: this.k } }
+  restore(s: any) { this.views(); const r = Array.isArray(s?.r) ? s.r : this.r0; for (let j = 0; j < 3; j++) this.R[j] = Number(r[j] ?? 0); this.k = Number(s?.k ?? 0) }
+  reset() { this.views(); this.R.set(this.r0); this.k = 0 }
+  error(): string { return this.err }
+}
+
 export const KERNELS: Record<string, new () => RtKernel> = {
-  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place, Faust,
+  AudioOut, Oscillator, Noise, MathOp, MapRange, Integrator, Biquad, Delay, Adsr, Shaper, Slew, ToAudio, ToControl, Steps, Mix, Chance, Pan, Place, Faust, Law,
 }

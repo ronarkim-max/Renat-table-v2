@@ -1267,3 +1267,31 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - Not yet: the AI's point on a view drawn in the studio; a pointing hand sent as the person's attention; voice
   (the AI team's A1: a local recognizer — the browser's built-in speech service sends audio to Google, which RENAT
   does not do without approval).
+
+### V2-IMPL-77 (2026-12-16) — Laws over signals, one implementation in both runtimes; a new rule from a demonstration
+- The `law` node: the language of forms, colours and motions run over signals once per sample of its domain, with a
+  state of its own — r[n] = law(p = (s1,s2,s3), s = (s1..s4), t, r[n−1]); out = r.x, aux = r.y. Nonlinear maps,
+  memory, hysteresis, oscillators (a law that is only its state is an instrument), at control or audio rate.
+- One implementation: renat-ir's `run_law` runs natively in the Rust engine and, as WebAssembly (rust/renat-law,
+  built on the PC: 126,285 bytes, sha256 ba443f39…; the compiler and the evaluator together), in the audio thread's
+  TypeScript kernel — no second compiler, no emitted JavaScript. Checked: an audio-rate nonlinear law with memory
+  and a self-oscillating law give the same samples in both, bit for bit (0 of 24,000 differ); a law that does not
+  compile is silent with its message. The kernel allocates nothing per block (buffers at init, the evaluator
+  warmed there, memory views refreshed only if memory grows).
+- A rule from a demonstration (`src/core/learn.ts`, `POST /api/learn`): the person's body and hand takes as what they
+  did, a target signal as what should follow (a knob they turned, a take, a curve). The learner ranks every channel
+  by what it explains alone, fits families of growing expressiveness on the best 1–3 — linear, a smoothstep curve,
+  radial bases over several channels, each without state, with a lag, or with attack/release — scores them on the
+  last quarter it did not see (BIC-like: error on a log scale, a cost per fitted number), keeps the front of error
+  against size for the person to choose a simpler rule, and runs every kept law through the real law module (the
+  saved rule is the measured one). The answer is Act text — a `law` node wired from the takes to where it goes —
+  applied like any edit (preview, protection, fence, undo). Absorbed: Wekinator's example-based mapping (supervised
+  from demonstrations), symbolic regression's search over expression families with a complexity penalty.
+- Checked: synthetic performances with a hidden rule among 40 wandering channels — the carrying channel found, a
+  curve with faster attack than release recovered, held-out error < 0.03, as-run = measured; two channels
+  together, nonlinearly (a 2-D bump a line cannot be): radial on the right pair. Gesture Rule
+  (`scripts/trials/gesture-rule.ts`): replayed hands through the camera's tracker + a knob take; learned in 0.4 s
+  r_open → curve + attack/release (held-out error 0.084); applied; the knob removed; a new, unseen performance
+  plays the drone through the rule alone, error 0.074 against the hidden intent (whose spread is 0.38).
+- Not yet: discrete gestures (a pose as an event), sequences (a gesture's order in time), rules across media from
+  one demonstration (one rule → several targets is several law nodes today); finer search (the speeds are a grid).

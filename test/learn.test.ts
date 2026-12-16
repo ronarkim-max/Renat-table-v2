@@ -1,0 +1,61 @@
+/**
+ * A new rule from a demonstration (V2-IMPL-77): among many signals of a performance, the learner finds the ones that
+ * carry the intent and a law that reproduces the target on the part of the demonstration it did not see — curves,
+ * several channels at once, memory (attack faster than release). The law it returns is run by the real law module
+ * (the WebAssembly the audio thread uses): what is saved is what was measured.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { learn } from '../src/core/learn.ts'
+import { Law } from '../src/core/kernels.ts'
+
+/** run a law as the audio thread does (WebAssembly kernel), over up to four channels per step */
+function run(law: string, r0: [number, number, number], s: number[][]): number[] {
+  const k = new Law(); k.init({ law, r0x: r0[0], r0y: r0[1], r0z: r0[2] }, 0, 60, 4096)
+  const out: number[] = []
+  for (let i0 = 0; i0 < s.length; i0 += 512) {
+    const n = Math.min(512, s.length - i0), ins = [0, 1, 2, 3].map(j => Float64Array.from({ length: n }, (_, i) => s[i0 + i]![j]!))
+    const a = new Float64Array(n), b = new Float64Array(n)
+    k.process(ins, [n, n, n, n], [a, b], n)
+    out.push(...a)
+  }
+  return out
+}
+/** a performance: 40 channels of slow wandering (seeded), 60 per second, 40 s */
+function performance(n = 2400) {
+  let s = 99; const rnd = () => ((s = (s * 1103515245 + 12345) >>> 0) / 2 ** 32)
+  const ch: Record<string, number[]> = {}
+  for (let c = 0; c < 40; c++) {
+    const v: number[] = []; let x = rnd(), vel = 0
+    for (let i = 0; i < n; i++) { vel = 0.9 * vel + (rnd() - 0.5) * 0.02; x = Math.min(1, Math.max(0, x + vel)); v.push(x) }
+    ch[`c${c}`] = v
+  }
+  return ch
+}
+
+test('from a performance: the channel that carries it, a curve, and its memory (attack faster than release)', () => {
+  const ch = performance(), pinch = ch['c17']!
+  // the person's intent (hidden): the sound opens as the fingers close (pinch small), quickly, and dies away slowly
+  const want = pinch.map(v => 1 - (Math.min(1, Math.max(0, (v - 0.2) / 0.4)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, (v - 0.2) / 0.4)))))
+  let r = want[0]!; const target = want.map(v => (r = r + (v - r) * (v > r ? 0.4 : 0.05)))
+  const L = learn({ inputs: ch, target, rate: 60 }, run)
+  assert.equal(L.ranked[0]!.channel, 'c17', JSON.stringify(L.ranked.slice(0, 3)))
+  assert.deepEqual(L.best.channels, ['c17'])
+  assert.match(L.best.family, /curve\+attack\/release/, L.best.family)
+  assert.ok(L.best.error < 0.03, `held-out error ${L.best.error}`)
+  assert.ok(Math.abs(L.best.checked! - L.best.error) < 1e-3, `the law as run: ${L.best.checked} vs ${L.best.error}`)
+  // a simpler rule is offered beside it (the front: error against size)
+  assert.ok(L.front.length >= 2 && L.front[0]!.nodes < L.best.nodes)
+})
+
+test('from a performance: two channels together, nonlinearly (a rule a line cannot be)', () => {
+  const ch = performance(), a = ch['c3']!, b = ch['c29']!
+  // loud only where both hands are high and close in height: a bump in two dimensions
+  const target = a.map((x, i) => Math.exp(-8 * ((x - 0.7) ** 2 + (b[i]! - 0.6) ** 2)))
+  const L = learn({ inputs: ch, target, rate: 60 }, run)
+  assert.deepEqual([...L.best.channels].sort(), ['c29', 'c3'].sort(), JSON.stringify(L.best.channels))
+  assert.match(L.best.family, /radial/)
+  const lin = L.front.concat([L.best]).find(c => c.family === 'linear' && c.channels.length === 2)
+  assert.ok(L.best.error < 0.06 && (!lin || L.best.error < lin.error * 0.6), `radial ${L.best.error} vs linear ${lin?.error}`)
+  assert.ok(Math.abs(L.best.checked! - L.best.error) < 2e-3, `as run ${L.best.checked} vs ${L.best.error}`)
+})

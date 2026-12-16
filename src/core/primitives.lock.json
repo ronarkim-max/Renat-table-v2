@@ -11,6 +11,10 @@
   "version": "0.1.0",
   "sha256": "2cb6ec599b2fa1559391ae86511587987fe96f6a71afc0cf80d48bc09cba0862"
  },
+ "law": {
+  "version": "0.1.0",
+  "sha256": "5fb95b9f57b83bf684053d28e0a7afbc8defefa190c10dd70dea6102513a4126"
+ },
  "map_range": {
   "version": "0.1.0",
   "sha256": "edf8fd98b4f52d2e28598b9437d3c8c7647eace28a16c495f95ec580b5a36040"

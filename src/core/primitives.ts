@@ -355,6 +355,17 @@ const DEFS: Def[] = [
     parameters: [ENUM('op', 'mul', ['add', 'sub', 'mul', 'div', 'min', 'max', 'pow']), num('scale_a', 1, [null, null]), num('b', 1, [null, null])],
   },
   {
+    // V2-IMPL-77: a law over signals — the language of forms, colours and motions, once per sample of the node's
+    // domain, with a state r of its own (r[n] = law(p = (s1,s2,s3), s = (s1..s4), t, r[n−1])): nonlinear maps, memory,
+    // hysteresis, oscillators, gesture → sound rules learned from a demonstration. out = r.x, aux = r.y. The batch
+    // engine and the audio thread run one implementation (renat-ir, natively and as WebAssembly).
+    name: 'law', title: 'Law (signals)', kernel: 'Law', capabilities: ['signal.law', 'signal.state', POLY], stateful: true,
+    state_schema: { r: 'state (3)', k: 'steps' },
+    ports: [sig('s1', 'in', '1', { optional: true }), sig('s2', 'in', '1', { optional: true }), sig('s3', 'in', '1', { optional: true }), sig('s4', 'in', '1', { optional: true }), sig('out', 'out'), sig('aux', 'out')],
+    parameters: [{ id: 'law', type: 'string', default: 'vec3(s1, 0.0, 0.0)', update: 'rebuild', modulatable: false },
+      num('r0x', 0, [null, null], '1', 'rebuild'), num('r0y', 0, [null, null], '1', 'rebuild'), num('r0z', 0, [null, null], '1', 'rebuild')],
+  },
+  {
     name: 'map_range', title: 'Map range', kernel: 'MapRange', capabilities: ['signal.map', POLY], stateful: false,
     ports: [sig('in', 'in', '1', { optional: true }), sig('out', 'out')],
     parameters: [

@@ -1,3 +1,5 @@
+import { learn, type Candidate } from '../core/learn.ts'
+import { Law } from '../core/kernels.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
@@ -1306,6 +1308,43 @@ export class Session extends EventEmitter {
     const { content } = this.store.current
     if (this.lastRender?.hash === this.store.current.head.hash) return Promise.resolve(this.lastRender.result)
     return this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry), urgent: true })
+  }
+
+  /**
+   * A new rule from a demonstration (V2-IMPL-77): the work's own signals as it renders — the body and hand takes
+   * (source body.* / hand.*, or the nodes named) as what the person did, `target` ("node.port") as what should follow —
+   * through the learner; the chosen law (and the simpler ones beside it) as Act text that adds a `law` node wired from
+   * those takes to `into` ("node.port", or left for the person to connect). Nothing changes until that text is applied
+   * like any other (preview, protection, fence, undo).
+   */
+  async learnRule(target: string, opts: { inputs?: string[]; into?: string } = {}): Promise<{ ok: true; ranked: { channel: string; explains: number }[]; best: Candidate; front: Candidate[]; act: string } | { ok: false; code: string; message: string }> {
+    const c = this.store.current.content, [tn, tp] = target.split('.')
+    if (!tn || !c.nodes[tn]) return { ok: false, code: 'unknown-node', message: `no node ${tn}` }
+    const takes = (opts.inputs?.length ? opts.inputs : Object.values(c.nodes).filter(n => /^(body|hand)\./.test(String(n.params['source'] ?? ''))).map(n => n.id))
+      .filter(id => c.nodes[id] && id !== tn)
+    if (!takes.length) return { ok: false, code: 'no-inputs', message: 'no body or hand takes: record a performance first (the camera button)' }
+    const r = await this.render()
+    const y = r.nodes[tn]?.outputs[tp ?? 'out']
+    if (!(y instanceof Float64Array)) return { ok: false, code: 'no-target', message: `${target} has no signal in the render` }
+    const inputs: Record<string, Float64Array> = {}
+    for (const id of takes) { const o = r.nodes[id]?.outputs['out']; if (o instanceof Float64Array && o.length === y.length) inputs[id] = o }
+    if (!Object.keys(inputs).length) return { ok: false, code: 'no-inputs', message: 'the takes and the target do not run at the same rate (both control-rate: put the target through to_control)' }
+    const rate = c.clock.rate_hz
+    const L = learn({ inputs, target: y, rate }, (law, r0, sv) => {
+      const k = new Law(); k.init({ law, r0x: r0[0], r0y: r0[1], r0z: r0[2] }, 0, rate, 4096)
+      const out: number[] = []
+      for (let i0 = 0; i0 < sv.length; i0 += 4096) {
+        const n = Math.min(4096, sv.length - i0), ins = [0, 1, 2, 3].map(j => Float64Array.from({ length: n }, (_, i) => sv[i0 + i]![j]!)), a = new Float64Array(n), b = new Float64Array(n)
+        k.process(ins, [n, n, n, n], [a, b], n); for (let i = 0; i < n; i++) out.push(a[i]!)
+      }
+      return out
+    })
+    let id = 'rule', q = 2
+    while (c.nodes[id]) id = `rule_${q++}`
+    const b = L.best
+    const act = [`${id} = law(law=${JSON.stringify(b.law)}, r0x=${b.r0[0]}) @control  # learned: ${b.family} of ${b.channels.join(', ')}; held-out error ${b.error.toFixed(4)}`,
+      ...b.channels.map((ch, j) => `${ch}.out -> ${id}.s${j + 1}`), ...(opts.into ? [`${id}.out -> ${opts.into}`] : [])].join('\n')
+    return { ok: true, ranked: L.ranked, best: b, front: L.front, act }
   }
 
   async render(): Promise<RenderResult> {

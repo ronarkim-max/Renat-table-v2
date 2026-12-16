@@ -1,0 +1,31 @@
+{
+ "learn_ms": 400,
+ "channels_ranked": [
+  "r_open 0.68",
+  "r_index 0.46",
+  "r_middle 0.46",
+  "r_ring 0.46"
+ ],
+ "rule": {
+  "family": "curve+attack/release",
+  "channels": [
+   "r_open"
+  ],
+  "params": 6,
+  "held_out_error": 0.0839,
+  "as_run": 0.0839
+ },
+ "simpler": [
+  "linear(r_open) size 5 err 0.191",
+  "curve(r_open) size 9 err 0.169",
+  "linear+lag(r_open) size 10 err 0.139",
+  "curve+lag(r_open) size 14 err 0.112",
+  "curve+attack/release(r_open) size 18 err 0.084"
+ ],
+ "applied": true,
+ "rule_vs_knob_whole_demo": 0.0816,
+ "new_performance_rule_vs_intent": 0.0743,
+ "new_performance_intent_spread": 0.3815,
+ "spk": "spk.out_left audio 48000/s 30s | rms -19dB peak 0.74 pitch 83Hz zc 223Hz | rms/8: -20 -18 -26 -20 -17 -18 -20 -20 | pitch/8: 82 84 83 82 82 2565 83 82 | partials 82 165 247Hz @5 | onsets 1 (0)",
+ "act": "rule = law(law=\"vec3(r.x + (0.106564 + 0.921309 * smoothstep(0.37036, 0.925901, s1) - r.x) * mix(0.05, 0.2, step(r.x, 0.106564 + 0.921309 * smoothstep(0.37036, "
+}
