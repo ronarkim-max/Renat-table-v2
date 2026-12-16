@@ -118,17 +118,29 @@ input[type=range] { accent-color: var(--color-signal); }
 .side h2 { font-size: var(--size-text-sm); font-weight: var(--weight-strong); color: var(--color-text-secondary); margin: var(--size-space-6) 0 var(--size-space-3); }
 .side h2:first-child { margin-top: 0; }
 .inspector .mod { color: var(--color-text-tertiary); font-size: var(--size-text-xs); margin-bottom: var(--size-space-5); overflow-wrap: anywhere; }
-.ctl { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--size-space-2) var(--size-space-4); padding: var(--size-space-4) 0; border-bottom: 1px solid var(--color-line); }
+.ctl { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--ptools-w, 9.5rem); align-items: center; gap: var(--size-space-2) var(--size-space-3); padding: var(--size-space-3) 0; border-bottom: 1px solid var(--color-line); }
 .ctl label { font-size: var(--size-text-md); color: var(--color-text-secondary); }
-.ctl .unit { color: var(--dim); font-size: 12px; }
-.ctl input[type=range] { grid-column: 1 / span 3; accent-color: var(--human); width: 100%; }
+.ctl .unit { color: var(--color-text-tertiary); font-size: var(--size-text-xs); }
+.ctl input[type=range] { grid-column: 1 / -1; accent-color: var(--human); width: 100%; margin: 0; }
 .ctl input[type=number], .ctl select, .ctl input[type=text] { width: 9ch; background: var(--ground); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; }
 .ctl select { width: auto; text-align: left; }
 .ctl input[type=text].wide { width: 100%; min-width: 16ch; text-align: left; flex: 1; }
-.ctl .lock, .ctl .rel, .ctl .reg, .ctl .curve-open { padding: 1px 7px; font-size: 12px; }
+/* a row's secondary tools (보호, 비율, 구간, 곡선): words, small and borderless, in one group after the value. They stay
+   readable (full contrast) but are shown only when in use, or while the row is under the pointer or holds the keyboard
+   focus; on touch screens (no hover) always. Repeating four boxed buttons on every row made them the loudest thing in
+   the inspector, ahead of the values they modify. */
+.ctl .ptools { display: inline-flex; gap: 2px; justify-self: end; }
+.ctl .ptools button { padding: 1px 6px; min-height: 22px; font-size: var(--size-text-xs); background: transparent; border-color: transparent; color: var(--color-text-secondary); }
+.ctl .ptools button:hover:not(:disabled) { background: var(--color-raised); border-color: var(--color-line); color: var(--color-text); }
+.ctl .ptools button.on { color: var(--human); border-color: color-mix(in oklch, var(--human) 45%, transparent); }
+@media (hover: hover) {
+  .ctl .ptools button:not(.on) { opacity: 0; transition: opacity var(--motion-fast, 120ms) ease-out; }
+  .ctl:hover .ptools button, .ctl:focus-within .ptools button { opacity: 1; }
+}
 .ctl.locked label { color: var(--dim); }
 .ctl .tag { font-size: 11px; color: var(--dim); }
 .ctl.expr-row { grid-template-columns: 1fr auto; }
+/* (the tools column has one width in every row, so the values line up down the inspector) */
 .ctl .expr { grid-column: 1 / span 2; grid-row: 2; display: grid; gap: 3px; }
 .ctl .expr textarea { width: 100%; box-sizing: border-box; resize: vertical; background: var(--ground); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; font: 12px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; color: inherit; }
 .ctl .expr-note { font: 11px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--dim); white-space: pre; overflow-x: auto; }
@@ -183,7 +195,6 @@ pre.src { background: var(--ground); border: 1px solid var(--line); border-radiu
 #inspector .constraints .new-constraint { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 #inspector .constraints select { font-size: 12px; max-width: 9em; }
 
-a.button { display: inline-block; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; color: var(--text); text-decoration: none; }
 a.button:hover { border-color: var(--dim); }
 #captures a.wav { font-size: 12px; color: var(--signal); margin-left: 4px; }
 #fragments .binds { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; font-size: 12px; }

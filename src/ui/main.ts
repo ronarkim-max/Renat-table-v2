@@ -132,6 +132,17 @@ const REFUSAL: Record<string, string> = {
   'needs-person': '사람이 결정해야 하는 일입니다',
   'conflict-pending': '바로 적용하지 않고 사람의 결정을 기다리는 후보로 두었습니다',
   'host-unreachable': '',
+  // connections: say what is wrong in the person's terms, then what to do (the engine's own words follow in brackets)
+  'port-direction': '연결은 출력(오른쪽 점)에서 입력(왼쪽 점)으로 끕니다',
+  'port-type': '종류가 다른 것끼리입니다(예: 소리와 영상). 사이에 바꾸는 노드를 넣어 이으세요',
+  'time-domain': '빠르기가 다른 신호입니다(소리와 제어). 받는 노드를 소리 빠르기로 바꾸거나, 사이에 바꾸는 노드를 넣으세요',
+  'unit-mismatch': '단위가 맞지 않습니다(예: Hz와 초). 맞는 입력을 고르거나 사이에 바꾸는 노드를 넣으세요',
+  'unit-convert-required': '단위를 바꿔야 이어집니다. 사이에 배율 노드를 넣으세요',
+  'module-missing': '이 작품에 필요한 모듈이 없습니다',
+  'render-failed': '계산하지 못했습니다',
+  'deps-failed': '앞선 노드가 계산되지 않아 이 노드도 계산하지 못했습니다',
+  interrupted: '사람이 멈춰서 AI의 이 작업은 적용하지 않았습니다',
+  'nothing-to-do': '바꿀 것이 없습니다',
 }
 function refusal(r: any, fallback: string): string {
   const k = r?.code ? REFUSAL[r.code] : undefined
@@ -2458,8 +2469,11 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   label.textContent = c.label
   label.title = `${c.id} · ${c.update === 'live' ? '실시간 반영' : '재시작 필요'}${c.modulatable ? ' · 모듈레이션 가능' : ''}`
   const lock = document.createElement('button')
-  lock.className = 'lock'
+  lock.className = 'lock' + (c.protected ? ' on' : '')
   lock.textContent = c.protected ? '보호됨' : '보호'
+  // the row's secondary tools in one quiet group: shown when in use, and on hover or keyboard focus otherwise
+  // (progressive disclosure; nothing removed, every tool one Tab away)
+  const tools = document.createElement('span'); tools.className = 'ptools'; tools.append(lock)
   lock.title = c.protected ? '보호 해제 (사람만 가능)' : 'AI와 자동화가 바꾸지 못하게 보호'
   lock.onclick = () => {
     const n = view!.content.nodes[node]!
@@ -2472,7 +2486,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     box.checked = Boolean(c.value)
     box.disabled = !c.editable
     box.onchange = () => commit(`${c.label} = ${box.checked}`, [{ op: 'setParam', node, param: c.id, value: box.checked }])
-    row.append(label, box, lock)
+    row.append(label, box, tools)
     return row
   }
   if (c.control === 'select') {
@@ -2481,12 +2495,12 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     sel.value = String(c.value)
     sel.disabled = !c.editable
     sel.onchange = () => commit(`${c.label} = ${sel.value}`, [{ op: 'setParam', node, param: c.id, value: sel.value }])
-    row.append(label, sel, lock)
+    row.append(label, sel, tools)
     return row
   }
   const fieldShape = c.id === 'field' && view?.content.modules[view?.content.nodes[node]?.module ?? '']?.id === 'renat.prim.field_mesh'
-  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid' || c.id === 'surface' || c.id === 'bump' || c.id === 'solid_surface' || c.id === 'solid_bump' || c.id === 'pin' || c.id === 'floor_surface' || c.id === 'floor_bump' || c.id === 'emission' || c.id === 'world_field'))) { row.append(label, exprEditor(node, c), lock); row.classList.add('expr-row'); return row }
-  if (c.id === 'code' && view?.content.modules[view.content.nodes[node]?.module ?? '']?.id === 'renat.prim.faust') { row.append(label, faustEditor(node, c), lock); row.classList.add('expr-row'); return row }
+  if (fieldShape || (isMeshView(node) && (c.id === 'shape' || c.id === 'colour' || c.id === 'motion' || c.id === 'light' || c.id === 'solid' || c.id === 'surface' || c.id === 'bump' || c.id === 'solid_surface' || c.id === 'solid_bump' || c.id === 'pin' || c.id === 'floor_surface' || c.id === 'floor_bump' || c.id === 'emission' || c.id === 'world_field'))) { row.append(label, exprEditor(node, c), tools); row.classList.add('expr-row'); return row }
+  if (c.id === 'code' && view?.content.modules[view.content.nodes[node]?.module ?? '']?.id === 'renat.prim.faust') { row.append(label, faustEditor(node, c), tools); row.classList.add('expr-row'); return row }
   const numIn = document.createElement('input')
   numIn.type = c.control === 'text' ? 'text' : 'number'
   if (c.control === 'text') numIn.className = 'wide' // a list of values (step sequencer) needs room
@@ -2525,7 +2539,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   // Relative Override: the human's ratio or offset on top of the base value (others may change the base)
   const ovr = view?.content.nodes[node]?.overrides?.[c.id]
   const rel = document.createElement('button')
-  rel.className = 'rel'
+  rel.className = 'rel' + (ovr ? ' on' : '')
   const ovrText = (o: typeof ovr) => !o ? '' : o.mode === 'mul' ? `x${o.amount}` : o.mode === 'add' ? `${o.amount >= 0 ? '+' : ''}${o.amount}` : `map ${o.points.map(p => `${p[0]}:${p[1]}`).join(', ')}`
   rel.textContent = ovr ? (ovr.mode === 'map' ? 'f(x)' : ovrText(ovr).replace(/^x/, '×')) : '비율'
   rel.title = ovr ? `사용값 ${fmt(Number(usedValue(node, c, Number(c.value))))} = ${ovr.mode === 'map' ? `기본값 ${c.value}을(를) 고정 매핑(${ovrText(ovr)})에 넣은 값` : `기본값 ${c.value} ${ovrText(ovr)}`}. 기본값이 바뀌어도 유지됩니다(사람만 바꿈). 누르면 고치거나 해제`
@@ -2549,7 +2563,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   // Regional Override: values only within time ranges of the timeline (batch and realtime switch at the same sample)
   const regs = view?.content.nodes[node]?.regions?.[c.id] ?? []
   const reg = document.createElement('button')
-  reg.className = 'reg'
+  reg.className = 'reg' + (regs.length ? ' on' : '')
   reg.textContent = regs.length ? `구간 ${regs.length}` : '구간'
   const fmtR = (r: any) => r.mode === 'ramp' ? `${r.from_s}-${r.to_s}=${r.amount}~${r.to}${r.curve && r.curve !== 'linear' ? ` ${r.curve}` : ''}` : `${r.from_s}-${r.to_s}${r.mode === 'set' ? '=' : r.mode === 'mul' ? '*' : '+'}${r.amount}`
   reg.title = regs.length ? `시간 구간 값: ${regs.map(fmtR).join('; ')} (초). 누르면 고치거나 비워서 해제` : '시간 구간에서만 값을 바꿉니다: 예) 2-4=2000; 5-6*0.5; 0-8=200~4000 (8초 동안 200에서 4000으로); 0-8=200~4000 exp (같은 비율로); 0-2=0~1 smooth (부드럽게) (초)'
@@ -2567,7 +2581,9 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
     }
     commit(out.length ? `${c.label} 구간 ${out.map(fmtR).join('; ')}` : `${c.label} 구간 해제`, [{ op: 'setRegions', node, param: c.id, regions: out }])
   }
-  row.append(label, numIn, lock, rel, reg)
+  if (!rel.disabled) tools.append(rel)
+  if (!reg.disabled) tools.append(reg)
+  row.append(label, numIn, tools)
   // the curve over time: shown when the parameter has ranges, or opened with 곡선
   if (!reg.disabled && view) {
     const key = `${node}\n${c.id}`
@@ -2576,7 +2592,7 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
       const open = document.createElement('button'); open.className = 'curve-open'; open.textContent = '곡선'
       open.title = '이 값을 시간에 따라 바꾸는 곡선을 화면에서 그립니다'
       open.onclick = () => { curvesOpen.add(key); row.append(curveEditor(node, c, [])); open.remove() }
-      row.append(open)
+      tools.append(open)
     }
   }
   if (c.control === 'slider') {
@@ -2981,18 +2997,20 @@ function drawGraph() {
       const l = document.createElementNS(ns, 'text')
       l.setAttribute('x', String(x)); l.setAttribute('y', String(portY(i) + 3)); l.setAttribute('class', 'pname')
       if (end) l.setAttribute('text-anchor', 'end')
-      l.textContent = id.slice(0, 7); g.append(l)
+      // cut in the middle, not at the end: "centre_a" and "centre_b" stay told apart; the whole name is in the tooltip
+      l.textContent = id.length <= 8 ? id : `${id.slice(0, 4)}…${id.slice(-3)}`
+      if (id.length > 8) { const tt = document.createElementNS(ns, 'title'); tt.textContent = id; l.append(tt) }
+      g.append(l)
     }
     s?.inputs.forEach((p, i) => { if (nameIns) portName(9, i, p.label ?? p.id, false); g.append(portDot(ns, 0, portY(i), 'in', n.id, p)) })
     s?.outputs.forEach((p, i) => { if (nameOuts) portName(NW - 9, i, p.id, true); g.append(portDot(ns, NW, portY(i), 'out', n.id, p)) })
     // drag to move (layout is part of the work: an undoable, coalesced command)
     g.addEventListener('pointerdown', ev => {
       if ((ev.target as Element).classList.contains('port')) return
-      ev.stopPropagation()
+      ev.stopPropagation(); ev.preventDefault()   // (no native drag: it would cancel the pointer mid-move, as with wires)
       if (ev.shiftKey) { if (picked.has(n.id)) picked.delete(n.id); else { picked.add(n.id); if (selected && selected !== n.id) picked.add(selected) } drawGraph(); return }
       picked.clear()
       select(n.id)
-      const svgEl = $('graph') as unknown as SVGSVGElement
       const x0 = ev.clientX, y0 = ev.clientY, a0 = { ...n.at }
       let last = a0
       const move = (e: PointerEvent) => {
@@ -3000,10 +3018,10 @@ function drawGraph() {
         g.setAttribute('transform', `translate(${last.x},${last.y})`)
       }
       const up = () => {
-        svgEl.removeEventListener('pointermove', move); svgEl.removeEventListener('pointerup', up)
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
         if (last.x !== a0.x || last.y !== a0.y) commit(`${n.label} 이동`, [{ op: 'setNodeMeta', node: n.id, at: last }], `move:${n.id}`)
       }
-      svgEl.addEventListener('pointermove', move); svgEl.addEventListener('pointerup', up)
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
     })
     svg.append(g)
   }
