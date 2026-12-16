@@ -114,3 +114,26 @@ Act: `ks = faust(code="import(\"stdfaust.lib\");\nprocess = os.osc(220) * 0.2 <:
 `GET /api/act`, `/api/probe`, `/api/render`의 `X-Renat-Revision`과 `X-Renat-Hash`는 해당 관측의 버전이다. 그 값으로 `expected`를 만든다. 충돌 후 자동으로 최신 버전에 덮어쓰지 않는다. `dry` 거절은 `409`, `ok: false`와 사유를 주며 거절된 계획의 측정값은 반환하지 않는다. 명령이 없는 경우에도 버전이 다르면 거절된다. `reused: true`의 `head`는 과거 영수증이며 현재 작품을 설명하지 않는다.
 
 빈 글로 범위의 노드를 모두 없애거나 사람이 보호·캡처·개별 설정이 있는 노드를 교체할 때 `409 confirm-change`와 `affected`를 반환할 수 있다. 사용자가 영향을 확인했을 때만 같은 본문과 기대 버전에 `confirmChange: true`를 추가한다. 이 필드는 권한이나 보호 제약을 해제하지 않는다.
+
+## 새 능력 가져오기 (LCE, 2026-12-16 V2-IMPL-91~96)
+Table에 없는 창작 기능은 모듈 묶음으로 제안한다(`POST /api/proposals`). Table이 검증하고 사람이 적용한다. 에이전트는 적용할 수 없다.
+- **묶음:** `module.json`(LCE-01 draft.2, 공유 도구로 봉인), `module.py`, `fixture.json`(자기 시험)과 선택 파일 `surface.json`.
+  - 봉인할 파일은 `source.files`에 모두 적는다.
+- **의존성:** `dependencies.lock`에 적은 패키지를 Table이 제안 시점에 받는다.
+  - wheel만 받는다(소스뿐인 패키지는 받지 않는다).
+  - 각 패키지의 라이선스를 그 패키지의 메타데이터에서 읽는다. copyleft이거나 라이선스를 알 수 없으면 거절하고, 사람이 검토하게 한다.
+  - Windows에서는 WSL의 Python으로 받는다.
+  - 받은 패키지는 샌드박스의 `/deps`에 읽기 전용으로 붙는다. 호스트가 `-I`로 돌기 때문에 모듈이 `sys.path`에 `/deps`를 직접 넣는다.
+  - 작업자 프로세스에는 네트워크가 없다.
+- **포트:** `signal`(control·audio)이 있다. `geometry.mesh`는 입력과 출력 모두 `{vertices, faces}`로 주고받는다.
+- **원본과의 일치:** fixture는 원본 라이브러리를 직접 돌린 답과 비교하는 것이 좋다(방 응답 1e-9, 사슬 1e-9, 부피 1e-6).
+- **목적에 맞춘 조작:** `surface.json`의 catalog는 `renat.panels/0.1`이다.
+  - 종류: `plane`(평면도: 크기와 점), `xy`, `macro`(손잡이 하나로 여러 값을 각자의 from→to로 움직임).
+  - 선언형이며 코드는 실행되지 않는다. 모듈이 선언한 숫자 파라미터에만 연결된다.
+  - 사람은 "작품 패널로 두기"로 이 패널을 자기 것으로 가져가고, 다른 노드의 값을 더할 수 있다.
+  - 작품 패널(`putSurface`)은 `macro`와 `plane`을 노드에 상관없이 받는다.
+- **실시간:** Python은 일괄 렌더로 돈다. 오디오 스레드에서 들려야 하는 것은 두 가지 방법이 있다.
+  - Faust나 식 언어 텍스트로 넣는다.
+  - 모듈이 데이터를 계산하고 네이티브 노드가 그것을 연주한다. 예: 임펄스 응답 → `convolve.ir` (128샘플 지연, 첫 블록부터 정확).
+- **미리보기:** `POST /api/proposals/:id/trial`은 작품을 바꾸지 않고 사본에서 노드 출력을 잰다.
+  - 스피커 입력이 이미 연결돼 있으면 그 사본에서도 스피커로 들을 수는 없다.
