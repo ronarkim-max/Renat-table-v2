@@ -36,7 +36,32 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   # forgotten hold would stop their queue for 6 h). No script = no AI runner here: film as before. (AI team's
   # proposal 5ac3e7b on claude/ai-gpu-hold, with the release made unconditional.)
   $hold = 'C:\Users\User\AI-Work\renat-pc\gpu-hold.ps1'
-  if (Test-Path $hold) { 'gpu-hold:'; & powershell -NoProfile -ExecutionPolicy Bypass -File $hold acquire -WaitMinutes 300 -FreeMiB 4000; "gpu-hold acquire exit: $LASTEXITCODE" }
+  if (Test-Path $hold) { 'gpu-hold:'; & powershell -NoProfile -ExecutionPolicy Bypass -File $hold acquire -WaitMinutes 300 -FreeMiB 4000; $acq = $LASTEXITCODE; "gpu-hold acquire exit: $acq" } else { $acq = 0 }
+  # (12-16) acquire timed out with no report from the runner: the GPU is NOT taken because a heartbeat is old. It is
+  # taken only if this machine shows, twice 30 s apart with the hold in place throughout (a runner that starts meanwhile
+  # sees the hold and pauses before any job): no runner process (by its command line), no process started from
+  # AI-Work\renat-pc, no GPU compute process, at least 4000 MiB free. A runner present but silent is not grounds: no
+  # film, the hold released so their queue is not stopped for hours. Nothing of theirs is stopped either way.
+  if ($acq -ne 0) {
+    $aiRoot = 'C:\Users\User\AI-Work\renat-pc'
+    $look = {
+      $r = @(Get-CimInstance Win32_Process -Filter "Name like 'powershell%' or Name like 'pwsh%'" | Where-Object { $_.CommandLine -like '*renat-pc*runner.ps1*' -or $_.CommandLine -like '*start-runner*' } | ForEach-Object { $_.ProcessId })
+      $u = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$aiRoot\*" -or $_.CommandLine -like "*$aiRoot*" } | Where-Object { $_.CommandLine -notlike '*gpu-hold.ps1*' } | ForEach-Object { "$($_.ProcessId) $($_.Name)" })
+      $a = @(& nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>$null | Where-Object { $_ })
+      $m = (& nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits | Select-Object -First 1) -split ','
+      $free = [int]$m[1].Trim() - [int]$m[0].Trim()
+      @{ runner = $r; ai_processes = $u; compute = $a; free_mib = $free; clear = ($r.Count -eq 0 -and $u.Count -eq 0 -and $a.Count -eq 0 -and $free -ge 4000) }
+    }
+    $c1 = & $look; Start-Sleep -Seconds 30; (Get-Item 'C:\Users\User\AI-Work\renat-pc\GPU-HOLD').LastWriteTime = Get-Date; $c2 = & $look
+    'process check 1:'; $c1 | ConvertTo-Json -Compress; 'process check 2:'; $c2 | ConvertTo-Json -Compress
+    if (-not ($c1.clear -and $c2.clear)) {
+      'not filming: the AI side may still be running or holding the GPU; hold released'
+      & powershell -NoProfile -ExecutionPolicy Bypass -File $hold release
+      if (-not $srv.HasExited) { $srv.Kill() }
+      return
+    }
+    'taken by the process check (no runner, no AI process, no GPU compute, VRAM free, twice)'
+  }
   try {
   # the hardware state filmed under (a speed measurement on the real GPU, not the software check)
   try { 'gpu at start:'; & nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader } catch {}
