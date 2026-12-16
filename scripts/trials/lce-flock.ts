@@ -26,7 +26,7 @@ const DRONE = `import("stdfaust.lib");
 b = hslider("bright",0.3,0,1,0.0001) : si.smooth(0.995);
 process = (os.sawtooth(110) + os.sawtooth(110 * 1.003) * 0.7) : fi.resonlp(150 + 4000 * b * b, 1.5, 1) * (0.05 + 0.2 * b);`
 const s = Session.create(dir, 'lce-flock', 'Flock')
-{ const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, `title "Flock"
+const PIECE = `title "Flock"
 clock rate=${RATE} duration=${DUR} audio=48000
 wind = oscillator(freq=0.15, amp=0.02, offset=0) @control
 drone = faust(code=${JSON.stringify(DRONE)})
@@ -38,7 +38,9 @@ pebs = mesh_view(motion=${JSON.stringify(PUSH)}, bodies=pieces, bounce=0.35, fri
 pebm -> pebs.mesh
 show = mesh_view(sound="slate", motion_hz=${RATE})
 slabm -> show.mesh
-pebs.thing -> show.with1`))
+pebs.thing -> show.with1`
+if (process.env.PIECE_OUT) writeFileSync(process.env.PIECE_OUT, PIECE)
+{ const low = await lowerActReady(() => lowerAct(s.store.current.content, s.store.registry, PIECE))
   if (!low.ok) throw new Error(JSON.stringify(low.errors))
   const h = s.store.current.head
   if (!s.commit({ commandId: 'piece', expectedRevision: h.revision, expectedHash: h.hash, origin: 'human', label: 'flock work', ops: low.ops }).ok) throw new Error('piece')
@@ -144,6 +146,8 @@ writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'modu
 execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'contracts/lce-01/tools'))}); import lce_conformance as c; c.seal(${JSON.stringify(tmpDir)})`])
 const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
 rmSync(tmpDir, { recursive: true, force: true })
+// the bundle alone (for scripts/verify-make-hybrid-ui.py, where an agent proposes it to a work made in the page)
+if (process.env.BUNDLE_OUT) { writeFileSync(process.env.BUNDLE_OUT, JSON.stringify({ files, deps_dir: deps.dir })); process.exit(0) }
 const p = await s.propose({ intent: 'a flock I can calm into one body or scatter; its togetherness is the brightness; crowding pushes my pebbles', origin: 'ai:dev-session', files,
   suggest: { node: { id: 'flock', label: 'Flock', params: {} }, connect: [{ from: { node: 'wind', port: 'out' }, to: { node: '$new', port: 'wind' } }] } })
 mark('validated')

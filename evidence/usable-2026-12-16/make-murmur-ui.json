@@ -1,0 +1,126 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the drone, the slab and the pebbles, written in the Act panel, are the work (7 nodes)",
+   "passed": true,
+   "detail": [
+    "wind",
+    "drone",
+    "spk",
+    "slabm",
+    "pebm",
+    "pebs",
+    "show"
+   ]
+  },
+  {
+   "step": "an agent proposes the flock (Mesa, open source) and Table validates it in isolation",
+   "passed": true,
+   "detail": {
+    "status": "validated",
+    "error": null,
+    "seconds": 1.2,
+    "dependencies": {
+     "packages": [
+      {
+       "name": "Mesa",
+       "version": "3.5.4",
+       "license": "Apache 2.0"
+      },
+      {
+       "name": "pandas",
+       "version": "3.1.2",
+       "license": "BSD-3-Clause"
+      },
+      {
+       "name": "python-dateutil",
+       "version": "4.0.0",
+       "license": "BSD-3-Clause"
+      },
+      {
+       "name": "scipy",
+       "version": "1.18.1",
+       "license": "BSD License"
+      },
+      {
+       "name": "tqdm",
+       "version": "4.70.2",
+       "license": "MPL-2.0 AND MIT"
+      },
+      {
+       "name": "tzdata",
+       "version": "2026.6",
+       "license": "Apache-2.0"
+      }
+     ],
+     "seconds": 0,
+     "cached": true,
+     "bytes": 157380146
+    }
+   }
+  },
+  {
+   "step": "it shows in the page's proposals while the person works (no reload)",
+   "passed": true
+  },
+  {
+   "step": "the agent cannot apply it: applying is the person's decision",
+   "passed": true,
+   "detail": {
+    "http": 403,
+    "error": "applying or rejecting a capability is a human decision"
+   }
+  },
+  {
+   "step": "the person measures it before applying (a copy of the work; nothing changes)",
+   "passed": true,
+   "detail": "Flock (Mesa)“a flock I can calm into one body or scatter; its togetherness is the brightness; crowding pushes the pebbles” — ai:dev-session1/1 시험 통과 · 격리 linux-ns(user,net,pid,mount)+ro-root+rlimits · 1142 ms작품에 적용적용 전에 듣기적용 전에 재기거절미리 잰 값: 음량 -21.9 → -21.9 LUFS · 최고 -13.1 dBTP · 밝기(영교차) ×1.00"
+  },
+  {
+   "step": "the person applies it: the flock is a node of the work",
+   "passed": true,
+   "detail": [
+    "wind",
+    "drone",
+    "spk",
+    "slabm",
+    "pebm",
+    "pebs",
+    "show",
+    "flock"
+   ]
+  },
+  {
+   "step": "in the Act text the person makes togetherness the brightness and crowding the push",
+   "passed": true,
+   "detail": "바뀜: +flock.together->drone.k1 +flock.crowd->show.s1"
+  },
+  {
+   "step": "every node renders, the flock in its sandbox included",
+   "passed": true,
+   "detail": 8
+  },
+  {
+   "step": "the WAV link gives the whole piece (8 s)",
+   "passed": true,
+   "detail": {
+    "bytes": 3072044
+   }
+  },
+  {
+   "step": "the person calms the flock into one body (alignment 0.3) and the sound changes",
+   "passed": true,
+   "detail": {
+    "alignment": 0.3,
+    "result": "바뀜: ~flock.alignment=0.3"
+   }
+  },
+  {
+   "step": "reopened by a new host with no agent: same nodes, same sound",
+   "passed": true
+  }
+ ],
+ "seconds": 53.7,
+ "wavs": "/tmp/mu"
+}
