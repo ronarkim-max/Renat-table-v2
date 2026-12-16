@@ -165,6 +165,18 @@
 | 실제 로컬 모델과 공동 창작 9/9 | `evidence/cocreation-2026-12-16/` | 실기(CPU) |
 | 출처별 능력 보고 | `test/capability-report.test.ts` | 시험 |
 
+### 2026-12-16~17 UI/UX (V2-IMPL-106~109, 상세는 DECISIONS·INTERACTION_DESIGN)
+| 능력 | 증거 | 등급 |
+|---|---|---|
+| 하나의 디자인 문법: DTCG 토큰(OKLCH)·Pretendard, 페이지와 생성 화면(위젯·MCP Apps) 공유, 모든 글자 4.5:1 | `test/tokens.test.ts`, `verify-mcp-app-ui.py` | 시험 + 실제 Chrome 자동 |
+| 명령 팔레트(초성·한/영), 선택 노드 뒤에 끼워 넣기, 신호를 따르는 실행 영역 | `test/palette.test.ts`, `scripts/ux-tasks.py` | 실제 Chrome 자동 |
+| 두 번째 연결선이 사라지던 결함(pointercancel) 수정, 노드 끌기도 같은 보호 | `scripts/ux-tasks.py` (이전 빌드 실패 → 이후 성공) | 실제 Chrome 자동 |
+| 값 줄의 도구 묶음(쓰는 중·포인터·키보드일 때), 값 정렬, 포트 많은 노드의 "+N" | `verify-workspace-ui.py`, `verify-compact-ports-ui.py` | 실제 Chrome 자동 |
+| 연결 거부를 창작자의 말과 다음 할 일로 | `src/ui/main.ts` REFUSAL | 코드(문구는 사람 검토 전) |
+| 영어(사람이 고를 때, 기억함), 페이지 틀 전부 | `test/i18n.test.ts`, `verify-language-ui.py` | 시험 + 실제 Chrome 자동 |
+| AI·도구가 바꾼 노드가 그 자리에서 한 번 빛남(움직임 줄이기 설정 존중) | `verify-others-glow-ui.py` | 실제 Chrome 자동 |
+| 사람 사용성(발견·오류·부담) | INTERACTION_DESIGN §6.2 절차 | **미측정(소유자 세션 필요)** |
+
 ## 3. 작성했으나 검증하지 못한 것 (코드만)
 - (2026-12-16) Windows 실행기의 외부망 없는 전용 창(Edge/Chrome Table 전용 프로필): 같은 플래그를 리눅스 Chrome에서 확인했다. PC에서 실행기 자체는 아직 열어 보지 않았다(창이 사용자 화면에 뜨므로 사용자 확인 항목).
 - **오디오 언더런**: 백그라운드 억제를 끄면 `playbackStats`가 실제 값을 준다(처음의 0은 억제된 창 때문). 억제를 끈 뒤 10초 구간 6번 중 1번 언더런 1회(10 ms). 표본이 적어 비율은 말할 수 없다. 들리는 재생 품질은 미확인(무음 gain).
