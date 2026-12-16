@@ -55,7 +55,10 @@ window.__app = app
 app.connect().then(() => { document.body.dataset.connected = '1'; draw() })
 `
 const bundle = await (await import('esbuild')).build({ stdin: { contents: VIEW_SRC, resolveDir: ROOT, loader: 'js' }, bundle: true, format: 'iife', write: false, minify: true, target: 'es2022' })
-const VIEW = `<!doctype html><style>body{margin:0;font:11px sans-serif;color:#fdc}canvas{width:100%;height:150px;touch-action:none;cursor:ns-resize}</style>
+// VIEW_HTML=<file>: a page written elsewhere (e.g. by RENAT AI's model, genesis/view_maker.py) instead, bound to
+// drive and mix, proposed under VIEW_ORIGIN (scripts/verify-generated-views.py)
+const OWN = process.env.VIEW_HTML ? readFileSync(process.env.VIEW_HTML, 'utf8') : null
+const VIEW = OWN ?? `<!doctype html><style>body{margin:0;font:11px sans-serif;color:#fdc}canvas{width:100%;height:150px;touch-action:none;cursor:ns-resize}</style>
 <canvas id=c width=480 height=300></canvas><div id=t>connecting</div><script>${bundle.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script')}</script>`
 const mdir = join(dir, '..', `${dir.split('/').pop()}-module`)
 rmSync(mdir, { recursive: true, force: true }); mkdirSync(mdir, { recursive: true })
@@ -76,12 +79,12 @@ const man = {
 }
 writeFileSync(join(mdir, 'module.py'), CODE); writeFileSync(join(mdir, 'module.json'), JSON.stringify(man, null, 1))
 writeFileSync(join(mdir, 'fixture.json'), JSON.stringify({ id: 'test.fold_mcp_view', cases: [{ id: 'bounded', params: {}, n: 256, rate_hz: 48000, expect: { out: [{ check: 'finite' }] } }] }))
-writeFileSync(join(mdir, 'surface.json'), JSON.stringify({ catalog: 'renat.panels/0.1', panels: [{ kind: 'widget', title: '접힘 곡선 (MCP Apps SDK로 쓴 화면)', file: 'curve.html', binds: ['drive'], reads: ['out'] }] }))
+writeFileSync(join(mdir, 'surface.json'), JSON.stringify({ catalog: 'renat.panels/0.1', panels: [{ kind: 'widget', title: OWN ? '생성된 조작 화면' : '접힘 곡선 (MCP Apps SDK로 쓴 화면)', file: 'curve.html', binds: OWN ? ['drive', 'mix'] : ['drive'], reads: ['out'] }] }))
 writeFileSync(join(mdir, 'curve.html'), VIEW)
 execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'contracts/lce-01/tools'))}); import lce_conformance as c; c.seal(${JSON.stringify(mdir)})`])
 const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json', 'curve.html'].map(n => [n, readFileSync(join(mdir, n), 'utf8')]))
 rmSync(mdir, { recursive: true, force: true })
-const p = await s.propose({ intent: 'fold the tone', origin: 'ai:dev-session', files, suggest: { node: { id: 'fx', label: 'Fold', params: {} }, connect: [{ from: { node: 'tone', port: 'out' }, to: { node: '$new', port: 'in' } }] } })
+const p = await s.propose({ intent: 'fold the tone', origin: process.env.VIEW_ORIGIN ?? 'ai:dev-session', files, suggest: { node: { id: 'fx', label: 'Fold', params: {} }, connect: [{ from: { node: 'tone', port: 'out' }, to: { node: '$new', port: 'in' } }] } })
 if (p.status !== 'validated') { console.log(JSON.stringify(p.error)); process.exit(1) }
 h = s.store.current.head
 const ap = s.apply(p.id, 'human', { revision: h.revision, hash: h.hash })
