@@ -2016,3 +2016,14 @@ When a change comes from anyone other than the person (an AI through the agent A
 - **Why.** In mixed-initiative work, the other side's actions must be visible where they happen, not only in a history list (Horvitz 1999; Amershi et al. 2019, "make clear what the system did"). Before, an AI edit changed a value silently, and the history line on the far side was the only trace.
 - **Check.** `scripts/verify-others-glow-ui.py`: an AI-origin commit glows exactly its node and the glow ends after its time. A person's edit does not glow.
 - **Cost.** One comparison per node per refresh, only when the newest step is not the person's.
+
+### V2-IMPL-110 (2026-12-17) — The graph by keyboard, and wires by name
+
+Before, the graph was a picture to the keyboard. Nodes could be selected from the palette, but not walked, and a wire needed a mouse aimed at a 5-pixel dot.
+
+- **Walking.** The graph takes the focus (Tab). The arrows move the selection to the nearest node in that direction; straight ahead wins over the diagonal. Enter moves into the inspector, and Delete removes, as before.
+  - The graph is `role="application"`, with its keys described for screen readers and a polite live region that names each node reached ("spk, audio_out").
+- **Wires by name.** With a node selected, the palette (⌘/Ctrl+K) lists every wire into and out of it, as "osc.out → spk.right" under "잇기". Typing part of it and pressing Enter makes it through the same `connectWire` as a drag. So the same rules apply: the rate follows the signal, refusals come in the creator's words, and a feedback loop asks for a delay.
+  - This also helps with a mouse: no aiming, and no "+N" to open.
+- **Check.** `scripts/verify-graph-keys-ui.py`: focus, → and ←, the live region, Enter into the inspector, and a wire chosen by typing and made.
+- **Not done.** A visible focus ring on the selected node apart from its selection style. Walking along wires (to the node a port feeds) rather than by position.
