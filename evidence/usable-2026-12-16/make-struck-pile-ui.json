@@ -1,0 +1,77 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "an empty folder opens as a new, empty work",
+   "passed": true
+  },
+  {
+   "step": "the piece written in the Act panel is in the work (10 nodes)",
+   "passed": true,
+   "detail": 10
+  },
+  {
+   "step": "every node renders (no node failed)",
+   "passed": true,
+   "detail": 10
+  },
+  {
+   "step": "the moving form (pile) can be seen over time (its points at six times)",
+   "passed": true,
+   "detail": {
+    "bytes": 63338
+   }
+  },
+  {
+   "step": "sound on and playing: the audio thread runs the piece",
+   "passed": true,
+   "detail": {
+    "frames": 177,
+    "fps": 44.3,
+    "p50_ms": 16.67,
+    "p95_ms": 33.34,
+    "max_ms": 83.33,
+    "over_33ms": 8,
+    "audio_state": "running",
+    "audio_before": {
+     "underrunDuration": 0,
+     "underrunEvents": 0,
+     "totalDuration": 4.04166,
+     "averageLatency": 0.03492,
+     "minimumLatency": 0,
+     "maximumLatency": 0.040060000000000005
+    },
+    "audio_after": {
+     "underrunDuration": 0,
+     "underrunEvents": 0,
+     "totalDuration": 8.048655,
+     "averageLatency": 0.034985,
+     "minimumLatency": 0,
+     "maximumLatency": 0.040060000000000005
+    },
+    "heap_mb": 19
+   }
+  },
+  {
+   "step": "the WAV link gives the whole piece (RIFF, 4 s stereo float)",
+   "passed": true,
+   "detail": {
+    "bytes": 1536044
+   }
+  },
+  {
+   "step": "the Act panel shows the work as text, with the value to edit (friction=0.08)",
+   "passed": true
+  },
+  {
+   "step": "the person's edit (friction=0.08 → friction=0.6) changes the sound",
+   "passed": true
+  },
+  {
+   "step": "reopened by a new host: same nodes, same sound as before closing",
+   "passed": true
+  }
+ ],
+ "seconds": 38.5,
+ "wavs": "/tmp/sp"
+}
