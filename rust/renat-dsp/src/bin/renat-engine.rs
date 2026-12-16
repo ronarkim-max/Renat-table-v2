@@ -550,7 +550,9 @@ fn foley_into(out: &mut Value, req: &Value, events: &[renat_dsp::rigid::Event], 
     let rate = f["rate"].as_f64().unwrap_or(48000.0);
     let n = f["n"].as_u64().unwrap_or(0) as usize;
     let fw = f["forward"].as_array().map(|a| [a.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32, a.get(1).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32]).unwrap_or([0.0, 1.0]);
+    let t0 = std::time::Instant::now();
     let (l, r) = renat_dsp::foley::render_in(&bodies, ground.as_ref(), &contacts, rate, n, fw, f["space"].as_str() == Some("binaural"));
+    if std::env::var("RENAT_TIMING").is_ok() { eprintln!("foley: {} bodies, {} contacts, {} samples, {:.0} ms", nb, contacts.len(), n, t0.elapsed().as_secs_f64() * 1e3) }
     out["foley_l"] = json!(b64_f32(&l));
     out["foley_r"] = json!(b64_f32(&r));
     out["contacts"] = json!([contacts.iter().filter(|e| !e.slide).count(), contacts.iter().filter(|e| e.slide).count(), events.len()]);

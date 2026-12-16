@@ -88,6 +88,9 @@ impl Bank {
         for a in &mut b.amp { *a *= norm }
         b
     }
+    /// rung out: every mode's displacement, weighted by its gain, under 1e-10
+    fn quiet(&self) -> bool { self.y.iter().zip(self.amp.iter()).map(|((r, i), a)| (r * r + i * i) * a * a).sum::<f64>() < 1e-20 }
+    fn silence(&mut self) { for y in &mut self.y { *y = (0.0, 0.0) } }
     /// the next sample, driven by force x
     #[inline]
     fn tick(&mut self, x: f64) -> f64 {
@@ -113,13 +116,14 @@ impl Bank {
 
 /// a surface's slope and curvature, re-made from its spectrum (seeded): 2^16 pixels (9 cm), repeating
 struct Surface { slope: Vec<f32>, curve: Vec<f32>, rough_db: f32 }
-fn surface(k: usize) -> Surface {
+/// the surface's height before its roughness is set: the partials and their sum (the sum by inverse FFT)
+fn surface_partials(k: usize) -> (Vec<(f64, f64, f64)>, f32) {
     const N: usize = 1 << 16;
     let (std, bands) = SURFACE_SPECTRA[k];
     let mut r = Rng::new(0x5ca1_ab1e ^ k as u64);
     // a sum of sinusoids at log-spaced spatial frequencies, each band's power spread over 48 random partials
     let lo = (1.0f64 / 8192.0).ln(); let hi = 0.5f64.ln();
-    let mut s = vec![0f64; N];
+    let mut parts_out = Vec::new();
     for (bi, &pw) in bands.iter().enumerate() {
         let (a, b) = (lo + (hi - lo) * bi as f64 / 32.0, lo + (hi - lo) * (bi + 1) as f64 / 32.0);
         let (fa, fb) = (a.exp(), b.exp());
@@ -131,11 +135,32 @@ fn surface(k: usize) -> Surface {
             // whole cycles over the length, so the surface repeats without a seam
             let f = (fa + (fb - fa) * r.u()).max(1.0 / N as f64);
             let cyc = (f * N as f64).round().max(1.0);
-            let w = std::f64::consts::TAU * cyc / N as f64;
             let ph = std::f64::consts::TAU * r.u();
-            for (i, v) in s.iter_mut().enumerate() { *v += amp * (w * i as f64 + ph).sin() }
+            parts_out.push((amp, cyc, ph));
         }
     }
+    (parts_out, std)
+}
+const SURFACE_N: usize = 1 << 16;
+/// Σ amp·sin(2π·cyc·i/N + ph) for i in 0..N: every partial has whole cycles over N, so the sum is an inverse real
+/// FFT of a sparse spectrum: the same surface (to ~1e-13 relative, the order of summation) in about a millisecond
+/// instead of 100 M sines (V2-IMPL-103)
+fn surface_sum(parts: &[(f64, f64, f64)]) -> Vec<f64> {
+    const N: usize = SURFACE_N;
+    let mut spec = vec![realfft::num_complex::Complex::<f64>::new(0.0, 0.0); N / 2 + 1];
+    for &(amp, cyc, ph) in parts {
+        let c = cyc as usize;
+        // amp·sin(2π c i/N + ph): the half-spectrum bin c gets amp/2·e^{i(ph − π/2)} (Nyquist: amp·sin ph, real)
+        if c == N / 2 { spec[c].re += amp * ph.sin() } else { spec[c] += realfft::num_complex::Complex::from_polar(amp / 2.0, ph - std::f64::consts::FRAC_PI_2) }
+    }
+    let mut s = vec![0f64; N];
+    realfft::RealFftPlanner::<f64>::new().plan_fft_inverse(N).process(&mut spec, &mut s).expect("surface inverse FFT");
+    s
+}
+fn surface(k: usize) -> Surface {
+    const N: usize = SURFACE_N;
+    let (parts, std) = surface_partials(k);
+    let mut s = surface_sum(&parts);
     // to its measured roughness, smoothed as PyImpact (a Gaussian of 5 pixels), then slope and curvature
     let m = s.iter().sum::<f64>() / N as f64;
     let sd = (s.iter().map(|v| (v - m).powi(2)).sum::<f64>() / N as f64).sqrt().max(1e-30);
@@ -239,6 +264,7 @@ pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contact
             if binaural { dirs[k].push(dir) }
         }
     }
+    let tt = std::time::Instant::now();
     // ring: each bank through its force, panned where it was touched last
     let mut ambi: Vec<Vec<f32>> = if binaural { vec![vec![0f32; n]; crate::binaural::CH] } else { Vec::new() };
     for (k, f) in force.iter().enumerate() {
@@ -254,7 +280,41 @@ pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contact
         let gains = |q: [f32; 3]| crate::binaural::sh(-(q[0] as f64), q[1] as f64).map(|g| g * q[2] as f64);
         let mut gt = ds.first().map(|q| gains(*q)).unwrap_or([0.0; crate::binaural::CH]);
         let mut gs = gt;
-        for i in 0..n {
+        // the bank rings only after a touch: where it has died away (below 1e-10 of full scale, far under what a
+        // 32-bit float sample keeps) and nothing touches it, the silence is skipped to the next touch, the pan
+        // smoothing carried across it in closed form (V2-IMPL-103)
+        let touches: Vec<usize> = f.iter().enumerate().filter(|(_, v)| **v != 0.0).map(|(j, _)| j).collect();
+        let mut ti = 0usize;
+        let mut i = 0usize;
+        while i < n {
+            if i & 255 == 0 && f.get(i).copied().unwrap_or(0.0) == 0.0 && b.quiet() {
+                while ti < touches.len() && touches[ti] < i { ti += 1 }
+                let to = touches.get(ti).copied().unwrap_or(n).min(n);
+                if to > i + 1 {
+                    // carry the smoothing over [i, to): segment by segment between pan marks
+                    let mut at = i;
+                    loop {
+                        let seg_end = if mi < marks.len() && marks[mi].0 < to { marks[mi].0.max(at) } else { to };
+                        let k = (seg_end - at) as i32;
+                        if k > 0 {
+                            let q = 0.998f64.powi(k);
+                            sl = pl + (sl - pl) * q; sr = pr + (sr - pr) * q;
+                            if binaural { for c in 0..crate::binaural::CH { gs[c] = gt[c] + (gs[c] - gt[c]) * q } }
+                        }
+                        at = seg_end;
+                        if at >= to { break }
+                        while mi < marks.len() && marks[mi].0 <= at { pl = marks[mi].1 .0; pr = marks[mi].1 .1; if binaural { gt = gains(ds[mi]) } mi += 1 }
+                        // the sample at `at` itself applies its mark before smoothing: one step as in the loop
+                        sl += (pl - sl) * 0.002; sr += (pr - sr) * 0.002;
+                        if binaural { for c in 0..crate::binaural::CH { gs[c] += (gt[c] - gs[c]) * 0.002 } }
+                        at += 1
+                        ; if at >= to { break }
+                    }
+                    b.silence();
+                    i = to;
+                    continue
+                }
+            }
             while mi < marks.len() && marks[mi].0 <= i { pl = marks[mi].1 .0; pr = marks[mi].1 .1; if binaural { gt = gains(ds[mi]) } mi += 1 }
             sl += (pl - sl) * 0.002; sr += (pr - sr) * 0.002;
             let x = f.get(i).copied().unwrap_or(0.0) as f64;
@@ -262,16 +322,31 @@ pub fn render_in(bodies: &[Option<Sounding>], ground: Option<&Sounding>, contact
             if binaural {
                 for c in 0..crate::binaural::CH { gs[c] += (gt[c] - gs[c]) * 0.002; ambi[c][i] += (y * gs[c]) as f32 }
             } else { left[i] += (y * sl) as f32; right[i] += (y * sr) as f32 }
+            i += 1
         }
         b.pan = (pl, pr);
     }
-    if binaural { return crate::binaural::decode(&ambi, rate) }
+    let td = std::time::Instant::now();
+    if std::env::var("RENAT_TIMING").is_ok() { eprintln!("foley ring {:.0} ms binaural {}", tt.elapsed().as_secs_f64() * 1e3, binaural) }
+    if binaural { let r = crate::binaural::decode(&ambi, rate); if std::env::var("RENAT_TIMING").is_ok() { eprintln!("foley decode {:.0} ms", td.elapsed().as_secs_f64() * 1e3) } return r }
     (left, right)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn surface_by_fft_is_the_sum_of_its_sines() {
+        for k in [0usize, 4, 10] {
+            let (parts, _) = surface_partials(k);
+            let s = surface_sum(&parts);
+            let peak = s.iter().fold(0f64, |m, v| m.max(v.abs()));
+            for i in (0..SURFACE_N).step_by(1021) {
+                let direct: f64 = parts.iter().map(|&(a, c, ph)| a * (std::f64::consts::TAU * c * i as f64 / SURFACE_N as f64 + ph).sin()).sum();
+                assert!((s[i] - direct).abs() <= 1e-9 * peak, "surface {k} at {i}: {} vs {}", s[i], direct);
+            }
+        }
+    }
     fn rms(x: &[f32]) -> f64 { (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt() }
     /// a glass marble struck on a metal bowl rings with both: bright glass modes and the bowl's; louder harder; the
     /// same bits every time; sliding makes a sound that grows with speed
