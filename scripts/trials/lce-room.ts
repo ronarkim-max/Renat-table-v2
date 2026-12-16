@@ -106,7 +106,7 @@ const num = (id: string, d: number, lo: number, hi: number, unit?: string) => ({
 const manifest = {
   lce: '01-draft.2',
   module: { id: 'ext.pyroomacoustics.room', version: '0.1.0', hash: '0'.repeat(64), title: 'Room (pyroomacoustics)' },
-  source: { files: [{ path: 'module.py', sha256: '0'.repeat(64) }], entrypoint: 'module:Room', runtime: 'python3', abi: 'renat-module-py/0' },
+  source: { files: [{ path: 'module.py', sha256: '0'.repeat(64) }, { path: 'surface.json', sha256: '0'.repeat(64) }], entrypoint: 'module:Room', runtime: 'python3', abi: 'renat-module-py/0' },
   capabilities: ['audio.space', 'audio.reverb'], project_revision: null,
   dependencies: { lock: LOCK },
   rights: { license: 'MIT', author: 'adapter: development session; acoustics: pyroomacoustics authors (MIT)', provenance: 'PyPI pyroomacoustics 0.11.0; scripts/trials/lce-room.ts', trust: 'third-party' },
@@ -135,11 +135,18 @@ const fixture = {
   id: 'ext.pyroomacoustics.room', description: 'An impulse through the module is the library\'s own room impulse response (same room, same positions).',
   cases: [{ id: 'rir', params: {}, inputs: { in: impulse }, n: N, rate_hz: 48000, expect: { out: [{ check: 'approx', value: orig.rir, atol: 1e-9 }] } }],
 }
+// the interface the session invented for this purpose: a floor plan (room size, where the sound and the ear are)
+// and one handle for "bare → furnished" (walls soften, reflections shorten, the room gets a little smaller)
+const surface = { catalog: 'renat.panels/0.1', panels: [
+  { kind: 'plane', title: '방 평면', width: { param: 'width' }, depth: { param: 'depth' },
+    points: [{ label: '소리', x: { param: 'src_x' }, y: { param: 'src_y' } }, { label: '귀', x: { param: 'mic_x' }, y: { param: 'mic_y' } }] },
+  { kind: 'macro', title: '빈 방 → 가구 찬 방', bind: [{ param: 'absorption', from: 0.1, to: 0.7 }, { param: 'order', from: 24, to: 6 }, { param: 'width', from: 8, to: 6 }] },
+] }
 const tmpDir = join(dir, '..', `${dir.split('/').pop()}-bundle`)
 rmSync(tmpDir, { recursive: true, force: true }); mkdirSync(tmpDir, { recursive: true })
-writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'module.json'), JSON.stringify(manifest, null, 1)); writeFileSync(join(tmpDir, 'fixture.json'), JSON.stringify(fixture))
+writeFileSync(join(tmpDir, 'module.py'), code); writeFileSync(join(tmpDir, 'module.json'), JSON.stringify(manifest, null, 1)); writeFileSync(join(tmpDir, 'fixture.json'), JSON.stringify(fixture)); writeFileSync(join(tmpDir, 'surface.json'), JSON.stringify(surface, null, 1))
 execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, 'contracts/lce-01/tools'))}); import lce_conformance as c; c.seal(${JSON.stringify(tmpDir)})`])
-const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
+const files = Object.fromEntries(['module.json', 'module.py', 'fixture.json', 'surface.json'].map(n => [n, readFileSync(join(tmpDir, n), 'utf8')]))
 rmSync(tmpDir, { recursive: true, force: true })
 
 // 4. propose: Table validates it isolated (its fixture against the original), then a preview in a copy of the work
@@ -161,6 +168,7 @@ const rew = s.commit({ commandId: 'route', expectedRevision: h.revision, expecte
 if (!rew.ok) throw new Error(JSON.stringify(rew))
 const r1 = await s.render()
 mark('usable_in_work')
+const panels = s.view().surfaces['room']?.panels ?? []
 const wet1 = r1.nodes['spk']!.outputs['out_left'] as Float64Array
 // how long the room rings after the first click: energy-decay time to −30 dB, ×2 (a T30 estimate of RT60)
 const rt = (y: ArrayLike<number>, from: number, len: number) => { const e: number[] = []; let acc = 0
@@ -190,5 +198,5 @@ console.log(JSON.stringify({
   validated: { conformance: p.evidence.conformance ? 'passed' : null, isolation: p.evidence.isolation, validate_ms: p.evidence.validate_ms },
   preview: trial ? { ok: trial.ok, error: trial.error ?? null, node_outputs: trial.outputs ? Object.keys(trial.outputs) : null } : null,
   original_rt60_s: +orig.rt60.toFixed(3), work_rt60_s: rtWork, after_softer_walls_rt60_s: rtSoft, dry_peak: Math.max(...Array.from(dry.slice(0, 2000)).map(Math.abs)).toFixed(3),
-  reopened,
+  reopened, panels: panels.map(p => ({ kind: p.kind, title: p.title })),
 }, null, 1))

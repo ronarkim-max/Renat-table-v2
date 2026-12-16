@@ -43,7 +43,7 @@ import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/frag
 import { applyOps, OpError, validate } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
 import { resolveParams } from '../core/contract.ts'
-import { nodeSurface, type NodeSurface } from '../core/ui-spec.ts'
+import { nodeSurface, validatePanels, type NodeSurface, type Panel } from '../core/ui-spec.ts'
 import type { Command, CommitResult, EdgeDoc, Manifest, NodeDoc, Op, ParamValue, SurfaceDoc, WorkContent } from '../core/types.ts'
 
 export interface ProposalInput {
@@ -351,12 +351,24 @@ export class Session extends EventEmitter {
   }
 
   /** What any editor needs: head, content, generated surfaces, issues and history. */
+  private panelCache = new Map<string, Panel[]>()
+  /** a stored module's surface.json, validated against its parameters (read once per module folder) */
+  panelsOf(dir: string, man: Manifest): Panel[] {
+    const hit = this.panelCache.get(dir)
+    if (hit) return hit
+    let pn: Panel[] = []
+    try { const f = join(dir, 'surface.json'); if (existsSync(f)) pn = validatePanels(JSON.parse(readFileSync(f, 'utf8')), man).panels } catch { pn = [] }
+    this.panelCache.set(dir, pn)
+    return pn
+  }
   view() {
     const { head, content } = this.store.current
     const surfaces: Record<string, NodeSurface> = {}
     for (const n of Object.values(content.nodes)) {
       const e = this.store.registry.get(n.module)
       if (e) surfaces[n.id] = nodeSurface(e.manifest, n)
+      // panels a stored module ships for its purpose (surface.json, sealed with it)
+      if (e?.kind === 'stored' && e.dir) { const pn = this.panelsOf(e.dir, e.manifest); if (pn.length) surfaces[n.id]!.panels = pn }
       // a Faust program's controls by name on its k ports (as Act reads them), once the program is compiled
       if (e?.manifest.module.id === 'renat.prim.faust') {
         const names = faustPortNames(String(n.params['code'] ?? paramSpec(e.manifest, 'code')?.default ?? ''))

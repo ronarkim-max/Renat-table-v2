@@ -1,0 +1,92 @@
+"""Panels a module ships for its purpose, used by a person in the real page (V2-IMPL-92).
+
+    python scripts/verify-panels-ui.py [--chrome PATH] [--shot out.png] [--out evidence.json]
+
+The room module from scripts/trials/lce-room.ts (open source Table had not seen, brought in through LCE) is in a
+work. In the page: select it → its floor plan and its "bare → furnished" handle are there → drag the ear across the
+room → drag the room's corner → move the meaning handle → every change is a parameter in the work (read back through
+the host API), one undo step each → stop the host (no AI anywhere), start a new one, reload: the panels and the values
+are there.
+"""
+import json, re, subprocess, sys, tempfile, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+chrome, shot, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--shot"), arg("--out")
+work = Path(tempfile.mkdtemp(prefix="renat-panels-")) / "room"
+subprocess.run(["node", str(ROOT / "scripts/trials/lce-room.ts"), str(work)], check=True, stdout=subprocess.DEVNULL)
+
+def host():
+    srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
+    return srv, re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+
+def params(launch):
+    token = json.loads((work / ".table-session.json").read_text())["token"]
+    w = json.load(urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + "/api/work", headers={"x-renat-token": token})))
+    return w["content"]["nodes"]["room"]["params"], w["head"]["revision"]
+
+steps, ok = [], True
+def check(name, cond, detail=None):
+    global ok
+    steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})})
+    ok = ok and bool(cond)
+
+def open_room(pg, launch):
+    pg.goto(launch); pg.wait_for_selector("#layout", timeout=10000); pg.wait_for_timeout(1200)
+    pg.click("#layout"); pg.wait_for_timeout(1500)
+    nodes = pg.locator("#graph g.gnode")
+    node = next(nodes.nth(i) for i in range(nodes.count()) if nodes.nth(i).locator("text").first.text_content() == "Room")
+    node.locator("rect").first.click(position={"x": 40, "y": 12}); pg.wait_for_timeout(800)
+
+def drag(pg, loc, dx, dy):
+    loc.scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+    b = loc.bounding_box(); x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + dx / 2, y + dy / 2, steps=4); pg.mouse.move(x + dx, y + dy, steps=4); pg.mouse.up(); pg.wait_for_timeout(900)
+
+srv, launch = host()
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        open_room(pg, launch)
+        plane, macro = pg.locator(".panel[data-panel=plane]"), pg.locator(".panel[data-panel=macro]")
+        check("the room's own panels are in the inspector: a floor plan and a meaning handle", plane.count() == 1 and macro.count() == 1,
+              [pg.locator(".panel-title").nth(i).text_content() for i in range(pg.locator(".panel-title").count())])
+        p0, r0 = params(launch)
+        ear = plane.locator("circle.panel-point").nth(1)
+        drag(pg, ear, -60, -30)
+        p1, r1 = params(launch)
+        check("dragging the ear moves it in the room: mic_x and mic_y change together, in one step", p1.get("mic_x", 0.7) < p0.get("mic_x", 0.7) - 0.05 and p1.get("mic_y", 0.6) < p0.get("mic_y", 0.6) - 0.02 and r1 == r0 + 1,
+              {"before": [p0.get("mic_x"), p0.get("mic_y")], "after": [p1.get("mic_x"), p1.get("mic_y")], "revisions": [r0, r1]})
+        corner = plane.locator("rect.panel-handle")
+        drag(pg, corner, 40, 25)
+        p2, r2 = params(launch)
+        check("dragging the corner makes the room bigger (width and depth in metres)", p2.get("width", 6) > p1.get("width", 6) + 0.5 and p2.get("depth", 4) > p1.get("depth", 4) + 0.5 and r2 == r1 + 1,
+              {"width": [p1.get("width"), p2.get("width")], "depth": [p1.get("depth"), p2.get("depth")]})
+        rng = macro.locator("input[type=range]")
+        rng.scroll_into_view_if_needed(); rng.fill("1"); pg.wait_for_timeout(900)
+        p3, r3 = params(launch)
+        check("the meaning handle at 'furnished' sets all its parameters at once (absorption 0.7, order 6, width 6)", abs(p3.get("absorption", 0) - 0.7) < 1e-6 and p3.get("order") == 6 and abs(p3.get("width", 0) - 6) < 1e-6 and r3 == r2 + 1,
+              {k: p3.get(k) for k in ("absorption", "order", "width")})
+        pg.locator("#undo").click(); pg.wait_for_timeout(900)
+        p4, _ = params(launch)
+        check("one undo takes the whole meaning step back", abs(p4.get("width", 0) - p2.get("width", 0)) < 1e-6 and abs(p4.get("absorption", 0.3) - p2.get("absorption", 0.3)) < 1e-6)
+        if shot: pg.screenshot(path=shot)
+        b.close()
+    srv.terminate(); srv.wait()
+    srv, launch = host()
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 950})
+        open_room(pg, launch)
+        p5, _ = params(launch)
+        check("a new host, no AI: the panels are there and the person's values kept", pg.locator(".panel[data-panel=plane]").count() == 1 and abs(p5.get("mic_x", 0) - p4.get("mic_x", 1)) < 1e-6)
+        b.close()
+finally:
+    srv.terminate()
+res = {"ok": ok, "steps": steps}
+print(json.dumps(res, indent=1, ensure_ascii=False))
+if out: Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False))
+sys.exit(0 if ok else 1)

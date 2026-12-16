@@ -1,0 +1,62 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the room's own panels are in the inspector: a floor plan and a meaning handle",
+   "passed": true,
+   "detail": [
+    "방 평면",
+    "빈 방 → 가구 찬 방"
+   ]
+  },
+  {
+   "step": "dragging the ear moves it in the room: mic_x and mic_y change together, in one step",
+   "passed": true,
+   "detail": {
+    "before": [
+     0.7,
+     0.6
+    ],
+    "after": [
+     0.316,
+     0.312
+    ],
+    "revisions": [
+     5,
+     6
+    ]
+   }
+  },
+  {
+   "step": "dragging the corner makes the room bigger (width and depth in metres)",
+   "passed": true,
+   "detail": {
+    "width": [
+     6,
+     7.534
+    ],
+    "depth": [
+     4,
+     4.959
+    ]
+   }
+  },
+  {
+   "step": "the meaning handle at 'furnished' sets all its parameters at once (absorption 0.7, order 6, width 6)",
+   "passed": true,
+   "detail": {
+    "absorption": 0.7,
+    "order": 6,
+    "width": 6
+   }
+  },
+  {
+   "step": "one undo takes the whole meaning step back",
+   "passed": true
+  },
+  {
+   "step": "a new host, no AI: the panels are there and the person's values kept",
+   "passed": true
+  }
+ ]
+}

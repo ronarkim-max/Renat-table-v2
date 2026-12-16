@@ -8,7 +8,7 @@ import { HandTracker, HAND_CHANNELS, type HandSample } from '../core/hand.ts'
 import { handLandmarker, handFrame, handsOfImages, HandWorker, handCost, handsOfImagesInWorker } from './hands.ts'
 import { Pointing } from '../core/pointer.ts'
 import { Voice, voiceRoundTrip, voiceBargeIn } from './voice.ts'
-import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
+import type { NodeSurface, ControlSpec, Panel } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
 import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
@@ -2211,6 +2211,90 @@ function curveEditor(node: string, c: ControlSpec, regs0: Region[]): HTMLElement
   return cv
 }
 
+/**
+ * A panel the module ships for its purpose (V2-IMPL-92, catalog renat.panels/0.1): a floor plan, a pad, a meaning
+ * handle. Every handle writes its parameters through the same commit as a slider (undo, protection, history alike).
+ */
+function panelEl(node: string, sf: NodeSurface, pn: Panel): HTMLElement {
+  const box = document.createElement('div'); box.className = 'panel'; box.dataset.panel = pn.kind
+  const h = document.createElement('div'); h.className = 'panel-title'; h.textContent = pn.title || pn.kind; box.append(h)
+  const ctl = (id: string) => sf.controls.find(c => c.id === id)
+  const val = (id: string) => Number(ctl(id)?.value ?? ctl(id)?.default ?? 0)
+  const locked = (ids: string[]) => ids.some(id => ctl(id)?.protected)
+  const set = (label: string, vals: [string, number][]) => {
+    const ops = vals.filter(([id]) => !ctl(id)?.protected).map(([id, v]) => ({ op: 'setParam', node, param: id, value: ctl(id)?.type === 'integer' ? Math.round(v) : +v.toFixed(3) } as Op))
+    if (ops.length) void commit(label, ops)
+  }
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg')
+  const W = 240, H = 170
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'panel-svg')
+  const el = (t: string, a: Record<string, string | number>) => { const e = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, String(v)); return e }
+  const drag = (handle: SVGElement, move: (x: number, y: number) => void, done: () => void) => {
+    handle.style.cursor = 'grab'
+    handle.addEventListener('pointerdown', ev => {
+      ev.preventDefault(); handle.setPointerCapture(ev.pointerId)
+      const r = svg.getBoundingClientRect(), at = (e: PointerEvent) => move(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H)
+      const mv = (e: PointerEvent) => at(e)
+      handle.addEventListener('pointermove', mv)
+      handle.addEventListener('pointerup', () => { handle.removeEventListener('pointermove', mv); done() }, { once: true })
+    })
+  }
+  if (pn.kind === 'plane') {
+    const ids = [pn.width.param, pn.depth.param, ...pn.points.flatMap(q => [q.x.param, q.y.param])]
+    const maxW = Number(ctl(pn.width.param)?.max ?? 40), maxD = Number(ctl(pn.depth.param)?.max ?? 40)
+    let w = val(pn.width.param), d = val(pn.depth.param)
+    // the room as it is fills about 60 % of the plan, so it can be dragged bigger (or smaller) from there
+    const sc = Math.min((W - 20) / (w * 1.6), (H - 20) / (d * 1.6))
+    const rect = el('rect', { x: 10, y: 10, width: w * sc, height: d * sc, class: 'panel-room' })
+    const corner = el('rect', { x: 10 + w * sc - 5, y: 10 + d * sc - 5, width: 10, height: 10, class: 'panel-handle' })
+    const size = el('text', { x: 14, y: 24, class: 'panel-label' }); size.textContent = `${w.toFixed(1)} × ${d.toFixed(1)} m`
+    svg.append(rect, size)
+    const dots = pn.points.map(q => {
+      const fx = val(q.x.param), fy = val(q.y.param)
+      const c = el('circle', { cx: 10 + fx * w * sc, cy: 10 + fy * d * sc, r: 7, class: 'panel-point' })
+      const t = el('text', { x: 10 + fx * w * sc + 9, y: 10 + fy * d * sc + 4, class: 'panel-label' }); t.textContent = q.label
+      svg.append(c, t)
+      let nx = fx, ny = fy
+      if (!locked([q.x.param, q.y.param])) drag(c, (x, y) => {
+        nx = Math.min(1, Math.max(0, (x - 10) / (w * sc))); ny = Math.min(1, Math.max(0, (y - 10) / (d * sc)))
+        c.setAttribute('cx', String(10 + nx * w * sc)); c.setAttribute('cy', String(10 + ny * d * sc)); t.setAttribute('x', String(10 + nx * w * sc + 9)); t.setAttribute('y', String(10 + ny * d * sc + 4))
+      }, () => set(`${pn.title}: ${q.label}`, [[q.x.param, nx], [q.y.param, ny]]))
+      return c
+    })
+    void dots
+    svg.append(corner)
+    if (!locked([pn.width.param, pn.depth.param])) drag(corner, (x, y) => {
+      w = Math.min(maxW, Math.max(Number(ctl(pn.width.param)?.min ?? 1), (x - 10) / sc)); d = Math.min(maxD, Math.max(Number(ctl(pn.depth.param)?.min ?? 1), (y - 10) / sc))
+      rect.setAttribute('width', String(w * sc)); rect.setAttribute('height', String(d * sc)); corner.setAttribute('x', String(10 + w * sc - 5)); corner.setAttribute('y', String(10 + d * sc - 5))
+      size.textContent = `${w.toFixed(1)} × ${d.toFixed(1)} m`
+    }, () => set(`${pn.title}: 크기`, [[pn.width.param, w], [pn.depth.param, d]]))
+    box.append(svg)
+    box.title = locked(ids) ? '보호된 값이 있어 일부 손잡이는 움직이지 않습니다' : '점과 모서리를 끌어 바꿉니다'
+  } else if (pn.kind === 'xy') {
+    const range = (id: string) => [Number(ctl(id)?.min ?? 0), Number(ctl(id)?.max ?? 1)] as const
+    const [x0, x1] = range(pn.x.param), [y0, y1] = range(pn.y.param)
+    let fx = (val(pn.x.param) - x0) / (x1 - x0 || 1), fy = (val(pn.y.param) - y0) / (y1 - y0 || 1)
+    svg.append(el('rect', { x: 10, y: 10, width: W - 20, height: H - 20, class: 'panel-room' }))
+    const c = el('circle', { cx: 10 + fx * (W - 20), cy: 10 + (1 - fy) * (H - 20), r: 8, class: 'panel-point' })
+    svg.append(c)
+    if (!locked([pn.x.param, pn.y.param])) drag(c, (x, y) => {
+      fx = Math.min(1, Math.max(0, (x - 10) / (W - 20))); fy = Math.min(1, Math.max(0, 1 - (y - 10) / (H - 20)))
+      c.setAttribute('cx', String(10 + fx * (W - 20))); c.setAttribute('cy', String(10 + (1 - fy) * (H - 20)))
+    }, () => set(pn.title, [[pn.x.param, x0 + fx * (x1 - x0)], [pn.y.param, y0 + fy * (y1 - y0)]]))
+    box.append(svg)
+  } else {
+    // where the parameters are now along the meaning (their mean position between from and to)
+    const at = pn.bind.map(b => (b.to === b.from ? 0 : (val(b.param) - b.from) / (b.to - b.from)))
+    const r = document.createElement('input'); r.type = 'range'; r.min = '0'; r.max = '1'; r.step = '0.01'
+    r.value = String(Math.min(1, Math.max(0, at.reduce((a, b) => a + b, 0) / at.length)))
+    r.disabled = locked(pn.bind.map(b => b.param))
+    r.onchange = () => { const t = Number(r.value); set(`${pn.title} ${Math.round(t * 100)}%`, pn.bind.map(b => [b.param, b.from + t * (b.to - b.from)])) }
+    const what = document.createElement('div'); what.className = 'quiet'; what.textContent = pn.bind.map(b => b.param).join(' · ')
+    box.append(r, what)
+  }
+  return box
+}
+
 function controlEl(node: string, c: ControlSpec): HTMLElement {
   const row = document.createElement('div')
   row.className = 'ctl' + (c.protected ? ' locked' : '')
@@ -2479,6 +2563,7 @@ async function drawInspector() {
   const studioIds = new Set(['aim', 'zoom', 'transmission', 'ior', 'thickness', 'sheen', 'iridescence', 'roughness', 'metalness', 'clearcoat', 'exposure', 'grain', 'environment', 'sun_elevation', 'sun_azimuth', 'clouds', 'haze', 'aperture', 'focus', 'tone', 'gi', 'orbit', 'tilt', 'reflect'])
   const studioCtl = selected && isMeshView(selected) ? s.controls.filter(c => studioIds.has(c.id)) : []
   for (const c of s.controls) if (!studioCtl.includes(c)) root.append(controlEl(selected, c))
+  for (const pn of s.panels ?? []) root.append(panelEl(selected, s, pn))
   if (studioCtl.length) {
     const det = document.createElement('details'); det.className = 'studio-values'
     det.open = s.controls.find(c => c.id === 'render')?.value === 'studio'

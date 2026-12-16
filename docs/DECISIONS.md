@@ -1601,3 +1601,33 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - Windows resolves inside WSL — not built yet;
   - a Python node renders in batch; realtime plays its pre-rendered output (a convolution on the audio thread would
     be the Rust/WASM path).
+
+### V2-IMPL-92 (2026-12-16) — Generative UI: a module ships controls invented for its purpose, and a person uses them
+- Derived sliders were the only UI a new module got. Now a module may ship `surface.json` (catalog
+  `renat.panels/0.1`), sealed with it like its code, so it travels, saves and reopens with the module and needs no
+  AI to work. It is declarative: no code runs. Every handle binds to one of the module's declared numeric
+  parameters (validated, `validatePanels`) and writes through the same commit as a slider: undo, protection and
+  history are unchanged, and protected parameters lock their handles.
+- The catalog so far:
+  - **plane**: a top view. A rectangle sized by two parameters, with points dragged inside it (each point two
+    parameters, 0..1).
+  - **xy**: a pad.
+  - **macro**: one handle moving many parameters together between their own from/to values, a meaning rather than a
+    knob.
+  The catalog grows with real needs, not ahead of them.
+- The room module (V2-IMPL-91) ships a floor plan ("방 평면": the room's size, where the sound and the ear are) and a
+  meaning handle ("빈 방 → 가구 찬 방": absorption 0.1→0.7, reflection order 24→6, width 8→6). Both were invented
+  by the development session for this need.
+- Used in the real page by a person driven in Chrome (`scripts/verify-panels-ui.py`, evidence
+  `evidence/lce-external-2026-12-16/panels-ui.json` and `panels.png`):
+  - dragging the ear moved mic_x/mic_y together (0.7/0.6 → 0.32/0.31) in one step;
+  - dragging the corner made the room 7.5 × 5.0 m;
+  - the meaning handle set all three parameters in one step, and one undo took it back;
+  - a new host with no AI: the panels and the values are there.
+- Found and fixed on the way: the plan was drawn at the parameters' full range (40 m), so a 6 m room was a speck. It
+  now draws the room as it is at about 60% of the plan.
+- Not yet:
+  - a person cannot yet edit or compose panels in the page (only the module ships them; the JSON is readable in the
+    module folder);
+  - components outside the catalog (a new kind of control) have no safe path yet. The candidate is a sandboxed
+    iframe that talks only through typed commands.

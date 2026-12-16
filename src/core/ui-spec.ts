@@ -34,6 +34,8 @@ export interface NodeSurface {
   outputs: PortView[]
   state: { stateful: boolean; captured: { at_s: number } | null; lifecycle: string[] }
   provenance: { author: string; license: string; provenance: string; capabilities: string[] }
+  /** panels the module ships for its purpose (surface.json), validated against its own parameters */
+  panels?: Panel[]
 }
 
 export interface PortView { id: string; type: string; unit: string; domain: string; optional: boolean; /** a name the port goes by in this node (a Faust program's control on k1..k4) */ label?: string }
@@ -84,4 +86,47 @@ export function nodeSurface(man: Manifest, n: NodeDoc): NodeSurface {
     },
     provenance: { author: man.rights.author, license: man.rights.license, provenance: man.rights.provenance, capabilities: man.capabilities },
   }
+}
+
+/**
+ * Panels (Generative UI, V2-IMPL-92): controls *invented for a module's purpose*, composed from Table's own catalog
+ * and shipped in the module as `surface.json` (sealed with it, so they travel, save and reopen with the module and
+ * work without the AI that wrote them). Declarative only: no code runs; every handle binds to a declared parameter
+ * and writes through the same typed commands as a slider. The catalog (renat.panels/0.1):
+ *   plane  a top view: a rectangle sized by two parameters, points dragged inside it (each point two parameters, 0..1)
+ *   xy     one pad, two parameters
+ *   macro  one handle moving many parameters together between their own from/to values (a meaning, not a knob)
+ */
+export type PanelBind = { param: string }
+export type Panel =
+  | { kind: 'plane'; title: string; width: PanelBind; depth: PanelBind; points: { label: string; x: PanelBind; y: PanelBind }[] }
+  | { kind: 'xy'; title: string; x: PanelBind; y: PanelBind }
+  | { kind: 'macro'; title: string; bind: { param: string; from: number; to: number }[] }
+
+export function validatePanels(spec: unknown, man: Manifest): { panels: Panel[]; errors: string[] } {
+  const errors: string[] = [], panels: Panel[] = []
+  const nums = new Map(man.parameters.filter(p => p.type === 'number' || p.type === 'integer').map(p => [p.id, p]))
+  const s = spec as { catalog?: string; panels?: unknown[] }
+  if (!s || s.catalog !== 'renat.panels/0.1' || !Array.isArray(s.panels)) return { panels, errors: ['surface.json: catalog renat.panels/0.1 with a panels list expected'] }
+  const bound = (b: unknown, where: string): b is PanelBind => {
+    const id = (b as PanelBind | undefined)?.param
+    if (typeof id !== 'string' || !nums.has(id)) { errors.push(`${where}: binds ${JSON.stringify(id)}, not a numeric parameter of this module`); return false }
+    return true
+  }
+  s.panels.slice(0, 16).forEach((p: any, i) => {
+    const at = `panel ${i} (${p?.kind})`, title = typeof p?.title === 'string' ? p.title.slice(0, 80) : ''
+    if (p?.kind === 'plane') {
+      const pts = Array.isArray(p.points) ? p.points.slice(0, 8) : []
+      if (bound(p.width, `${at} width`) && bound(p.depth, `${at} depth`) && pts.every((q: any, k: number) => bound(q?.x, `${at} point ${k} x`) && bound(q?.y, `${at} point ${k} y`)))
+        panels.push({ kind: 'plane', title, width: { param: p.width.param }, depth: { param: p.depth.param }, points: pts.map((q: any) => ({ label: String(q.label ?? '').slice(0, 24), x: { param: q.x.param }, y: { param: q.y.param } })) })
+    } else if (p?.kind === 'xy') {
+      if (bound(p.x, `${at} x`) && bound(p.y, `${at} y`)) panels.push({ kind: 'xy', title, x: { param: p.x.param }, y: { param: p.y.param } })
+    } else if (p?.kind === 'macro') {
+      const b = Array.isArray(p.bind) ? p.bind.slice(0, 16) : []
+      if (b.length && b.every((q: any, k: number) => bound(q, `${at} bind ${k}`) && Number.isFinite((q as any).from) && Number.isFinite((q as any).to)))
+        panels.push({ kind: 'macro', title, bind: b.map((q: any) => ({ param: q.param, from: Number(q.from), to: Number(q.to) })) })
+      else if (b.length) errors.push(`${at}: every bind needs param, from and to`)
+    } else errors.push(`${at}: not in the catalog (plane, xy, macro)`)
+  })
+  return { panels, errors }
 }

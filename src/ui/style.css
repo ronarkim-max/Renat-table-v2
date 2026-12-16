@@ -266,3 +266,12 @@ a.button:hover { border-color: var(--dim); }
 #voice-caption[data-who="agent"] { color: var(--agent, #7b61ff); }
 #voice-caption[data-partial] { opacity: 0.65; }
 #voice[aria-pressed="true"] { background: var(--agent, #7b61ff); color: #fff; }
+/* panels a module ships for its purpose (V2-IMPL-92) */
+.panel { margin: 10px 0; padding: 8px; border: 1px solid var(--raise); border-radius: 6px; }
+.panel-title { font-weight: 600; margin-bottom: 6px; }
+.panel-svg { width: 100%; max-width: 320px; display: block; touch-action: none; }
+.panel-room { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: 0.8; }
+.panel-handle { fill: currentColor; opacity: 0.6; }
+.panel-point { fill: var(--accent, #6cf); stroke: currentColor; stroke-width: 1; }
+.panel-label { font-size: 11px; fill: currentColor; }
+.panel input[type=range] { width: 100%; }
