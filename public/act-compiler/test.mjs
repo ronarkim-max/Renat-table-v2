@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {Registry,emptyWork,lowerAct,renderAct,applyOps,validate} from './index.mjs';
+import {manifests} from './fixture.mjs';
+const reg=new Registry(manifests), initial=emptyWork('demo');
+const text=readFileSync(new URL('./example.act',import.meta.url),'utf8');
+function compile(c,t){const r=lowerAct(c,reg,t);assert.ok(r.ok,JSON.stringify(r));return applyOps(c,r.ops,reg,'human').next;}
+const a=compile(initial,text);
+assert.equal(Object.keys(a.nodes).length,3);
+assert.equal(Object.keys(a.edges).length,2);
+assert.equal(a.nodes.src.params.freq,220);
+assert.equal(a.nodes.g.params.amp,0.5);
+assert.deepEqual(validate(a,reg).errors,[]);
+const b=compile(initial,renderAct(a,reg));
+const graph=c=>({nodes:Object.values(c.nodes).map(n=>[n.id,n.module,n.params,n.seed,n.domain??null]).sort(),edges:Object.values(c.edges).map(e=>[e.from,e.to,e.delay??0]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))});
+assert.deepEqual(graph(b),graph(a));
+const changed=compile(a,'g.amp = 0.25');
+assert.equal(changed.nodes.g.params.amp,0.25);
+assert.equal(a.nodes.g.params.amp,0.5);
+for(const s of ['g.amp = 2','bad = missing()','src.out -> end.missing'])assert.equal(lowerAct(a,reg,s).ok,false,s);
+assert.equal(Object.keys(initial.nodes).length,0);
+console.log('PASS: production Act snapshot, manifest adapter, graph round trip, edit, invalid cases');
