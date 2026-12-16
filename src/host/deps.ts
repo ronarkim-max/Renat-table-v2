@@ -21,9 +21,21 @@ export type DepsResult = { ok: true; dir: string | null; packages: ResolvedPacka
 const PERMISSIVE = /\b(MIT|BSD|Apache|ISC|PSF|Python Software Foundation|MPL|Mozilla Public|Unlicense|Zlib|HPND|CC0|0BSD|BSL-1\.0|Boost)\b/i
 const COPYLEFT = /\b(A?GPL|LGPL|General Public License|SSPL|EUPL|CC-BY-SA|Commons Clause)\b/i
 
+const WIN = process.platform === 'win32'
+/** On Windows the workers run in WSL2: their packages are installed by WSL's Python, into the Windows folder that
+ *  WSL sees under /mnt (so the same folder is mounted for the worker). */
+const wsl = (args: string[]): [string, string[]] => ['wsl.exe', [...(process.env.RENAT_WSL_DISTRO ? ['-d', process.env.RENAT_WSL_DISTRO] : []), '--exec', ...args]]
+export const toWsl = (p: string): string => p.replace(/^([A-Za-z]):[\\/]/, (_, d: string) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, '/')
 function venvPython(): string {
+  if (WIN) return 'sh'   // resolved inside WSL (see py())
   const v = join(process.env.HOME ?? '', '.renat-table', 'py', 'bin', 'python3')
   return existsSync(v) ? v : (process.env.RENAT_PYTHON ?? 'python3')
+}
+/** a python3 command line: the Table venv's interpreter when present (inside WSL on Windows), else python3 */
+function py(args: string[]): [string, string[]] {
+  if (!WIN) return [venvPython(), args]
+  const q = (a: string) => `'${a.replace(/'/g, `'\\''`)}'`
+  return wsl(['sh', '-c', `P="$HOME/.renat-table/py/bin/python3"; [ -x "$P" ] || P=python3; exec "$P" ${args.map(q).join(' ')}`])
 }
 
 function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string }> {
@@ -59,21 +71,26 @@ export async function resolveDeps(man: Manifest, opts: { timeoutMs?: number } = 
   const secs = () => +((performance.now() - t0) / 1000).toFixed(1)
   const lock = (man.dependencies?.lock ?? []).filter(d => !BASE_PACKAGES.has(d.name.toLowerCase()))
   if (!lock.length) return { ok: true, dir: null, packages: [], seconds: 0, cached: true, bytes: 0 }
-  if (process.platform === 'win32') return { ok: false, code: 'deps-unsupported', message: 'resolving module dependencies inside WSL is not built yet on Windows', seconds: 0 }
   const dir = join(depsRoot(), depsKey(lock))
   const done = join(dir, '.resolved.json')
   if (existsSync(done)) { const r = JSON.parse(readFileSync(done, 'utf8')); return { ok: true, dir, packages: r.packages, seconds: secs(), cached: true, bytes: r.bytes } }
-  const py = venvPython()
-  const np = await run(py, ['-I', '-c', 'import numpy; print(numpy.__version__)'], 30_000)
+  const np = await run(...py(['-I', '-c', 'import numpy; print(numpy.__version__)']), 30_000)
   const part = `${dir}.part-${process.pid}`
   rmSync(part, { recursive: true, force: true }); mkdirSync(part, { recursive: true })
   const cons = join(part, '..', `constraints-${process.pid}.txt`)
   writeFileSync(cons, np.code === 0 ? `numpy==${np.out.trim()}\n` : '')
   const specs = lock.map(d => /^[<>=!~]/.test(d.version) ? `${d.name}${d.version}` : d.version && d.version !== '*' ? `${d.name}==${d.version}` : d.name)
-  const r = await run(py, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--only-binary=:all:', '--no-compile',
-    '--target', part, '-c', cons, ...specs], opts.timeoutMs ?? 300_000)
+  const tw = (x: string) => (WIN ? toWsl(x) : x)
+  const r = await run(...py(['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--only-binary=:all:', '--no-compile',
+    '--target', tw(part), '-c', tw(cons), ...specs]), opts.timeoutMs ?? 300_000)
   rmSync(cons, { force: true })
-  if (r.code !== 0) { rmSync(part, { recursive: true, force: true }); return { ok: false, code: 'deps-failed', message: r.out.split('\n').filter(Boolean).slice(-6).join('\n'), seconds: secs() } }
+  if (r.code !== 0) {
+    rmSync(part, { recursive: true, force: true })
+    const tail = r.out.split('\n').filter(Boolean).slice(-6).join('\n')
+    // pip says "from versions: none" both for a name that does not exist and for a package that has no wheel
+    const hint = /from versions: none/.test(r.out) ? 'no installable wheel for this Python and platform (a source-only package would run its own build code here, so it is not installed); ' : ''
+    return { ok: false, code: 'deps-failed', message: hint + tail, seconds: secs() }
+  }
   // the base numpy stays the interpreter's own
   for (const n of readdirSync(part)) if (/^numpy(-[\d.]+\.dist-info|\.libs)?$/.test(n)) rmSync(join(part, n), { recursive: true, force: true })
   const packages: ResolvedPackage[] = readdirSync(part).filter(n => n.endsWith('.dist-info')).map(n => {
@@ -85,7 +102,7 @@ export async function resolveDeps(man: Manifest, opts: { timeoutMs?: number } = 
     rmSync(part, { recursive: true, force: true })
     return { ok: false, code: 'license-review', message: `licences to review before use: ${bad.map(p => `${p.name} ${p.version} (${p.license})`).join(', ')}`, packages, seconds: secs() }
   }
-  const du = await run('du', ['-sb', part], 30_000)
+  const du = await run(...(WIN ? wsl(['du', '-sb', toWsl(part)]) : ['du', ['-sb', part]] as [string, string[]]), 30_000)
   const bytes = Number(du.out.split(/\s/)[0]) || 0
   writeFileSync(join(part, '.resolved.json'), JSON.stringify({ lock, packages, bytes, resolved: new Date().toISOString() }, null, 1))
   rmSync(dir, { recursive: true, force: true })
