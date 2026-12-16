@@ -38,11 +38,26 @@ def open_room(pg, launch):
     pg.click("#layout"); pg.wait_for_timeout(1500)
     nodes = pg.locator("#graph g.gnode")
     node = next(nodes.nth(i) for i in range(nodes.count()) if nodes.nth(i).locator("text").first.text_content() == "Room")
-    node.locator("rect").first.click(position={"x": 40, "y": 12}); pg.wait_for_timeout(800)
+    node.locator("rect").first.click(position={"x": 40, "y": 12}); pg.wait_for_timeout(3000)
+
+def retry(pg, f):
+    # the inspector is redrawn when a render lands: an element taken a moment ago may be gone; take it again
+    for i in range(10):
+        try:
+            return f()
+        except Exception:
+            if i == 9: raise
+            pg.wait_for_timeout(1000)
 
 def drag(pg, loc, dx, dy):
-    loc.scroll_into_view_if_needed(); pg.wait_for_timeout(300)
-    b = loc.bounding_box(); x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    # the inspector is redrawn when a render lands: take the handle afresh until it holds still
+    for _ in range(10):
+        try:
+            loc.scroll_into_view_if_needed(timeout=2000); pg.wait_for_timeout(200)
+            b = loc.bounding_box(timeout=2000); break
+        except Exception:
+            pg.wait_for_timeout(1000)
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
     pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + dx / 2, y + dy / 2, steps=4); pg.mouse.move(x + dx, y + dy, steps=4); pg.mouse.up(); pg.wait_for_timeout(900)
 
 srv, launch = host()
@@ -66,7 +81,7 @@ try:
         check("dragging the corner makes the room bigger (width and depth in metres)", p2.get("width", 6) > p1.get("width", 6) + 0.5 and p2.get("depth", 4) > p1.get("depth", 4) + 0.5 and r2 == r1 + 1,
               {"width": [p1.get("width"), p2.get("width")], "depth": [p1.get("depth"), p2.get("depth")]})
         rng = macro.locator("input[type=range]")
-        rng.scroll_into_view_if_needed(); rng.fill("1"); pg.wait_for_timeout(900)
+        retry(pg, lambda: (rng.scroll_into_view_if_needed(timeout=2000), rng.fill("1", timeout=2000))); pg.wait_for_timeout(900)
         p3, r3 = params(launch)
         check("the meaning handle at 'furnished' sets all its parameters at once (absorption 0.7, order 6, width 6)", abs(p3.get("absorption", 0) - 0.7) < 1e-6 and p3.get("order") == 6 and abs(p3.get("width", 0) - 6) < 1e-6 and r3 == r2 + 1,
               {k: p3.get(k) for k in ("absorption", "order", "width")})
@@ -75,13 +90,25 @@ try:
         check("one undo takes the whole meaning step back", abs(p4.get("width", 0) - p2.get("width", 0)) < 1e-6 and abs(p4.get("absorption", 0.3) - p2.get("absorption", 0.3)) < 1e-6)
         # keep the meaning handle in the work: it becomes the person's own panel (stays when another node is selected)
         before = pg.locator(".panel[data-panel=macro]").count()
-        keep = macro.locator("button.panel-keep"); keep.scroll_into_view_if_needed(); keep.click(); pg.wait_for_timeout(1000)
+        keep = macro.locator("button.panel-keep"); retry(pg, lambda: keep.click(timeout=2000)); pg.wait_for_timeout(1000)
         token = json.loads((work / ".table-session.json").read_text())["token"]
         w = json.load(urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + "/api/work", headers={"x-renat-token": token})))
         kept = [s for s in w["content"]["surfaces"].values() if s["controls"][0]["kind"] == "macro"]
         check("'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)", len(kept) == 1 and kept[0]["origin"] == "human" and all(b["node"] == "room" for b in kept[0]["controls"][0]["bind"]),
               kept[0] if kept else None)
         check("…and the page shows it as a work panel too", pg.locator(".panel[data-panel=macro]").count() == before + 1)
+        # shape it by showing: select the speaker, add its gain to the kept handle, set the gain, press 끝 = 지금 값
+        nodes = pg.locator("#graph g.gnode")
+        spk = next(nodes.nth(i) for i in range(nodes.count()) if nodes.nth(i).locator("text").first.text_content() == "spk")
+        spk.locator("rect").first.click(position={"x": 30, "y": 12}); pg.wait_for_timeout(800)
+        kept_box = pg.locator(".panel:has(.panel-edit)").first
+        retry(pg, lambda: (pg.locator(".panel:has(.panel-edit) select.panel-add").first.select_option("gain", timeout=2000), pg.locator(".panel:has(.panel-edit) button", has_text="값 더하기").first.click(timeout=2000))); pg.wait_for_timeout(900)
+        retry(pg, lambda: (pg.locator(".ctl[data-param=gain] input[type=number]").first.fill("0.3", timeout=2000), pg.locator(".ctl[data-param=gain] input[type=number]").first.dispatch_event("change"))); pg.wait_for_timeout(900)
+        retry(pg, lambda: pg.locator(".panel:has(.panel-edit) button", has_text="끝 = 지금 값").first.click(timeout=2000)); pg.wait_for_timeout(900)
+        w = json.load(urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + "/api/work", headers={"x-renat-token": token})))
+        km = [s for s in w["content"]["surfaces"].values() if s["controls"][0]["kind"] == "macro"][0]["controls"][0]["bind"]
+        sg = [b for b in km if b["node"] == "spk" and b["param"] == "gain"]
+        check("a person adds the speaker's gain to the handle and sets its end by showing it (끝 = 지금 값)", len(sg) == 1 and abs(sg[0]["to"] - w["content"]["nodes"]["spk"]["params"]["gain"]) < 1e-6 and len(km) == 4, km)
         if shot: pg.screenshot(path=shot)
         b.close()
     srv.terminate(); srv.wait()

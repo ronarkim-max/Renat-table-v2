@@ -1636,7 +1636,10 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
     on it is theirs to keep, close or extend with other nodes' parameters.
   - Module and work panels share one renderer. UI check: kept, shown, and present after reopening without AI.
 - Not yet:
-  - adding a binding to a kept panel is through Act/API, not yet a gesture in the page;
+  - (done the same day) **shaping a meaning handle by showing it**: a kept handle has "처음 = 지금 값", "끝 = 지금 값"
+    and "값 더하기". The person sets values where an end should be and presses the button, and can add any number
+    of parameters of the selected node. UI-verified: the speaker's gain was added and its end set to the shown value;
+    the handle now spans two nodes;
   - components outside the catalog (a new kind of control) have no safe path yet. The candidate is a sandboxed
     iframe that talks only through typed commands.
 

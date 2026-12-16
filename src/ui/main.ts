@@ -2451,6 +2451,29 @@ function controlEl(node: string, c: ControlSpec): HTMLElement {
   return row
 }
 
+/**
+ * A person shapes a meaning handle by showing it (V2-IMPL-92): put the values where "bare" should be and press
+ * 처음, where "furnished" should be and press 끝; add any number parameter of the selected node. One putSurface each.
+ */
+function macroEditor(s: SurfaceDoc, ctl: Extract<SurfaceControl, { kind: 'macro' }>): HTMLElement {
+  const row = document.createElement('div'); row.className = 'panel-edit'
+  const now = (b: { node: string; param: string }) => Number(view?.surfaces[b.node]?.controls.find(c => c.id === b.param)?.value ?? NaN)
+  const put = (label: string, bind: typeof ctl.bind) => commit(label, [{ op: 'putSurface', surface: { ...s, controls: s.controls.map(c => (c.id === ctl.id ? { ...ctl, bind } : c)) } } as Op])
+  const mk = (t: string, title: string, f: () => void) => { const b = document.createElement('button'); b.textContent = t; b.title = title; b.onclick = f; return b }
+  row.append(mk('처음 = 지금 값', '지금 값들을 이 손잡이의 왼쪽 끝으로 삼습니다', () => put(`${ctl.label ?? s.title}: 처음`, ctl.bind.map(b => ({ ...b, from: Number.isFinite(now(b)) ? now(b) : b.from })))),
+    mk('끝 = 지금 값', '지금 값들을 이 손잡이의 오른쪽 끝으로 삼습니다', () => put(`${ctl.label ?? s.title}: 끝`, ctl.bind.map(b => ({ ...b, to: Number.isFinite(now(b)) ? now(b) : b.to })))))
+  const sel = selected ? view?.surfaces[selected]?.controls.filter(c => (c.type === 'number' || c.type === 'integer') && !ctl.bind.some(b => b.node === selected && b.param === c.id)) ?? [] : []
+  if (selected && sel.length) {
+    const pick = document.createElement('select'); pick.className = 'panel-add'
+    for (const c of sel) { const o = document.createElement('option'); o.value = c.id; o.textContent = `${selected}.${c.label}`; pick.append(o) }
+    row.append(pick, mk('값 더하기', '고른 노드의 이 값을 손잡이에 더합니다(처음·끝은 지금 값)', () => {
+      const v = Number(sel.find(c => c.id === pick.value)?.value ?? 0)
+      void put(`${ctl.label ?? s.title}: ${selected}.${pick.value} 더함`, [...ctl.bind, { node: selected!, param: pick.value, from: v, to: v }])
+    }))
+  }
+  return row
+}
+
 function drawPanels(root: HTMLElement) {
   if (!view) return
   for (const s of Object.values(view.content.surfaces) as SurfaceDoc[]) {
@@ -2460,7 +2483,8 @@ function drawPanels(root: HTMLElement) {
     box.querySelector('h3')!.textContent = `${s.title}`
     box.title = `만든 주체: ${s.origin}`
     for (const ctl of s.controls) {
-      if (ctl.kind === 'macro' || ctl.kind === 'plane' || ctl.kind === 'xy') { box.append(panelEl({ ...ctl, label: ctl.label ?? s.title } as PanelControl)); continue }
+      if (ctl.kind === 'macro') { box.append(panelEl({ ...ctl, label: ctl.label ?? s.title }, macroEditor(s, ctl))); continue }
+      if (ctl.kind === 'plane' || ctl.kind === 'xy') { box.append(panelEl({ ...ctl, label: ctl.label ?? s.title } as PanelControl)); continue }
       if (ctl.kind === 'scope') continue
       const surf = view.surfaces[ctl.bind.node]
       const c = surf?.controls.find(x => x.id === ctl.bind.param)

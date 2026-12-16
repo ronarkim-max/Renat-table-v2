@@ -22,8 +22,8 @@
      0.312
     ],
     "revisions": [
-     5,
-     6
+     6,
+     7
     ]
    }
   },
@@ -58,7 +58,7 @@
    "step": "'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)",
    "passed": true,
    "detail": {
-    "id": "p-room-1-mxpuwhx4",
+    "id": "p-room-1-mxpvzh2f",
     "title": "빈 방 → 가구 찬 방",
     "origin": "human",
     "controls": [
@@ -93,6 +93,36 @@
   {
    "step": "…and the page shows it as a work panel too",
    "passed": true
+  },
+  {
+   "step": "a person adds the speaker's gain to the handle and sets its end by showing it (끝 = 지금 값)",
+   "passed": true,
+   "detail": [
+    {
+     "node": "room",
+     "param": "absorption",
+     "from": 0.1,
+     "to": 0.8
+    },
+    {
+     "node": "room",
+     "param": "order",
+     "from": 24,
+     "to": 12
+    },
+    {
+     "node": "room",
+     "param": "width",
+     "from": 8,
+     "to": 7.534
+    },
+    {
+     "node": "spk",
+     "param": "gain",
+     "from": 0.8,
+     "to": 0.3
+    }
+   ]
   },
   {
    "step": "a new host, no AI: the panels are there (module's and the kept one) and the person's values kept",

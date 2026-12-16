@@ -275,3 +275,4 @@ a.button:hover { border-color: var(--dim); }
 .panel-point { fill: var(--accent, #6cf); stroke: currentColor; stroke-width: 1; }
 .panel-label { font-size: 11px; fill: currentColor; }
 .panel input[type=range] { width: 100%; }
+.panel-edit { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
