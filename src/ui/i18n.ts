@@ -65,7 +65,8 @@ const EN: Record<string, string> = {
   'RENAT AI가 연결되어 있지 않습니다 — 작품은 모두 직접 편집할 수 있습니다': 'RENAT AI is not connected. Everything in the work can be edited by hand',
   '아직 제안이 없습니다. 입력줄에 아이디어를 적으면 RENAT AI가 연구해 새 모듈로 제안합니다.': 'No proposals yet. Write an idea in the input line and RENAT AI studies it and proposes a new module.',
   '재생 위치 ±1초': 'Playhead ±1 s', '× 비율 유지': '× keep ratio', '언어': 'Language', '영어로 보기': 'Show in English',
-  '화살표로 노드를 옮겨 고릅니다. Enter는 검사기로, Delete는 삭제. 연결은 Ctrl K에서 잇기로 찾습니다.': 'Arrows move the selection between nodes. Enter goes to the inspector, Delete removes. Find connections under Connect in Ctrl K.',
+  '화살표로 노드를 옮겨 고릅니다. Alt와 함께 누르면 연결을 따라갑니다. Enter는 검사기로, Delete는 삭제. 연결은 Ctrl K에서 잇기로 찾습니다.': 'Arrows move the selection between nodes; with Alt they follow the wires. Enter goes to the inspector, Delete removes. Find connections under Connect in Ctrl K.',
+  '이어지는 노드가 없습니다': 'Nothing follows this node', '들어오는 연결이 없습니다': 'Nothing comes into this node',
   '잇기': 'Connect', '결과와 구조의 경계': 'Boundary between result and structure',
   '끌어서 결과와 구조의 크기를 나눕니다. 두 번 누르면 처음대로': 'Drag to share the space between result and structure. Double-click to reset',
   // messages (toasts)
@@ -154,6 +155,7 @@ const EN: Record<string, string> = {
   '계산하지 못했습니다': 'Could not compute',
   '앞선 노드가 계산되지 않아 이 노드도 계산하지 못했습니다': 'An earlier node did not compute, so this one could not either',
   '바꿀 것이 없습니다': 'Nothing to change',
+  'AI가 만든 모듈': 'AI-written module', '외부 모듈': 'Outside module',
   // palette
   '명령 찾기': 'Find a command', '무엇을 할까요? (예: 녹음, ㄴㅇ, wav, 노드 추가 필터)': 'What do you want to do? (e.g. record, wav, add node filter)',
   '↑↓ 고르기 · Enter 실행 · Esc 닫기': '↑↓ choose · Enter run · Esc close', '맞는 것이 없습니다. 다른 말로 찾아보세요.': 'Nothing matches. Try other words.',

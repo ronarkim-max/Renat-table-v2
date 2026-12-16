@@ -2055,3 +2055,11 @@ The English layer (V2-IMPL-108) now covers:
 - every refusal in `REFUSAL`. A refusal shown as "Korean sentence. (engine's words)" becomes "English sentence. (engine's words)".
 - `test/i18n.test.ts` fails when a refusal is added without English.
 - Messages built with values (a node name, a count, a time) are still Korean in English mode, unless a pattern covers them.
+
+### V2-IMPL-114 (2026-12-17) — Small things that a creator meets every minute
+
+- **The inspector says what a node is, in a creator's words.** It shows "oscillator 0.1.3", not "renat.prim.oscillator 0.1.3 · native · first-party".
+  - Where a module comes from is shown only when it is not Table's own: "AI가 만든 모듈" (in the AI colour) or "외부 모듈". Those are worth seeing at a glance.
+  - The full identity is in the tooltip.
+- **Alt + ←/→ follows the wires** from the selected node: to what it feeds, or to what feeds it. Plain arrows walk the layout. A screen reader hears when there is nothing that way.
+- **Generated views and the design system, checked.** In `verify-mcp-app-ui.py`, a plain button inside an MCP Apps view has the page's background and radius. The view's own style still wins where it sets one: the trial view colours its text and keeps that colour. Freedom to look different, and the same grammar by default.

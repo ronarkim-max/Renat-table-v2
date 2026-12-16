@@ -2749,7 +2749,13 @@ async function drawInspector() {
   h.textContent = s.title
   const mod = document.createElement('div')
   mod.className = 'mod'
-  mod.textContent = `${s.module.id} ${s.module.version} · ${s.module.runtime} · ${s.module.trust}`
+  // what the node is, in the creator's terms first; where it comes from said only when it is not Table's own
+  // (an AI-written or outside module is worth knowing at a glance); the full identity is in the tooltip
+  const kind = s.module.id.split('.').at(-1) ?? s.module.id
+  const from = s.module.trust === 'ai-generated' ? 'AI가 만든 모듈' : s.module.trust === 'first-party' ? '' : '외부 모듈'
+  mod.textContent = `${kind} ${s.module.version}`
+  if (from) { const b = document.createElement('span'); b.className = `trust ${s.module.trust}`; b.textContent = from; mod.append(' ', b) }
+  mod.title = `${s.module.id} ${s.module.version} · ${s.module.runtime} · ${s.module.trust}`
   root.append(h, mod)
   // Structural Pin: the node, its values and connections only change by a person
   const nd = view!.content.nodes[selected]!
@@ -3958,7 +3964,15 @@ $('graph').addEventListener('keydown', e => {
     e.preventDefault()
     const from = selected ? view.content.nodes[selected] : undefined
     let best: string | undefined, bestD = Infinity
-    if (!from) best = [...nodes].sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y)[0]!.id
+    // Alt + ←/→ follows the wires instead of the layout: to what this node feeds, or to what feeds it
+    // (↑/↓ with Alt step among the others at the same end)
+    if (from && e.altKey) {
+      const edges = Object.values(view.content.edges)
+      const next = e.key === 'ArrowRight' ? edges.filter(x => x.from.node === from.id).map(x => x.to.node)
+        : e.key === 'ArrowLeft' ? edges.filter(x => x.to.node === from.id).map(x => x.from.node) : []
+      best = [...new Set(next)].sort((a, b) => view!.content.nodes[a]!.at.y - view!.content.nodes[b]!.at.y)[0]
+      if (!best) { $('graph-said').textContent = e.key === 'ArrowRight' ? '이어지는 노드가 없습니다' : '들어오는 연결이 없습니다'; return }
+    } else if (!from) best = [...nodes].sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y)[0]!.id
     else for (const n of nodes) {
       if (n.id === from.id) continue
       const dx = n.at.x - from.at.x, dy = n.at.y - from.at.y
