@@ -2,8 +2,9 @@
 #   start-table.cmd                      → the work "첫 작품" in Documents\RENAT Works (made if new)
 #   start-table.cmd "D:\works\Night"     → that folder's work (an empty or new folder becomes a new work)
 # First run (or after an update) it installs the packages, builds the page and the engine; later runs start at once.
-# The page opens in your default browser. Close this window to stop Table (the work is saved as you go).
-param([string]$Work = '', [switch]$NoBrowser, [int]$StopAfter = 0)  # the last two: for an unattended check
+# The page opens in its own window (Edge or Chrome, a Table-only profile, no way out to the network; with neither,
+# the default browser). Close this window to stop Table (the work is saved as you go).
+param([string]$Work = '', [switch]$NoBrowser, [switch]$DefaultBrowser, [int]$StopAfter = 0)  # the last two: for an unattended check
 $ErrorActionPreference = 'Stop'
 $pause = { param($m) Write-Host $m; if (-not $NoBrowser) { Read-Host '엔터로 닫기' | Out-Null } }  # no waiting for a key when unattended
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
@@ -24,7 +25,17 @@ $srv = [System.Diagnostics.Process]::Start($si)
 $link = $null
 while (-not $link -and -not $srv.HasExited) { $line = $srv.StandardOutput.ReadLine(); if ($line -eq $null) { break }; Write-Host $line; $m = [regex]::Match($line, 'http://\S+/\?k=[\w-]+'); if ($m.Success) { $link = $m.Value } }
 if (-not $link) { & $pause 'Table을 시작하지 못했습니다(위 메시지 참조).'; exit 1 }
-if (-not $NoBrowser) { Start-Process $link }
+if (-not $NoBrowser) {
+  # the workspace window: a Table-only profile whose only network is this PC (scripts/workspace-browser.json)
+  $browser = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+    "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ($browser -and -not $DefaultBrowser) {
+    $flags = (Get-Content (Join-Path $repo 'scripts\workspace-browser.json') -Raw -Encoding UTF8 | ConvertFrom-Json).flags
+    $profile = Join-Path $env:LOCALAPPDATA 'RENAT Table\browser'
+    New-Item -ItemType Directory -Force $profile | Out-Null
+    Start-Process $browser -ArgumentList (@("--user-data-dir=`"$profile`"", "--app=$link") + $flags)
+  } else { Start-Process $link }
+}
 if ($StopAfter -gt 0) { Start-Sleep $StopAfter; try { "page: $((Invoke-WebRequest -UseBasicParsing $link -TimeoutSec 10).StatusCode)" } catch { "health: $($_.Exception.Message)" }; $srv.Kill(); exit 0 }
 Write-Host "작품: $Work"
 Write-Host '이 창을 닫으면 Table이 멈춥니다(작품은 계속 저장되어 있습니다).'

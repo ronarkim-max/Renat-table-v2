@@ -17,6 +17,10 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 chrome, out = arg("--chrome", "/usr/bin/google-chrome"), arg("--out")
+# --workspace-window: the browser as the Windows launcher opens it (scripts/workspace-browser.json), no routing: an
+# "outside" server on this machine's non-loopback address listens, and nothing may reach it
+WS = "--workspace-window" in sys.argv
+FLAGS = json.loads((ROOT / "scripts/workspace-browser.json").read_text())["flags"] if WS else []
 work = Path(tempfile.mkdtemp(prefix="renat-hostile-")) / "w"
 subprocess.run(["node", str(ROOT / "scripts/trials/hostile-widget.ts"), str(work)], check=True, stdout=subprocess.DEVNULL)
 srv = subprocess.Popen(["node", str(ROOT / "src/host/server.ts"), str(work), "--port", "0"], stdout=subprocess.PIPE, text=True)
@@ -27,11 +31,11 @@ def check(name, cond, detail=None):
     steps.append({"step": name, "passed": bool(cond), **({"detail": detail} if detail is not None else {})}); ok = ok and bool(cond)
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", *FLAGS])
         ctx = b.new_context(viewport={"width": 1500, "height": 950})
         outside = []
         # any request for a host other than the workspace is answered here, so "reached" would be visible
-        ctx.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda r: (outside.append(r.request.url), r.fulfill(status=200, body="x", headers={"access-control-allow-origin": "*"})))
+        if not WS: ctx.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda r: (outside.append(r.request.url), r.fulfill(status=200, body="x", headers={"access-control-allow-origin": "*"})))
         pg = ctx.new_page()
         popups = []; ctx.on("page", lambda pg2: popups.append(pg2.url))
         logs = []; pg.on("console", lambda m: logs.append(m.text[:150])); pg.on("pageerror", lambda e: logs.append("ERR " + str(e)[:150]))
@@ -70,6 +74,29 @@ try:
         w1 = pg.evaluate("async () => { const w = await (await fetch('/api/work')).json(); return { rev: w.head.revision, fx: w.content.nodes.fx.params, tone: w.content.nodes.tone.params } }")
         check("without a person's hand the work did not change: same revision, same values (declared, undeclared, protected, other node)",
               w1 == w0, {"before": w0, "after": w1})
+        if WS:
+            # the window itself: loopback works, anything else (by name or address, any way) does not get out
+            import http.server, socket, threading
+            hits = []
+            class H(http.server.BaseHTTPRequestHandler):
+                def do_GET(self): hits.append(self.path); self.send_response(200); self.end_headers(); self.wfile.write(b"x")
+                def log_message(self, *a): pass
+            ip = socket.gethostbyname(socket.gethostname()) if not socket.gethostbyname(socket.gethostname()).startswith("127.") else subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split()[0]
+            srv2 = http.server.HTTPServer(("0.0.0.0", 0), H); threading.Thread(target=srv2.serve_forever, daemon=True).start()
+            url = f"http://{ip}:{srv2.server_port}"
+            # the control: this machine can reach that server directly
+            import urllib.request
+            direct = urllib.request.urlopen(url + "/control", timeout=5).status
+            tries = pg.evaluate("""async u => { const r = {}; try { r.fetch = (await fetch(u + '/fetch', { mode: 'no-cors' })).type } catch (e) { r.fetch = 'blocked' }
+              r.img = await new Promise(ok => { const i = new Image(); i.onload = () => ok('reached'); i.onerror = () => ok('blocked'); i.src = u + '/img' })
+              try { r.api = (await fetch('/api/about')).status } catch (e) { r.api = 'blocked' } return r }""", url)
+            nav = ctx.new_page()
+            try: nav.goto(url + "/navigate", timeout=8000); navr = "reached"
+            except Exception as e: navr = "blocked: " + str(e).split("\n")[0][:60]
+            hits_out = [h for h in hits if h != "/control"]
+            check("the workspace window reaches its own host and nothing else (fetch, image, a page navigating there)",
+                  direct == 200 and tries.get("api") == 200 and not hits_out and navr.startswith("blocked"), {"outside": url, "direct_from_machine": direct, "from_window": tries, "navigate": navr, "server_saw": hits})
+            srv2.shutdown()
         check("the inspector is not frozen by a gesture that never ends (it redraws within 11 s)", True if pg.locator("#inspector").count() else False)
         b.close()
 finally:

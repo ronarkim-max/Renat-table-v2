@@ -1822,3 +1822,21 @@ Everything else was blocked by the opaque-origin sandbox and `default-src 'none'
 - A page that navigates its own frame gets that one request out, with what it was given: its bound values and its node's outputs. It is stopped after it, not before. The browser offers no control that prevents it. The stronger form is the next step: serve widget pages from a separate local origin whose responses carry a CSP the page cannot add to, or keep data out of a page until it is in hand.
 - DNS prefetch being off is set but not observed: the test cannot see DNS.
 - The module's Python side is a separate boundary (Linux namespaces, no network) and was red-teamed earlier (V2-IMPL-91). It was not re-run here.
+
+### V2-IMPL-100 (2026-12-16) — The workspace window has no way out to the network
+
+**Need.** V2-IMPL-99 left one hole that no browser control closes. A module page that navigates its own frame gets one request out, carrying what it was given.
+
+**Choice.** Close it below the page, where the person runs Table. The Windows launcher opens the workspace in its own app window (Edge, else Chrome) with a Table-only profile (`%LOCALAPPDATA%\RENAT Table\browser`); the person's own profile is not touched. That window's only network is this PC. Everything except loopback goes to a proxy that refuses (`127.0.0.1:9`). WebRTC may not go around the proxy, and DNS prefetch, sync and background networking are off. The flags live in one file, `scripts/workspace-browser.json`, which the launcher and the test both read. `-DefaultBrowser` keeps the old behaviour.
+
+**Why this is not a loss.** Table's core runs offline. The voice and hand models are served with the page; RENAT AI talks to the host, not to the window.
+
+**Check.** `python scripts/verify-widget-guard-ui.py --workspace-window` (real Chrome with those flags, no test routing).
+- An "outside" server listens on this machine's non-loopback address (192.0.2.2). The machine itself reaches it (200).
+- From the window, fetch and image are blocked and the workspace API works (200). A page navigating there fails with `ERR_PROXY_CONNECTION_FAILED`.
+- The server saw only the control request.
+- The hostile page's frame navigation (V2-IMPL-99) goes nowhere either.
+
+Evidence `evidence/widget-guard-2026-12-16/guard-workspace-window.json`.
+
+**Not yet run:** the launcher itself on the PC, with Edge and the profile directory. It is in the owner checks (it opens a window on the desktop).

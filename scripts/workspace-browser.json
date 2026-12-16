@@ -1,0 +1,14 @@
+{
+  "why": "The workspace window has no way out to the network: Table runs locally, and a module's page that navigates its own frame (a request no browser control prevents) gets nowhere. Everything but the workspace's own loopback address goes to a proxy that refuses; WebRTC may not go around the proxy; no DNS prefetch. A Table-only profile: the person's own browser profile, sign-ins and settings are not touched. See docs/DECISIONS.md V2-IMPL-100.",
+  "flags": [
+    "--proxy-server=http://127.0.0.1:9",
+    "--proxy-bypass-list=<local>",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--dns-prefetch-disable",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-sync",
+    "--disable-background-networking",
+    "--disable-component-update"
+  ]
+}

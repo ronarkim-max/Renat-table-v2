@@ -60,6 +60,9 @@ empty folder to the final file. Then write down every place it was awkward, slow
 fixed, are the rest of the work before a freeze.
 
 ## 4. What only the owner can check (please)
+
+- Double-click `start-table.cmd`: Table now opens in its own Edge/Chrome window (a Table-only profile with no outside network, V2-IMPL-100). Does it open, and do the microphone and camera prompts work there?
+
 1. Double-click `start-table.cmd`. Does the page open? How long did the first run take?
 2. Turn sound on and play `scripts/trials/drone-piece.ts` (or any trial). **Nobody has listened yet:** is the sound
    clean (no clicks, no dropouts)?
