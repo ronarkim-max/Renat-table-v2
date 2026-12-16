@@ -1475,3 +1475,19 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
 - Found on the way: a part of a world reads the signals of the world it is in (`show.s1..s4`), not its own node's —
   wired to the part's own inputs, the hands did nothing (strikes identical with and without them). Stated in the
   trial; making a part's own inputs reach its law is a small engine change to weigh (two places a person might wire).
+
+### V2-IMPL-85 (2026-12-16) — The person points and speaks; RENAT AI changes the work; the person cuts in (PC, real models)
+- Table's side of the loop: `/api/context` (the line, "this", that part as Act text, its sound now, the ports that
+  can be driven and the signals there are), `/api/renat-law` (RENAT AI's law, its own JSON expression tree, as a
+  Table law node: `src/core/renat-law.ts`, checked step for step against RENAT's stepping; output one control step
+  later, since the language nests 64 deep), Act under the fence; `scripts/verify-cocreation.ts` plays the person
+  through the page's own API (a human session from the launch link) and never decides for the AI.
+- Run on the PC (CPU only, the GPU was the film's) with RENAT AI's own bridge and the AI team's local models (an
+  external base and a renat-derived research adapter; no RENAT checkpoint exists yet — model and details are in the
+  AI repository, not here). Result: the person pointed at the drone and asked in Korean for it to breathe with the
+  pulse; RENAT chose `drone.bright` driven by `pulse.out`, said what it would do, and its law was applied (Table took
+  32 ms) and moves the drone. Second wish: the person cut in while RENAT was still planning — the model server
+  cancelled the generation at once, nothing RENAT was making landed, and the person's own edit of the same law stood.
+  Evidence: `evidence/cocreation-2026-12-16/verify-cocreation-pc.json`.
+- The whole turn took 148 s on the CPU — not yet a conversation. The GPU after the film, shorter contexts and a
+  faster model path are next; the AI side's quality findings went to the AI team.

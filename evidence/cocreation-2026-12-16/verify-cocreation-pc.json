@@ -1,0 +1,50 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the person points at the drone and speaks: RENAT's law is applied to it",
+   "passed": true,
+   "detail": {
+    "seconds": 147.871
+   }
+  },
+  {
+   "step": "…wired into the drone, its law in Table's language, moving",
+   "passed": true,
+   "detail": {
+    "law": "vec3((r.y * (r.y * s1)), r.y + 0.01 * ((2.42 * (1.0 - 2.0 / (exp(2.0 * clamp((fract(r.z) - s1), -20.0, 20.0)) + 1.0))) - (1.24 * r.y)), r.z + 0.01 * ((2.04 * (1.0 - 2.0 / (exp(2.0 * clamp((r.y + r.y), -20.0, 20.0)) + 1.0))) - (1.44 * r.z)))",
+    "edges": [
+     "pulse.out -> renat_law.s1",
+     "renat_law.out -> drone.k1"
+    ],
+    "probe": "renat_law.out control 100/s 12s | rms -23dB peak 0.28 pitch - zc 0Hz | rms/8: -55 -50 -44 -48 -58 -31 -14 -34 | onsets 0"
+   }
+  },
+  {
+   "step": "RENAT said what it would do",
+   "passed": true,
+   "detail": [
+    "이 드론 소리를 맥박에 맞춰서 숨 쉬듯 천천히 부풀리고 가라앉게 할게요."
+   ]
+  },
+  {
+   "step": "the person cut in while RENAT was working",
+   "passed": true,
+   "detail": {
+    "while": "thinking",
+    "fence": 1,
+    "human_edit": true
+   }
+  },
+  {
+   "step": "…nothing RENAT was making then landed, and the person's value stands",
+   "passed": true,
+   "detail": {
+    "laws_before": 1,
+    "laws_after": 1,
+    "law_now": "vec3(0.77, 0.0, 0.0)",
+    "waited_s": 15.017
+   }
+  }
+ ]
+}
