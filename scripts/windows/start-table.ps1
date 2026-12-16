@@ -5,10 +5,11 @@
 # The page opens in your default browser. Close this window to stop Table (the work is saved as you go).
 param([string]$Work = '', [switch]$NoBrowser, [int]$StopAfter = 0)  # the last two: for an unattended check
 $ErrorActionPreference = 'Stop'
+$pause = { param($m) Write-Host $m; if (-not $NoBrowser) { Read-Host '엔터로 닫기' | Out-Null } }  # no waiting for a key when unattended
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 if (-not $Work) { $Work = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'RENAT Works\첫 작품' }
 Set-Location $repo
-foreach ($tool in 'node', 'npm') { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Write-Host "Node.js가 필요합니다: https://nodejs.org (LTS) 설치 후 다시 실행하세요."; Read-Host '엔터로 닫기'; exit 1 } }
+foreach ($tool in 'node', 'npm') { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { & $pause 'Node.js가 필요합니다: https://nodejs.org (LTS) 설치 후 다시 실행하세요.'; exit 1 } }
 $stamp = Get-Item node_modules/.package-lock.json -ErrorAction SilentlyContinue
 if (-not (Test-Path node_modules) -or -not $stamp -or (Get-Item package-lock.json).LastWriteTime -gt $stamp.LastWriteTime) { Write-Host '패키지 설치 중…'; npm ci --no-audit --no-fund }
 Write-Host '화면 만드는 중…'; node scripts/build-ui.ts | Out-Null
@@ -22,7 +23,7 @@ $si.WorkingDirectory = $repo; $si.RedirectStandardOutput = $true; $si.UseShellEx
 $srv = [System.Diagnostics.Process]::Start($si)
 $link = $null
 while (-not $link -and -not $srv.HasExited) { $line = $srv.StandardOutput.ReadLine(); if ($line -eq $null) { break }; Write-Host $line; $m = [regex]::Match($line, 'http://\S+/\?k=[\w-]+'); if ($m.Success) { $link = $m.Value } }
-if (-not $link) { Write-Host 'Table을 시작하지 못했습니다(위 메시지 참조).'; Read-Host '엔터로 닫기'; exit 1 }
+if (-not $link) { & $pause 'Table을 시작하지 못했습니다(위 메시지 참조).'; exit 1 }
 if (-not $NoBrowser) { Start-Process $link }
 if ($StopAfter -gt 0) { Start-Sleep $StopAfter; try { "page: $((Invoke-WebRequest -UseBasicParsing $link -TimeoutSec 10).StatusCode)" } catch { "health: $($_.Exception.Message)" }; $srv.Kill(); exit 0 }
 Write-Host "작품: $Work"
