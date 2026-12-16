@@ -2006,3 +2006,13 @@ The page is written in Korean, and Korean stays the default. The checks drive it
   - Sentences built in code that have no entry: toasts with values, some inspector sections, the side panel's dynamic lines. They show in Korean.
   - Module and port names, which are English already.
   - The coverage grows by adding lines to the table; the test lists what the shell lacks.
+
+### V2-IMPL-109 (2026-12-17) — What someone else changed shows itself where it happened
+
+When a change comes from anyone other than the person (an AI through the agent API, a tool, automation), the nodes it touched glow once in the AI colour and fade over 1.6 s.
+- What counts as touched: the node's module, values, overrides, ranges, protection, rate, pin or inputs changed. A move alone does not count.
+- The person's own edits do not glow: they already see them, where they made them.
+- **Reduced motion:** the same nodes are outlined, still, for the same time, then the outline goes.
+- **Why.** In mixed-initiative work, the other side's actions must be visible where they happen, not only in a history list (Horvitz 1999; Amershi et al. 2019, "make clear what the system did"). Before, an AI edit changed a value silently, and the history line on the far side was the only trace.
+- **Check.** `scripts/verify-others-glow-ui.py`: an AI-origin commit glows exactly its node and the glow ends after its time. A person's edit does not glow.
+- **Cost.** One comparison per node per refresh, only when the newest step is not the person's.

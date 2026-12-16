@@ -189,12 +189,35 @@ function drawApplyAt() {
   sel.value = [...sel.options].some(o => o.value === keep) ? keep : '0'
 }
 
+/** What someone other than the person changed (an AI, an agent, a tool) shows itself in the graph for a moment:
+ *  the nodes it touched glow once and fade (V2-IMPL-109). The person's own edits do not: they already see them,
+ *  where they made them. Mixed-initiative work needs the other side's actions visible where they happen
+ *  (Horvitz 1999; Amershi et al. 2019, "make clear what the system did"). Positions alone do not count. */
+const flashUntil = new Map<string, number>()
+const FLASH_MS = 1600
+function noteOthersChanges(before: View | null, after: View) {
+  if (!before || after.head.revision <= before.head.revision) return
+  const newest = after.history.undo.at(-1)
+  if (!newest || newest.origin === 'human') return
+  const sig = (c: View['content'], id: string) => {
+    const n = c.nodes[id] as any
+    if (!n) return ''
+    const ins = Object.values(c.edges).filter(e => e.to.node === id).map(e => `${e.from.node}.${e.from.port}>${e.to.port}`).sort()
+    return JSON.stringify([n.module, n.params, n.overrides, n.regions, n.protected, n.domain, n.pinned, ins])
+  }
+  const now = performance.now()
+  let any = false
+  for (const id of Object.keys(after.content.nodes)) if (sig(before.content, id) !== sig(after.content, id)) { flashUntil.set(id, now + FLASH_MS); any = true }
+  if (any) setTimeout(() => drawGraph(), FLASH_MS + 50)   // (and then it is gone, with or without motion)
+}
+
 async function refresh() {
   if (refreshing) { again = true; return }
   refreshing = true
   try {
     const w = await api('/api/work')
     if (w.status === 0) return // host unreachable: keep the last view (the message is shown by api())
+    noteOthersChanges(view, w)
     view = w
     const rec = (view as any)?.recovered
     if (rec && !recoveredShown) {
@@ -3001,6 +3024,12 @@ function drawGraph() {
     g.dataset['node'] = n.id
     g.setAttribute('class', `gnode${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${agentAt?.nodes?.includes(n.id) ? ' agentfocus' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
+    const fl = flashUntil.get(n.id)
+    if (fl !== undefined) {
+      const left = fl - performance.now()
+      // a redraw mid-glow continues it where it was (a negative delay), instead of starting it again
+      if (left > 0) { g.classList.add('others'); g.style.animationDelay = `${-(FLASH_MS - left)}ms` } else flashUntil.delete(n.id)
+    }
     const h = nodeH(n.id)
     const shIn = shownPorts(n.id, 'in'), shOut = shownPorts(n.id, 'out')
     const r = document.createElementNS(ns, 'rect')

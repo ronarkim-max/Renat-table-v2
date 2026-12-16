@@ -334,3 +334,8 @@ kbd { font: var(--weight-medium) var(--size-text-xs)/1 var(--font-sans); color: 
 .cmdk-none { color: var(--color-text-tertiary); padding: 12px; }
 .cmdk-foot { border-top: 1px solid var(--color-line); padding: 7px 14px; color: var(--color-text-tertiary); font-size: var(--size-text-xs); }
 @keyframes cmdk-in { from { opacity: 0; } to { opacity: 1; } }
+/* a node someone else (an AI, an agent, a tool) just changed glows once in the AI colour and fades (V2-IMPL-109) */
+#graph g.gnode.others { animation: others 1600ms var(--ease-out, ease-out) both; }
+@keyframes others { from { filter: drop-shadow(0 0 7px var(--color-ai)) drop-shadow(0 0 2px var(--color-ai)); } to { filter: none; } }
+/* without motion: the same nodes are outlined, still, for the same time (the page redraws them after it) */
+@media (prefers-reduced-motion: reduce) { #graph g.gnode.others rect { stroke: var(--color-ai); stroke-width: 2; } }
