@@ -22,7 +22,8 @@ $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:Pro
   $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
   Push-Location (Join-Path $repo 'rust'); cargo build --release --quiet 2>&1; "engine build: exit $LASTEXITCODE"; Pop-Location
   foreach ($p in @($prof, $work, $outDir)) { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
-  node $q[0] $work 2>&1
+  # a trial script, or a piece written as Act (the text a person types in the page's Act panel)
+  if ($q[0] -like '*.act') { node scripts/act-to-work.ts $q[0] $work 2>&1 } else { node $q[0] $work 2>&1 }
   $si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/server.ts `"$work`" --port 0"
   $si.WorkingDirectory = $repo; $si.RedirectStandardOutput = $true; $si.UseShellExecute = $false; $si.CreateNoWindow = $true
   $srv = [System.Diagnostics.Process]::Start($si)
