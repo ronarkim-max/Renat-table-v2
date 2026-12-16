@@ -2149,3 +2149,10 @@ What Table now gives a view's author:
 - **Type in views:** Table View Sans is a 32 KB Latin and figures subset of Pretendard, renamed as the OFL requires for a modified version (`assets/fonts/README.md`, `scripts/make-view-font.py`). It is inlined as `data:` (`font-src data:` added to the frame's CSP; still no network) and offered as `--font-sans`. A view that sets its own font keeps it.
 
 **Not Table's:** writing better views is the model's work, and training it is the RENAT AI team's. Table only states its rules and reports what it saw.
+
+### V2-IMPL-119 (2026-12-17) — One selection, seen in every representation: the chain lit, the lanes marked
+
+Selecting a node now lights its chain in the graph: every node it depends on, every node that depends on it, and the wires between them. The rest of the graph steps back (opacity 0.38). The node's own lanes on the stage are marked in the human colour and scrolled into view.
+- **Why.** "Understanding the work's internal structure and causation" (directive item 2) was asked of a person reading wires by eye. This is linked selection across views ("brushing and linking", Becker & Cleveland 1987). Houdini and TouchDesigner highlight a node's dependencies the same way.
+- **Nothing changes in the work;** selecting nothing undoes it.
+- **Check:** `scripts/verify-chain-ui.py`, on Pulse Lattice. Selecting echo lights hat, mx and spk with their 4 wires, dims kick, bass and sweep, and marks echo's lane. Selecting nothing clears it.

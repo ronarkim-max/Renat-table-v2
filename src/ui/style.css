@@ -407,3 +407,11 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 .lane .fold:hover { color: var(--color-text); border-color: var(--color-line); }
 .lane.folded { margin-bottom: -4px; }
 .lane.folded header { margin-bottom: 0; }
+/* the selected node's chain: what it depends on and what depends on it, at full strength; the rest steps back (V2-IMPL-119) */
+#graph.chained g.gnode:not(.sel):not(.chain) { opacity: 0.38; }
+#graph.chained path.gedge:not(.hit):not(.chain):not(.sel) { opacity: 0.25; }
+#graph path.gedge.chain { stroke: var(--color-text-secondary); stroke-width: 2; }
+#graph g.gnode, #graph path.gedge { transition: opacity var(--motion-fast, 120ms) ease-out; }
+/* the selected node's lanes on the stage */
+.lane.sel > header .n b { color: var(--color-human); }
+.lane.sel canvas { box-shadow: inset 3px 0 0 var(--color-human); }

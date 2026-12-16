@@ -539,6 +539,7 @@ function drawStage() {
     el.querySelector('.n')!.innerHTML = `<b></b> ${w.port}`
     el.querySelector('.n b')!.textContent = label
     el.classList.toggle('mesh', w.out?.kind === 'mesh')
+    el.classList.toggle('sel', !!selected && w.node === selected)
     // also folded: an output nothing uses, on a node whose other outputs are used (a faust voice's spare out2)
     const used = (port: string) => Object.values(view!.content.edges).some(e => e.from.node === w.node && e.from.port === port)
     const spare = w.out?.kind === 'signal' && !used(w.port) && Object.keys(render!.nodes[w.node]?.outputs ?? {}).some(p => p !== w.port && used(p))
@@ -1623,6 +1624,28 @@ function paintLane(el: HTMLElement) {
 }
 
 // ---------------------------------------------------------------- inspector
+/** Every node the given one depends on (up) and every node that depends on it (down), through any wire. */
+function chainOf(id: string): { up: Set<string>; down: Set<string> } {
+  const edges = Object.values(view!.content.edges), up = new Set<string>(), down = new Set<string>()
+  const walk = (from: string, into: Set<string>, dir: 'up' | 'down') => {
+    for (const e of edges) {
+      const next = dir === 'up' ? (e.to.node === from ? e.from.node : null) : (e.from.node === from ? e.to.node : null)
+      if (next && next !== id && !into.has(next)) { into.add(next); walk(next, into, dir) }
+    }
+  }
+  walk(id, up, 'up'); walk(id, down, 'down')
+  return { up, down }
+}
+/** The selected node's lanes on the stage are marked and brought into view (the same selection in both places). */
+function markLanes() {
+  let first: HTMLElement | null = null
+  for (const el of document.querySelectorAll<HTMLElement>('#lanes .lane')) {
+    const on = !!selected && (el as any).__data?.node === selected
+    el.classList.toggle('sel', on)
+    if (on && !first) first = el
+  }
+  first?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+}
 function setFocusMode(on: boolean) {
   document.body.classList.toggle('focus-mode', on)
   try { localStorage.setItem('renat.focus', on ? '1' : '0') } catch { /* this visit only */ }
@@ -1636,6 +1659,7 @@ function select(id: string | null) {
   selectedEdge = null
   drawGraph()
   drawInspector()
+  markLanes()
   selNodes = id ? [id] : []
   sayAttention(pointedAt ? { nodes: pointedAt.nodes, view: pointedAt.view, point: pointedAt.point } : { nodes: selNodes })
 }
@@ -3137,9 +3161,16 @@ function drawGraph() {
     const p = pos(node)
     return { x: p.x + (dir === 'in' ? 0 : NW), y: p.y + portY(i) }
   }
+  // what the selected node depends on and what depends on it (V2-IMPL-119): the chain is drawn at full strength and
+  // the rest steps back, so cause and effect read at a glance (brushing and linking, Becker & Cleveland 1987;
+  // Houdini and TouchDesigner light a node's dependencies the same way)
+  const chain = selected && view.content.nodes[selected] ? chainOf(selected) : null
+  svg.classList.toggle('chained', !!chain)
   for (const e of Object.values(view.content.edges)) {
     if (!surf[e.from.node] || !surf[e.to.node]) continue
     const a = pt(e.from.node, e.from.port, 'out'), b = pt(e.to.node, e.to.port, 'in')
+    const inChain = chain && ((chain.up.has(e.from.node) || e.from.node === selected) && (chain.up.has(e.to.node) || e.to.node === selected)
+      || (chain.down.has(e.to.node) || e.to.node === selected) && (chain.down.has(e.from.node) || e.from.node === selected))
     // a wire that runs backwards (a feedback loop, usually) would hide behind its own nodes: route it underneath
     const back = b.x < a.x + 20
     const nh = nodeH
@@ -3147,7 +3178,7 @@ function drawGraph() {
     const d = back
       ? `M${a.x},${a.y} C${a.x + 50},${a.y} ${a.x + 50},${bot} ${a.x},${bot} L${b.x},${bot} C${b.x - 50},${bot} ${b.x - 50},${b.y} ${b.x},${b.y}`
       : `M${a.x},${a.y} C${a.x + 60},${a.y} ${b.x - 60},${b.y} ${b.x},${b.y}`
-    for (const cls of ['gedge hit', 'gedge' + (selectedEdge === e.id ? ' sel' : '')]) {
+    for (const cls of ['gedge hit', 'gedge' + (selectedEdge === e.id ? ' sel' : '') + (inChain ? ' chain' : '')]) {
       const p = document.createElementNS(ns, 'path')
       p.setAttribute('d', d)
       p.setAttribute('class', cls)
@@ -3171,7 +3202,7 @@ function drawGraph() {
     const g = document.createElementNS(ns, 'g')
     const st = render?.nodes[n.id]?.status
     g.dataset['node'] = n.id
-    g.setAttribute('class', `gnode${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${agentAt?.nodes?.includes(n.id) ? ' agentfocus' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
+    g.setAttribute('class', `gnode${chain && (chain.up.has(n.id) || chain.down.has(n.id)) ? ' chain' : ''}${loopNodes.has(n.id) ? ' inloop' : ''}${selected === n.id ? ' sel' : ''}${agentAt?.nodes?.includes(n.id) ? ' agentfocus' : ''}${picked.has(n.id) ? ' picked' : ''}${n.pinned ? ' pinned' : ''}${s?.module.trust === 'ai-generated' ? ' ai' : ''}${st === 'failed' || st === 'blocked' ? ' failed' : ''}`)
     g.setAttribute('transform', `translate(${n.at.x},${n.at.y})`)
     const fl = flashUntil.get(n.id)
     if (fl !== undefined) {
