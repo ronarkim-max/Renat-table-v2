@@ -404,16 +404,26 @@ export function applyOps(content: WorkContent, ops: Op[], reg: Registry, origin:
   return { next: c, changed }
 }
 
+/** every parameter or port a control binds (macro and plane bind many) */
+function controlBinds(ctl: SurfaceControl): ({ node: string; param: string } | { node: string; port: string })[] {
+  if (ctl.kind === 'xy') return [ctl.x, ctl.y]
+  if (ctl.kind === 'macro') return Array.isArray(ctl.bind) ? ctl.bind : []
+  if (ctl.kind === 'plane') return [ctl.width, ctl.depth, ...(Array.isArray(ctl.points) ? ctl.points.flatMap(q => [q.x, q.y]) : [])]
+  return [ctl.bind]
+}
 function controlNodes(ctl: SurfaceControl): string[] {
-  return ctl.kind === 'xy' ? [ctl.x.node, ctl.y.node] : [ctl.bind.node]
+  return controlBinds(ctl).map(b => b?.node)
 }
 
 /** Surface controls come from a fixed catalog and must bind to a real parameter or port. */
 function checkControl(c: WorkContent, ctl: SurfaceControl, reg: Registry, at: string): void {
-  const kinds = ['slider', 'knob', 'toggle', 'select', 'xy', 'scope']
+  const kinds = ['slider', 'knob', 'toggle', 'select', 'xy', 'scope', 'macro', 'plane']
   if (!kinds.includes(ctl.kind)) throw new OpError('surface-catalog', `control kind ${ctl.kind} is not in the catalog`, at)
-  const binds = ctl.kind === 'xy' ? [ctl.x, ctl.y] : [ctl.bind]
+  const binds = controlBinds(ctl)
+  if ((ctl.kind === 'macro' || ctl.kind === 'plane') && (!binds.length || binds.length > 32)) throw new OpError('surface-binding', `${ctl.kind} needs 1..32 bindings`, at)
+  if (ctl.kind === 'macro' && !ctl.bind.every(b => Number.isFinite(b.from) && Number.isFinite(b.to))) throw new OpError('surface-binding', 'a macro binding needs finite from and to', at)
   for (const b of binds) {
+    if (!b || typeof b.node !== 'string') throw new OpError('surface-binding', 'control binding without a node', at)
     const n = c.nodes[b.node]
     if (!n) throw new OpError('surface-binding', `control binds unknown node ${b.node}`, at)
     const m = reg.get(n.module)!.manifest

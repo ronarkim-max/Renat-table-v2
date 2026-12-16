@@ -159,6 +159,10 @@ export type SurfaceControl =
   | { kind: 'select'; id: string; label?: string; bind: { node: NodeId; param: string } }
   | { kind: 'xy'; id: string; label?: string; x: { node: NodeId; param: string }; y: { node: NodeId; param: string } }
   | { kind: 'scope'; id: string; label?: string; bind: { node: NodeId; port: string } }
+  /** one handle moving many parameters (any nodes) together between their own from/to values — a meaning */
+  | { kind: 'macro'; id: string; label?: string; bind: { node: NodeId; param: string; from: number; to: number }[] }
+  /** a top view: a rectangle sized by two parameters, points dragged inside it (each two parameters, 0..1) */
+  | { kind: 'plane'; id: string; label?: string; width: { node: NodeId; param: string }; depth: { node: NodeId; param: string }; points: { label?: string; x: { node: NodeId; param: string }; y: { node: NodeId; param: string } }[] }
 
 export interface WorkContent {
   schema: 'renat.work/0.1'

@@ -101,7 +101,11 @@ test('Rust applyOps and validate = TypeScript on random person/agent command seq
       else if (r < 0.993 && ids.length) {
         const id = pick(ids), p = someParam(id)
         ops = [{ op: 'putSurface', surface: { id: pick(['s1', 's2', '9s']), title: 'S', controls: [pick([{ kind: 'slider', id: 'c', bind: { node: id, param: p.id } }, { kind: 'toggle', id: 'c', bind: { node: id, param: p.id } },
-          { kind: 'scope', id: 'c', bind: { node: id, port: 'out' } }, { kind: 'dial', id: 'c', bind: { node: id, param: p.id } }, { kind: 'xy', id: 'c', x: { node: id, param: p.id }, y: { node: 'ghost', param: 'a' } }])] } } as Op]
+          { kind: 'scope', id: 'c', bind: { node: id, port: 'out' } }, { kind: 'dial', id: 'c', bind: { node: id, param: p.id } }, { kind: 'xy', id: 'c', x: { node: id, param: p.id }, y: { node: 'ghost', param: 'a' } },
+          // V2-IMPL-92: meaning handles and plans across nodes (good, bad bounds, an empty one, a ghost node)
+          { kind: 'macro', id: 'c', bind: [{ node: id, param: p.id, from: 0, to: 1 }] }, { kind: 'macro', id: 'c', bind: [{ node: id, param: p.id, from: 0, to: null }] }, { kind: 'macro', id: 'c', bind: [] },
+          { kind: 'plane', id: 'c', width: { node: id, param: p.id }, depth: { node: id, param: p.id }, points: [{ x: { node: id, param: p.id }, y: { node: 'ghost', param: 'a' } }] },
+          { kind: 'plane', id: 'c', width: { node: id, param: p.id }, depth: { node: id, param: p.id }, points: [] }])] } } as Op]
       } else if (r < 0.996) ops = [{ op: 'removeSurface', id: pick(['s1', 's2']) } as Op]
       else if (r < 0.998) ops = [{ op: 'unpinModule', hash: pick(Object.keys(c.modules)) } as Op]
       else ops = [{ op: 'teleport' } as unknown as Op]

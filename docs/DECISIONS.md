@@ -1626,9 +1626,15 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - a new host with no AI: the panels and the values are there.
 - Found and fixed on the way: the plan was drawn at the parameters' full range (40 m), so a 6 m room was a speck. It
   now draws the room as it is at about 60% of the plan.
+- (later the same day) **One canon for panels: the work's own surfaces.**
+  - The work already had person-owned surfaces (`putSurface`: slider, knob, toggle, select, xy, scope). Its catalog
+    now also has `macro` (bindings across *any* nodes, each with its own from/to) and `plane`. TypeScript and Rust
+    validate them alike (`test/rust-document.test.ts` fuzzes them).
+  - A module's panel has a "작품 패널로 두기" button. It copies the panel into the work as the person's, and from then
+    on it is theirs to keep, close or extend with other nodes' parameters.
+  - Module and work panels share one renderer. UI check: kept, shown, and present after reopening without AI.
 - Not yet:
-  - a person cannot yet edit or compose panels in the page (only the module ships them; the JSON is readable in the
-    module folder);
+  - adding a binding to a kept panel is through Act/API, not yet a gesture in the page;
   - components outside the catalog (a new kind of control) have no safe path yet. The candidate is a sandboxed
     iframe that talks only through typed commands.
 

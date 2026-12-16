@@ -73,6 +73,15 @@ try:
         pg.locator("#undo").click(); pg.wait_for_timeout(900)
         p4, _ = params(launch)
         check("one undo takes the whole meaning step back", abs(p4.get("width", 0) - p2.get("width", 0)) < 1e-6 and abs(p4.get("absorption", 0.3) - p2.get("absorption", 0.3)) < 1e-6)
+        # keep the meaning handle in the work: it becomes the person's own panel (stays when another node is selected)
+        before = pg.locator(".panel[data-panel=macro]").count()
+        keep = macro.locator("button.panel-keep"); keep.scroll_into_view_if_needed(); keep.click(); pg.wait_for_timeout(1000)
+        token = json.loads((work / ".table-session.json").read_text())["token"]
+        w = json.load(urllib.request.urlopen(urllib.request.Request(launch.split("/?")[0] + "/api/work", headers={"x-renat-token": token})))
+        kept = [s for s in w["content"]["surfaces"].values() if s["controls"][0]["kind"] == "macro"]
+        check("'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)", len(kept) == 1 and kept[0]["origin"] == "human" and all(b["node"] == "room" for b in kept[0]["controls"][0]["bind"]),
+              kept[0] if kept else None)
+        check("…and the page shows it as a work panel too", pg.locator(".panel[data-panel=macro]").count() == before + 1)
         if shot: pg.screenshot(path=shot)
         b.close()
     srv.terminate(); srv.wait()
@@ -82,7 +91,7 @@ try:
         pg = b.new_page(viewport={"width": 1500, "height": 950})
         open_room(pg, launch)
         p5, _ = params(launch)
-        check("a new host, no AI: the panels are there and the person's values kept", pg.locator(".panel[data-panel=plane]").count() == 1 and abs(p5.get("mic_x", 0) - p4.get("mic_x", 1)) < 1e-6)
+        check("a new host, no AI: the panels are there (module's and the kept one) and the person's values kept", pg.locator(".panel[data-panel=plane]").count() == 1 and pg.locator(".panel[data-panel=macro]").count() == 2 and abs(p5.get("mic_x", 0) - p4.get("mic_x", 1)) < 1e-6)
         b.close()
 finally:
     srv.terminate()

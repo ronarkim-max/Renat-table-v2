@@ -617,16 +617,34 @@ pub fn apply_ops(content: &Value, ops: &[Value], reg: &Registry, origin: &str) -
     Ok((c, changed))
 }
 
+/// every parameter or port a control binds (macro and plane bind many)
+fn control_binds(ctl: &Value) -> Vec<&Value> {
+    match ctl["kind"].as_str().unwrap_or("") {
+        "xy" => vec![&ctl["x"], &ctl["y"]],
+        "macro" => ctl["bind"].as_array().map(|a| a.iter().collect()).unwrap_or_default(),
+        "plane" => {
+            let mut v = vec![&ctl["width"], &ctl["depth"]];
+            if let Some(ps) = ctl["points"].as_array() { for q in ps { v.push(&q["x"]); v.push(&q["y"]); } }
+            v
+        }
+        _ => vec![&ctl["bind"]],
+    }
+}
+
 fn control_nodes(ctl: &Value) -> Vec<String> {
-    if ctl["kind"] == "xy" { vec![js_str(ctl.pointer("/x/node")), js_str(ctl.pointer("/y/node"))] } else { vec![js_str(ctl.pointer("/bind/node"))] }
+    control_binds(ctl).into_iter().map(|b| js_str(b.get("node"))).collect()
 }
 
 fn check_control(c: &Value, ctl: &Value, reg: &Registry, at: &str) -> Result<(), OpError> {
     let kind = js_str(ctl.get("kind"));
-    if !["slider", "knob", "toggle", "select", "xy", "scope"].contains(&kind.as_str()) { return err("surface-catalog", format!("control kind {kind} is not in the catalog"), at) }
-    let binds: Vec<Option<&Value>> = if kind == "xy" { vec![ctl.get("x"), ctl.get("y")] } else { vec![ctl.get("bind")] };
+    if !["slider", "knob", "toggle", "select", "xy", "scope", "macro", "plane"].contains(&kind.as_str()) { return err("surface-catalog", format!("control kind {kind} is not in the catalog"), at) }
+    let binds = control_binds(ctl);
+    if (kind == "macro" || kind == "plane") && (binds.is_empty() || binds.len() > 32) { return err("surface-binding", format!("{kind} needs 1..32 bindings"), at) }
+    if kind == "macro" && !binds.iter().all(|b| b.get("from").and_then(|v| v.as_f64()).is_some_and(f64::is_finite) && b.get("to").and_then(|v| v.as_f64()).is_some_and(f64::is_finite)) {
+        return err("surface-binding", "a macro binding needs finite from and to", at)
+    }
     for b in binds {
-        let b = b.unwrap_or(&Value::Null);
+        if !b.get("node").is_some_and(|v| v.is_string()) { return err("surface-binding", "control binding without a node", at) }
         let nid = js_str(b.get("node"));
         let Some(n) = c["nodes"].get(&nid).filter(|n| n.is_object()) else { return err("surface-binding", format!("control binds unknown node {nid}"), at) };
         let m = &reg[&js_str(n.get("module"))].manifest;

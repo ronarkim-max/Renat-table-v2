@@ -55,7 +55,47 @@
    "passed": true
   },
   {
-   "step": "a new host, no AI: the panels are there and the person's values kept",
+   "step": "'작품 패널로 두기' puts the meaning handle in the work as the person's panel (bound to room's parameters)",
+   "passed": true,
+   "detail": {
+    "id": "p-room-1-mxpuwhx4",
+    "title": "빈 방 → 가구 찬 방",
+    "origin": "human",
+    "controls": [
+     {
+      "kind": "macro",
+      "id": "c0",
+      "label": "빈 방 → 가구 찬 방",
+      "bind": [
+       {
+        "node": "room",
+        "param": "absorption",
+        "from": 0.1,
+        "to": 0.7
+       },
+       {
+        "node": "room",
+        "param": "order",
+        "from": 24,
+        "to": 6
+       },
+       {
+        "node": "room",
+        "param": "width",
+        "from": 8,
+        "to": 6
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "step": "…and the page shows it as a work panel too",
+   "passed": true
+  },
+  {
+   "step": "a new host, no AI: the panels are there (module's and the kept one) and the person's values kept",
    "passed": true
   }
  ]
