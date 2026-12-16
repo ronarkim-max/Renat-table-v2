@@ -1321,3 +1321,19 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   + line drawn at its place (0.0 px off), POST → on screen p50 4.5 ms, max 14 ms; a pointing hand at 30 Hz: no mark
   on the first frame, the mark and "this" = the ball after 80 ms, gone when the hand opens; no page error; the work
   unchanged. Evidence: `evidence/point-2026-12-16/`. Not yet with a real camera (needs the person's).
+
+### V2-IMPL-79 (2026-12-16) — Hands read off the page's thread
+- Measured first (as asked): MediaPipe on the page's thread starves everything else on it. On this machine's software
+  GL, a moving hand as a camera stream: inline detectForVideo held the page's thread 378 ms per frame (p50; p95
+  1,354 ms) — the page drew at 2.6 frames a second, 7 of 12 frames over 50 ms. The studio, the graph and the
+  attention marks all wait for it.
+- Now `src/ui/hand-worker.ts` (classic worker; the same pinned runtime and model, the same telemetry patch applied to
+  its bundle; GPU through an OffscreenCanvas, else CPU) reads the hands; the page hands each frame over as a
+  transferred ImageBitmap and never waits (`HandWorker`, src/ui/hands.ts). One frame in flight at most: frames that
+  come meanwhile are dropped (the newest hand matters). The camera path uses it; inline only where no worker runs.
+- Checked (`scripts/verify-hands-worker-ui.py`): the same three photographs give the same landmarks in the worker
+  as on the page (CPU both: max difference 0); `aim` tells pointing on real photographs (pointing up > 0.55;
+  victory, thumb up < 0.35); the page's thread per frame 0.00 ms p50, 0.01 ms p95 with the worker; the page at
+  16.7 ms per frame (p95 16.7, no frame over 50 ms) while hands arrive as fast as the model reads them (software:
+  380 ms each — the hand rate here is the model's, not the page's); no other host asked; no page error.
+  Evidence: `evidence/hands-worker-2026-12-16/`. Hardware numbers (the PC's GPU) still to measure.

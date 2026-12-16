@@ -1,0 +1,84 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the worker finds the same hands with the same landmarks as the page (CPU both)",
+   "passed": true,
+   "detail": {
+    "delegates": [
+     "CPU",
+     "CPU"
+    ],
+    "hands": [
+     1,
+     1,
+     1
+    ],
+    "max_landmark_diff": 0.0
+   }
+  },
+  {
+   "step": "pointing is told on real photographs: pointing up aims, victory and thumb up do not",
+   "passed": true,
+   "detail": {
+    "pointing_up": 0.9964143855460215,
+    "victory": 5.044208552719431e-05,
+    "thumb_up": 0
+   }
+  },
+  {
+   "step": "reading hands in the worker takes far less of the page's thread than inline",
+   "passed": true,
+   "detail": {
+    "inline": {
+     "how": "inline",
+     "delegate": "GPU",
+     "frames": 12,
+     "with_hands": 12,
+     "dropped": 0,
+     "main_ms_p50": 378.29,
+     "main_ms_p95": 1353.7,
+     "frame_gap_ms_p50": 379.5,
+     "frame_gap_ms_p95": 384.47,
+     "long_frames_over_50ms": 7,
+     "detect_ms_p50": null,
+     "latency_ms_p50": null,
+     "latency_ms_p95": null
+    },
+    "worker": {
+     "how": "worker",
+     "delegate": "GPU",
+     "frames": 302,
+     "with_hands": 12,
+     "dropped": 290,
+     "main_ms_p50": 0,
+     "main_ms_p95": 0.01,
+     "frame_gap_ms_p50": 16.67,
+     "frame_gap_ms_p95": 16.73,
+     "long_frames_over_50ms": 0,
+     "detect_ms_p50": 380.49,
+     "latency_ms_p50": 381.96,
+     "latency_ms_p95": 1067.25
+    }
+   }
+  },
+  {
+   "step": "…and the display frames come more evenly",
+   "passed": true,
+   "detail": {
+    "inline_gap_p95": 384.47,
+    "worker_gap_p95": 16.73
+   }
+  },
+  {
+   "step": "nothing asked of any other host",
+   "passed": true,
+   "detail": []
+  },
+  {
+   "step": "no page error",
+   "passed": true,
+   "detail": []
+  }
+ ]
+}

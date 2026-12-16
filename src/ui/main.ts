@@ -5,7 +5,7 @@
  */
 import { BodyTracker, BODY_CHANNELS, type BodyChannel, type BodySample } from '../core/body.ts'
 import { HandTracker, HAND_CHANNELS, type HandSample } from '../core/hand.ts'
-import { handLandmarker, handFrame, handsOfImages } from './hands.ts'
+import { handLandmarker, handFrame, handsOfImages, HandWorker, handCost, handsOfImagesInWorker } from './hands.ts'
 import { Pointing } from '../core/pointer.ts'
 import type { NodeSurface, ControlSpec } from '../core/ui-spec.ts'
 import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
@@ -1277,6 +1277,8 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
 }
 // for browser checks: still images through the hand model and tracker the camera uses
 ;(window as any).__renatHands = (urls: string[], prefer?: ('GPU' | 'CPU')[]) => handsOfImages(urls, prefer)
+;(window as any).__renatHandsWorker = (urls: string[], prefer?: ('GPU' | 'CPU')[]) => handsOfImagesInWorker(urls, prefer)
+;(window as any).__renatHandCost = (url: string, how: 'inline' | 'worker', seconds?: number) => handCost(url, how, seconds)
 // for browser checks: one raster and one path traced frame of a studio view at the drawn instant (the same work state
 // and laws: V2-IMPL-71), as PNG data URLs, and what the trace cost
 ;(window as any).__renatTraceCheck = async (node: string, width: number, height: number, samples: number) => {
@@ -3359,16 +3361,24 @@ async function startCamera() {
   cam = c
   // hands (MediaPipe, served with the page): fingers, two hands, roll, pinch — when the model loads; the body's
   // whole-image channels go on either way
-  const hl = await handLandmarker(), hands = new HandTracker()
-  if (!hl) toast('손 모델을 쓸 수 없어 몸 전체 움직임만 기록합니다', true)
+  // hands read off this thread (V2-IMPL-79): each frame goes to the worker, the newest hands come back; the page
+  // never waits for the model. Inline only where no worker can run it.
+  const hands = new HandTracker(), wk = new HandWorker()
+  let hsLatest: HandSample | null = null
+  wk.onHands = (seen, t) => { hsLatest = hands.frame(seen, t / 1000) }
+  const viaWorker = (await wk.ready) !== null
+  if (!viaWorker) wk.close()
+  const hl = viaWorker ? null : await handLandmarker()
+  if (!viaWorker && !hl) toast('손 모델을 쓸 수 없어 몸 전체 움직임만 기록합니다', true)
   const frame = (now: number) => {
-    if (c.stop) return
+    if (c.stop) { if (viaWorker) wk.close(); return }
     g.drawImage(video, 0, 0, W, H)
     const px = g.getImageData(0, 0, W, H).data
     for (let i = 0; i < y.length; i++) y[i] = (0.2126 * px[i * 4]! + 0.7152 * px[i * 4 + 1]! + 0.0722 * px[i * 4 + 2]!) / 255
     const b = body.frame(y, now / 1000)
     let hs: HandSample | null = null
-    if (hl) { try { hs = handFrame(hl, hands, video, now) } catch { hs = null } }
+    if (viaWorker) { wk.send(video, now); hs = hsLatest }
+    else if (hl) { try { hs = handFrame(hl, hands, video, now) } catch { hs = null } }
     c.t.push(now / 1000)
     for (const [k] of BODY_CHANNELS) c.ch[k].push(b[k])
     for (const n of HAND_CHANNELS) c.hand[n]!.push(hs?.[n] ?? 0)
