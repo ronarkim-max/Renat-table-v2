@@ -1888,3 +1888,24 @@ The original dialect and the red team still pass (`verify-widget-guard-ui.py`, `
 **Check.** `test/capability-report.test.ts`. A dev-session fold is validated, tried and applied. RENAT AI's proposal without tests is rejected with a `fixture` cause, and its second is validated. The counts per origin are exact and the same after a reopen.
 
 **Status of authorship so far.** Every module and view in this repository's trials (room, chain, carve, flock, the MCP Apps view, the red-team page) is `ai:dev-session`. None is RENAT AI's yet.
+
+### V2-IMPL-103 (2026-12-16) — Where an edit's wait goes in a world: measured and the largest waste removed
+
+**Measured** (Shown Material: an 8 s world of 20 pebbles on a slab with its sound; `RENAT_TIMING=1` makes the engine report each request and phase on stderr). Rendering the work takes 3.5 s; `show`, the world, takes 2.36 s of it. Inside the engine:
+
+| Phase | ms | What it was |
+|---|---|---|
+| Rigid steps (Rapier, 480 at 60 Hz, 21 bodies) | 1091 | contacts between 96-point pebble hulls |
+| World sound (foley) | 1101 | **980 ms making the sliding surface's texture**: 32 bands × 48 partials × 65 536 samples of `sin`, done again on every render |
+| Bank ringing | 121 | |
+| Reply to the host | 108–179 | JSON |
+
+**Fixed.**
+- Every partial of the surface has whole cycles over its length. The sum of sines is therefore exactly an inverse real FFT of a sparse spectrum (realfft, already in the crate). One FFT now replaces 100 M sines.
+- `surface_by_fft_is_the_sum_of_its_sines` checks three surfaces against the direct sum: within 1e-9 of their peak.
+- A body's modal bank also skips rung-out silence: below 1e-10 and untouched, it jumps to the next touch, with the pan smoothing carried in closed form. It does not help here (sliding touches all the time) but does for sparse strikes.
+- Foley went from 1101 to 302 ms and `show` from 2.36 to 1.54 s. The world's sound differs from before by at most 3.7e-9 (peak 0.43), against the previous engine built from the same commit's parent.
+
+**Not changed, on purpose.** Halving the pebble hull's points (96 → 32) makes the steps 1.8× faster (1091 → 623 ms) but changes the stones' shapes, so it is a fidelity question to settle with the person, not a free win. CCD costs almost nothing here (1068 ms without it). Jolt's thread pool and Rapier's parallel build would use the PC's cores; both are candidates, but their determinism across thread counts must be shown first.
+
+**Also (V2-IMPL-102's sibling, same day).** The render view no longer carries bulk values (39.7 → 8.1 MB for this work). `#perf` runs record long tasks, GPU pipeline compiles, the redraw after a render and long live frames on one clock. The PC run of that timeline waits for the GPU hold: AI jobs held it all evening, and the one run that went ahead without the hold is discarded (work-perf now refuses to run without it and always releases).

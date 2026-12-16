@@ -243,13 +243,17 @@ fn handle(req: &Value) -> Result<Value, String> {
                 let (things, forces) = things_of(&req, &e)?;
                 let softs = soft_things_of(&req)?;
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.05 };
+                let tj = std::time::Instant::now();
                 let mut jw = renat_dsp::jworld::JWorld::new(&rest, &faces, solid_e.as_ref(), prev, damping, dt, &things, &softs)?;
+                if std::env::var("RENAT_TIMING").is_ok() { eprintln!("jworld new {:.0} ms ({} points, {} faces, {} things, {} steps)", tj.elapsed().as_secs_f64() * 1e3, rest.len() / 3, faces.len() / 3, things.len(), sig.len()) }
                 jw.record = req["foley"].is_object() || req["events"].as_bool() == Some(true);
                 let every = ((1.0 / (30.0 * dt)).round() as usize).max(1);
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
                 let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
+                let ts = std::time::Instant::now();
                 let (hits, impact, centre, struck) = jw.step(&fr, &sig, every, if want { Some(&mut poses) } else { None });
+                if std::env::var("RENAT_TIMING").is_ok() { eprintln!("jworld steps {:.0} ms", ts.elapsed().as_secs_f64() * 1e3) }
                 if cmd == "motion_run" { return Err("a world with soft things is drawn from its poses (motion_probe)".into()) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "struck_part": struck_parts(&struck, &jw.owner, &things) });
                 if req["foley"].is_object() { foley_into(&mut out, &req, &jw.events, &jw.owner, &rest, &things, dt)? }
@@ -299,13 +303,17 @@ fn handle(req: &Value) -> Result<Value, String> {
                 if spacing > 0.0 { return Err("pieces that move as bodies keep apart by their own shapes (spacing is for points)".into()) }
                 let damping = if damp > 0.0 && damp < 1.0 { -damp.ln() / dt } else { 0.0 };
                 let (things, forces) = things_of(&req, &e)?;
+                let tw = std::time::Instant::now();
                 let mut rg = renat_dsp::rigid::Rigid::world(&rest, &faces, solid_e.as_ref(), prev, bounce, friction, damping, dt, joints_of(&req), &things)?;
+                if std::env::var("RENAT_TIMING").is_ok() { eprintln!("rigid world {:.0} ms ({} points, {} faces, {} things, {} steps)", tw.elapsed().as_secs_f64() * 1e3, rest.len() / 3, faces.len() / 3, things.len(), sig.len()) }
                 rg.record = req["foley"].is_object() || req["events"].as_bool() == Some(true);
                 if let Some(src) = req["ring_field"].as_str().filter(|x| !x.trim().is_empty()) { rg.ring = Some(ring_of(src, &req, &rg.owner, &rest, &things)?) }
                 let want = cmd == "motion_probe" && req["poses"].as_bool() == Some(true);
                 let mut poses = Vec::new();
                 let fr: Vec<&renat_ir::Expr> = forces.iter().collect();
+                let ts = std::time::Instant::now();
                 let (hits, impact, centre, struck) = rg.step_world(&fr, &sig, if want { Some(&mut poses) } else { None });
+                if std::env::var("RENAT_TIMING").is_ok() { eprintln!("rigid steps {:.0} ms", ts.elapsed().as_secs_f64() * 1e3) }
                 if cmd == "motion_run" { return Ok(json!({ "state": rg.state() })) }
                 let mut out = json!({ "hits": hits, "impact": impact, "centre": centre.iter().flatten().collect::<Vec<_>>(), "struck": struck, "struck_part": struck_parts(&struck, &rg.owner, &things) });
                 if req["foley"].is_object() { foley_into(&mut out, &req, &rg.events, &rg.owner, &rest, &things, dt)? }
@@ -480,6 +488,7 @@ fn main() {
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() { continue }
+        let (timing, t0) = (std::env::var("RENAT_TIMING").is_ok(), std::time::Instant::now());
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(req) => {
                 let id = req["id"].clone();
@@ -491,7 +500,9 @@ fn main() {
             }
             Err(e) => json!({ "id": null, "ok": false, "error": format!("bad request: {e}") }),
         };
+        let t1 = std::time::Instant::now();
         if writeln!(out, "{reply}").is_err() || out.flush().is_err() { break }
+        if timing { eprintln!("engine: {:.0} KB in, handled {:.0} ms, reply written {:.0} ms", line.len() / 1024, (t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3) }
     }
 }
 
