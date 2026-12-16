@@ -1,0 +1,15 @@
+{
+  "name": "renat-act-compiler-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types test.mjs",
+    "demo": "node --experimental-strip-types cli.mjs example.act"
+  },
+  "exports": "./index.mjs",
+  "license": "MIT"
+}

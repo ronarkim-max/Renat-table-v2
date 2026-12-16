@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {encodeGraph,decodeGraph} from './codec.mjs';
+const text='osc = oscillator(freq=220, amp=0.5, label="a, b", active=true)\nspk = speaker()\nosc.out -> spk.left delay=1';
+const graph=decodeGraph(text);
+assert.deepEqual(decodeGraph(encodeGraph(graph)),graph);
+assert.equal(graph.nodes[0].params.label,'a, b');
+assert.equal(graph.edges[0].delay,1);
+for(const x of ['a = m(x=Infinity)','a = m(x=1,x=2)','a = m(x=1,)','a = m()\na = m()','a = m()\na.out -> b.in','a = m(__proto__=1)','a = m()\na.out -> a.in delay=99999999999999999999','a = m(x=1e999)']) assert.throws(()=>decodeGraph(x),x);
+const d=JSON.parse(readFileSync(new URL('./measurements.json',import.meta.url),'utf8'));
+const sum=k=>d.rows.reduce((s,r)=>s+r[k],0);
+assert.equal(d.rows.length,20);
+assert.equal(d.rows.filter(r=>r.round_trip===true).length,20);
+for(const [key,val] of Object.entries({work_json:55065,work_act:7930,build_ops_json:51040,build_act:7930,edit_ops_json:2692,edit_act:563,person_only_items:9}))assert.equal(sum(key),val,key);
+for(const [a,b,r] of [['work_json','work_act',6.94],['build_ops_json','build_act',6.44],['edit_ops_json','edit_act',4.78]])assert.equal(Number((sum(a)/sum(b)).toFixed(2)),r);
+console.log('PASS: reference codec round trip, invalid-input checks, historical aggregate arithmetic. No production benchmark rerun.');

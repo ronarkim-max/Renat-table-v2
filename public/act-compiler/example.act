@@ -1,0 +1,6 @@
+title "Graph compiler demo"
+src = source(freq=220)
+g = gain(amp=0.5)
+end = sink()
+src.out -> g.in
+g.out -> end.in
