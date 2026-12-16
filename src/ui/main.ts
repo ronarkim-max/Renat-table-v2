@@ -1213,9 +1213,9 @@ function paintStudio(el: HTMLElement, st: MeshRenderer | null, m: MeshOut, yaw: 
       const lawOf = (nid: string, id: string, name: 'surface' | 'bump') => { const src = stringControl(nid, id); if (!src) return null; const f = fieldFor(src, () => paintLane(el), name, name === 'bump' ? '&type=f' : ''); return f && 'wgsl' in f ? f.wgsl : null }
       sr.setParts(parts.slice(1).map(q => {
         const nid = nodeAtPath(wd.node, q.at)
-        if (!nid || !isMeshView(nid)) return { faces_from: q.faces_from, faces_count: q.faces_count, look: {}, tint: tint ?? [0.5, 0.82, 0.78], colour: null, bump: null }
+        if (!nid || !isMeshView(nid)) return { faces_from: q.faces_from, faces_count: q.faces_count, from: q.from, count: q.count, look: {}, tint: tint ?? [0.5, 0.82, 0.78], colour: null, bump: null }
         const vc = viewControls(nid)
-        return { faces_from: q.faces_from, faces_count: q.faces_count, look: studioLookOf(nid), tint: hueTint(vc.hue), colour: lawOf(nid, 'surface', 'surface') ?? lawOf(nid, 'colour', 'surface'), bump: lawOf(nid, 'bump', 'bump'), emission: lawOf(nid, 'emission', 'surface') }
+        return { faces_from: q.faces_from, faces_count: q.faces_count, from: q.from, count: q.count, look: studioLookOf(nid), tint: hueTint(vc.hue), colour: lawOf(nid, 'surface', 'surface') ?? lawOf(nid, 'colour', 'surface'), bump: lawOf(nid, 'bump', 'bump'), emission: lawOf(nid, 'emission', 'surface') }
       }))
     } else sr.setParts(null)
   }
@@ -1603,9 +1603,15 @@ function placeMarks(el: HTMLElement) {
   mk.agent.querySelector('span')!.textContent = agentAt?.say ?? ''
 }
 /** the place under (nx, ny) of a studio lane's view, as the person's attention: the point and the thing it is on */
-function pointAt(el: HTMLElement | null, nx: number, ny: number, by: 'mouse' | 'hand'): ReturnType<StudioRenderer['pick']> {
+async function pointAt(el: HTMLElement | null, nx: number, ny: number, by: 'mouse' | 'hand'): Promise<{ point: [number, number, number]; part: number; ms: number; via: string } | null> {
   const x = el as any, sr = x?.__studio as StudioRenderer | undefined, node = x?.__data?.node as string | undefined
-  const hit = sr && node ? sr.pick(nx, ny) : null
+  // the form as it is now (GPU: what moves and grows is where it is), else the CPU's triangles (V2-IMPL-86)
+  let hit: { point: [number, number, number]; part: number; ms: number; via: string } | null = null
+  if (sr && node) {
+    const g = await sr.pickGpu(nx, ny).catch(() => undefined)
+    if (g !== undefined) hit = g && { ...g, via: 'gpu' }
+    else { const c = sr.pick(nx, ny); hit = c && { point: c.point, part: c.part, ms: c.ms, via: 'cpu' } }
+  }
   if (!hit || !node) { if (pointedAt?.by === by) { pointedAt = null; if (el) placeMarks(el); sayAttention({ nodes: selNodes }) } return null }
   const parts = (x.__studioMesh as { parts?: { at: number[] }[] } | undefined)?.parts
   const thing = parts && parts.length > 1 && parts[hit.part] ? nodeAtPath(node, parts[hit.part]!.at) ?? node : node
@@ -1627,7 +1633,7 @@ document.addEventListener('pointermove', e => {
     mousePick = 0
     const sc = el.querySelector('.studio-canvas') as HTMLCanvasElement | null, r = sc?.getBoundingClientRect()
     if (!r || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return
-    pointAt(el, ((cx - r.left) / r.width) * 2 - 1, 1 - ((cy - r.top) / r.height) * 2, 'mouse')
+    void pointAt(el, ((cx - r.left) / r.width) * 2 - 1, 1 - ((cy - r.top) / r.height) * 2, 'mouse')
   })
 })
 /** a pointing hand (src/core/pointer.ts): the screen as the mirror the person sees; the studio view it covers */
@@ -1639,10 +1645,11 @@ function handPoints(hs: HandSample | null, now: number, lead = 0) {
   // the view under that place of the screen (the one on top, as the mouse would find it)
   const el = (document.elementFromPoint(cx, cy)?.closest('.lane.mesh.studio') as HTMLElement | null) ?? null
   const r = el?.querySelector('.studio-canvas')?.getBoundingClientRect()
-  pointAt(el, r ? ((cx - r.left) / r.width) * 2 - 1 : 0, r ? 1 - ((cy - r.top) / r.height) * 2 : 0, 'hand')
+  void pointAt(el, r ? ((cx - r.left) / r.width) * 2 - 1 : 0, r ? 1 - ((cy - r.top) / r.height) * 2 : 0, 'hand')
 }
 // for browser checks: point at (nx, ny) of a node's studio view as the mouse or a hand would; where a work point is drawn
 ;(window as any).__renatPoint = (node: string, nx: number, ny: number) => pointAt(studioLaneOf(node), nx, ny, 'mouse')
+;(window as any).__renatPickBoth = async (node: string, nx: number, ny: number) => { const sr = (studioLaneOf(node) as any)?.__studio as StudioRenderer | undefined; return sr ? { gpu: await sr.pickGpu(nx, ny), cpu: sr.pick(nx, ny) } : null }
 ;(window as any).__renatHandPoint = (ch: Record<string, number>, ms: number) => handPoints(ch, ms)
 ;(window as any).__renatProject = (node: string, p: [number, number, number]) => (studioLaneOf(node) as any)?.__studio?.project(p) ?? null
 

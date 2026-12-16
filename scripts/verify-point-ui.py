@@ -51,7 +51,7 @@ try:
         pg.evaluate(f"() => {lane}.scrollIntoView({{ block: 'center' }})"); time.sleep(2)
         # 1. a grid of points: hits land back where pointed; each on its own thing
         grid = [(nx / 20, ny / 20) for nx in range(-19, 20, 2) for ny in range(-19, 20, 2)]
-        res = pg.evaluate("g => g.map(([x, y]) => { const h = window.__renatPoint('show', x, y); if (!h) return null; const q = window.__renatProject('show', h.point); return { x, y, part: h.part, ms: h.ms, q, point: h.point } })", grid)
+        res = pg.evaluate("g => Promise.all(g.map(async ([x, y]) => { const h = await window.__renatPoint('show', x, y); if (!h) return null; const q = window.__renatProject('show', h.point); return { x, y, part: h.part, ms: h.ms, via: h.via, q, point: h.point } }))", grid)
         hits = [r for r in res if r]
         size = pg.evaluate(f"() => {{ const c = {lane}.querySelector('.studio-canvas'); return [c.clientWidth, c.clientHeight] }}")
         err = [max(abs(r["q"][0] - (r["x"] + 1) / 2) * size[0], abs(r["q"][1] - (1 - r["y"]) / 2) * size[1]) for r in hits]
@@ -59,6 +59,12 @@ try:
         check("points over the view meet the form, and each drawn back lands where it was pointed (within a pixel)", len(hits) >= 10 and max(err) < 1.0,
               {"points": len(grid), "hits": len(hits), "worst_px": round(max(err), 3), "view_px": size})
         check("the two things are told apart (the slab, part 0; the ball, part 1)", parts == [0, 1], {"parts": parts})
+        # the form as the GPU draws it against the CPU's triangles (a still world: they must agree)
+        both = pg.evaluate("g => Promise.all(g.map(([x, y]) => window.__renatPickBoth('show', x, y)))", [(r["x"], r["y"]) for r in hits])
+        dd = [max(abs(a - b) for a, b in zip(z["gpu"]["point"], z["cpu"]["point"])) for z in both if z and z["gpu"] and z["cpu"]]
+        same_part = all(z["gpu"]["part"] == z["cpu"]["part"] for z in both if z and z["gpu"] and z["cpu"])
+        check("picking on the GPU (the form as drawn now) agrees with the CPU's triangles on a still world: place and part", len(dd) == len(hits) and max(dd) < 0.01 and same_part,
+              {"compared": len(dd), "worst_m": round(max(dd), 5) if dd else None, "same_part": same_part, "via": sorted({r["via"] for r in hits}), "gpu_ms_p50": round(statistics.median([z["gpu"]["ms"] for z in both if z and z["gpu"]]), 2) if both else None})
         ms = [r["ms"] for r in hits]
         check("a pick's cost (CPU, this mesh)", True, {"ms_p50": round(statistics.median(ms), 2), "ms_max": round(max(ms), 2),
               "triangles": pg.evaluate(f"() => {lane}.__studioMesh.faces.length")})

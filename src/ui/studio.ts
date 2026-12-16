@@ -373,6 +373,7 @@ export class StudioRenderer {
     this.restAttr = new THREE.BufferAttribute(pos.slice(), 3); this.restNrm = this.geo.getAttribute('normal') as THREE.BufferAttribute
     this.geo.setAttribute('restp', this.restAttr); this.geo.setAttribute('restn', this.restNrm)
     this.noField = new THREE.BufferAttribute(new Float32Array(pos.length), 3); this.geo.setAttribute('fieldr', this.noField)
+    this.partId = new THREE.BufferAttribute(new Float32Array(pos.length / 3), 1); this.geo.setAttribute('partid', this.partId); this.partVerts = '[]'
     this.mesh.geometry = this.geo
     this.applyParts(this.geo)
     this.count = pos.length / 3
@@ -400,6 +401,7 @@ export class StudioRenderer {
     g.setAttribute('position', ap); g.setAttribute('normal', an)
     if (index) g.setIndex(index)
     if (this.restAttr && this.restAttr.count === count) { g.setAttribute('restp', this.restAttr); g.setAttribute('restn', this.restNrm!) }
+    if (this.partId && this.partId.count === count) g.setAttribute('partid', this.partId)
     // Three.js keeps each attribute's GPU buffer in its backend record; one set beforehand is used as it is
     const be = this.renderer.backend as any
     be.get(ip).buffer = pos; be.get(inr).buffer = nrm
@@ -572,8 +574,15 @@ export class StudioRenderer {
    * laws — one mesh, one draw call per part, no second scene. Part 0 is this view's own form (its material as
    * before); `parts` are the others, by their faces. null: the form alone.
    */
-  setParts(parts: { faces_from: number; faces_count: number; look: Partial<StudioLook>; tint: number[]; colour: string | null; bump: string | null; emission?: string | null }[] | null): void {
+  setParts(parts: { faces_from: number; faces_count: number; from?: number; count?: number; look: Partial<StudioLook>; tint: number[]; colour: string | null; bump: string | null; emission?: string | null }[] | null): void {
     const list = parts ?? []
+    // which part each vertex is of (for picking on the GPU: the form as it moves, V2-IMPL-86)
+    const vk = JSON.stringify(list.map(q => [q.from, q.count]))
+    if (this.partId && vk !== this.partVerts) {
+      this.partVerts = vk; const a = this.partId.array as Float32Array; a.fill(0)
+      list.forEach((q, k) => { if (q.from !== undefined && q.count !== undefined) a.fill(k + 1, q.from, Math.min(a.length, q.from + q.count)) })
+      this.partId.needsUpdate = true
+    }
     while (this.partMats.length > list.length) this.partMats.pop()!.mat.dispose()
     list.forEach((q, k) => {
       let pm = this.partMats[k]
@@ -903,6 +912,37 @@ export class StudioRenderer {
     return t.mat
   }
   private partTrace = new Map<number, { key: string; mat: any }>()
+  private partId: THREE.BufferAttribute | null = null
+  private partVerts = '[]'
+  private pickScene: THREE.Scene | null = null
+  private pickMesh: THREE.Mesh | null = null
+  private pickTarget: THREE.RenderTarget | null = null
+  /**
+   * Pointing at the form as it is now (V2-IMPL-86): the one pixel under (nx, ny) drawn again, the form only, with
+   * each fragment's world position and part as its colour — read back from the GPU. Exact for what moves, deforms
+   * and grows on the GPU (the CPU pick finds a moving thing where it rests). null when nothing is there.
+   */
+  async pickGpu(nx: number, ny: number): Promise<{ point: [number, number, number]; part: number; ms: number } | null> {
+    const t0 = performance.now()
+    if (!this.pickScene) {
+      this.pickScene = new THREE.Scene()
+      const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
+      m.fragmentNode = vec4(positionWorld, attribute('partid', 'float').add(1))
+      this.pickMesh = new THREE.Mesh(this.geo, m); this.pickMesh.frustumCulled = false
+      this.pickScene.add(this.pickMesh)
+      this.pickTarget = new THREE.RenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: true })
+    }
+    const pm = this.pickMesh!
+    pm.geometry = this.mesh.geometry; pm.matrixAutoUpdate = false; this.mesh.updateMatrixWorld(); pm.matrix.copy(this.mesh.matrixWorld); pm.matrixWorld.copy(this.mesh.matrixWorld)
+    const size = new THREE.Vector2(); this.renderer.getDrawingBufferSize(size)
+    const cam = this.camera.clone() as THREE.PerspectiveCamera
+    cam.setViewOffset(size.x, size.y, Math.floor(((nx + 1) / 2) * size.x), Math.floor(((1 - ny) / 2) * size.y), 1, 1); cam.updateProjectionMatrix()
+    const r = this.renderer as any, prev = r.getRenderTarget(), cc = new THREE.Color(), ca = r.getClearAlpha(); r.getClearColor(cc)
+    r.setRenderTarget(this.pickTarget); r.setClearColor(0x000000, 0); r.clear(); r.render(this.pickScene, cam); r.setRenderTarget(prev); r.setClearColor(cc, ca)
+    const px = await r.readRenderTargetPixelsAsync(this.pickTarget, 0, 0, 1, 1) as Float32Array
+    if (!px || !(px[3]! >= 0.5)) return null
+    return { point: [px[0]!, px[1]!, px[2]!], part: Math.round(px[3]!) - 1, ms: performance.now() - t0 }
+  }
   /**
    * Pointing at the work (V2-IMPL-78): the place on the form under a point of the view as last drawn (nx, ny −1..1,
    * y up), in the work's own coordinates, and which face and which part of a world (0: the view's own form, k: the
