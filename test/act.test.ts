@@ -403,3 +403,14 @@ test('a delayed Act acknowledgement identifies the original edit and a reused re
   assert.equal(again.probes, undefined)
   assert.equal(s.store.current.content.nodes.reed!.params.freq, 440)
 })
+
+test('two connections into one input in the same text are refused with the fix, not settled silently', async t => {
+  const s = Session.create(tmp(t), 'act-two'); t.after(() => s.close())
+  const two = `a = oscillator(freq=220)\nb = oscillator(freq=330)\nspk = audio_out()\na.out -> spk.left\nb.out -> spk.left\n`
+  const r = lowerAct(s.store.current.content, s.store.registry, two)
+  assert.ok(!r.ok)
+  assert.match(JSON.stringify(r.errors), /spk\.left gets two connections in this text \(a\.out, b\.out\).*mix/)
+  // the same connection said twice is fine, and rewiring an existing input from the text still works
+  const once = `a = oscillator(freq=220)\nspk = audio_out()\na.out -> spk.left\na.out -> spk.left\n`
+  assert.ok(lowerAct(s.store.current.content, s.store.registry, once).ok)
+})

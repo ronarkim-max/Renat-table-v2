@@ -298,6 +298,7 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
   const needFaust = new Set<string>()
   // time ranges by node and value: all the lines for one value make its whole list (one command)
   const regionSets = new Map<string, { line: number; node: string; param: string; list: RegionOverride[] }>()
+  const intoInput = new Map<string, string>()  // input → the output this text connects to it
   const man = (nodeId: string): Manifest | null => { const n = c.nodes[nodeId]; const e = n && reg.get(n.module); return e && n ? effectiveManifest(e.manifest, n) : null }
   const step = (line: number, op: Op): boolean => {
     try { c = applyOps(c, [op], reg, 'human').next; ops.push(op); return true } catch (e) { errors.push({ line, message: (e as Error).message }); return false }
@@ -542,6 +543,10 @@ export function lowerAct(content: WorkContent, reg: Registry, text: string): Act
             if (!tp) { err(`${b.id} has no input ${toPort}`); break }
             const pc = portCompatibility(fp, tp)
             if (pc.errors.length) { err(`${a.id}.${fromPort} -> ${b.id}.${toPort}: ${pc.errors.map(x => x.message).join('; ')}`); break }
+            // an input takes one connection: two in the same text is a mistake to say, not to settle silently
+            const tk = `${b.id}.${toPort}`, fk = `${a.id}.${fromPort}`, prior = intoInput.get(tk)
+            if (prior && prior !== fk) { err(`${tk} gets two connections in this text (${prior}, ${fk}): an input takes one, so mix them first (e.g. m = mix(); ${prior} -> m.in1; ${fk} -> m.in2; m.out -> ${tk})`); break }
+            intoInput.set(tk, fk)
             // the input's old connection gives way (an input takes one connection)
             for (const old of Object.values(c.edges)) if (old.to.node === b.id && old.to.port === toPort) step(st.line, { op: 'disconnect', id: old.id })
             const edge: EdgeDoc = { id: edgeId(c, from, to), from, to, ...(delay ? { delay } : {}) }

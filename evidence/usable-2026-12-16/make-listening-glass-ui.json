@@ -1,0 +1,214 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "the glass and its hum, written in the Act panel, are the work (7 nodes)",
+   "passed": true,
+   "detail": [
+    "formm",
+    "form",
+    "spin",
+    "breath",
+    "sunarc",
+    "hum",
+    "spk"
+   ]
+  },
+  {
+   "step": "the audience is recorded from the microphone (a take)",
+   "passed": true,
+   "detail": [
+    "take"
+   ]
+  },
+  {
+   "step": "the person wires the audience in the Act text: live take → level → hold → the glass's swell, and a ring mixed with the hum",
+   "passed": true,
+   "detail": {
+    "nodes": [
+     "formm",
+     "form",
+     "spin",
+     "breath",
+     "sunarc",
+     "hum",
+     "spk",
+     "take",
+     "lvl",
+     "hold",
+     "ring",
+     "both"
+    ],
+    "result": "바뀜: +lvl +hold +ring +both ~take.offset_s=3600 ~take.live=1 +take.out->lvl.in +lvl.out->hold.in +hold.out->form.swell +take.out->ring.in +hum.out1->both.in1 +ring.out->both.in2 +both.out->spk.left +both.out->spk.right -breath.out->form.swell -hum.out1->spk.left -hum.out1->spk.right"
+   }
+  },
+  {
+   "step": "every node renders (no node failed)",
+   "passed": true,
+   "detail": 12
+  },
+  {
+   "step": "the WAV has the hum before the audience is in the piece",
+   "passed": true,
+   "detail": {
+    "peak": 0.1255
+   }
+  },
+  {
+   "step": "the live view reads the glass's swell from the audio thread",
+   "passed": true,
+   "detail": [
+    [
+     "form",
+     "turn"
+    ],
+    [
+     "form",
+     "sun_elevation"
+    ],
+    [
+     "form",
+     "swell"
+    ]
+   ]
+  },
+  {
+   "step": "without the live input the glass does not swell",
+   "passed": true,
+   "detail": {
+    "max": 0
+   }
+  },
+  {
+   "step": "with the live input the glass swells with the room's sound",
+   "passed": true,
+   "detail": {
+    "max": 1.108,
+    "values": [
+     0,
+     0,
+     0,
+     0,
+     0.99,
+     0.867,
+     1.083,
+     0.959,
+     0.839,
+     1.036,
+     0.907,
+     1.108,
+     0.98,
+     0.858,
+     1.048,
+     0.927,
+     0.821,
+     1.002,
+     0.877,
+     1.083,
+     0.959,
+     0.858,
+     1.071,
+     0.948,
+     0.821
+    ],
+    "perf": {
+     "frames": 3,
+     "fps": 1.5,
+     "p50_ms": 683.31,
+     "p95_ms": 699.97,
+     "max_ms": 699.97,
+     "over_33ms": 3,
+     "audio_state": "running",
+     "audio_before": {
+      "underrunDuration": 0.0501,
+      "underrunEvents": 5,
+      "totalDuration": 43.161985,
+      "averageLatency": 0.035045,
+      "minimumLatency": 0,
+      "maximumLatency": 0.040060000000000005
+     },
+     "audio_after": {
+      "underrunDuration": 0.0501,
+      "underrunEvents": 5,
+      "totalDuration": 45.16682,
+      "averageLatency": 0.035045,
+      "minimumLatency": 0,
+      "maximumLatency": 0.040060000000000005
+     },
+     "heap_mb": 57.8
+    }
+   }
+  },
+  {
+   "step": "live input off: the swell falls away (the hold's fall)",
+   "passed": true,
+   "detail": {
+    "values": [
+     0.133,
+     0.085,
+     0.053,
+     0.033,
+     0.021,
+     0.013,
+     0.009,
+     0.005,
+     0.003,
+     0.002,
+     0.001,
+     0.001,
+     0.001,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "step": "the person keeps the performance: the recorded audience is in the piece (live 0, offset 0)",
+   "passed": true,
+   "detail": {
+    "params": {
+     "live": 0,
+     "offset_s": 0
+    },
+    "result": "바뀜: ~take.offset_s=0 ~take.live=0"
+   }
+  },
+  {
+   "step": "the final WAV rings with the audience (louder than without it), and the rendered swell moves with it",
+   "passed": true,
+   "detail": {
+    "peak_without": 0.1255,
+    "peak_with": 0.2361,
+    "swell_max": 1.0,
+    "lane_keys": [
+     "kind",
+     "length",
+     "min",
+     "max",
+     "lo"
+    ]
+   }
+  },
+  {
+   "step": "reopened by a new host: same nodes, same sound",
+   "passed": true
+  }
+ ],
+ "seconds": 140.4,
+ "wavs": "/tmp/lg"
+}

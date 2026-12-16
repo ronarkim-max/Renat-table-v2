@@ -56,7 +56,7 @@ try:
         pg.fill("#act-text", PIECE); pg.click("#act-apply"); pg.wait_for_timeout(6000)
         n = pg.locator("#graph g.gnode").count()
         check(f"the piece written in the Act panel is in the work ({NODES} nodes)", n == NODES, n)
-        st = pg.evaluate("async () => { const r = await (await fetch('/api/render')).json(); return Object.fromEntries(Object.entries(r.nodes).map(([k, v]) => [k, v.status === 'ok' ? 'ok' : (v.error || v.status)])) }")
+        st = pg.evaluate("async () => { const r = await (await fetch('/api/render')).json(); return Object.fromEntries(Object.entries(r.nodes).map(([k, v]) => [k, v.status === 'ok' || v.status === 'cached' ? 'ok' : (v.error || v.status)])) }")
         check("every node renders (no node failed)", all(v == "ok" for v in st.values()), {k: v for k, v in st.items() if v != "ok"} or len(st))
         if LOOK:
             png = pg.evaluate("async n => { const r = await fetch('/api/look?view=motion&frames=6&node=' + n); const a = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768)); return [r.status, btoa(s)] }", LOOK)
