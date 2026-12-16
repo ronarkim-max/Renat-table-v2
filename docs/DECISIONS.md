@@ -1631,3 +1631,25 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
     module folder);
   - components outside the catalog (a new kind of control) have no safe path yet. The candidate is a sandboxed
     iframe that talks only through typed commands.
+
+### V2-IMPL-93 (2026-12-16) — LCE, physics: a jointed chain from pymunk rings a voice and pushes another world
+- The need: a necklace of beads hanging from a point that can be pulled, ringing when the beads hit the floor, its
+  shaking pushing the pebbles of another world in the same work. Table's own worlds (Jolt) have no jointed chains.
+- The development session did the intelligence again: PyPI pymunk 7.4.0 (Chipmunk2D, MIT); an adapter (beads on pin
+  joints under a kinematic anchor driven by the input; outputs: strike strength when a bead newly touches the floor,
+  kinetic energy, mean height); panels (an xy pad for bounce × gravity, and a meaning handle "가는 실 → 무거운
+  쇠사슬" moving mass, spacing, air drag and bounce together).
+- Table (`scripts/trials/lce-chain.ts`, evidence `evidence/lce-external-2026-12-16/chain.json`):
+  - resolved pymunk (4.8 MB);
+  - validated isolated: the fixture is the library run directly on the same input, with height, energy and strikes
+    equal to 1e-9;
+  - previewed, applied;
+  - the person wired strikes → a marimba voice and energy → the pebble world's `s1`;
+  - **two engines, one work**: pymunk's chain and Table's Jolt world. The pebbles strike 17 times with the push
+    plugged in and 12 with it unplugged (the landing alone).
+  - The person moved the meaning handle to "heavy iron chain": bead strikes 14 → 66, peak energy 1.1 → 7.7 J, the
+    voice louder.
+  - Reopened with no AI: same head, same chain, panels present.
+- Times: validated 1.5 s, first preview 7.4 s, usable 9.4 s.
+- Not right yet: a light chain's strikes are nearly silent (peak 0.0005). The strike-to-voice mapping did not change
+  with the gain formula, which suggests the Faust control's range normalisation. To look at.

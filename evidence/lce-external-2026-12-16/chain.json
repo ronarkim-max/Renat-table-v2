@@ -1,0 +1,72 @@
+{
+ "intelligence": "development session (search, choice, adapter, panels); Table: resolve, isolate, validate, preview, apply, run, edit, save, reopen",
+ "times_s": {
+  "work_ready": 0.22,
+  "dependencies_ready": 0.22,
+  "validated": 1.48,
+  "first_preview": 7.44,
+  "usable_in_work": 9.43,
+  "reopened": 13.28
+ },
+ "dependencies": {
+  "packages": [
+   {
+    "name": "cffi",
+    "version": "2.1.1",
+    "license": "MIT-0"
+   },
+   {
+    "name": "pycparser",
+    "version": "3.12",
+    "license": "BSD-3-Clause"
+   },
+   {
+    "name": "pymunk",
+    "version": "7.4.0",
+    "license": "MIT"
+   }
+  ],
+  "megabytes": 4.8,
+  "cached": true
+ },
+ "validated": {
+  "isolation": "linux-ns(user,net,pid,mount)+ro-root+rlimits",
+  "validate_ms": 849
+ },
+ "preview": {
+  "ok": true,
+  "error": null
+ },
+ "light_chain": {
+  "failed": [],
+  "bead_strikes": 14,
+  "max_energy_J": 1.1231,
+  "sound_peak": 0.0005,
+  "sound_rms": 0.00001,
+  "pebble_strikes": 17
+ },
+ "light_chain_push_unplugged": {
+  "failed": [],
+  "bead_strikes": 14,
+  "max_energy_J": 1.1231,
+  "sound_peak": 0.0005,
+  "sound_rms": 0.00001,
+  "pebble_strikes": 12
+ },
+ "heavy_chain": {
+  "failed": [],
+  "bead_strikes": 66,
+  "max_energy_J": 7.652,
+  "sound_peak": 0.0427,
+  "sound_rms": 0.00104,
+  "pebble_strikes": 13
+ },
+ "reopened": {
+  "same_head": true,
+  "same_max_energy": true,
+  "panels": [
+   "중력과 튕김",
+   "가는 실 → 무거운 쇠사슬"
+  ]
+ }
+}
