@@ -3213,7 +3213,7 @@ function describeOp(op: any): string {
   }
 }
 
-const REASON: Record<string, string> = { constraint: '고정된 관계를 깸', pinned: '고정된 노드', protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경' }
+const REASON: Record<string, string> = { constraint: '고정된 관계를 깸', pinned: '고정된 노드', protected: '보호된 값과 충돌', stale: '그 사이 작품이 바뀜', forbidden: '사람만 할 수 있는 변경', version: '저장한 버전으로 되돌리는 변경', offered: 'AI의 제안(들어 보고 채택하거나 거절)' }
 
 function drawPending(root: HTMLElement = $('pending')) {
   const list: any[] = view?.pending ?? []

@@ -144,7 +144,7 @@ type PendingLine =
 /** A named point of the work kept for later comparison or for bringing (parts of) it back. */
 export interface SavedVersion { id: string; label: string; hash: string; revision: number; at: string; origin: string }
 
-export type QuarantineResult = CommitResult | { ok: false; code: 'conflict-pending'; message: string; pending: string; reason: PendingCandidate['reason']; head: WorkHead; duplicate?: boolean }
+export type QuarantineResult = CommitResult | { ok: false; code: 'conflict-pending'; message: string; pending: string; reason: PendingCandidate['reason']; head: WorkHead; duplicate?: boolean; offered?: boolean }
 
 /** Same proposer + same ops = the same conflict, whatever the commandId or label (repeats are suppressed). */
 const payloadHash = (origin: string, ops: Op[]) => createHash('sha256').update(canonical({ origin, ops })).digest('hex')
@@ -609,8 +609,17 @@ export class WorkStore {
       if (h !== known.commandHash) return { ok: false, code: 'command-id-reused', message: 'commandId was already used for a different command', head: this.current.head }
       return { ok: false, code: 'conflict-pending', message: `kept as conflict-pending candidate ${known.id} (${known.status})`, pending: known.id, reason: known.reason, head: this.current.head }
     }
-    const r = this.commit(cmd)
-    if (r.ok || cmd.origin === 'human' || !CONFLICT_CODES.has(r.code)) return r
+    // an offer (V2-IMPL-89): an agent's change that must not land until the person adopts it — checked as a
+    // commit would be, then kept as a candidate (listen to it, adopt it, or reject it)
+    const offer = cmd.origin !== 'human' && (cmd as { offer?: unknown }).offer === true
+    let r: CommitResult
+    if (offer) {
+      const pv = this.preview(cmd)
+      if (!pv.ok) return { ok: false, code: pv.code, message: pv.message, ...(pv.at ? { at: pv.at } : {}), head: this.current.head } as unknown as QuarantineResult
+      const why = (cmd as { rationale?: unknown }).rationale
+      r = { ok: false, code: 'offered', message: typeof why === 'string' && why ? why.slice(0, 400) : 'offered by the AI: not applied until the person adopts it', head: this.current.head }
+    } else r = this.commit(cmd)
+    if (r.ok || cmd.origin === 'human' || !(offer || CONFLICT_CODES.has(r.code))) return r as QuarantineResult
     if (!Array.isArray(cmd.ops) || cmd.ops.length === 0 || cmd.ops.length > 500) return r
     // the same conflict proposed again (new commandId, same proposer and ops) while it still waits:
     // no second candidate — the human sees it once
@@ -627,7 +636,7 @@ export class WorkStore {
       reason: { code: r.code, message: r.message, ...(at ? { at } : {}) }, created: new Date().toISOString(),
     }
     this.appendPending({ kind: 'pending', cand })
-    return { ok: false, code: 'conflict-pending', message: `not applied (${r.code}: ${r.message}); kept as conflict-pending candidate ${id} for a human to adopt or reject`, pending: id, reason: cand.reason, head: this.current.head }
+    return { ok: false, code: 'conflict-pending', message: `not applied (${r.code}: ${r.message}); kept as conflict-pending candidate ${id} for a human to adopt or reject`, pending: id, reason: cand.reason, head: this.current.head, offered: offer }
   }
 
   pending(all = false): PendingCandidate[] {

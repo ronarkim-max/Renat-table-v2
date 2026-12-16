@@ -519,7 +519,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         if (!low.ops.length) return stale
           ? json(409, { ok: false, code: 'stale', message: 'the work changed since the text was read', head: session.store.current.head })
           : json(200, { ok: true, head, digest: '' })
-        const attempt = { expectedRevision: base.revision, expectedHash: base.hash, origin, ops: low.ops, ...(b.rebase === true ? { rebase: true } : {}), ...(Number.isFinite(Number(b.fence)) && b.fence !== undefined ? { fence: Number(b.fence) } : {}) }
+        const attempt = { expectedRevision: base.revision, expectedHash: base.hash, origin, ops: low.ops, ...(b.rebase === true ? { rebase: true } : {}), ...(Number.isFinite(Number(b.fence)) && b.fence !== undefined ? { fence: Number(b.fence) } : {}),
+          ...(b.offer === true ? { offer: true, ...(typeof b.rationale === 'string' ? { rationale: b.rationale.slice(0, 400) } : {}) } : {}) }
         const pv = b.dry ? session.store.preview({ ...attempt, commandId: 'act-dry', label: 'act preview' }) : null
         if (pv && !pv.ok) return json(409, { ...pv, dry: true, preview: pv })
         if (origin !== 'human') {

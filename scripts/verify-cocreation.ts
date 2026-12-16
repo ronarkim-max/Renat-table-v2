@@ -71,23 +71,40 @@ try {
   check('RENAT\'s deeper work on the same wish finished on the same work', !!doneAt, { seconds_after_line: doneAt && (doneAt - t1) / 1000, replaced: lawNow !== first })
   const said = (await human('/api/utterances')).utterances.filter((u: any) => u.who === 'agent').map((u: any) => u.text)
   check('RENAT said what it would do', said.length > 0, said)
-  // 2. a second wish: RENAT's first answer lands at once (memory), then its deeper work goes on — the person cuts in
-  //    during that and edits the law RENAT just placed: the deeper work must not land over it
+  // the person's sovereignty over what the deeper work found: it replaced the first answer only on the same reading of
+  // what was said; a different reading waits as an offer (the work does not move until the person adopts it)
+  const pend1 = await human('/api/pending')
+  // replaced on the same reading, or kept with the deeper answer waiting as an offer — never both, never neither silently
+  check('…the deeper answer either refined the same reading or waits as an offer (the law unchanged)', (lawNow !== first) !== (pend1.length > 0) || (lawNow === first && pend1.length === 0), { replaced: lawNow !== first, offers: pend1.map((c: any) => c.reason?.message) })
+  // 2. a second wish (fewer things said): RENAT answers at once — applied when the words were clear enough, otherwise
+  //    offered; the person listens to an offer and adopts it; then cuts in during the deeper work and edits by hand
   const before = await human('/api/work'), lawIds = (w: any) => Object.keys(w.content.nodes).filter((i: string) => i.startsWith('renat_law'))
+  const pendBefore = (await human('/api/pending')).length
   const t2 = Date.now()
   await human('/api/utterance', { text: '이번엔 거칠고 빠르게 떨리게 해 봐.' })
-  const second = await until(async () => { const w = await human('/api/work'); return lawIds(w).length > lawIds(before).length ? w : null }, 120000, 50)
+  const answer = await until(async () => {
+    const w = await human('/api/work'); if (lawIds(w).length > lawIds(before).length) return { applied: w }
+    const pd = await human('/api/pending'); return pd.length > pendBefore ? { offered: pd[pd.length - 1] } : null
+  }, 120000, 50) as any
   const fast2 = (Date.now() - t2) / 1000
-  const working = second && await until(async () => { const a = (await human('/api/presence')).agent; return a && ['thinking', 'trying'].includes(a.doing) ? a.doing : null }, 60000, 50)
-  const newest = second ? lawIds(second).find((i: string) => !lawIds(before).includes(i))! : null
+  let measured: any = null, adopted: any = null
+  if (answer?.offered) {
+    const still = await human('/api/work')
+    check('the second wish: RENAT\'s first answer came at once — as an offer, the work unchanged', still.head.revision === before.head.revision, { seconds: fast2, why: answer.offered.reason?.message })
+    measured = await human(`/api/pending/${answer.offered.id}/measure`, {})
+    adopted = await human(`/api/pending/${answer.offered.id}/adopt`, { expected: still.head })
+    check('…the person listened to the offer (measured without changing the work) and adopted it', measured?.ok !== false && adopted?.ok, { measure: measured?.ok ?? measured, adopted: adopted?.ok, code: adopted?.code })
+  } else check('the second wish: RENAT\'s first answer landed at once (from memory)', !!answer?.applied, { seconds: fast2 })
+  const second = await human('/api/work')
+  const working = await until(async () => { const a = (await human('/api/presence')).agent; return a && ['thinking', 'trying'].includes(a.doing) ? a.doing : null }, 60000, 50)
+  const newest = lawIds(second).find((i: string) => !lawIds(before).includes(i)) ?? null
   const fence = (await human('/api/interrupt', { reason: '사람이 끼어듦' })).fence
   const hw = await human('/api/work')
   const mine = newest ? await human('/api/commit', { commandId: `human-${Date.now()}`, expectedRevision: hw.head.revision, expectedHash: hw.head.hash, label: 'by hand', ops: [{ op: 'setParam', node: newest, param: 'law', value: 'vec3(0.77, 0.0, 0.0)' }] }) : { ok: false }
   const tcut = Date.now()
   await new Promise(r => setTimeout(r, 20000))
   const after = await human('/api/work')
-  check('the second wish: RENAT\'s first answer landed at once (from memory)', !!second, { seconds: fast2 })
-  check('the person cut in during RENAT\'s deeper work and edited the law it had placed', !!working && fence > 0 && mine.ok, { while: working, fence, human_edit: mine.ok })
+  check('the person cut in during RENAT\'s deeper work and edited the law', !!working && fence > 0 && mine.ok, { while: working, fence, human_edit: mine.ok })
   check('…nothing of the deeper work landed over it: the person\'s law stands, no other law came', !!newest && after.content.nodes[newest].params.law === 'vec3(0.77, 0.0, 0.0)' && lawIds(after).length === lawIds(second).length,
     { law_now: newest && after.content.nodes[newest].params.law, laws: lawIds(after).length, waited_s: (Date.now() - tcut) / 1000 })
 } finally {

@@ -486,9 +486,17 @@ impl Store {
                 return json!({ "ok": false, "code": "conflict-pending", "message": format!("kept as conflict-pending candidate {} ({})", crate::document::js_str(known.get("id")), crate::document::js_str(known.get("status"))), "pending": known["id"], "reason": known["reason"], "head": self.head });
             }
         }
-        let r = self.commit(cmd);
+        // an offer (V2-IMPL-89): an agent's change that must not land until the person adopts it — checked as a
+        // commit would be, then kept as a candidate (listen to it, adopt it, or reject it)
+        let offer = origin != "human" && cmd.get("offer") == Some(&Value::Bool(true));
+        let r = if offer {
+            match self.preview(cmd) {
+                Ok(_) => json!({ "ok": false, "code": "offered", "message": match cmd.get("rationale") { Some(Value::String(t)) if !t.is_empty() => t.chars().take(400).collect::<String>(), _ => "offered by the AI: not applied until the person adopts it".to_string() } }),
+                Err((code, message, at)) => { let mut f = fail(&code, &message, &self.head); if let Some(a) = at { f["at"] = json!(a); } return f }
+            }
+        } else { self.commit(cmd) };
         let code = r["code"].as_str().unwrap_or("").to_string();
-        if r["ok"] == true || origin == "human" || !CONFLICT_CODES.contains(&code.as_str()) { return r }
+        if r["ok"] == true || origin == "human" || !(offer || CONFLICT_CODES.contains(&code.as_str())) { return r }
         let Some(ops) = cmd.get("ops").and_then(|o| o.as_array()).filter(|o| !o.is_empty() && o.len() <= 500) else { return r };
         let payload = sha_hex(&canon(&json!({ "origin": origin, "ops": ops })));
         if let Some(&i) = self.pending_by_payload.get(&payload) {
@@ -502,7 +510,7 @@ impl Store {
         let cand = json!({ "id": id, "origin": origin, "label": match cmd.get("label") { None | Some(Value::Null) => String::new(), Some(l) => crate::document::js_str(Some(l)) }, "commandId": cid,
             "commandHash": Self::command_hash(cmd), "ops": ops, "base": { "revision": cmd["expectedRevision"], "hash": cmd["expectedHash"] }, "reason": reason, "created": iso_now() });
         if let Err(e) = self.append_pending(json!({ "kind": "pending", "cand": cand })) { return fail("io", e, &self.head) }
-        json!({ "ok": false, "code": "conflict-pending", "message": format!("not applied ({code}: {}); kept as conflict-pending candidate {id} for a human to adopt or reject", crate::document::js_str(r.get("message"))), "pending": id, "reason": cand["reason"], "head": self.head })
+        json!({ "ok": false, "code": "conflict-pending", "message": format!("not applied ({code}: {}); kept as conflict-pending candidate {id} for a human to adopt or reject", crate::document::js_str(r.get("message"))), "pending": id, "reason": cand["reason"], "head": self.head, "offered": offer })
     }
 
     /// Candidates (waiting ones, or all), with `orphaned` and `needs` derived against the current head.
