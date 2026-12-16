@@ -1598,7 +1598,9 @@ number: evidence/invdesign-2026-12-14/SUMMARY-v2-v3.md, report-v2/v3.json, gradc
   - the preview measures the new node's own output, but cannot put it on the speaker while the speaker's input is
     taken (needs a merge in the preview copy);
   - the UI is the derived controls (sliders) — no floor plan yet (Generative UI, next);
-  - Windows resolves inside WSL — not built yet;
+  - Windows: built the same day (`734da84`). WSL's Python (the Table venv there) installs into the Windows folder
+    that WSL sees under /mnt, and the same folder is mounted for the worker. On the owner's PC: six 1.17.0 (MIT)
+    resolved in 1.4 s through WSL's Python 3.14;
   - a Python node renders in batch; realtime plays its pre-rendered output (a convolution on the audio thread would
     be the Rust/WASM path).
 
