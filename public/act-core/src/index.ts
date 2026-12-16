@@ -1,0 +1,6 @@
+export {lowerAct,renderAct,reconcileAct,actScope,actSpec,actDigest,actGbnf,ACT_MAX_EXPANDED} from './act.ts'
+export {emptyWork,applyOps,contentHash} from './document.ts'
+export {Registry} from './registry.ts'
+export type {ModuleEntry} from './registry.ts'
+export type {ActResult,ActError} from './act.ts'
+export type {Manifest,WorkContent,Op,Origin} from './types.ts'
