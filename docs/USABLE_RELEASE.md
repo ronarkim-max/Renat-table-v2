@@ -46,7 +46,7 @@ render → final file.
 | Work type | Closest existing trial | Status |
 |---|---|---|
 | Experimental electronic music | build-drop, fm-feedback, pluck-piece, sidechain | **made in the page (12-16)**: `scripts/verify-make-music-ui.py` takes an empty folder through the Act panel (*Pulse Lattice*: a Faust kick, a hat through a native delay with feedback, a sample-and-hold bass whose filter sweeps), sound on, play, WAV, a person's edit, a new WAV, reopen — same sound. Evidence `evidence/usable-2026-12-16/make-music-ui.json`. **Not yet listened to by a person.** |
-| High-quality visual / spatial film | lanterns-pt, quicksilver-pt, still-life-pt | films rendered on the PC; **made by script, not in the page** |
+| High-quality visual / spatial film | lanterns-pt, quicksilver-pt, still-life-pt | **a piece written as Act and filmed on the PC GPU (12-16)**: *Lumen Drift* (a rippled glass form, turning, breathing, the sun arcing over it, a hum) → `scripts/act-to-work.ts` → `film.ps1` → 288 frames at 1280×720, 24 fps, with sound, in 40 s (median 100 ms a frame), GPU taken and released through the hold. Evidence `evidence/usable-2026-12-16/lumen-drift-film.json`, still `lumen-drift-6s.jpg`. **Looked at (one still):** the glass reads, but the ripples barely show, the dark stage gives the glass little to refract, and the reflections show a fine pattern. The look needs work before it is "high quality". |
 | Sound + vision + physics + time | Two Hands, struck-pile-film | script |
 | A new physical or mathematical law | Shown Material, Spiral Growth | script |
 | Interactive, sensor-driven | Two Hands (replayed hands), gesture-moment | replayed input only |
