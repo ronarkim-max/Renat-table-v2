@@ -1858,6 +1858,7 @@ async function startAudio() {
   const plan = await api('/api/realtime-plan')
   if (plan.status >= 400 || !plan.nodes) { toast(plan.error ?? '실시간 계획을 만들지 못했습니다', true); return }
   const ctx = new AudioContext({ sampleRate: plan.audio_hz, latencyHint: 'interactive' })
+  ;(window as any).__renatAudioCtx = ctx   // for the performance hook (__renatPerf)
   await ctx.audioWorklet.addModule('worklet.js')
   const node = new AudioWorkletNode(ctx, 'renat-graph', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
   node.connect(ctx.destination)
@@ -3764,5 +3765,40 @@ void actLoad()
       setTimeout(() => void filmLane(el, Number(fps), Number(w), Number(h), Math.max(1, Math.min(32, Number(bl ?? 1)))).then(() => { const er = (el as any).__filmError; document.title = er ? `film failed: ${er}` : 'film done' }), 4000)
     }
     go()
+  }
+}
+
+/**
+ * Performance of the page as it plays a work (USABLE_RELEASE §5): frame intervals over `secs` (p50, p95, max,
+ * frames over 33 ms), the browser's audio playback statistics before and after (underruns), JS heap. The page is
+ * measured as a person uses it: sound on, playing, the views drawing.
+ */
+;(window as any).__renatPerf = async (secs = 10) => {
+  const ctx = (window as any).__renatAudioCtx as AudioContext | undefined
+  const st = () => { const s: any = (ctx as any)?.playbackStats ?? (ctx as any)?.playoutStats; if (!s) return null; const o: Record<string, number> = {}; for (const k in s) if (typeof s[k] === 'number') o[k] = s[k]; return o }
+  const a0 = st(), t: number[] = []
+  await new Promise<void>(res => { const t0 = performance.now(); const f = (now: number) => { t.push(now); if (now - t0 < secs * 1000) requestAnimationFrame(f); else res() }; requestAnimationFrame(f) })
+  const d = t.slice(1).map((v, i) => v - t[i]!).sort((x, y) => x - y), q = (p: number) => +(d[Math.min(d.length - 1, Math.floor(p * d.length))] ?? 0).toFixed(2)
+  const mem = (performance as any).memory
+  return { frames: d.length, fps: +(d.length / secs).toFixed(1), p50_ms: q(0.5), p95_ms: q(0.95), max_ms: q(1), over_33ms: d.filter(x => x > 33.4).length,
+    audio_state: ctx?.state ?? null, audio_before: a0, audio_after: st(), heap_mb: mem ? +(mem.usedJSHeapSize / 1e6).toFixed(1) : null }
+}
+// a measurement asked for in the address (#perf=<seconds>): sound on, play, measure as a person would see it, and
+// leave the result with the host (scripts/windows/work-perf.ps1; the launch link keeps the fragment)
+{
+  const m = /perf=(\d+)/.exec(decodeURIComponent(location.hash))
+  if (m) {
+    const secs = Math.max(3, Math.min(120, Number(m[1])))
+    const go = async () => {
+      if (!view) { setTimeout(() => void go(), 500); return }
+      ;($('sound') as HTMLButtonElement).click()
+      await new Promise(r => setTimeout(r, 2500))
+      ;($('play') as HTMLButtonElement).click()
+      await new Promise(r => setTimeout(r, 2000))
+      const r = await (window as any).__renatPerf(secs)
+      await api('/api/perf', { ...r, nodes: Object.keys(view.content.nodes).length, lanes: document.querySelectorAll('.lane').length, at: new Date().toISOString() })
+      document.title = 'perf done'
+    }
+    void go()
   }
 }

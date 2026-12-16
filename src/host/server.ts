@@ -684,6 +684,12 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = session.adoptPending(pm[1]!, 'human', expected(b.expected), b.ops)
         return json(r.ok ? 200 : 409, r)
       }
+      if (p === '/api/perf') {
+        // a page's own performance measurement (#perf=): kept beside the work for the measuring script to read
+        if (principal !== 'human') return json(403, { error: 'only the page measures itself' })
+        writeFileSync(join(session.store.dir, 'perf.json'), JSON.stringify(b, null, 1))
+        return json(200, { ok: true })
+      }
       if (p === '/api/intent') {
         const ai = process.env.RENAT_AI_URL
         if (!ai) return json(503, { ok: false, code: 'ai-offline', message: 'RENAT AI가 연결되어 있지 않습니다. 작품은 그대로 직접 편집할 수 있습니다(연결하려면 호스트를 RENAT_AI_URL과 함께 시작).' })
