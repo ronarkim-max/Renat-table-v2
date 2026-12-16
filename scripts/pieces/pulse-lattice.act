@@ -1,0 +1,12 @@
+title "Pulse Lattice"
+clock rate=200 duration=16 audio=48000
+kick = faust(code="import(\"stdfaust.lib\");\nt = ba.pulsen(1, 12000);\nprocess = os.osc(48 + 90 * en.ar(0.0005, 0.04, t)) * en.ar(0.001, 0.35, t) * 0.9;")
+hat = faust(code="import(\"stdfaust.lib\");\nt = ba.pulsen(1, 3000) * (no.noise > -0.3);\nprocess = no.noise * en.ar(0.0003, 0.03, t) : fi.highpass(2, 7500) * 0.35;")
+bass = faust(code="import(\"stdfaust.lib\");\nc = hslider(\"cut\",0.3,0,1,0.0001) : si.smooth(0.999);\nn = no.noise : ba.sAndH(ba.pulsen(1, 24000));\nf = 55 * (1 + (n > 0) * 0.5);\nprocess = os.sawtooth(f) : fi.resonlp(120 + 3000 * c * c, 4, 1) * 0.35;")
+sweep = oscillator(freq=0.0625, amp=0.45, offset=0.5) @control
+echo = delay(delay_s=0.375, feedback=0.55, mix=0.35)
+mx = mix(g1=1, g2=0.8, g3=1, gain=0.8)
+spk = audio_out(gain=0.5)
+sweep.out -> bass.k1
+kick.out1 -> mx.in1; hat.out1 -> echo.in; echo.out -> mx.in2; bass.out1 -> mx.in3
+mx.out -> spk.left; mx.out -> spk.right

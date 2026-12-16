@@ -1,0 +1,61 @@
+{
+ "ok": true,
+ "steps": [
+  {
+   "step": "an empty folder opens as a new, empty work",
+   "passed": true
+  },
+  {
+   "step": "the piece written in the Act panel is in the work (7 nodes)",
+   "passed": true,
+   "detail": 7
+  },
+  {
+   "step": "sound on and playing: the audio thread runs the piece",
+   "passed": true,
+   "detail": {
+    "frames": 240,
+    "fps": 60,
+    "p50_ms": 16.67,
+    "p95_ms": 16.67,
+    "max_ms": 16.67,
+    "over_33ms": 0,
+    "audio_state": "running",
+    "audio_before": {
+     "underrunDuration": 0,
+     "underrunEvents": 0,
+     "totalDuration": 4.030995,
+     "averageLatency": 0.03492,
+     "minimumLatency": 0,
+     "maximumLatency": 0.040060000000000005
+    },
+    "audio_after": {
+     "underrunDuration": 0,
+     "underrunEvents": 0,
+     "totalDuration": 8.03799,
+     "averageLatency": 0.034985,
+     "minimumLatency": 0,
+     "maximumLatency": 0.040060000000000005
+    },
+    "heap_mb": 14.2
+   }
+  },
+  {
+   "step": "the WAV link gives the whole piece (RIFF, 16 s stereo float)",
+   "passed": true,
+   "detail": {
+    "bytes": 6144044
+   }
+  },
+  {
+   "step": "the person's edit (echo feedback 0.55 → 0.8) changes the sound",
+   "passed": true
+  },
+  {
+   "step": "reopened by a new host: same nodes, same sound as before closing",
+   "passed": true
+  }
+ ],
+ "seconds": 32.0,
+ "wavs": "/tmp/mkwav"
+}

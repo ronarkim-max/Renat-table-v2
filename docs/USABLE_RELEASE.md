@@ -45,7 +45,7 @@ render → final file.
 
 | Work type | Closest existing trial | Status |
 |---|---|---|
-| Experimental electronic music | build-drop, fm-feedback, pluck-piece, sidechain | trials exist; **not yet made start-to-finish in the page** |
+| Experimental electronic music | build-drop, fm-feedback, pluck-piece, sidechain | **made in the page (12-16)**: `scripts/verify-make-music-ui.py` takes an empty folder through the Act panel (*Pulse Lattice*: a Faust kick, a hat through a native delay with feedback, a sample-and-hold bass whose filter sweeps), sound on, play, WAV, a person's edit, a new WAV, reopen — same sound. Evidence `evidence/usable-2026-12-16/make-music-ui.json`. **Not yet listened to by a person.** |
 | High-quality visual / spatial film | lanterns-pt, quicksilver-pt, still-life-pt | films rendered on the PC; **made by script, not in the page** |
 | Sound + vision + physics + time | Two Hands, struck-pile-film | script |
 | A new physical or mathematical law | Shown Material, Spiral Growth | script |
