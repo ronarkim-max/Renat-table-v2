@@ -57,9 +57,12 @@ try:
         res = pg.text_content("#act-result")
         w2 = api(); n2 = w2["content"]["nodes"] if "content" in w2 else w2["nodes"]
         check("only the edit: lfo gone, lp.freq 520, the rest kept", "lfo" not in n2 and n2["lp"]["params"]["freq"] == 520 and n2["osc"]["params"]["freq"] == 110, res)
-        pg.keyboard.press("Control+z"); pg.wait_for_timeout(600)
-        n3 = (lambda w: w["content"]["nodes"] if "content" in w else w["nodes"])(api())
-        check("one undo brings it back", "lfo" in n3 and n3["lp"]["params"]["freq"] == 800)
+        pg.keyboard.press("Control+z")
+        for _ in range(25):   # the undo lands in its own time (a render may be running): look for up to 5 s
+            pg.wait_for_timeout(200)
+            n3 = (lambda w: w["content"]["nodes"] if "content" in w else w["nodes"])(api())
+            if "lfo" in n3: break
+        check("one undo brings it back", "lfo" in n3 and n3["lp"]["params"]["freq"] == 800, {"toast": pg.locator("#toast").text_content(), "nodes": sorted(n3)})
         if shot: pg.screenshot(path=shot, full_page=False)
         b.close()
 finally:

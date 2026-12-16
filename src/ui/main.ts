@@ -3589,12 +3589,21 @@ $('add').onclick = async () => {
 }
 async function historyMove(direction: 'undo' | 'redo') {
   if (!await flushControls() || !view) return
-  const r = await api('/api/' + direction, { origin: 'human', expected: view.head })
+  let r = await api('/api/' + direction, { origin: 'human', expected: view.head })
+  if (r.code === 'stale') {
+    // the page's picture was behind (an edit of the person's own still landing): read the work again and step once
+    // more only if the newest step is the person's own (never undo what someone else just did, unseen)
+    const w = await api('/api/work')
+    const top = direction === 'undo' ? w.history?.undo?.at(-1) : w.history?.redo?.at(-1)
+    if (w.head && top?.origin === 'human') { view = w; r = await api('/api/' + direction, { origin: 'human', expected: w.head }) }
+  }
   if (!r.ok) toast(refusal(r, direction === 'undo' ? '되돌리지 못했습니다' : '다시 실행하지 못했습니다'), true)
   await refresh()
 }
 $('undo').onclick = () => void historyMove('undo')
 $('redo').onclick = () => void historyMove('redo')
+// back to the speakers from listening to one node (dropped in f347ca3 with the undo/redo rewrite; restored 12-16)
+$('monitor-off').onclick = () => listenTo(null)
 // live input: while playing, the microphone in place of the takes marked live (take 0.1.2 `live`); the batch
 // render and export keep the recordings — record the performance to keep it
 let liveIn: { stream: MediaStream; src: MediaStreamAudioSourceNode } | null = null
@@ -3886,6 +3895,8 @@ async function actApply() {
       r = await api('/api/act', { ...edit, confirmChange: true })
     }
     if (r.ok) {
+      // the page knows its own edit's head at once (an undo pressed on seeing "바뀜" undoes this edit, not a stale head)
+      if (r.head && view) view = { ...view, head: r.head }
       actResult.textContent = r.digest ? '바뀜: ' + r.digest : '바뀐 것 없음'
       await refresh()
       await actLoad(true)

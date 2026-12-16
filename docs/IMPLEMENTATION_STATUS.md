@@ -154,7 +154,19 @@
 | GPU 없는 환경에서 2D 경로 자동 전환 | 헤드리스 Chrome 스크린샷 | 실행 |
 | 예시 작품: 물리 스프링(python worker)이 메시 형상과 필터 소리를 함께 움직이고 지연 피드백 에코 | `scripts/make-example-work.ts` | 실행 |
 
+### 2026-12-16 (V2-IMPL-88~104, 상세는 DECISIONS·USABLE_RELEASE)
+| 능력 | 증거 | 등급 |
+|---|---|---|
+| LCE: 처음 보는 오픈소스 → 작품 노드(소리·형상·물리·인공생명) | `evidence/lce-external-2026-12-16/`, V2-IMPL-91~97 | 실행(시험) |
+| 생성 UI: 패널(평면·매크로·xy)·모듈 HTML 화면·MCP Apps·SDK 사본 | `verify-panels-ui.py`, `verify-mcp-app-ui.py`, `verify-generated-views.py --sdk` | 실제 Chrome 자동 |
+| 모듈 화면 안전(손·이동·WebRTC·외부망 없는 작업 창) | `verify-widget-guard-ui.py [--workspace-window]` | 실제 Chrome 자동 |
+| 여섯 작품 유형을 페이지에서 끝까지 | `evidence/usable-2026-12-16/` | 실제 Chrome 자동 (사람이 듣거나 보지 않음) |
+| PC 실측: 29.6 fps(30 Hz 모니터), 최장 정지 0.2 s, 언더런 0 | `evidence/pc-perf-2026-12-16/work-perf-32e2309.log` | 실기 |
+| 실제 로컬 모델과 공동 창작 9/9 | `evidence/cocreation-2026-12-16/` | 실기(CPU) |
+| 출처별 능력 보고 | `test/capability-report.test.ts` | 시험 |
+
 ## 3. 작성했으나 검증하지 못한 것 (코드만)
+- (2026-12-16) Windows 실행기의 외부망 없는 전용 창(Edge/Chrome Table 전용 프로필): 같은 플래그를 리눅스 Chrome에서 확인했다. PC에서 실행기 자체는 아직 열어 보지 않았다(창이 사용자 화면에 뜨므로 사용자 확인 항목).
 - **오디오 언더런**: 백그라운드 억제를 끄면 `playbackStats`가 실제 값을 준다(처음의 0은 억제된 창 때문). 억제를 끈 뒤 10초 구간 6번 중 1번 언더런 1회(10 ms). 표본이 적어 비율은 말할 수 없다. 들리는 재생 품질은 미확인(무음 gain).
 - 30 Hz 프레임: 원인 확인. 모니터가 3840×2160 @ 30 Hz로 설정돼 있다(run5). 출력 지연은 실행마다 다르다(평균 46.6 ms → 69 ms).
 - A/V 동기 0 ms는 Chrome 출력 타임스탬프 기준이다. 마이크·포토다이오드로 잰 실제 지연 차이가 아니다.
@@ -166,6 +178,10 @@
 - `npm run conformance`의 참조 호스트 실행은 Windows에서 Windows Python을 쓴다(제품 경로는 WSL). Windows에서 미실행.
 
 ## 4. 미구현과 알려진 문제
+- (2026-12-16) 일반 브라우저에서 모듈 화면이 자기 틀을 이동시키면 그 요청 하나는 나간다. 이후 즉시 정지하고, 외부망 없는 작업 창에서는 그 요청도 나가지 못한다(V2-IMPL-99, 100).
+- (2026-12-16) 출처(origin)는 에이전트의 주장이다. 같은 토큰을 쓰는 에이전트끼리는 구분 근거일 뿐 증명이 아니다(에이전트별 키는 다음 단계).
+- (2026-12-16) 조약돌 볼록껍질 충돌(96점)이 월드 렌더의 최대 비용이다. 점을 줄이면 빨라지지만 형태가 바뀐다(품질 판단 필요). 물리의 다중 스레드는 결정성 확인이 먼저다. Rapier(강체)와 Jolt(연체)가 공존한다(통합 후보).
+- (2026-12-16) 경로 추적 영상은 GPU 없는 컨테이너에서 너무 느리다(SwiftShader 10분에 1프레임). PC GPU로 찍는다.
 - **계약 분기**: PR #5(`contracts/lce-01-draft1`, ee76fc7)와 RENAT AI `genesis/lce-01`(8d2a483 등)은 `01-draft.1`에 "실패 메시지에 관측값 요약"을 추가했고 LCE-001 실측(c3c91c2)도 그 위에서 진행됐다. 이 브랜치의 `01-draft.2`(JCS·serve·plan/score·엄격 파싱·Apache-2.0)와 합쳐지지 않았다.
 - **계약 재합류 상태**: draft.1의 "실패 메시지 관측값"은 draft.2에 반영(85d5de6, 판정·digest 불변). RENAT AI 쪽 사본 갱신과 두 갈래 통합은 RENAT AI `claude/handoff-2026-12-09`의 첫 작업으로 남아 있다(이 브랜치는 RENAT AI 저장소를 바꾸지 않음).
 - Override & Pin: 파라미터 보호, 노드 단위 Structural Pin, Relative Override(파라미터), Regional Override(시간 구간, 네이티브 커널), Functional Override(고정 매핑 `map-linear/1`), Constraint Pin(두 값의 비율·차이·순서), 충돌 대기 후보가 있다. 다른 함수 종류(곡선·식), 공간·주파수 구간, 변환 노드와 파이썬 모듈의 구간 값, 셋 이상의 관계식은 미구현이다. 후보 만료 없음(오래된 후보도 사람 결정까지 남는다).
@@ -229,4 +245,5 @@ Windows: WSL2 + `scripts/setup-wsl-python.sh`(Table 전용 venv `~/.renat-table/
 - 2026-12-05 `claude/v2-core-vertical-01`(f730760): 첫 수직 기능, 독립 검토와 수정.
 - 2026-12-05 `claude/v2-runtime-02`(6b8719e): JCS 벡터·엄격 파싱, Apache-2.0, WSL2 격리 실기, 공통 시간축·피드백·DSP, 실시간 경로, WebGPU(미실측).
 - 2026-12-09 `claude/v2-handoff-2026-12-09`: main(2b54b8e) 병합, 문서 정합, Windows 실측 스크립트 보존, HANDOFF.
+- 2026-12-16 `claude/v2-p0-03`: LCE 외부 오픈소스 4종, 생성 UI(모듈 화면·MCP Apps·SDK 사본), 안전 반증과 수정, 외부망 없는 작업 창, 여섯 작품 유형 페이지 제작, 렌더 뷰 경량화·월드 소리 FFT, 출처별 능력 보고(V2-IMPL-88~104).
 - 2026-12-09 `claude/v2-p0-03`: 계약 관측값 메시지 draft.2 반영, 사용자 PC 첫 GPU·실제 오디오 장치·동시 부하 실측(버그 3개 수정), 충돌 대기 후보(Override & Pin) 저장·API·UI. P1: 재생 중 편집 상태 이전, `mesh_view` + 실시간 탭(오디오→GPU), A/V 동기(탭 이력), `to_control` 실시간 결함 수정, PC 실측 run3·run4.

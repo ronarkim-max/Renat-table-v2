@@ -45,11 +45,14 @@ try:
         check("a node on the newest version offers no upgrade", pg.locator("#inspector button.upgrade").count() == 0)
         pick("old"); pg.wait_for_timeout(300)
         up = pg.locator("#inspector button.upgrade")
-        check("the 0.1.1 node offers 0.1.2", up.count() == 1 and "0.1.2" in (up.text_content() or "") and "0.1.1" in (up.text_content() or ""), up.text_content() if up.count() else None)
+        # the newest oscillator, whatever it is now (0.1.2 when this was written; 0.1.3 since)
+        newest = __import__("re").search(r"0\.1\.1 → (0\.1\.\d+)", up.text_content() or "")
+        newest = newest.group(1) if newest else None
+        check("the 0.1.1 node offers the newest version", up.count() == 1 and newest is not None and newest != "0.1.1", up.text_content() if up.count() else None)
         w0 = api(); rev = w0["head"]["revision"]
         up.click(); pg.wait_for_timeout(1200)
         w = api(); nd = w["content"]["nodes"]["old"]
-        check("upgraded in one revision, values and connection kept", ver(w, "old") == "0.1.2" and w["head"]["revision"] == rev + 1 and nd["params"]["freq"] == 330 and nd["params"]["shape"] == "saw" and "e1" in w["content"]["edges"], {"version": ver(w, "old"), "params": nd["params"]})
+        check("upgraded in one revision, values and connection kept", ver(w, "old") == newest and w["head"]["revision"] == rev + 1 and nd["params"]["freq"] == 330 and nd["params"]["shape"] == "saw" and "e1" in w["content"]["edges"], {"version": ver(w, "old"), "params": nd["params"]})
         check("the node now has the phase_mod input", pg.locator('#graph circle.port.in[data-node="old"][data-port="phase_mod"]').count() == 1)
         check("no upgrade offered any more", pg.locator("#inspector button.upgrade").count() == 0)
         pg.locator("#graph").evaluate("g => g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); pg.keyboard.press("Control+z"); pg.wait_for_timeout(1000)

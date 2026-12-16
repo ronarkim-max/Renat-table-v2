@@ -86,10 +86,12 @@ try:
         series = {}
         for c in cams:
             h2 = c["params"]["asset"]; b2 = (work / "assets" / f"{h2}.f32").read_bytes()
-            series[c["label"].split(" ")[1]] = struct.unpack(f"<{len(b2) // 4}f", b2)
-        lum, mov = series.get("밝기", ()), series.get("움직임", ())
-        check("camera: two control takes at 60/s (brightness, movement) in one command",
-              len(cams) == 2 and all(c.get("domain") == "control" and c["params"]["rate_hz"] == 60 for c in cams) and 60 < len(lum) < 200 and len(mov) == len(lum),
+            series[c["label"].rsplit(" ", 1)[0]] = struct.unpack(f"<{len(b2) // 4}f", b2)
+        # (the camera's channels grew from brightness and movement to the body's: 8 takes since; these two are among them)
+        lum = next((v for k, v in series.items() if k.endswith("밝기")), ())
+        mov = next((v for k, v in series.items() if "움직임" in k and not k.endswith("확실도")), ())
+        check("camera: control takes at 60/s in one command, brightness and movement among them",
+              len(cams) >= 2 and all(c.get("domain") == "control" and c["params"]["rate_hz"] == 60 for c in cams) and 60 < len(lum) < 200 and len(mov) == len(lum),
               {"labels": [c["label"] for c in cams], "samples": len(lum)})
         check("brightness in 0..1, the fake camera's picture moves (movement > 0)", lum and 0 < min(lum) <= max(lum) <= 1 and max(mov) > 0.001,
               {"brightness": [round(min(lum), 4), round(max(lum), 4)] if lum else None, "movement_max": round(max(mov), 4) if mov else None})

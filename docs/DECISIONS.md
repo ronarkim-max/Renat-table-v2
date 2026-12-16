@@ -1926,3 +1926,17 @@ Now a frame joins the page only with its document set, and the watch starts from
 - `scripts/verify-generated-views.py --sdk` on a small control page using the shared SDK: accepted, handshake, drawn, shows values, works by hand (drive 1 → 16, one revision).
 - The red team, the panels and the SDK-bundled view still pass.
 - `verify-generated-views.py` measures any directory of model-written pages under its own origin, from the outside only.
+
+### V2-IMPL-105 (2026-12-16) — Wrap-up: the whole real-browser regression, and what it found
+
+`npm run verify:ui` (every `verify-*-ui.py` in real Chrome) at the end of the day: **36 pass, 0 fail, 9 skipped**. The skipped ones need a prepared work (their usage names `<work-dir>`), so the runner now says so instead of counting them as failures. Each is run on its own with its trial work. The runner also accepts both result keys (`passed`, `ok`).
+
+**Found and fixed on the way.**
+- **"Back to the speakers" did nothing.** The toolbar button's handler (`#monitor-off`) had been dropped on 12-12 in `f347ca3`, together with the undo/redo rewrite. Restored, and `verify-monitor-ui.py` passes.
+- **Undo right after an Act edit was sometimes refused as stale.** A refresh started before the edit could land after it and give the page an old head. Two changes:
+  - the page now takes its own edit's head from the Act response before it says "바뀜";
+  - a stale undo or redo reads the work again and steps once more, but only when the newest step is the person's own, so it never undoes an unseen change of someone else.
+  - `verify-act-ui.py` passes 5 runs out of 5 (it was flaky 1 in 3). The check now waits up to 5 s for the undo to land, not 0.6 s.
+- **Three checks still expected the product as it was.** The oscillator is now 0.1.3 and its `smooth_s` is a numeric value in the sensitivity list; the camera gives eight body channels, brightness and movement among them. The checks now follow the product.
+
+**State at the end of this phase.** `npm run check` passes and the real-browser suite is green. PC measurements are in USABLE_RELEASE §5. The owner's own checks (§4) are unchanged: listening, a real camera and microphone, and opening the new workspace window.

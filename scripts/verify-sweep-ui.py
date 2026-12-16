@@ -74,7 +74,7 @@ try:
         pg.locator("#inspector button.sens").click()
         pg.wait_for_function("() => document.querySelectorAll('#inspector .sens-list li[data-param]').length >= 4", timeout=20000)
         items = pg.locator("#inspector .sens-list li[data-param]").all_text_contents()
-        check("영향 보기: Freq first with its pitch change; only numeric values", items[0].startswith("Freq") and "cent" in items[0] and len(items) == 4, items)
+        check("영향 보기: Freq first with its pitch change; only numeric values", items[0].startswith("Freq") and "cent" in items[0] and not any(i.startswith(("Shape", "Bandlimit")) for i in items), items)  # (smooth_s, a number, joined in oscillator 0.1.3)
         pg.locator('#inspector .sens-list li[data-param="amp"]').click()
         check("clicking a value makes it the sweep target", pg.input_value("#inspector .sweep-param") == "amp")
         # a grid: the filter's cutoff × resonance, measured on its output

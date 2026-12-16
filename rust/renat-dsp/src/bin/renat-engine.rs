@@ -537,7 +537,7 @@ fn things_of(req: &Value, own: &renat_ir::Expr) -> Result<(Vec<renat_dsp::rigid:
 /// size and mass from its own points (an extent's box, half filled, at the material's density); "foley_l",
 /// "foley_r": base64 little-endian f32 at "rate"; "contacts": how many strikes and sliding steps sounded.
 fn foley_into(out: &mut Value, req: &Value, events: &[renat_dsp::rigid::Event], owner: &[u32], rest: &[f32], things: &[renat_dsp::rigid::Thing], dt: f32) -> Result<(), String> {
-    use renat_dsp::foley::{material, render, Contact, Sounding};
+    use renat_dsp::foley::{material, Contact, Sounding};
     let f = &req["foley"];
     let spec = f["things"].as_array().cloned().unwrap_or_default();
     let thing_of = |i: usize| things.iter().position(|t| i >= t.from && i < t.from + t.count).unwrap_or(0);
