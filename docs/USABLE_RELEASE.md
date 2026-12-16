@@ -14,6 +14,7 @@ result.
   - Unattended check on the PC (`-NoBrowser -StopAfter 5`): a new work with a Korean folder name was created, and
     the page answered 200, in 7 s with the engine already built.
 - **Any OS:** `npm install`, then `npm start -- <folder>`. The same rule applies: an empty folder becomes a new work.
+  Open the printed link with `node scripts/open-workspace.ts "<link>"` for the workspace window with no outside network (as on Windows).
 - Close the window to stop. The work is saved at every step: the journal plus snapshots, reopened as it was.
 
 ## 2. What a person can do today, and how it was checked
