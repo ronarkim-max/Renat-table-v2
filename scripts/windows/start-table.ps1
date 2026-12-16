@@ -1,6 +1,7 @@
 ﻿# Start RENAT Table on this PC and open it: one double-click (start-table.cmd), no flags.
-#   start-table.cmd                      → the work "첫 작품" in Documents\RENAT Works (made if new)
-#   start-table.cmd "D:\works\Night"     → that folder's work (an empty or new folder becomes a new work)
+#   start-table.cmd                      → the start page: the works in Documents\RENAT Works, the six examples first
+#                                          time (made in RENAT Works\예제), a new work by name (src/host/home.ts)
+#   start-table.cmd "D:\works\Night"     → that folder's work directly (an empty or new folder becomes a new work)
 # First run (or after an update) it installs the packages, builds the page and the engine; later runs start at once.
 # The page opens in its own window (Edge or Chrome, a Table-only profile, no way out to the network; with neither,
 # the default browser). Close this window to stop Table (the work is saved as you go).
@@ -8,7 +9,7 @@ param([string]$Work = '', [switch]$NoBrowser, [switch]$DefaultBrowser, [int]$Sto
 $ErrorActionPreference = 'Stop'
 $pause = { param($m) Write-Host $m; if (-not $NoBrowser) { Read-Host '엔터로 닫기' | Out-Null } }  # no waiting for a key when unattended
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
-if (-not $Work) { $Work = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'RENAT Works\첫 작품' }
+$works = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'RENAT Works'
 Set-Location $repo
 foreach ($tool in 'node', 'npm') { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { & $pause 'Node.js가 필요합니다: https://nodejs.org (LTS) 설치 후 다시 실행하세요.'; exit 1 } }
 $stamp = Get-Item node_modules/.package-lock.json -ErrorAction SilentlyContinue
@@ -18,8 +19,13 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 if (Get-Command cargo -ErrorAction SilentlyContinue) {
   Write-Host '엔진 확인 중… (처음에는 몇 분 걸립니다)'; Push-Location rust; cargo build --release --quiet; Pop-Location
 } else { Write-Host 'Rust가 없어 TypeScript 엔진으로 실행합니다(느릴 수 있음). 설치: https://rustup.rs' }
-New-Item -ItemType Directory -Force (Split-Path -Parent $Work) | Out-Null
-$si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/server.ts `"$Work`" --port 0"
+if ($Work) {
+  New-Item -ItemType Directory -Force (Split-Path -Parent $Work) | Out-Null
+  $si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/server.ts `"$Work`" --port 0"
+} else {
+  Write-Host '작품 목록을 여는 중… (처음에는 예제 여섯 개를 만듭니다)'
+  $si = New-Object System.Diagnostics.ProcessStartInfo 'node', "src/host/home.ts `"$works`" --port 0"
+}
 $si.WorkingDirectory = $repo; $si.RedirectStandardOutput = $true; $si.UseShellExecute = $false
 $srv = [System.Diagnostics.Process]::Start($si)
 $link = $null
@@ -37,6 +43,6 @@ if (-not $NoBrowser) {
   } else { Start-Process $link }
 }
 if ($StopAfter -gt 0) { Start-Sleep $StopAfter; try { "page: $((Invoke-WebRequest -UseBasicParsing $link -TimeoutSec 10).StatusCode)" } catch { "health: $($_.Exception.Message)" }; $srv.Kill(); exit 0 }
-Write-Host "작품: $Work"
+if ($Work) { Write-Host "작품: $Work" } else { Write-Host "작품 폴더: $works" }
 Write-Host '이 창을 닫으면 Table이 멈춥니다(작품은 계속 저장되어 있습니다).'
 while (-not $srv.HasExited) { $line = $srv.StandardOutput.ReadLine(); if ($line -ne $null) { Write-Host $line } }

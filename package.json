@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/host/server.ts",
+    "home": "node src/host/home.ts",
     "build:ui": "node scripts/build-ui.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\" && python3 -m pytest -q contracts/lce-01/tools",

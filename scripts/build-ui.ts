@@ -8,6 +8,8 @@ const path = (u: URL) => fileURLToPath(u) // URL.pathname is /C:/... on Windows
 const out = new URL('../dist/ui/', import.meta.url)
 mkdirSync(out, { recursive: true })
 await build({ entryPoints: [path(new URL('../src/ui/main.ts', import.meta.url))], bundle: true, format: 'esm', target: 'es2022', outfile: path(new URL('app.js', out)), sourcemap: true, minify: true, logLevel: 'warning', plugins: [vendorPatches()] })
+// the start page (src/host/home.ts): its own small script, nothing of the workspace
+await build({ entryPoints: [path(new URL('../src/ui/home-page.ts', import.meta.url))], bundle: true, format: 'esm', target: 'es2022', outfile: path(new URL('home.js', out)), minify: true, logLevel: 'warning' })
 await build({ entryPoints: [path(new URL('../src/ui/audio-worklet.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('worklet.js', out)), logLevel: 'warning' })
 await build({ entryPoints: [path(new URL('../src/ui/hand-worker.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('hand-worker.js', out)), logLevel: 'warning', plugins: [vendorPatches()] })
 await build({ entryPoints: [path(new URL('../src/ui/voice-worker.ts', import.meta.url))], bundle: true, format: 'iife', target: 'es2022', outfile: path(new URL('voice-worker.js', out)), logLevel: 'warning' })
@@ -30,7 +32,7 @@ writeFileSync(new URL('tokens.css', out), (await import('../src/ui/tokens.ts')).
   cpSync(new URL('woff2-dynamic-subset/', pd), new URL('fonts/woff2-dynamic-subset/', out), { recursive: true })
   cpSync(new URL('../node_modules/pretendard/dist/LICENSE.txt', import.meta.url), new URL('fonts/LICENSE-Pretendard.txt', out))
 }
-for (const f of ['index.html', 'style.css', 'gpu-bench.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
+for (const f of ['index.html', 'style.css', 'gpu-bench.html', 'home.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
 // hand tracking (MediaPipe, Apache-2.0): its WASM runtime from the pinned package and the model from assets/mediapipe
 // (sha256 checked), served with the page — nothing is fetched from elsewhere while working
 mkdirSync(new URL('mediapipe/', out), { recursive: true })

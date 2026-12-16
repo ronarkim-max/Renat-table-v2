@@ -2063,3 +2063,41 @@ The English layer (V2-IMPL-108) now covers:
   - The full identity is in the tooltip.
 - **Alt + ←/→ follows the wires** from the selected node: to what it feeds, or to what feeds it. Plain arrows walk the layout. A screen reader hears when there is nothing that way.
 - **Generated views and the design system, checked.** In `verify-mcp-app-ui.py`, a plain button inside an MCP Apps view has the page's background and radius. The view's own style still wins where it sets one: the trial view colours its text and keeps that colour. Freedom to look different, and the same grammar by default.
+
+### V2-IMPL-115 (2026-12-17) — A start page: the six works and the person's own, one double-click away
+
+Directive 12-17 07:18, item 6: a person should not have to find what to run.
+- **`RENAT Table 시작.cmd`** at the top of the folder (→ `scripts/windows/start-table.ps1` → `src/host/home.ts`) opens the start page.
+  - It lists the works in `Documents\RENAT Works`: the six examples first, as cards; once the person has works of their own, those come first, newest first.
+  - It makes a new work by name.
+- **The six examples** are made on the first run by `scripts/make-gallery.ts` into `RENAT Works/예제`; existing ones are never overwritten.
+  - Sources: `scripts/pieces/*.act` (as a person would type them), `listening-glass.act` (new), and the Shown Material trial.
+  - Listening Glass ships with a sample audience (a soft 880 Hz tone each second) as the take that the microphone replaces when "실시간 입력" is on.
+  - `scripts/pieces/gallery.json` gives each example a kind and one line about it, in Korean and English. Each card has a small drawing made from what the piece is made of, not a render, so the start page draws nothing heavy.
+- **Architecture: nothing new under the work.** Each work runs in its own host (`server.ts`), as when started alone. The start page only starts, finds and stops hosts.
+  - It gets each host's one-time launch link with a secret it gave that host (`/api/home-launch`); nothing else knows it.
+  - Its own API answers only the browser that came in by its launch link. Folder names are made safe (`safeFolder`: no separators, no leading dots, no Windows device names) and kept inside the works folder.
+  - Closing it (SIGINT, SIGTERM, or SIGHUP when the Windows console closes) stops the hosts it started, and only those.
+- **In the workspace:**
+  - the work's title is in the header, with "작품" to go back when opened from the start page (`/api/home`);
+  - the browser tab says the work's name;
+  - Korean text breaks between words (`word-break: keep-all`), as Korean is set (W3C KLREQ); before, words split in the middle.
+- **Check:** `scripts/verify-home-ui.py` (10 steps, all pass):
+  - the six cards, made in ~6 s;
+  - every example opens and renders with no failed node;
+  - the open works are marked; a new work opens with starters;
+  - a starter makes five connected nodes in one undo step, and undo returns to the starters;
+  - the new work is listed first;
+  - the hosts stop with the page.
+  - `test/home.test.ts` covers folder names.
+
+### V2-IMPL-116 (2026-12-17) — An empty work offers a first step that makes something at once
+
+Before, an empty work said "작품이 비어 있습니다. 아래 구조 영역에서 노드를 추가하거나, 위 입력줄에 만들고 싶은 것을 적으세요": two places to look, and one of them, the AI line, does nothing without RENAT AI. Now the stage offers five starters:
+- 소리 하나;
+- 형태 하나;
+- 소리가 형태를 움직이게 (one slow swing moves a voice's level and a form's swell);
+- 녹음으로;
+- 글로 쓰기.
+
+The first three are Act text, applied as if typed in the Act panel. So each is one undo step, stays editable as text and as nodes, and hides nothing. Each was checked to lower and render with no failed node.

@@ -254,9 +254,9 @@ async function refresh() {
 function drawHeader() {
   if (!view) return
   $('rev').textContent = `r${view.head.revision} · ${view.head.hash.slice(0, 7)}`
+  if ($('work-title').textContent !== view.content.title) { $('work-title').textContent = view.content.title; document.title = `${view.content.title} — RENAT Table` }
   ;($('undo') as HTMLButtonElement).disabled = view.history.undo.length === 0
   ;($('redo') as HTMLButtonElement).disabled = view.history.redo.length === 0
-  document.title = `${view.content.title} — Renat Table`
   const ol = $('history')
   ol.innerHTML = ''
   const cls = (o: string) => (o === 'human' ? 'human' : o.startsWith('ai:') ? 'ai' : '')
@@ -497,7 +497,7 @@ function drawStage() {
   $('clock').textContent = `${(t01 * clock.duration_s).toFixed(2)} / ${clock.duration_s} s`
   if (render) $('render-info').textContent = `${render.order.length}개 노드 · ${render.ms} ms`
   if (!Object.keys(view.content.nodes).length) {
-    lanes.innerHTML = '<div class="empty">작품이 비어 있습니다. 아래 구조 영역에서 노드를 추가하거나, 위 입력줄에 만들고 싶은 것을 적으세요.</div>'
+    if (!lanes.querySelector('.starters')) lanes.replaceChildren(startersEl())
     return
   }
   if (!render) return
@@ -4019,6 +4019,11 @@ $('graph').addEventListener('keydown', e => {
     else if (e.key === 'Home' || e.key === 'Escape') { e.preventDefault(); setH(null); drawStage() }
   })
 }
+// the way back to the start page, when this work was opened from it
+void fetch('/api/home').then(r => r.json()).then((h: { url: string | null }) => {
+  if (!h.url) return
+  const a = $('home') as HTMLAnchorElement; a.href = h.url; a.hidden = false
+}).catch(() => { /* opened on its own: no start page */ })
 $('find').onclick = () => openPalette(paletteItems)
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('find').querySelector('kbd')!.textContent = '⌘K'
 window.addEventListener('keydown', e => {
@@ -4130,6 +4135,40 @@ async function actApply() {
       await refresh()
     } else actResult.textContent = r.errors ? r.errors.map((e: any) => `${e.line}행: ${e.message}`).join(' · ') : refusal(r, '바꾸지 못했습니다')
   } finally { actBusy(false) }
+}
+/** An empty work offers a first step that makes something real at once (V2-IMPL-116): each starter is Act text,
+ *  applied as if typed in the Act panel, so it is one undo step, it stays editable as text and as nodes, and nothing
+ *  in it is hidden. The person can also start by recording, or by writing. */
+const STARTERS: { id: string; label: string; hint: string; act?: string; run?: () => void }[] = [
+  { id: 'sound', label: '소리 하나', hint: '오실레이터를 스피커에 잇습니다',
+    act: 'osc = oscillator(freq=220)\nspk = audio_out(gain=0.3)\nosc.out -> spk.left; osc.out -> spk.right\n' },
+  { id: 'form', label: '형태 하나', hint: '수식으로 정한 형태를 빛 아래 놓습니다',
+    act: 'formm = field_mesh(field="length(p) - 0.33 + 0.05 * sin(9.0 * p.x) * sin(9.0 * p.y)", size=0.5, res=48)\nform = mesh_view(render="studio", environment=room, tilt=25)\nformm -> form.mesh\n' },
+  { id: 'both', label: '소리가 형태를 움직이게', hint: '느린 떨림 하나가 소리의 크기와 형태의 부풂을 함께 움직입니다',
+    act: 'breath = oscillator(freq=0.2, amp=0.5, offset=0.5) @control\nvoice = faust(code="import(\\"stdfaust.lib\\");\\nv = hslider(\\"level\\",0.5,0,1,0.0001) : si.smooth(0.999);\\nprocess = (os.osc(110) + os.osc(165) * 0.4) * v * 0.3;")\nspk = audio_out(gain=0.5)\nformm = field_mesh(field="length(p) - 0.3", size=0.5, res=48)\nform = mesh_view(render="studio", environment=room, tilt=25)\nformm -> form.mesh\nbreath.out -> form.swell; breath.out -> voice.k1\nvoice.out1 -> spk.left; voice.out1 -> spk.right\n' },
+  { id: 'record', label: '녹음으로', hint: '마이크로 소리를 받아 첫 노드로 둡니다', run: () => $('record').click() },
+  { id: 'write', label: '글로 쓰기', hint: '오른쪽 글 보기에 직접 적습니다', run: () => { actText.focus() } },
+]
+function startersEl(): HTMLElement {
+  const box = document.createElement('div'); box.className = 'empty starters'
+  const h = document.createElement('p'); h.className = 'starters-h'; h.textContent = '빈 작품입니다. 무엇부터 시작할까요?'
+  const row = document.createElement('div'); row.className = 'starters-row'
+  for (const st of STARTERS) {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset['starter'] = st.id
+    const t = document.createElement('span'); t.className = 'st-t'; t.textContent = st.label
+    const d = document.createElement('span'); d.className = 'st-d'; d.textContent = st.hint
+    b.append(t, d)
+    b.onclick = async () => {
+      if (st.run) return st.run()
+      await actLoad(true)
+      actText.value = st.act!
+      await actApply()
+    }
+    row.append(b)
+  }
+  const tail = document.createElement('p'); tail.className = 'starters-tail'; tail.textContent = '무엇으로 시작해도 글과 노드로 그대로 고칠 수 있고, 되돌리기 한 번으로 취소됩니다.'
+  box.append(h, row, tail)
+  return box
 }
 actLoadButton.onclick = () => void actLoad()
 actApplyButton.onclick = () => void actApply()

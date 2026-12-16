@@ -14,6 +14,8 @@
 [hidden] { display: none !important; }   /* a control styled as flex is still hidden when the page hides it */
 html, body { margin: 0; height: 100%; background: var(--color-ground); color: var(--color-text); font: var(--weight-regular) var(--size-text-md)/1.45 var(--font-sans);
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-feature-settings: "ss06"; }
+/* Korean breaks between words, as Korean text is set (KLREQ); a long word or path still wraps rather than overflows */
+body { word-break: keep-all; overflow-wrap: break-word; }
 button, input, select, textarea { font: inherit; color: inherit; }
 output, .rev, input[type=number], .v, .db { font-variant-numeric: tabular-nums; }
 
@@ -38,6 +40,13 @@ input[type=range] { accent-color: var(--color-signal); }
 
 /* the top bar: what you want (to RENAT AI), and history */
 .bar { display: flex; gap: var(--size-space-6); align-items: center; padding: var(--size-space-4) var(--size-space-6); border-bottom: 1px solid var(--color-line); background: var(--color-ground); }
+.work { display: flex; align-items: center; gap: var(--size-space-3); min-width: 0; max-width: 28ch; }
+/* the way back to the works: a word with a chevron drawn in CSS, quiet until hovered */
+.home { color: var(--color-text-secondary); text-decoration: none; font-size: var(--size-text-sm); padding: 4px 8px 4px 6px; border-radius: var(--size-radius-sm); white-space: nowrap; }
+.home::before { content: ""; display: inline-block; width: 6px; height: 6px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg); margin-right: 6px; }
+.home:hover { color: var(--color-text); background: var(--color-raised); }
+.home:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 1px; }
+.work-title { font-weight: var(--weight-medium, 520); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .intent { flex: 1; display: flex; gap: var(--size-space-4); }
 .intent input { flex: 1; min-height: 34px; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--size-radius-md); padding: 0 var(--size-space-5); }
 .intent input:focus { border-color: var(--color-ai); outline: none; box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-ai) 25%, transparent); }
@@ -348,3 +357,11 @@ kbd { font: var(--weight-medium) var(--size-text-xs)/1 var(--font-sans); color: 
 #graph:focus-visible { outline: 2px solid var(--color-signal); outline-offset: -2px; }
 .inspector .mod .trust { font-size: var(--size-text-xs); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--color-line); color: var(--color-text-secondary); }
 .inspector .mod .trust.ai-generated { color: var(--color-ai); border-color: color-mix(in oklch, var(--color-ai) 50%, transparent); }
+/* the first step of an empty work (V2-IMPL-116) */
+.starters { max-width: 880px; border-style: solid; padding: var(--size-space-6, 24px); }
+.starters-h { margin: 0 0 var(--size-space-4, 12px); font-size: var(--size-text-lg); font-weight: 600; color: var(--color-text); }
+.starters-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--size-space-3, 8px); }
+.starters-row button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; height: auto; min-height: 78px; padding: 12px; text-align: left; white-space: normal; }
+.starters-row .st-t { font-weight: 600; color: var(--color-text); }
+.starters-row .st-d { font-size: var(--size-text-xs); color: var(--color-text-secondary); line-height: 1.4; }
+.starters-tail { margin: var(--size-space-4, 12px) 0 0; font-size: var(--size-text-sm); color: var(--color-text-tertiary); }

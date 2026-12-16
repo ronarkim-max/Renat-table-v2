@@ -5,11 +5,27 @@ new features (the user decides when) and move both sessions to RENAT AI. This fi
 is updated as checks are run. It says what is **verified, by whom and how**; nothing here is a plan dressed as a
 result.
 
-## 1. Start (verified on the owner's PC, 12-16)
-- **Windows:** double-click `scripts\windows\start-table.cmd`.
+## 1. Start
+**Since 12-17 (V2-IMPL-115):** double-click **`RENAT Table 시작.cmd`** at the top of the folder. It opens the **start page**:
+- the six examples as cards (made in `Documents\RENAT Works\예제` on the first run, ~6 s);
+- your own works, newest first;
+- a box to make a new work by name.
+
+A card opens its work. "작품" at the top left of the workspace goes back to the start page. A new work opens with five starters (a sound, a form, a sound that moves a form, from a recording, by writing). Closing the start page window stops everything it started.
+
+Checked in real Chrome by `scripts/verify-home-ui.py`:
+- all six examples open and render with no failed node;
+- a starter makes five connected nodes in one undo step;
+- the hosts stop when the start page closes.
+
+Not yet run on the owner's PC: the start page itself. The script it starts (`start-table.ps1`) was verified there on 12-16 for a single work.
+
+Any OS: `npm run home` (or `node src/host/home.ts [folder]`), then open the printed link.
+
+**Before (12-16, verified on the owner's PC), still available:**
+- **Windows:** `scripts\windows\start-table.cmd "<folder>"` opens one work directly.
   - The first run installs packages, builds the page and the native engine (needs Node.js LTS; Rust optional but
     much faster).
-  - It opens the work `Documents\RENAT Works\첫 작품` in the default browser.
   - To open another work: `start-table.cmd "D:\작품\밤"`. An empty or new folder becomes a new work named after it.
   - Unattended check on the PC (`-NoBrowser -StopAfter 5`): a new work with a Korean folder name was created, and
     the page answered 200, in 7 s with the engine already built.

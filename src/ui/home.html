@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>RENAT Table</title>
+<link rel="stylesheet" href="fonts/pretendardvariable-dynamic-subset.css">
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* The start page: the same tokens as the workspace, so leaving it is not a change of world. One column; a work
+   is a card you can open with a click or Enter; what you made comes before the examples once you have made something. */
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--color-ground); color: var(--color-text); }
+body { word-break: keep-all; overflow-wrap: break-word; font: var(--size-text-md)/1.5 var(--font-sans); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 40px 32px 64px; }
+header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 36px; }
+.mark { font-size: 22px; font-weight: 640; letter-spacing: -0.01em; }
+.mark span { color: var(--color-text-tertiary); font-weight: 420; }
+header .where { margin-left: auto; color: var(--color-text-tertiary); font-size: var(--size-text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+header button { margin-left: 4px; }
+.new { display: flex; gap: 8px; align-items: center; padding: 14px; border: 1px solid var(--color-line); border-radius: 12px; background: var(--color-surface); margin-bottom: 40px; }
+.new label { color: var(--color-text-secondary); white-space: nowrap; padding: 0 6px 0 4px; }
+.new input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--color-line); background: var(--color-ground); color: var(--color-text); font: inherit; }
+.new input:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 1px; }
+button { font: inherit; color: var(--color-text); background: var(--color-raised); border: 1px solid var(--color-line); border-radius: 8px; height: 36px; padding: 0 16px; cursor: pointer; }
+button:hover { border-color: var(--color-line-strong); }
+button:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 2px; }
+button.primary { background: var(--color-signal); color: var(--color-on-accent); border-color: transparent; font-weight: 520; }
+button.quiet { background: transparent; border-color: transparent; color: var(--color-text-secondary); height: 28px; padding: 0 8px; font-size: var(--size-text-sm); }
+section { margin-bottom: 44px; }
+h2 { font-size: var(--size-text-lg); font-weight: 600; margin: 0 0 4px; }
+.sub { color: var(--color-text-secondary); margin: 0 0 16px; font-size: var(--size-text-sm); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.card { all: unset; box-sizing: border-box; display: flex; flex-direction: column; border: 1px solid var(--color-line); border-radius: 12px; background: var(--color-surface); overflow: hidden; cursor: pointer; transition: border-color 120ms ease-out, transform 120ms ease-out, box-shadow 120ms ease-out; }
+.card:hover { border-color: var(--color-line-strong); transform: translateY(-1px); box-shadow: 0 6px 20px oklch(0 0 0 / 0.25); }
+.card:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 2px; }
+.card .art { height: 112px; background: var(--color-ground); border-bottom: 1px solid var(--color-line); display: block; }
+.card .art svg { width: 100%; height: 100%; display: block; }
+.card .body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.card .kind { font-size: var(--size-text-xs); color: var(--color-text-secondary); }
+.card .title { font-size: 17px; font-weight: 600; letter-spacing: -0.005em; }
+.card .about { color: var(--color-text-secondary); font-size: var(--size-text-sm); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card .meta { margin-top: auto; padding-top: 10px; display: flex; gap: 10px; color: var(--color-text-tertiary); font-size: var(--size-text-xs); }
+.card .meta .on { color: var(--color-success); }
+.rows { border: 1px solid var(--color-line); border-radius: 12px; overflow: hidden; }
+.row { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 24px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--color-line); cursor: pointer; background: var(--color-surface); }
+.row:last-child { border-bottom: 0; }
+.row:hover { background: var(--color-raised); }
+.row:focus-visible { outline: 2px solid var(--color-signal); outline-offset: -2px; }
+.row .title { font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .when, .row .n { color: var(--color-text-tertiary); font-size: var(--size-text-sm); }
+.empty { color: var(--color-text-secondary); padding: 18px 16px; border: 1px dashed var(--color-line); border-radius: 12px; }
+#busy { position: fixed; inset: 0; display: none; place-items: center; background: oklch(0.16 0.01 255 / 0.7); font-size: var(--size-text-lg); }
+#busy.on { display: grid; }
+#err { color: var(--color-danger); min-height: 1.5em; margin: -28px 0 20px; font-size: var(--size-text-sm); }
+@media (max-width: 640px) { .wrap { padding: 24px 16px; } header .where { display: none; } .new { flex-wrap: wrap; } }
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } .card:hover { transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark">RENAT <span>Table</span></div>
+    <div class="where" id="where"></div>
+    <button class="quiet" id="lang" type="button">English</button>
+  </header>
+  <form class="new" id="new" autocomplete="off">
+    <label for="name" id="new-label">새 작품</label>
+    <input id="name" name="name" maxlength="80" placeholder="이름을 적고 Enter" aria-describedby="err">
+    <button class="primary" type="submit" id="make">만들기</button>
+  </form>
+  <div id="err" role="alert"></div>
+  <section id="mine-sec" hidden>
+    <h2 id="mine-h">내 작품</h2>
+    <p class="sub" id="mine-sub">최근에 바꾼 것부터</p>
+    <div class="rows" id="mine"></div>
+  </section>
+  <section id="ex-sec">
+    <h2 id="ex-h">예제</h2>
+    <p class="sub" id="ex-sub">열어서 듣고, 보고, 고쳐 보세요. 바꾼 내용은 그 예제에 저장됩니다.</p>
+    <div class="grid" id="ex"></div>
+  </section>
+</div>
+<div id="busy" aria-live="polite"><span id="busy-t">여는 중…</span></div>
+<script type="module" src="home.js"></script>
+</body>
+</html>

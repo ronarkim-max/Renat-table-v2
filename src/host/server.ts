@@ -224,6 +224,8 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         res.setHeader('X-Renat-Revision', String(head.revision))
         res.setHeader('X-Renat-Hash', head.hash)
       }
+      // where the start page is, when this host was opened from it (the page shows a way back to the works)
+      if (req.method === 'GET' && p === '/api/home') return json(200, { url: process.env.RENAT_HOME_URL ?? null })
       if (req.method === 'GET' && p === '/api/work') { await faustReady(session.store.current.content); return json(200, session.view()) }
       if (req.method === 'GET' && p === '/api/about') return json(200, session.about())
       if (req.method === 'GET' && p === '/api/loudness') {
@@ -499,6 +501,14 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       const expected = (x: any) => {
         if (!x || !Number.isSafeInteger(x.revision) || typeof x.hash !== 'string') throw Object.assign(new Error('expected {revision, hash} required'), { status: 400 })
         return { revision: x.revision, hash: x.hash }
+      }
+      // the start page (src/host/home.ts) that started this host asks for a launch link with the secret it gave it,
+      // each time the person opens this work from there; nothing else knows that secret
+      if (p === '/api/home-launch') {
+        const secret = process.env.RENAT_HOME_SECRET
+        if (!secret || req.headers['x-renat-home'] !== secret) return json(403, { ok: false, code: 'forbidden' })
+        const k = randomBytes(24).toString('base64url'); launchKeys.add(k)
+        return json(200, { ok: true, launch: `/?k=${k}` })
       }
       // a fresh one-time launch link, for the person (open the work in another browser)
       if (p === '/api/launch') {

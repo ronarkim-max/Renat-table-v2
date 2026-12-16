@@ -1,0 +1,21 @@
+title "Listening Glass"
+clock rate=60 duration=12 audio=48000
+formm = field_mesh(field="length(p) - 0.33 + 0.06 * sin(9.0 * p.x) * sin(9.0 * p.y) * sin(9.0 * p.z)", size=0.5, res=72)
+form = mesh_view(render="studio", environment=room, path_samples=32, bloom=0.25, vignette=0.4, exposure=1.2, transmission=1, ior=1.45, thickness=0.4, roughness=0.04, iridescence=0.5, clearcoat=0.6, tilt=25)
+formm -> form.mesh
+spin = oscillator(freq=0.04, amp=1, offset=0) @control
+breath = oscillator(freq=0.083, amp=0.15, offset=0) @control
+sunarc = oscillator(freq=0.05, amp=25, offset=35) @control
+spin.out -> form.turn; sunarc.out -> form.sun_elevation
+hum = faust(code="import(\"stdfaust.lib\");\nprocess = (os.osc(110) + os.osc(165.2) * 0.5 + os.osc(220.7) * 0.25) * (0.5 + 0.5 * os.osc(0.083)) * 0.12;")
+spk = audio_out(gain=0.6)
+# the audience: a take of the room. In the gallery copy it holds a sample audience (a soft tone every second);
+# with "실시간 입력" on, the microphone takes its place while playing
+aud = take(asset="{AUDIENCE}", rate_hz=48000, live=1) @audio
+lvl = to_control(mode="peak")
+hold = slew(time_s=0.005, fall_s=1.5) @control
+ring = filter(type="bandpass", freq=1320, q=30)
+aud.out -> lvl.in; lvl.out -> hold.in; hold.out -> form.swell
+both = mix(g2=4)
+aud.out -> ring.in; hum.out1 -> both.in1; ring.out -> both.in2
+both.out -> spk.left; both.out -> spk.right
