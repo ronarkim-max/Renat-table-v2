@@ -469,7 +469,7 @@ body .table { height: calc(100dvh - 54px); }
 #cues button { font-variant-numeric: tabular-nums; height: 26px; border: none; border-radius: 0; }
 .screening > .bar { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
 .screening .work { max-width: none; }
-.screening .intent, .screening .head > :not(#find), body.screening .table > :not(.stage),
+.screening .intent, .screening .head > :not(#find):not(#lang), body.screening .table > :not(.stage),
 .screening .tools > :not([data-group=ai]), .screening .tools:not(:has(#agent-presence:not([hidden]))):not(:has(#stop-agent:focus)),
 .screening #arc, .screening #blend { display: none; }
 .screening .intent:not(.offline) ~ .head { margin-left: auto; }
@@ -631,3 +631,8 @@ dialog.cmdk-back { margin:0; width:100%; height:100dvh; max-width:none; max-heig
  .cmdk-input { font-size:16px; }
 }
 @media(prefers-reduced-motion:reduce) { .cmdk-back { animation:none; } }
+
+#lang { font:inherit; background:var(--ground); color:var(--text); border:1px solid var(--line); padding:5px 6px; border-radius:4px; cursor:pointer; }
+@media(max-width:640px){.screening .head{gap:3px}.screening #lang{width:72px;padding:4px 0;font-size:12px;min-height:36px}.screening .head #find{padding:0 4px}.screening .work { min-width:0; }.screening .work .monogram {flex:none}.screening .modes button{padding:0 6px}}
+
+@media(max-width:440px){html[lang=en] .deck #sound{padding-inline:6px;font-size:12px}html[lang=en] .deck #jump{padding-inline:2px}html[lang=en] .deck #clock{min-width:0}html[lang=en] .deck #play{padding-inline:6px}html[lang=en] .deck #prev-step,html[lang=en] .deck #next-step{padding-inline:4px}}

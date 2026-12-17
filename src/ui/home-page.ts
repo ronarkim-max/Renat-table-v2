@@ -9,7 +9,7 @@ const q = new URLSearchParams(location.search).get('lang')
 let lang: 'ko' | 'en' = q === 'en' || q === 'ko' ? q : (() => { try { return localStorage.getItem('renat.lang') === 'en' ? 'en' : 'ko' } catch { return 'ko' } })()
 const T = {
   ko: { new: '새 작품', ph: '이름을 적고 Enter', make: '만들기', mine: '내 작품', mineSub: '최근에 바꾼 것부터', ex: '예제', exSub: '열어서 듣고, 보고, 고쳐 보세요. 바꾼 내용은 그 예제에 저장됩니다.', nodes: (n: number) => `노드 ${n}개`, open: '열려 있음', opening: '여는 중…', making: '만드는 중…', where: '작품 폴더', other: 'English', none: '아직 만든 작품이 없습니다. 위에 이름을 적어 새로 시작하거나, 예제를 열어 고쳐 보세요.', ago: ago_ko },
-  en: { new: 'New work', ph: 'Type a name, then Enter', make: 'Create', mine: 'Your works', mineSub: 'Most recently changed first', ex: 'Examples', exSub: 'Open one to listen, look and change it. Your changes are saved in that example.', nodes: (n: number) => `${n} nodes`, open: 'Open', opening: 'Opening…', making: 'Creating…', where: 'Works folder', other: '한국어', none: 'No works of your own yet. Type a name above to start one, or open an example and change it.', ago: ago_en },
+  en: { new: 'New project', ph: 'Project name', make: 'Create', mine: 'Your projects', mineSub: 'Recently edited', ex: 'Examples', exSub: 'Explore an example. Edits are saved directly to it.', nodes: (n: number) => n === 1 ? "1 node" : `${n} nodes`, open: 'Open', opening: 'Opening…', making: 'Creating…', where: 'Project folder', other: '한국어', none: 'Name your first project above or open an example to get started.', ago: ago_en },
 }
 function ago_ko(ms: number) { const s = (Date.now() - ms) / 1000; return s < 60 ? '방금' : s < 3600 ? `${Math.floor(s / 60)}분 전` : s < 86400 ? `${Math.floor(s / 3600)}시간 전` : s < 86400 * 30 ? `${Math.floor(s / 86400)}일 전` : new Date(ms).toLocaleDateString('ko-KR') }
 function ago_en(ms: number) { const s = (Date.now() - ms) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : s < 86400 * 30 ? `${Math.floor(s / 86400)} d ago` : new Date(ms).toLocaleDateString('en') }
@@ -82,8 +82,14 @@ function busy(on: boolean, text = T[lang].opening) { $('busy').classList.toggle(
 async function open(rel: string) {
   busy(true)
   const r = await api('/api/open', { rel }).catch(e => ({ ok: false, message: String(e) }))
-  if (r.ok) location.href = r.launch + (lang === 'en' ? '&lang=en' : '')
+  if (r.ok) location.href = launch(r.launch)
   else { busy(false); $('err').textContent = r.message ?? '' }
+}
+
+function launch(link: string) {
+  const url = new URL(link, location.href)
+  url.searchParams.set('lang', lang)
+  return url.href
 }
 
 function text() {
@@ -91,7 +97,7 @@ function text() {
   document.documentElement.lang = lang
   $('new-label').textContent = t.new; ($('name') as HTMLInputElement).placeholder = t.ph; $('make').textContent = t.make
   $('mine-h').textContent = t.mine; $('mine-sub').textContent = t.mineSub; $('ex-h').textContent = t.ex; $('ex-sub').textContent = t.exSub
-  $('lang').textContent = t.other
+  ;($('lang') as HTMLSelectElement).value = lang
 }
 
 const search = $('search') as HTMLInputElement
@@ -103,7 +109,7 @@ function filterWorks() {
     if (!r.hidden) n++
   }
   $('no-results').hidden = !term || n > 0
-  $('no-results').textContent = lang === 'ko' ? '일치하는 작품이 없습니다.' : 'No matching works.'
+  $('no-results').textContent = lang === 'ko' ? '일치하는 작품이 없습니다.' : 'No matching projects.'
   for (const id of ['mine-sec', 'ex-sec']) {
     const el = $(id)
     el.hidden = (!!term || id === 'ex-sec') && !el.querySelector('.row:not([hidden]),.card:not([hidden])')
@@ -117,7 +123,7 @@ search.onkeydown = e => {
   else hits[0]?.focus()
 }
 async function draw() {
-  search.placeholder = lang === 'ko' ? '작품 검색' : 'Search works'
+  search.placeholder = lang === 'ko' ? '작품 검색' : 'Search projects'
   search.setAttribute('aria-label', search.placeholder)
   text()
   const { root, works, making } = await api('/api/works') as { root: string; works: Entry[]; making?: { folder: string; kind?: { ko: string; en: string } }[] }
@@ -146,7 +152,7 @@ async function draw() {
     c.innerHTML = `<span class="art">${art(m.folder)}</span><span class="body"><span class="kind"></span><span class="title"></span><span class="about"></span></span>`
     c.querySelector('.kind')!.textContent = m.kind?.[lang] ?? ''
     c.querySelector('.title')!.textContent = m.folder
-    c.querySelector('.about')!.textContent = lang === 'ko' ? '만드는 중입니다. 준비되면 여기서 열 수 있습니다.' : 'Being made. It opens here when ready.'
+    c.querySelector('.about')!.textContent = lang === 'ko' ? '만드는 중입니다. 준비되면 여기서 열 수 있습니다.' : 'Preparing example…'
     ex.append(c)
   }
   if (making?.length) { clearTimeout((draw as any).again); (draw as any).again = setTimeout(() => void draw(), 3000) }
@@ -177,8 +183,19 @@ $('new').addEventListener('submit', async e => {
   if (!name) { ($('name') as HTMLInputElement).focus(); return }
   busy(true, T[lang].making)
   const r = await api('/api/new', { name }).catch(err => ({ ok: false, message: String(err) }))
-  if (r.ok) location.href = r.launch + (lang === 'en' ? '&lang=en' : '')
+  if (r.ok) location.href = launch(r.launch)
   else { busy(false); $('err').textContent = r.message ?? '' }
 })
-$('lang').onclick = () => { lang = lang === 'en' ? 'ko' : 'en'; try { localStorage.setItem('renat.lang', lang) } catch { /* this visit */ } void draw() }
+function remember() {
+  try { localStorage.setItem('renat.lang', lang) } catch { /* this visit */ }
+  const url = new URL(location.href)
+  url.searchParams.set('lang', lang)
+  history.replaceState(history.state, '', url)
+}
+if (q === 'en' || q === 'ko') remember()
+$('lang').onchange = () => {
+  lang = ($('lang') as HTMLSelectElement).value === 'en' ? 'en' : 'ko'
+  remember()
+  void draw()
+}
 addEventListener('pageshow', () => { busy(false); void draw() })   // (coming back from a work: fresh list, no spinner)

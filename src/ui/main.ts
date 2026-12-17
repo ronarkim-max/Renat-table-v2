@@ -16,7 +16,7 @@ import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
 import { scaleOf, naturalNeighbour } from '../core/reach.ts'
 import { openPalette, buttonsAsItems, type PaletteItem } from './palette.ts'
 import { startLang, setLang } from './i18n.ts'
-const LANG = startLang()   // Korean by default; English on the person's choice (V2-IMPL-108)
+let LANG = startLang()   // Korean by default; English on the person's choice (V2-IMPL-108)
 import { frameVariables, mcpStyleVariables, viewBaseCss } from './tokens.ts'
 import type { Op, WorkContent, WorkHead, SurfaceDoc, SurfaceControl } from '../core/types.ts'
 
@@ -543,7 +543,7 @@ function drawStage() {
       (w.out?.kind === 'signal' && (isMeshView(w.node) || view.content.nodes[w.node]?.domain === 'control')))
     const label = view.content.nodes[w.node]?.label ?? w.node
     const name = document.createElement('b')
-    name.textContent = label
+    name.translate = false; name.textContent = label
     el.querySelector('.n')!.replaceChildren(name, w.port === 'shown' ? '' : ' ' + w.port)
     el.classList.toggle('mesh', w.out?.kind === 'mesh')
     el.classList.toggle('sel', !!selected && w.node === selected)
@@ -555,7 +555,7 @@ function drawStage() {
     if (physical && !scan) {
       scan = document.createElement('button')
       scan.className = 'strike-list'
-      scan.textContent = LANG === 'ko' ? '충돌 시점' : 'Impacts'
+      scan.textContent = '충돌 시점'
       scan.onclick = ev => { ev.stopPropagation(); void strikes(w.node, el!) }
       el.querySelector('header')!.append(scan)
     }
@@ -3276,6 +3276,7 @@ async function drawInspector() {
   const s = view.surfaces[selected]!
   const node = view.content.nodes[selected]!
   const h = document.createElement('h2')
+  h.translate = false
   h.textContent = s.title
   const mod = document.createElement('div')
   mod.className = 'mod'
@@ -3596,7 +3597,7 @@ function drawGraph() {
     const nameIns = (s?.inputs.length ?? 0) >= 3, nameOuts = (s?.outputs.length ?? 0) >= 2
     const lx = nameIns ? 40 : 12, chars = 22 - (nameIns ? 4 : 0) - (nameOuts ? 6 : 0)
     const t = document.createElementNS(ns, 'text')
-    t.setAttribute('x', String(lx)); t.setAttribute('y', String(h / 2 - 2)); t.textContent = n.label.slice(0, chars)
+    t.setAttribute('x', String(lx)); t.setAttribute('y', String(h / 2 - 2)); t.setAttribute('translate','no'); t.textContent = n.label.slice(0, chars)
     const t2 = document.createElementNS(ns, 'text')
     t2.setAttribute('x', String(lx)); t2.setAttribute('y', String(h / 2 + 13)); t2.setAttribute('class', 'sub')
     t2.textContent = `${n.pinned ? '고정 · ' : ''}${s?.module.id.split('.').slice(-1)[0] ?? '?'}${st && st !== 'ok' && st !== 'cached' ? ' · ' + st : ''}`
@@ -4549,7 +4550,7 @@ async function strikes(node: string, lane: HTMLElement) {
   const row = $('strikes')
   row.hidden = false
   lane.querySelector('.strike-list')?.setAttribute('aria-pressed','true')
-  row.textContent = LANG === 'ko' ? '충돌 시점 확인 중…' : 'Reading impacts…'
+  row.textContent = '충돌 시점 확인 중…'
   const result = await api('/api/world-events?kind=strike&limit=96&node=' + encodeURIComponent(node))
   if (serial !== strikeRead) return
   if (result.status !== 200 || view.head.hash !== strikeHash || result.hash !== strikeHash ||
@@ -4559,7 +4560,7 @@ async function strikes(node: string, lane: HTMLElement) {
     return
   }
   const count = result.events.length
-  row.textContent = LANG === 'ko' ? '충돌 ' + count + ' / ' + result.total : 'Impacts ' + count + ' / ' + result.total
+  row.textContent = '충돌 ' + count + ' / ' + result.total
   for (const hit of result.events) {
     const tick = document.createElement('span')
     tick.className = 'hit-tick'
@@ -4665,8 +4666,8 @@ function paletteItems(): PaletteItem[] {
   for (const [id, n] of Object.entries(view?.content.nodes ?? {})) items.push({ id: `node:${id}`, group: '노드 고르기', label: n.label || id, hint: id, run: () => { select(id); drawGraph() } })
   items.push({ id: 'focus-mode', group: '보기', label: document.body.classList.contains('focus-mode') ? '옆 패널 펴기' : '집중 보기 (옆 패널 접기)', hint: '\\ 키', run: () => setFocusMode(!document.body.classList.contains('focus-mode')) })
   items.push(LANG === 'en'
-    ? { id: 'lang:ko', group: 'Language', label: '한국어', hint: 'Korean', run: () => setLang('ko') }
-    : { id: 'lang:en', group: '언어', label: 'English', hint: '영어로 보기', run: () => setLang('en') })
+    ? { id: 'lang:ko', group: 'Language', label: '한국어', hint: 'Korean', run: () => chooseLanguage('ko') }
+    : { id: 'lang:en', group: '언어', label: 'English', hint: '영어로 보기', run: () => chooseLanguage('en') })
   for (const h of document.querySelectorAll<HTMLElement>('.side h2')) items.push({ id: `go:${h.textContent}`, group: '보기', label: h.textContent ?? '', run: () => h.scrollIntoView({ block: 'start', behavior: 'smooth' }) })
   return items
 }
@@ -4739,13 +4740,30 @@ $('graph').addEventListener('keydown', e => {
 // the way back to the start page, when this work was opened from it
 void fetch('/api/home').then(r => r.json()).then((h: { url: string | null }) => {
   if (!h.url) return
-  const a = $('home') as HTMLAnchorElement; a.href = h.url; a.hidden = false
+  const a = $('home') as HTMLAnchorElement; a.href = h.url; updateLibraryLink(); a.hidden = false
 }).catch(() => { /* opened on its own: no start page */ })
+const language = $<HTMLSelectElement>('lang')
+language.value = LANG
+function updateLibraryLink() {
+  const home = $<HTMLAnchorElement>('home')
+  if (!home.hasAttribute('href')) return
+  const url = new URL(home.href)
+  url.searchParams.set('lang', LANG)
+  home.href = url.href
+}
+function chooseLanguage(lang: 'ko' | 'en') {
+  LANG = lang
+  setLang(lang)
+  language.value = lang
+  updateLibraryLink()
+  if (view) drawMarks(view.content.clock.duration_s)
+}
+language.onchange = () => chooseLanguage(language.value === 'en' ? 'en' : 'ko')
 function openDeskPalette() {
   const wasScreening = document.body.classList.contains('screening')
   openPalette(() => paletteItems().map(item => ({
     ...item, run: () => {
-      if (wasScreening && !['play', 'sound', 'cue', 'jump', 'next-step', 'prev-step', 'screen'].includes(item.id)) screening(false)
+      if (wasScreening && !item.id.startsWith("lang:") && !['play', 'sound', 'cue', 'jump', 'next-step', 'prev-step', 'screen'].includes(item.id)) screening(false)
       if (item.id.startsWith('act-')) ($('source-panel') as HTMLDetailsElement).open = true
       item.run()
     },

@@ -98,6 +98,7 @@ export function openPalette(collect: () => PaletteItem[]): void {
       if (off) li.setAttribute('aria-disabled', 'true')
       const g = document.createElement('span'); g.className = 'cmdk-group'; g.textContent = it.group
       const l = document.createElement('span'); l.className = 'cmdk-label'; l.textContent = it.label
+      if (it.id.startsWith('node:')) l.translate = false
       li.append(g, l)
       if (it.keys) { const k = document.createElement('kbd'); k.textContent = it.keys; li.append(k) }
       if (it.hint) { const h = document.createElement('span'); h.className = 'cmdk-hint'; h.textContent = it.hint; li.append(h) }
