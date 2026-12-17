@@ -2494,3 +2494,8 @@ The search is more reliable and three times faster without them, at a small cost
 ### V2-IMPL-143 (2026-12-17) — Tried and dropped: vectorized squared distances in the crowd step
 
 Laying the packed positions out as separate x, y, z arrays and computing each run's squared distances in a loop the compiler vectorizes did not help: `crowd_bench` on 1 thread went from 2652 to 2678 ms, with the same hash. The pair test is not where the time goes. It goes into the close pairs themselves (about 6.6 per point-step: square roots, a division, fixed-point conversion) and into the run lookups. The change was reverted.
+
+### V2-IMPL-144 (2026-12-17) — Pad rows can be removed one by one; a recording that wraps at once starts over
+
+- **Removing one row.** Each pad row has **빼기** (remove), which takes that one result off the pad (`POST /api/pad {remove}`); the result itself stays in the sweep log. This is how the person turns down one AI proposal without emptying the pad. Checked in real Chrome: the AI's row went and the two rows of the person's own stayed.
+- **Recording.** If the playhead comes round less than a second after **연주 기록** is pressed, the take starts over from the top instead of ending with almost nothing. This was found by the check itself: a 0.1 s take with 3 regions, when the press landed just before the loop. Now a full 3.9 s pass is kept (32 regions).

@@ -1734,7 +1734,9 @@ function intentDraw() {
     const dist = document.createElement('span'); dist.className = 'quiet'; dist.textContent = d ? `차이 ${d.distance.toFixed(2)}${GOAL_FEATURES[k.reach.feature as GoalFeatureUI]?.unit ? ' ' + GOAL_FEATURES[k.reach.feature as GoalFeatureUI].unit : ''}` : ''
     r.oninput = () => { intent.w[i] = Number(r.value) / 100; o.textContent = `${r.value}%`; intentPaint(); intentLive(); intentFetch() }
     const name = document.createElement('span'); name.className = 'blend-name'; name.textContent = `${String.fromCharCode(65 + i)} ${k.label}${k.by && k.by !== 'human' ? ' · AI 제안' : ''}`
-    row.append(name, r, o, dist)
+    const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'ghost blend-remove'; rm.textContent = '빼기'; rm.title = '이 결과를 패드에서 뺍니다(결과 자체는 남습니다)'
+    rm.onclick = async ev => { ev.preventDefault(); await api('/api/pad', { remove: k.id }); await intentLoad() }
+    row.append(name, r, o, dist, rm)
     return row
   }))
   const pad = sec.querySelector('.blend-pad') as HTMLCanvasElement
@@ -1889,7 +1891,8 @@ function intentFetch() {
       if (!rec) return
       const t = t01 * dur
       // one pass: when the playhead comes round again, the performance ends there
-      if (rec.last >= 0 && t < rec.last - 0.05) { void recStop(); return }
+      // (a wrap right after pressing, before a second of performance, starts it over from the top instead)
+      if (rec.last >= 0 && t < rec.last - 0.05) { if (rec.path.length && rec.path[rec.path.length - 1]!.t - rec.path[0]!.t < 1) { rec.path = []; rec.last = -1 } else { void recStop(); return } }
       if (t > rec.last + 0.02) { rec.path.push({ t: Math.round(t * 1000) / 1000, w: intent.w.slice() }); rec.last = t }
     }, 100) }
     recBtn.setAttribute('aria-pressed', 'true'); recBtn.textContent = '기록 멈춤'

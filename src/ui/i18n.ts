@@ -279,6 +279,8 @@ const EN: Record<string, string> = {
   '의도 패드': 'Intention pad',
   '담아 둔 목표들을 섞습니다. 고리를 끌면 가까운 목표 쪽으로 섞이고, 점(A·B…)을 끌면 자리를 옮깁니다': 'Blends the kept goals. Drag the ring toward a goal to blend it in; drag a point (A, B…) to move it',
   '지금': 'Now',
+  '빼기': 'Remove',
+  '이 결과를 패드에서 뺍니다(결과 자체는 남습니다)': 'Takes this result off the pad (the result itself is kept)',
   '탐색 시험': 'Test the search',
   '시험 중…': 'Testing…',
   '시험하지 못했습니다': 'Could not test',

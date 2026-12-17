@@ -90,6 +90,10 @@ try:
         rows = pg.locator("#blend .blend-row").all_inner_texts()
         check("an agent's proposal lands on the person's pad, marked as the AI's", len(rows) == 3 and "AI 제안" in rows[2], {"rows": rows, "pad": [(e["label"], e["by"]) for e in added.get("pad", [])]})
         if shot: pg.locator("#blend").screenshot(path=shot)
+        # the person takes the AI's proposal off the pad (one row), the rest stays
+        pg.locator("#blend .blend-row", has_text="AI 제안").locator(".blend-remove").click(); pg.wait_for_timeout(1500)
+        left = pg.locator("#blend .blend-row").all_inner_texts()
+        check("the person can take one proposal off the pad", len(left) == 2 and not any("AI 제안" in t for t in left), left)
         # a performance kept as automation: while the sound plays, the ring goes A → B; it ends when the playhead comes
         # round (one pass) or on stop, and is kept over time
         r0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")

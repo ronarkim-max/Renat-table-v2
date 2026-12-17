@@ -442,3 +442,4 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 body.previewing #lanes { outline: 2px dashed color-mix(in oklch, var(--color-human) 70%, transparent); outline-offset: 4px; border-radius: var(--size-radius-sm); }
 body.previewing #render-info { color: var(--color-human); }
 .goal-bar .goal-selfcheck { flex-basis: 100%; font-size: var(--size-text-sm); }
+.blend-row .blend-remove { height: 22px; padding: 0 8px; font-size: var(--size-text-xs); }
