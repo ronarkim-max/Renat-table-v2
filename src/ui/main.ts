@@ -13,6 +13,7 @@ import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
 import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
+import { scaleOf } from '../core/reach.ts'
 import { openPalette, buttonsAsItems, type PaletteItem } from './palette.ts'
 import { startLang, setLang } from './i18n.ts'
 const LANG = startLang()   // Korean by default; English on the person's choice (V2-IMPL-108)
@@ -1506,14 +1507,14 @@ function goalStart(el: HTMLElement) {
   if (goalLane && goalLane !== el) goalEnd(goalLane)
   const w = (el as any).__data
   if ((el as any).__goal) { goalEnd(el); return }
-  const audio = view && render ? (render.nodes[w.node]?.outputs[w.port] as any)?.length === Math.round(view.content.clock.duration_s * (view.content.clock.audio_hz ?? 48000)) : false
-  const feature: GoalFeatureUI = audio ? 'level' : 'value'
+  const isSound = view && render ? (render.nodes[w.node]?.outputs[w.port] as any)?.length === Math.round(view.content.clock.duration_s * (view.content.clock.audio_hz ?? 48000)) : false
+  const feature: GoalFeatureUI = isSound ? 'level' : 'value'
   const [lo, hi] = goalRange(el, feature)
   ;(el as any).__goal = { feature, pts: [], segs: 2, lo, hi } as GoalState
   goalLane = el; el.classList.add('goal')
   const bar = document.createElement('div'); bar.className = 'goal-bar'
   const sel = document.createElement('select'); sel.setAttribute('aria-label', '무엇의 목표인지')
-  for (const [k, v] of Object.entries(GOAL_FEATURES)) { if (k === 'value' && audio) continue; const o = document.createElement('option'); o.value = k; o.textContent = v.label; o.selected = k === feature; sel.append(o) }
+  for (const [k, v] of Object.entries(GOAL_FEATURES)) { if (k === 'value' && isSound) continue; const o = document.createElement('option'); o.value = k; o.textContent = v.label; o.selected = k === feature; sel.append(o) }
   sel.onchange = () => { const gs = (el as any).__goal as GoalState; gs.feature = sel.value as GoalFeatureUI; [gs.lo, gs.hi] = goalRange(el, gs.feature); gs.pts = []; gs.result = undefined; paintLane(el); say() }
   const segs = document.createElement('select'); segs.setAttribute('aria-label', '시간에 따른 변화')
   for (const [v, t] of [['0', '값만 (시간에 따라 바꾸지 않음)'], ['1', '시간에 따라 한 번 바뀜'], ['2', '두 구간'], ['4', '네 구간']] as const) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = v === '2'; segs.append(o) }
@@ -1545,6 +1546,16 @@ function goalStart(el: HTMLElement) {
     let timer = 0
     range.oninput = () => {
       const tt = Number(range.value) / 100; pct.textContent = `${range.value}%`
+      // while this morph is heard, its constant live values move on the audio thread at once (no new plan): the
+      // same interpolation as the host's (reachMorph), so what is heard is continuous as the hand moves
+      if (audio && hearingVersion?.id === `${id}/m`) for (const op of gs.result.candidates[1].ops as Op[]) {
+        if (op.op !== 'setParam' || typeof op.value !== 'number') continue
+        const p = r.params.find((x: any) => x.node === op.node && x.param === op.param), c = view?.surfaces[op.node]?.controls.find(x => x.id === op.param)
+        if (!p || !c || c.update !== 'live' || view?.surfaces[op.node]?.module.runtime !== 'native') continue
+        const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from)
+        const v = sc.from01(Math.min(1, Math.max(0, u0 + Math.max(-1, Math.min(2, tt)) * (sc.to01(op.value) - u0))))
+        audio.node.port.postMessage({ type: 'param', node: op.node, id: op.param, value: usedValue(op.node, c, v) })
+      }
       clearTimeout(timer)
       timer = window.setTimeout(async () => {
         const m = await api(`/api/reach/${encodeURIComponent(id)}/morph?t=${tt}`)

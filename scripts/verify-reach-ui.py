@@ -16,7 +16,7 @@ repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and not sys.argv[1].star
 chrome = sys.argv[sys.argv.index("--chrome") + 1] if "--chrome" in sys.argv else "/usr/bin/google-chrome"
 shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 ACT = '''title "Reach"
-clock rate=100 duration=4 audio=16000
+clock rate=100 duration=4 audio=48000
 lfo = oscillator(freq=1.5, amp=0.3, offset=0.5) @control
 voice = faust(code="import(\\"stdfaust.lib\\");\\nv = hslider(\\"level\\",0.5,0,1,0.0001) : si.smooth(0.99);\\nprocess = os.osc(220) * v * v * 0.5;")
 spk = audio_out(gain=0.5)
@@ -32,8 +32,10 @@ checks = []
 def check(name, ok, detail=None): checks.append({"name": name, "ok": bool(ok), **({"detail": detail} if detail is not None else {})})
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
-        pg = b.new_page(viewport={"width": 1500, "height": 1000}); pg.goto(url); pg.wait_for_selector("#graph g.gnode", timeout=20000); pg.wait_for_timeout(1500)
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+        pg = b.new_page(viewport={"width": 1500, "height": 1000})
+        pg.add_init_script("(() => { window.__msgs = []; const o = MessagePort.prototype.postMessage; MessagePort.prototype.postMessage = function (m, ...r) { try { if (m && m.type) window.__msgs.push(m.type === 'param' ? `param:${m.node}.${m.id}=${m.value}` : m.type) } catch {} ; return o.call(this, m, ...r) } })()")
+        pg.goto(url); pg.wait_for_selector("#graph g.gnode", timeout=20000); pg.wait_for_timeout(1500)
         lane = pg.locator('#lanes .lane[data-key="voice:out1"]')
         lane.locator(".goal-toggle").click(); pg.wait_for_timeout(300)
         check("the lane offers a goal, as level for a sound", lane.locator(".goal-bar select").first.input_value() == "level")
@@ -69,6 +71,22 @@ try:
         check("applying (at 60%) makes one edit, by the person", w["head"]["revision"] == rev0 + 1 and w["history"]["undo"][-1].get("origin") == "human" and "60%" in w["history"]["undo"][-1].get("label", ""), w["history"]["undo"][-1])
         pg.click("#undo"); pg.wait_for_timeout(1200)
         check("one undo takes it back", pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision") == rev0 + 2)
+        # heard while dragging (constant values: 값만): the found live values move on the audio thread at once
+        lane = pg.locator('#lanes .lane[data-key="voice:out1"]')
+        if not lane.locator(".goal-bar").count(): lane.locator(".goal-toggle").click(); pg.wait_for_timeout(300)
+        lane.locator(".goal-bar select").nth(1).select_option("0")
+        cb = lane.locator("canvas").bounding_box()
+        pg.mouse.move(cb["x"] + 8, y(-30)); pg.mouse.down()
+        for i in range(1, 21): pg.mouse.move(cb["x"] + 8 + (cb["width"] - 16) * i / 20, y(-30))
+        pg.mouse.up(); lane.locator(".goal-go").click()
+        pg.wait_for_function("() => !!document.querySelector('#lanes .lane[data-key=\"voice:out1\"] .goal-acts button')", timeout=120000)
+        pg.click("#sound"); pg.wait_for_function("window.__msgs.includes('plan')", timeout=15000)
+        lane.locator(".goal-acts button", has_text="듣기").click(); pg.wait_for_timeout(2000)
+        hearing = pg.locator("#version-off").inner_text()
+        pg.evaluate("window.__msgs = []")
+        lane.locator(".goal-amount input").evaluate("e => { for (const v of [70, 75, 80]) { e.value = String(v); e.dispatchEvent(new Event('input')) } }")
+        sent = pg.evaluate("window.__msgs.filter(m => m.startsWith('param:lfo.'))")
+        check("dragging while hearing moves the found values on the audio thread at once (3 positions)", len(sent) >= 3, {"hearing": hearing, "sent": sent[:6], "ops": pg.evaluate("async () => (await (await fetch('/api/sweeps')).json()).filter(s => s.kind === 'reach').pop().candidates[1].ops")})
         b.close()
 finally:
     srv.terminate()
