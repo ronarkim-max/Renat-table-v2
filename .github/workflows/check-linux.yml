@@ -1,0 +1,71 @@
+# Table V2 Linux 자동 체크 (초안). `npm run check`의 앞부분(typecheck, UI 빌드, Rust 빌드, 시험)과 같은 순서.
+# 트리거는 PR과 수동 실행만. 브랜치 push마다 돌지 않는다 (개발팀 푸시에 알림을 만들지 않기 위해).
+# Windows는 Linux의 실제 실행 시간을 본 뒤에 별도 job으로 추가한다.
+name: check-linux
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"   # package.json engines: >=22.18
+          cache: npm
+
+      - name: "Python 시험 도구 (시스템 python3 하나만 사용; 모듈 격리가 chroot 안의 /usr/bin/python3를 씀)"
+        run: sudo /usr/bin/python3 -m pip install --break-system-packages pytest numpy jsonschema
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: OS 격리(unshare) 허용 확인 (Table의 모듈 격리가 쓴다; Ubuntu 24.04 러너는 기본 제한)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare --user --map-root-user --net --pid --mount --fork --kill-child true && echo "unshare ok"
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build:ui
+      - run: npm run build:rust
+      - run: npm test
+
+  # Windows는 정보용(실패해도 PR을 막지 않는다). 모듈 격리는 WSL2가 필요하고 러너에는 없으므로
+  # 격리가 필요한 시험은 실패할 수 있다. 첫 실행에서 어떤 시험이 왜 실패하는지 본 뒤 범위를 정한다.
+  check-windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build:ui
+      - run: npm run build:rust
+      - run: node --test --test-concurrency=1 "test/**/*.test.ts"
