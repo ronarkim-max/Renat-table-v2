@@ -2253,3 +2253,16 @@ The decimal constants written in a node's laws and code are now searchable dimen
   - Struck Pile, the gravity constant of the pile's motion law named as the only dimension, goal: the pile's centre falling slowly from 0.6 to 0.0 over 4 s. Distance 0.435 → 0.079 in 9 tries, 14 s. The law found is `vec3(s1 * 2.0, 0.0, -0.400298)`.
   - Level goal in the page with auto-selection: the Faust voice's constants (the slider default and the smoothing pole) were among the 6 kept. Distance 13.4 → 1.1 dB. It took 8.4 s instead of 2.6 s, because changing Faust code recompiles it.
 - **Why it matters.** A drawn outcome now reaches into the laws themselves, not only into the knobs a module declares. This is the first step from "set the law by hand" to "the law's constants are found from what the person wants to see or hear". Structure (the form of the law) stays with RENAT AI's law invention, and Table tunes the constants of whatever law is present.
+
+### V2-IMPL-127 (2026-12-17) — A goal taken from another lane: one medium follows another
+
+The goal of a reach can now come from another output instead of a drawing. `goal_from: {node, port, feature?, offset?, from_s?, to_s?}` measures that output's feature at 48 times, which becomes the goal, with `offset` added (for example +12 semitones for an octave up). In the goal bar, the **그려서** select lists the other signal lanes as "… 따라가기". The followed goal is drawn dashed on the target lane, at its own scale of at least an octave or 12 dB.
+
+This turns a recorded gesture into an instruction: a hummed or sung take's pitch contour for any instrument, a sound's level for a motion's height, a sensor's value for a sound's brightness. The person performs the shape once, in whatever medium is natural, and Table finds the values and ramps that make the other medium follow it. The person keeps the decision: listen, take part of the way, apply.
+
+- **Measured.**
+  - A saw synth following a voice gliding 330 ± 120 Hz (stand-in for a hum), 4 ramp segments: 9.32 → 1.40 semitones RMS, in about 410 tries and 6 s.
+  - The same an octave up (`offset: 12`): 20.6 → 2.85 semitones.
+  - With constant values only: 9.32 → 4.64, because a glide needs ramps.
+  - Real Chrome (`verify-follow-ui.py`): the hum lane is offered, the distance falls to 1.40, and 48 goal points are drawn on the synth's lane. Screenshot: `docs/images/09-follow-lane.png`.
+- **Limit.** The followed output is measured once, from the current work. If it depends on the values being searched, the goal does not move with them.

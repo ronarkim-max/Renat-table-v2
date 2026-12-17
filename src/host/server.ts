@@ -657,7 +657,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const job = reaching
         try {
           const r = await session.reach({ output: b.output ?? {}, feature: b.feature, goal: Array.isArray(b.goal) ? b.goal : [], ...(Array.isArray(b.params) ? { params: b.params } : {}),
-            ...(b.over_time !== undefined ? { over_time: Number(b.over_time) } : {}), ...(b.budget !== undefined ? { budget: Number(b.budget) } : {}), ...(b.seed !== undefined ? { seed: Number(b.seed) } : {}) },
+            ...(b.over_time !== undefined ? { over_time: Number(b.over_time) } : {}), ...(b.budget !== undefined ? { budget: Number(b.budget) } : {}), ...(b.seed !== undefined ? { seed: Number(b.seed) } : {}), ...(b.goal_from && typeof b.goal_from === 'object' ? { goal_from: b.goal_from } : {}) },
             originOf(b.origin), st => send('reach', st), () => job.stop)
           return json(r.ok ? 200 : 409, r)
         } finally { reaching = null }

@@ -118,6 +118,8 @@ export interface Sweep {
 export interface ReachSpec {
   output: { node: string; port?: string }; feature: GoalFeature; goal: [number, number][]
   params?: { node: string; param: string; literal?: number }[]; over_time?: number; budget?: number; seed?: number
+  /** the goal taken from another output instead of drawn: its feature (the same by default) at 48 times, plus `offset` (V2-IMPL-127) */
+  goal_from?: { node: string; port?: string; feature?: GoalFeature; offset?: number; from_s?: number; to_s?: number }
 }
 export interface ReachInfo {
   feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean; literal?: number }[]
@@ -1538,7 +1540,25 @@ export class Session extends EventEmitter {
     if (!out) return { ok: false, code: 'unknown-node', message: `no node ${spec.output?.node}` }
     if (!(['value', 'level', 'pitch', 'brightness'] as const).includes(spec.feature)) return { ok: false, code: 'invalid-command', message: 'feature is value, level, pitch or brightness' }
     const d = content.clock.duration_s
-    const goal = (spec.goal ?? []).map(p => [Number(p[0]), Number(p[1])] as [number, number]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] >= 0 && p[0] <= d).slice(0, 64)
+    let given = spec.goal ?? []
+    if (spec.goal_from) {
+      // another output as the goal (a hummed take's pitch for a synth, a sound's level for a motion): measured once
+      const gf = spec.goal_from, src = content.nodes[gf.node]
+      if (!src) return { ok: false, code: 'unknown-node', message: `no node ${gf.node}` }
+      const fsrc = gf.feature ?? spec.feature
+      let r: RenderResult
+      try { r = await this.measuredRender(content, src.id) } catch (e) { return { ok: false, code: 'render-failed', message: (e as Error).message } }
+      const res = r.nodes[src.id], port = gf.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+      const v = res?.outputs[port]
+      if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: res?.error ?? `${src.id} gives no signal` }
+      const a = Math.max(0, Number(gf.from_s ?? 0)), b = Math.min(d, Number(gf.to_s ?? d)), off = Number(gf.offset ?? 0)
+      given = Array.from({ length: 48 }, (_, i) => a + ((b - a) * (i + 0.5)) / 48).flatMap(t => {
+        const f = featureAt(v, v.length / d, t, fsrc, (vv, rr, s0, n) => pitchAt(vv, rr, s0, n)?.hz ?? null, centroidHz)
+        return f === null || !Number.isFinite(f) ? [] : [[t, f + off] as [number, number]]
+      })
+      if (given.length < 2) return { ok: false, code: 'nothing-to-do', message: `${src.id} gives no ${fsrc} to follow (silent, or no pitch)` }
+    }
+    const goal = given.map(p => [Number(p[0]), Number(p[1])] as [number, number]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] >= 0 && p[0] <= d).slice(0, 64)
     if (goal.length < 2) return { ok: false, code: 'invalid-command', message: 'a goal takes at least 2 points (time in s, value) within the work' }
     const K = Math.max(0, Math.min(6, Math.round(Number(spec.over_time ?? 0))))
     // the values to search: given, or the numeric, unprotected values with a range of every node the output depends on

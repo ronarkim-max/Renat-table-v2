@@ -1490,7 +1490,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
 
 // ------------------------------------------------- reaching a drawn goal (V2-IMPL-121)
 type GoalFeatureUI = 'value' | 'level' | 'pitch' | 'brightness'
-interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
+interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; follow?: { node: string; port: string }; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
 const GOAL_FEATURES: Record<GoalFeatureUI, { label: string; unit: string; range?: [number, number] }> = {
   value: { label: '값', unit: '' }, level: { label: '크기', unit: 'dB', range: [-60, 0] },
   pitch: { label: '음높이', unit: '반음', range: [12, 96] }, brightness: { label: '밝기', unit: '반음', range: [24, 120] },
@@ -1516,9 +1516,19 @@ function goalStart(el: HTMLElement) {
   const sel = document.createElement('select'); sel.setAttribute('aria-label', '무엇의 목표인지')
   for (const [k, v] of Object.entries(GOAL_FEATURES)) { if (k === 'value' && isSound) continue; const o = document.createElement('option'); o.value = k; o.textContent = v.label; o.selected = k === feature; sel.append(o) }
   sel.onchange = () => { const gs = (el as any).__goal as GoalState; gs.feature = sel.value as GoalFeatureUI; [gs.lo, gs.hi] = goalRange(el, gs.feature); gs.pts = []; gs.result = undefined; paintLane(el); say() }
-  const segs = document.createElement('select'); segs.setAttribute('aria-label', '시간에 따른 변화')
+  const segs = document.createElement('select'); segs.className = 'goal-segs'; segs.setAttribute('aria-label', '시간에 따른 변화')
   for (const [v, t] of [['0', '값만 (시간에 따라 바꾸지 않음)'], ['1', '시간에 따라 한 번 바뀜'], ['2', '두 구간'], ['4', '네 구간']] as const) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = v === '2'; segs.append(o) }
   segs.onchange = () => { ((el as any).__goal as GoalState).segs = Number(segs.value) }
+  // the goal from another lane instead of drawn (V2-IMPL-127): a hummed take's pitch, a sound's level for a motion
+  const follow = document.createElement('select'); follow.className = 'goal-follow'; follow.setAttribute('aria-label', '목표를 어디서')
+  { const o = document.createElement('option'); o.value = ''; o.textContent = '그려서'; follow.append(o) }
+  for (const other of document.querySelectorAll<HTMLElement>('#lanes .lane')) {
+    const od = (other as any).__data
+    if (other === el || od?.out?.kind !== 'signal') continue
+    const o = document.createElement('option'); o.value = JSON.stringify({ node: od.node, port: od.port })
+    o.textContent = `${view?.content.nodes[od.node]?.label ?? od.node} ${od.port} 따라가기`; follow.append(o)
+  }
+  follow.onchange = () => { const gs = (el as any).__goal as GoalState; gs.follow = follow.value ? JSON.parse(follow.value) : undefined; gs.pts = []; gs.result = undefined; gs.morph = undefined; paintLane(el); say() }
   const go = document.createElement('button'); go.type = 'button'; go.className = 'goal-go'; go.textContent = '찾기'
   const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'ghost'; clear.textContent = '지우기'
   clear.onclick = () => { const gs = (el as any).__goal as GoalState; gs.pts = []; gs.result = undefined; paintLane(el); say() }
@@ -1530,7 +1540,7 @@ function goalStart(el: HTMLElement) {
     acts.replaceChildren()
     if (gs.running) { info.textContent = gs.progress ?? '찾는 중…'; go.textContent = '멈춤'; return }
     go.textContent = '찾기'
-    if (!gs.result) { info.textContent = gs.pts.length < 2 ? '이 줄 위에 원하는 모양을 그리세요' : `점 ${gs.pts.length}개 · 찾기를 누르세요`; return }
+    if (!gs.result) { info.textContent = gs.follow ? '고른 줄을 따라가도록 찾기를 누르세요' : gs.pts.length < 2 ? '이 줄 위에 원하는 모양을 그리세요' : `점 ${gs.pts.length}개 · 찾기를 누르세요`; return }
     const r = gs.result.reach, u = GOAL_FEATURES[gs.feature].unit
     const now = gs.morph && gs.morph.t !== 1 ? gs.morph.distance : r.distance
     info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}${p.literal !== undefined ? ` 상수 ${p.from}` : ''}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
@@ -1579,7 +1589,7 @@ function goalStart(el: HTMLElement) {
   go.onclick = async () => {
     const gs = (el as any).__goal as GoalState
     if (gs.running) { void api('/api/reach/stop', {}); return }
-    if (gs.pts.length < 2) { toast('먼저 줄 위에 목표를 그리세요'); return }
+    if (!gs.follow && gs.pts.length < 2) { toast('먼저 줄 위에 목표를 그리세요'); return }
     const w = (el as any).__data
     // at most 48 goal points, spread over the drawing
     const step = Math.max(1, Math.floor(gs.pts.length / 48)), goal = gs.pts.filter((_, i) => i % step === 0)
@@ -1587,18 +1597,27 @@ function goalStart(el: HTMLElement) {
     const onStep = (ev: Event) => { const st = JSON.parse((ev as MessageEvent).data); gs.progress = `찾는 중 · 시도 ${st.evals}번 · 차이 ${Number(st.best).toFixed(2)}`; say() }
     es.addEventListener('reach', onStep)
     try {
-      const r = await api('/api/reach', { output: { node: w.node, port: w.port }, feature: gs.feature, goal, over_time: gs.segs })
-      if (r.ok) gs.result = r.sweep; else toast(refusal(r, '목표를 찾지 못했습니다'), true)
+      const r = await api('/api/reach', { output: { node: w.node, port: w.port }, feature: gs.feature, goal, over_time: gs.segs, ...(gs.follow ? { goal_from: gs.follow } : {}) })
+      if (r.ok) {
+        gs.result = r.sweep
+        if (gs.follow) {
+          // a followed goal is shown at its own scale (at least an octave / 12 dB tall), not the drawing range
+          gs.pts = r.sweep.reach.goal
+          const ys = [...gs.pts.map(p => p[1]), ...r.sweep.reach.measured_base, ...r.sweep.reach.measured_best].filter((v: any) => typeof v === 'number' && Number.isFinite(v)) as number[]
+          const lo = Math.min(...ys), hi = Math.max(...ys), mid = (lo + hi) / 2, half = Math.max(gs.feature === 'value' ? 1e-6 : 6, (hi - lo) / 2) * 1.15
+          gs.lo = mid - half; gs.hi = mid + half
+        }
+      } else toast(refusal(r, '목표를 찾지 못했습니다'), true)
     } finally { es.removeEventListener('reach', onStep); gs.running = false; say(); paintLane(el) }
   }
-  bar.append(sel, segs, go, clear, close, info, acts)
+  bar.append(sel, follow, segs, go, clear, close, info, acts)
   el.querySelector('header')!.after(bar)
   say()
   // drawing: press and drag on the lane draws the goal (time across, the feature up)
   const cv = el.querySelector('canvas')!
   const draw = (e: PointerEvent) => {
     const gs = (el as any).__goal as GoalState | undefined
-    if (!gs || gs.running || !view) return
+    if (!gs || gs.running || !view || gs.follow) return
     const r = cv.getBoundingClientRect(), d = view.content.clock.duration_s
     const t = Math.max(0, Math.min(d, x2u((e.clientX - r.left) / r.width) * d))
     const v = gs.hi - ((e.clientY - r.top) / r.height) * (gs.hi - gs.lo)

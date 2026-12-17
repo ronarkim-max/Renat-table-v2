@@ -74,7 +74,7 @@ try:
         # heard while dragging (constant values: 값만): the found live values move on the audio thread at once
         lane = pg.locator('#lanes .lane[data-key="voice:out1"]')
         if not lane.locator(".goal-bar").count(): lane.locator(".goal-toggle").click(); pg.wait_for_timeout(300)
-        lane.locator(".goal-bar select").nth(1).select_option("0")
+        lane.locator(".goal-segs").select_option("0")
         cb = lane.locator("canvas").bounding_box()
         pg.mouse.move(cb["x"] + 8, y(-30)); pg.mouse.down()
         for i in range(1, 21): pg.mouse.move(cb["x"] + 8 + (cb["width"] - 16) * i / 20, y(-30))
