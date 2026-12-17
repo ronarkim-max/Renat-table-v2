@@ -1489,7 +1489,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
 
 // ------------------------------------------------- reaching a drawn goal (V2-IMPL-121)
 type GoalFeatureUI = 'value' | 'level' | 'pitch' | 'brightness'
-interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; running?: boolean; progress?: string; result?: any; lo: number; hi: number }
+interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
 const GOAL_FEATURES: Record<GoalFeatureUI, { label: string; unit: string; range?: [number, number] }> = {
   value: { label: '값', unit: '' }, level: { label: '크기', unit: 'dB', range: [-60, 0] },
   pitch: { label: '음높이', unit: '반음', range: [12, 96] }, brightness: { label: '밝기', unit: '반음', range: [24, 120] },
@@ -1531,12 +1531,39 @@ function goalStart(el: HTMLElement) {
     go.textContent = '찾기'
     if (!gs.result) { info.textContent = gs.pts.length < 2 ? '이 줄 위에 원하는 모양을 그리세요' : `점 ${gs.pts.length}개 · 찾기를 누르세요`; return }
     const r = gs.result.reach, u = GOAL_FEATURES[gs.feature].unit
-    info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${r.distance.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
+    const now = gs.morph && gs.morph.t !== 1 ? gs.morph.distance : r.distance
+    info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
+    // the goal made into a control (V2-IMPL-125): one slider takes every found value from the work as it was (0)
+    // to what was found (100%) and past it; the lane shows what that gives, listening follows it
+    const id = gs.result.id, t = gs.morph?.t ?? 1
+    const planUrl = (tt: number) => `/api/reach/${encodeURIComponent(id)}/morph-plan?t=${tt}`
+    const amt = document.createElement('label'); amt.className = 'goal-amount'
+    const range = document.createElement('input'); range.type = 'range'; range.min = '0'; range.max = '150'; range.step = '1'; range.value = String(Math.round(t * 100))
+    range.setAttribute('aria-label', '목표 쪽으로 얼마나')
+    const pct = document.createElement('output'); pct.textContent = `${Math.round(t * 100)}%`
+    amt.append('목표 쪽으로 ', range, pct)
+    let timer = 0
+    range.oninput = () => {
+      const tt = Number(range.value) / 100; pct.textContent = `${range.value}%`
+      clearTimeout(timer)
+      timer = window.setTimeout(async () => {
+        const m = await api(`/api/reach/${encodeURIComponent(id)}/morph?t=${tt}`)
+        if (!m.ok || !(el as any).__goal || gs.result?.id !== id) return
+        gs.morph = { t: tt, measured: m.measured, distance: m.distance, ops: m.ops }
+        paintLane(el)
+        info.textContent = info.textContent!.replace(/→ [\d.]+/, `→ ${m.distance.toFixed(2)}`)
+        if (hearingVersion?.id === `${id}/m`) listenAlternative(`${id}/m`, `목표 쪽으로 ${range.value}%`, planUrl(tt))
+      }, 120)
+    }
     const hear = document.createElement('button'); hear.type = 'button'; hear.textContent = '듣기'
-    hear.onclick = () => listenAlternative(`${gs.result.id}/1`, '목표에 맞춘 후보', `/api/sweeps/${encodeURIComponent(gs.result.id)}/1/realtime-plan`)
+    hear.onclick = () => listenAlternative(`${id}/m`, `목표 쪽으로 ${range.value}%`, planUrl(Number(range.value) / 100))
     const apply = document.createElement('button'); apply.type = 'button'; apply.className = 'primary'; apply.textContent = '적용'
-    apply.onclick = async () => { if (await commit(`목표에 맞춤: ${(el as any).__data.node}`, gs.result.candidates[1].ops)) { gs.result = undefined; gs.pts = []; goalEnd(el) } }
-    acts.append(hear, apply)
+    apply.onclick = async () => {
+      const tt = Number(range.value) / 100
+      const ops = gs.morph && gs.morph.t === tt ? gs.morph.ops : tt === 1 ? gs.result.candidates[1].ops : (await api(`/api/reach/${encodeURIComponent(id)}/morph?t=${tt}`)).ops
+      if (ops && await commit(`목표에 맞춤${tt === 1 ? '' : ` ${range.value}%`}: ${(el as any).__data.node}`, ops)) { gs.result = undefined; gs.morph = undefined; gs.pts = []; goalEnd(el) }
+    }
+    acts.append(amt, hear, apply)
   }
   go.onclick = async () => {
     const gs = (el as any).__goal as GoalState
@@ -1545,7 +1572,7 @@ function goalStart(el: HTMLElement) {
     const w = (el as any).__data
     // at most 48 goal points, spread over the drawing
     const step = Math.max(1, Math.floor(gs.pts.length / 48)), goal = gs.pts.filter((_, i) => i % step === 0)
-    gs.running = true; gs.progress = '찾는 중…'; gs.result = undefined; say()
+    gs.running = true; gs.progress = '찾는 중…'; gs.result = undefined; gs.morph = undefined; say()
     const onStep = (ev: Event) => { const st = JSON.parse((ev as MessageEvent).data); gs.progress = `찾는 중 · 시도 ${st.evals}번 · 차이 ${Number(st.best).toFixed(2)}`; say() }
     es.addEventListener('reach', onStep)
     try {
@@ -1591,12 +1618,15 @@ function paintGoal(g: CanvasRenderingContext2D, gs: GoalState, W: number, H: num
     for (const [t, v] of pts) { if (v === null || !Number.isFinite(v)) { on = false; continue } const x = u2x(t / d, W); on ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); on = true }
     g.stroke(); g.restore()
   }
+  // the signal itself steps back while a goal is drawn over it: the goal and what is reached are what is read
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = withAlpha(css('--color-surface'), 0.62); g.fillRect(0, 0, g.canvas.width, g.canvas.height); g.restore()
   // the feature's grid: a quiet line at each 12 dB / octave
   if (gs.feature !== 'value') { const st = gs.feature === 'level' ? 12 : 12; for (let v = Math.ceil(gs.lo / st) * st; v <= gs.hi; v += st) line([[0, v], [d, v]], withAlpha(css('--color-line'), 0.6), [2, 4], 1) }
   if (gs.result?.reach) {
     const r = gs.result.reach
     line(r.goal.map((p: [number, number], i: number) => [p[0], r.measured_base[i]]), withAlpha(css('--color-text-tertiary'), 0.9), [], 1.5)
-    line(r.goal.map((p: [number, number], i: number) => [p[0], r.measured_best[i]]), css('--color-signal'), [], 2)
+    const now = gs.morph && gs.morph.t !== 1 ? gs.morph.measured : r.measured_best
+    line(r.goal.map((p: [number, number], i: number) => [p[0], now[i] ?? null]), css('--color-signal'), [], 2)
   }
   line(gs.pts, css('--color-human'), [5, 4], 2.5)
 }

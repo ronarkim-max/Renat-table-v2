@@ -423,3 +423,6 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 .goal-bar .goal-info { margin-left: 4px; }
 .goal-bar .goal-acts { display: inline-flex; gap: 6px; }
 .lane .goal-toggle { height: 22px; padding: 0 8px; font-size: var(--size-text-xs); margin-left: 8px; }
+.goal-bar .goal-amount { display: inline-flex; align-items: center; gap: 6px; }
+.goal-bar .goal-amount input { width: 140px; }
+.goal-bar .goal-amount output { min-width: 3.2em; font-variant-numeric: tabular-nums; }

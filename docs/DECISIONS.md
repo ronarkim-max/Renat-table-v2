@@ -2222,3 +2222,19 @@ Two changes to Reach (V2-IMPL-121), found by trying it on the Struck Pile, a wor
   - Struck Pile, goal on the pile's centre height (falling from 0.6 to 0.0 over 4 s), auto-selected values, budget 40: before, 0.435 → 0.435 (no change); now, 0.435 → 0.106 in 123 s on the container's 2 cores. With only the damping named: 0.435 → 0.060 in 9 tries, 8.8 s.
   - Level goal in the page (`verify-reach-ui.py`): 13.4 → 0.89 dB, where V2-IMPL-121 reached 3.3 dB, in about 390 tries and 1.4 s.
 - **Still open.** A value with a large effect but no single improving nudge, such as the pile's damping when other values move more, can be left out of the 6 kept values. Naming the values (`params`) is the way around this for now.
+
+### V2-IMPL-125 (2026-12-17) — The goal made into a control: one slider from the work to what was reached
+
+A reach result is no longer only "take it or leave it". Its **목표 쪽으로** slider (0–150%) moves every found value together: from where the work was (0%), to what was found (100%), and past it (extrapolation). Each value moves on the scale it was searched on (log for frequencies, offset log for small values) and is clamped to its range, and ramps keep their shape. This gives a control invented from the person's own drawn intention: one axis across all the values the goal needed, made for that goal and that work, not a fixed macro. HANDOFF's open item on a "meaning axis that ties several values together" is met here, from the outcome rather than declared in advance.
+
+- **Server.**
+  - `GET /api/reach/<id>/morph?t=` returns the ops, the output measured at the goal's times, and the distance.
+  - `GET /api/reach/<id>/morph-plan?t=` returns a realtime plan to listen to (`Session.reachMorph`, `contentForRealtime`).
+  - Nothing in the work changes until the person applies.
+- **Page.**
+  - Moving the slider redraws the reached curve for that amount and updates the distance in the info line.
+  - While that morph is being heard, listening follows the slider.
+  - **적용** commits the ops at the chosen amount as one human edit, labelled with the percentage.
+  - The waveform is dimmed under a goal, so the goal (dashed, human colour), the work as it was (grey) and the result (signal colour) can be read apart. Checked by screenshot (`docs/images/08-goal-reach.png`, GUIDE §5).
+- **Measured** (`verify-reach-ui.py`, real Chrome): distance 13.42 dB at 0% (the work), 10.09 dB at 50%, 0.89 dB at 100%. The plan at 50% is served. Applying at 60% gives one human edit labelled "60%", and one undo reverts it.
+- **Limit.** Listening while dragging re-fetches a plan per settled position (120 ms debounce), so it is not sample-continuous. Moving values live on the audio thread is only possible for constant, live, native values, and a result with ramps changes regions.

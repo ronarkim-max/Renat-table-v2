@@ -433,6 +433,16 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const plan = buildRtPlan(r.content, session.store.registry, r.render, true)
         return json(200, servePlan(plan))
       }
+      // a reach result part of the way (V2-IMPL-125): its ops and measure, or its realtime plan to listen to
+      const rm = req.method === 'GET' ? p.match(/^\/api\/reach\/([\w-]+)\/(morph|morph-plan)$/) : null
+      if (rm) {
+        const t = Number(url.searchParams.get('t') ?? '1')
+        const r = await session.reachMorph(rm[1]!, t, rm[2] === 'morph')
+        if (!r.ok) return json(r.code === 'not-found' ? 404 : 409, r)
+        if (rm[2] === 'morph') return json(200, { ok: true, t, ops: r.ops, measured: r.measured, distance: r.distance })
+        const rt = await session.contentForRealtime(r.content)
+        return json(200, servePlan(buildRtPlan(rt.content, session.store.registry, rt.render, true)))
+      }
       const cw = req.method === 'GET' ? p.match(/^\/api\/captures\/([\w-]+)\.wav$/) : null
       if (cw) {
         const c = session.captures().find(x => x.id === cw[1])

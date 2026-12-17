@@ -6,7 +6,7 @@ listened to, applied as one edit, and undone.
 Real Chrome, a small work: a slow swing (lfo) drives a voice's level (a Faust hslider, through k1); the speakers.
 The goal: from about -42 dB at the start rising to about -14 dB at the end of the voice's output.
 
-usage: verify-reach-ui.py [checkout] [--chrome PATH]   (checkout: this one by default)
+usage: verify-reach-ui.py [checkout] [--chrome PATH] [--shot lane.png]   (checkout: this one by default)
 """
 import json, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -14,6 +14,7 @@ from playwright.sync_api import sync_playwright
 
 repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else Path(__file__).resolve().parent.parent
 chrome = sys.argv[sys.argv.index("--chrome") + 1] if "--chrome" in sys.argv else "/usr/bin/google-chrome"
+shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 ACT = '''title "Reach"
 clock rate=100 duration=4 audio=16000
 lfo = oscillator(freq=1.5, amp=0.3, offset=0.5) @control
@@ -50,10 +51,22 @@ try:
         m = re.search(r"차이 ([\d.]+) → ([\d.]+)", info)
         base, best = (float(m.group(1)), float(m.group(2))) if m else (None, None)
         check("Table reaches the goal much closer than the work was (level, dB RMS over the goal)", m and best < base * 0.35 and best < 4, info)
+        # the goal as a control (V2-IMPL-125): 0% = the work as it was, 50% between, 100% = found
+        def amount(v):
+            lane.locator(".goal-amount input").evaluate("(e, v) => { e.value = String(v); e.dispatchEvent(new Event('input')) }", v)
+            pg.wait_for_timeout(900)
+            m2 = re.search(r"→ ([\d.]+)", lane.locator(".goal-info").inner_text()); return float(m2.group(1))
+        d0, d50, d100 = amount(0), amount(50), amount(100)
+        check("one slider takes all found values from the work (0%) to the found (100%)", abs(d0 - base) < 0.05 and abs(d100 - best) < 0.05 and best < d50 < base, {"0%": d0, "50%": d50, "100%": d100})
+        sid = pg.evaluate("async () => (await (await fetch('/api/sweeps')).json()).filter(s => s.kind === 'reach').pop().id")
+        plan = pg.evaluate("async id => { const r = await fetch(`/api/reach/${id}/morph-plan?t=0.5`); return r.status === 200 && !!(await r.json()).nodes }", sid)
+        check("part of the way can be listened to (a realtime plan)", plan)
+        amount(60)
+        if shot: lane.screenshot(path=shot)
         rev0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
         lane.locator(".goal-acts button.primary").click(); pg.wait_for_timeout(1500)
         w = pg.evaluate("async () => (await (await fetch('/api/work')).json())")
-        check("applying makes one edit, by the person", w["head"]["revision"] == rev0 + 1 and w["history"]["undo"][-1].get("origin") == "human", w["history"]["undo"][-1])
+        check("applying (at 60%) makes one edit, by the person", w["head"]["revision"] == rev0 + 1 and w["history"]["undo"][-1].get("origin") == "human" and "60%" in w["history"]["undo"][-1].get("label", ""), w["history"]["undo"][-1])
         pg.click("#undo"); pg.wait_for_timeout(1200)
         check("one undo takes it back", pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision") == rev0 + 2)
         b.close()

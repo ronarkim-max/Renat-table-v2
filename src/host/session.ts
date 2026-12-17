@@ -1471,12 +1471,47 @@ export class Session extends EventEmitter {
   }
 
   /** A sweep candidate's content (its base revision with the candidate's commands), rendered for the realtime plan: to listen to it. */
+  /** A work content (not the current one) rendered for listening: what its realtime plan needs. */
+  async contentForRealtime(content: WorkContent) {
+    return { content, render: await this.engine.render(content, { only: realtimeBatchNodes(content, this.store.registry), urgent: true }) }
+  }
   async sweepCandidateForRealtime(id: string, k: number) {
     const sw = this.sweeps().find(x => x.id === id), c = sw?.candidates[k]
     if (!sw || !c) return null
     let next
     try { next = applyOps(this.store.load(sw.base_hash), c.ops, this.store.registry, 'human').next } catch { return null } // its base revision is gone (recovered work) or no longer applies
     return { content: next, render: await this.engine.render(next, { only: realtimeBatchNodes(next, this.store.registry), urgent: true }) }
+  }
+  /**
+   * A reach result taken part of the way, or past it (V2-IMPL-125): every searched value moved by `t` from where the
+   * work was (0) to what was found (1), on the scale it was searched on (log for frequencies, offset log for small
+   * values), clamped to its range; ramps keep their shape. Nothing changes; the ops, when `measure`, with the output
+   * measured at the goal's times and the distance — a control made from the goal: one slider for all found values.
+   */
+  async reachMorph(id: string, t: number, measure = true): Promise<{ ok: true; ops: Op[]; measured?: (number | null)[]; distance?: number; content: WorkContent } | { ok: false; code: string; message: string }> {
+    const sw = this.sweeps().find(x => x.id === id)
+    if (!sw || sw.kind !== 'reach' || !sw.reach) return { ok: false, code: 'not-found', message: `no reach ${id}` }
+    if (!Number.isFinite(t)) return { ok: false, code: 'invalid-command', message: 't must be a number (0 = as it was, 1 = found)' }
+    const info = sw.reach, best = sw.candidates[1]!.ops, tt = Math.max(-1, Math.min(2, t))
+    const ops: Op[] = best.map(op => {
+      const p = info.params.find(x => x.node === (op as any).node && x.param === (op as any).param)
+      if (!p) return op
+      const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from)
+      const at = (v: number) => { const u = Math.min(1, Math.max(0, u0 + tt * (sc.to01(v) - u0))); return Number((Math.round(sc.from01(u) * 1e6) / 1e6).toPrecision(8)) }
+      if (op.op === 'setParam') return { ...op, value: at(Number(op.value)) } as Op
+      if (op.op === 'setRegions') return { ...op, regions: op.regions.map((r: any) => ({ ...r, amount: at(Number(r.amount)), ...(r.to !== undefined ? { to: at(Number(r.to)) } : {}) })) } as Op
+      return op
+    })
+    let next: WorkContent
+    try { next = applyOps(this.store.load(sw.base_hash), ops, this.store.registry, 'human').next } catch (e) { return { ok: false, code: 'stale', message: (e as Error).message } }
+    if (!measure) return { ok: true, ops, content: next }
+    const r = await this.measuredRender(next, sw.output.node)
+    const res = r.nodes[sw.output.node], port = sw.output.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+    const v = res?.outputs[port]
+    if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: res?.error ?? 'no signal' }
+    const rate = v.length / next.clock.duration_s
+    const measured = info.goal.map(([gt]) => featureAt(v, rate, gt, info.feature, (vv, rr, a, n) => pitchAt(vv, rr, a, n)?.hz ?? null, centroidHz))
+    return { ok: true, ops, measured, distance: goalDistance(info.goal, measured, FEATURE_UNIT[info.feature].miss), content: next }
   }
   /**
    * Reach a drawn goal (V2-IMPL-121): search values of the work (constant, or as ramps over `over_time` segments)

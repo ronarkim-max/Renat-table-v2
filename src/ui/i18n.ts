@@ -276,6 +276,8 @@ const EN: Record<string, string> = {
   '상태 보호됨': 'State protected',
   '해제': 'Release',
   // reaching a goal (V2-IMPL-121)
+  '목표 쪽으로 ': 'Toward the goal ',
+  '목표 쪽으로 얼마나': 'How far toward the goal',
   '목표': 'Goal',
   '이 출력이 시간에 따라 어떻게 되면 좋을지 그리면, 작품의 값을 찾아 그렇게 만듭니다(적용 전에 듣고 고를 수 있음)': 'Draw how this output should go over time; Table finds values of the work that make it so (listen and choose before applying)',
   '무엇의 목표인지': 'What the goal is of',
@@ -323,6 +325,7 @@ const PATTERNS: [RegExp, string][] = [
   [/^음량 (\S+) LUFS · 표본 사이 최댓값 (\S+) dBTP(.*)$/s, 'Loudness $1 LUFS · true peak $2 dBTP$3'],
   [/^바뀜: (.*)$/s, 'Changed: $1'],
   [/^점 (\d+)개 · 찾기를 누르세요$/, '$1 points · press Find'],
+  [/^목표 쪽으로 (\d+)% 듣는 중 · 지금 작품으로$/, 'Hearing $1% toward the goal · back to the work'],
   [/^찾는 중 · 시도 (\d+)번 · 차이 (.+)$/, 'Searching · $1 tries · off by $2'],
   [/^(\d+)행: (.*)$/s, 'Line $1: $2'],
   [/^작품: (.+)$/, 'Work: $1'],
