@@ -587,6 +587,12 @@ function drawStage() {
       el.querySelector('header')!.append(fb, form)
     }
     el.classList.toggle('failed', w.status.status === 'failed' || w.status.status === 'blocked')
+    if (w.out?.kind === 'signal' && !el.querySelector('.goal-toggle')) {
+      const gb = document.createElement('button'); gb.className = 'goal-toggle ghost'; gb.type = 'button'; gb.textContent = '목표'
+      gb.title = '이 출력이 시간에 따라 어떻게 되면 좋을지 그리면, 작품의 값을 찾아 그렇게 만듭니다(적용 전에 듣고 고를 수 있음)'
+      gb.onclick = ev => { ev.stopPropagation(); goalStart(el) }
+      el.querySelector('header')!.append(gb)
+    }
     el.querySelector('.why')!.textContent = w.status.error ? `${w.status.status === 'blocked' ? '대기' : '실패'}: ${w.status.error}${w.status.stale ? ' (이전 결과 표시 중)' : ''}` : ''
     ;(el as any).__data = w
     paintLane(el)
@@ -1481,6 +1487,119 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
     tone: ((t => (t === 'neutral' || t === 'aces' ? t : 'agx'))(surf?.controls.find(x => x.id === 'tone')?.value)) as 'agx' | 'neutral' | 'aces' }
 }
 
+// ------------------------------------------------- reaching a drawn goal (V2-IMPL-121)
+type GoalFeatureUI = 'value' | 'level' | 'pitch' | 'brightness'
+interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; running?: boolean; progress?: string; result?: any; lo: number; hi: number }
+const GOAL_FEATURES: Record<GoalFeatureUI, { label: string; unit: string; range?: [number, number] }> = {
+  value: { label: '값', unit: '' }, level: { label: '크기', unit: 'dB', range: [-60, 0] },
+  pitch: { label: '음높이', unit: '반음', range: [12, 96] }, brightness: { label: '밝기', unit: '반음', range: [24, 120] },
+}
+let goalLane: HTMLElement | null = null
+/** the lane's vertical range for a feature: the signal's own for values, fixed ranges for the others */
+function goalRange(el: HTMLElement, f: GoalFeatureUI): [number, number] {
+  if (GOAL_FEATURES[f].range) return GOAL_FEATURES[f].range!
+  const st = (el as any).__wave?.data as { min: number; max: number } | undefined
+  const lo = st?.min ?? 0, hi = st?.max ?? 1, pad = (hi - lo || 1) * 0.15
+  return [lo - pad, hi + pad]
+}
+function goalStart(el: HTMLElement) {
+  if (goalLane && goalLane !== el) goalEnd(goalLane)
+  const w = (el as any).__data
+  if ((el as any).__goal) { goalEnd(el); return }
+  const audio = view && render ? (render.nodes[w.node]?.outputs[w.port] as any)?.length === Math.round(view.content.clock.duration_s * (view.content.clock.audio_hz ?? 48000)) : false
+  const feature: GoalFeatureUI = audio ? 'level' : 'value'
+  const [lo, hi] = goalRange(el, feature)
+  ;(el as any).__goal = { feature, pts: [], segs: 2, lo, hi } as GoalState
+  goalLane = el; el.classList.add('goal')
+  const bar = document.createElement('div'); bar.className = 'goal-bar'
+  const sel = document.createElement('select'); sel.setAttribute('aria-label', '무엇의 목표인지')
+  for (const [k, v] of Object.entries(GOAL_FEATURES)) { if (k === 'value' && audio) continue; const o = document.createElement('option'); o.value = k; o.textContent = v.label; o.selected = k === feature; sel.append(o) }
+  sel.onchange = () => { const gs = (el as any).__goal as GoalState; gs.feature = sel.value as GoalFeatureUI; [gs.lo, gs.hi] = goalRange(el, gs.feature); gs.pts = []; gs.result = undefined; paintLane(el); say() }
+  const segs = document.createElement('select'); segs.setAttribute('aria-label', '시간에 따른 변화')
+  for (const [v, t] of [['0', '값만 (시간에 따라 바꾸지 않음)'], ['1', '시간에 따라 한 번 바뀜'], ['2', '두 구간'], ['4', '네 구간']] as const) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = v === '2'; segs.append(o) }
+  segs.onchange = () => { ((el as any).__goal as GoalState).segs = Number(segs.value) }
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'goal-go'; go.textContent = '찾기'
+  const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'ghost'; clear.textContent = '지우기'
+  clear.onclick = () => { const gs = (el as any).__goal as GoalState; gs.pts = []; gs.result = undefined; paintLane(el); say() }
+  const close = document.createElement('button'); close.type = 'button'; close.className = 'ghost'; close.textContent = '닫기'; close.onclick = () => goalEnd(el)
+  const info = document.createElement('span'); info.className = 'goal-info quiet'; info.setAttribute('aria-live', 'polite')
+  const acts = document.createElement('span'); acts.className = 'goal-acts'
+  const say = () => {
+    const gs = (el as any).__goal as GoalState
+    acts.replaceChildren()
+    if (gs.running) { info.textContent = gs.progress ?? '찾는 중…'; go.textContent = '멈춤'; return }
+    go.textContent = '찾기'
+    if (!gs.result) { info.textContent = gs.pts.length < 2 ? '이 줄 위에 원하는 모양을 그리세요' : `점 ${gs.pts.length}개 · 찾기를 누르세요`; return }
+    const r = gs.result.reach, u = GOAL_FEATURES[gs.feature].unit
+    info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${r.distance.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
+    const hear = document.createElement('button'); hear.type = 'button'; hear.textContent = '듣기'
+    hear.onclick = () => listenAlternative(`${gs.result.id}/1`, '목표에 맞춘 후보', `/api/sweeps/${encodeURIComponent(gs.result.id)}/1/realtime-plan`)
+    const apply = document.createElement('button'); apply.type = 'button'; apply.className = 'primary'; apply.textContent = '적용'
+    apply.onclick = async () => { if (await commit(`목표에 맞춤: ${(el as any).__data.node}`, gs.result.candidates[1].ops)) { gs.result = undefined; gs.pts = []; goalEnd(el) } }
+    acts.append(hear, apply)
+  }
+  go.onclick = async () => {
+    const gs = (el as any).__goal as GoalState
+    if (gs.running) { void api('/api/reach/stop', {}); return }
+    if (gs.pts.length < 2) { toast('먼저 줄 위에 목표를 그리세요'); return }
+    const w = (el as any).__data
+    // at most 48 goal points, spread over the drawing
+    const step = Math.max(1, Math.floor(gs.pts.length / 48)), goal = gs.pts.filter((_, i) => i % step === 0)
+    gs.running = true; gs.progress = '찾는 중…'; gs.result = undefined; say()
+    const onStep = (ev: Event) => { const st = JSON.parse((ev as MessageEvent).data); gs.progress = `찾는 중 · 시도 ${st.evals}번 · 차이 ${Number(st.best).toFixed(2)}`; say() }
+    es.addEventListener('reach', onStep)
+    try {
+      const r = await api('/api/reach', { output: { node: w.node, port: w.port }, feature: gs.feature, goal, over_time: gs.segs })
+      if (r.ok) gs.result = r.sweep; else toast(refusal(r, '목표를 찾지 못했습니다'), true)
+    } finally { es.removeEventListener('reach', onStep); gs.running = false; say(); paintLane(el) }
+  }
+  bar.append(sel, segs, go, clear, close, info, acts)
+  el.querySelector('header')!.after(bar)
+  say()
+  // drawing: press and drag on the lane draws the goal (time across, the feature up)
+  const cv = el.querySelector('canvas')!
+  const draw = (e: PointerEvent) => {
+    const gs = (el as any).__goal as GoalState | undefined
+    if (!gs || gs.running || !view) return
+    const r = cv.getBoundingClientRect(), d = view.content.clock.duration_s
+    const t = Math.max(0, Math.min(d, x2u((e.clientX - r.left) / r.width) * d))
+    const v = gs.hi - ((e.clientY - r.top) / r.height) * (gs.hi - gs.lo)
+    // a stroke replaces what was drawn under it (drawing again over a part redraws that part)
+    gs.pts = gs.pts.filter(p => Math.abs(p[0] - t) > d / 400).concat([[t, v]]).sort((a, b) => a[0] - b[0])
+    gs.result = undefined
+    paintLane(el); say()
+  }
+  const down = (e: PointerEvent) => { if (!(el as any).__goal || e.button !== 0) return; e.stopImmediatePropagation(); e.preventDefault(); cv.setPointerCapture(e.pointerId); draw(e); cv.addEventListener('pointermove', draw) }
+  const up = () => cv.removeEventListener('pointermove', draw)
+  cv.addEventListener('pointerdown', down, true); cv.addEventListener('pointerup', up)
+  ;(el as any).__goalOff = () => { cv.removeEventListener('pointerdown', down, true); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointermove', draw); bar.remove() }
+  paintLane(el)
+}
+function goalEnd(el: HTMLElement) {
+  ;(el as any).__goalOff?.(); delete (el as any).__goal; delete (el as any).__goalOff
+  el.classList.remove('goal'); if (goalLane === el) goalLane = null
+  paintLane(el)
+}
+function paintGoal(g: CanvasRenderingContext2D, gs: GoalState, W: number, H: number, _s: unknown) {
+  if (!view) return
+  const d = view.content.clock.duration_s
+  const y = (v: number) => H - ((v - gs.lo) / (gs.hi - gs.lo || 1)) * H
+  const line = (pts: [number, number | null][], color: string, dash: number[], width: number) => {
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); const dpr = window.devicePixelRatio || 1; g.scale(dpr, dpr)
+    g.strokeStyle = color; g.setLineDash(dash); g.lineWidth = width; g.beginPath()
+    let on = false
+    for (const [t, v] of pts) { if (v === null || !Number.isFinite(v)) { on = false; continue } const x = u2x(t / d, W); on ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); on = true }
+    g.stroke(); g.restore()
+  }
+  // the feature's grid: a quiet line at each 12 dB / octave
+  if (gs.feature !== 'value') { const st = gs.feature === 'level' ? 12 : 12; for (let v = Math.ceil(gs.lo / st) * st; v <= gs.hi; v += st) line([[0, v], [d, v]], withAlpha(css('--color-line'), 0.6), [2, 4], 1) }
+  if (gs.result?.reach) {
+    const r = gs.result.reach
+    line(r.goal.map((p: [number, number], i: number) => [p[0], r.measured_base[i]]), withAlpha(css('--color-text-tertiary'), 0.9), [], 1.5)
+    line(r.goal.map((p: [number, number], i: number) => [p[0], r.measured_best[i]]), css('--color-signal'), [], 2)
+  }
+  line(gs.pts, css('--color-human'), [5, 4], 2.5)
+}
 const laneOpen = new Map<string, boolean>()
 function paintLane(el: HTMLElement) {
   if (el.classList.contains('folded')) return   // (a folded lane draws nothing: no GPU work for what is not seen)
@@ -1583,6 +1702,9 @@ function paintLane(el: HTMLElement) {
       wave = { key, data: s, bmp }; (el as any).__wave = wave
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wave.bmp, 0, 0); g.restore()
+    // a drawn goal and what was reached (V2-IMPL-121)
+    const gl = (el as any).__goal as GoalState | undefined
+    if (gl) paintGoal(g, gl, W, H, s)
     // the repeated section, when on
     const lr = (loopOn || sweep) && view ? loopRange() : null
     if (lr) { const d = view!.content.clock.duration_s, x0 = u2x(lr[0] / d, W), x1 = u2x(lr[1] / d, W); g.fillStyle = withAlpha(css('--human'), 0.13); g.fillRect(x0, 0, x1 - x0, H) }

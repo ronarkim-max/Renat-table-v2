@@ -161,6 +161,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   }
   const clients = new Set<ServerResponse>()
   const send = (type: string, data: unknown) => { for (const c of clients) c.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }
+  let reaching: { stop: boolean } | null = null
   session.on('change', e => send('change', e))
   session.on('proposal', p => send('proposal', { ...p, manifest: undefined }))
   session.on('pending', p => send('pending', p))
@@ -639,6 +640,19 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         const r = await session.sweep({ node: String(b.node ?? ''), param: String(b.param ?? ''), values: Array.isArray(b.values) ? b.values : [], ...(b.param2 ? { ...(b.node2 ? { node2: String(b.node2) } : {}), param2: String(b.param2), values2: Array.isArray(b.values2) ? b.values2 : [] } : {}), ...(b.output ? { output: b.output } : {}), ...(b.from_s !== undefined ? { from_s: Number(b.from_s) } : {}), ...(b.to_s !== undefined ? { to_s: Number(b.to_s) } : {}) }, originOf(b.origin))
         return json(r.ok ? 200 : 409, r)
       }
+      if (p === '/api/reach') {
+        // reach a drawn goal (V2-IMPL-121): one at a time per host; progress as `reach` events; nothing changes
+        if (reaching) return json(409, { ok: false, code: 'busy', message: 'a reach is running; stop it first (POST /api/reach/stop)' })
+        reaching = { stop: false }
+        const job = reaching
+        try {
+          const r = await session.reach({ output: b.output ?? {}, feature: b.feature, goal: Array.isArray(b.goal) ? b.goal : [], ...(Array.isArray(b.params) ? { params: b.params } : {}),
+            ...(b.over_time !== undefined ? { over_time: Number(b.over_time) } : {}), ...(b.budget !== undefined ? { budget: Number(b.budget) } : {}), ...(b.seed !== undefined ? { seed: Number(b.seed) } : {}) },
+            originOf(b.origin), st => send('reach', st), () => job.stop)
+          return json(r.ok ? 200 : 409, r)
+        } finally { reaching = null }
+      }
+      if (p === '/api/reach/stop') { if (reaching) reaching.stop = true; return json(200, { ok: true, running: !!reaching }) }
       if (p === '/api/undo' || p === '/api/redo') {
         const origin = originOf(b.origin)
         if (b.expected !== undefined) {

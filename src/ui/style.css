@@ -415,3 +415,11 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 /* the selected node's lanes on the stage */
 .lane.sel > header .n b { color: var(--color-human); }
 .lane.sel canvas { box-shadow: inset 3px 0 0 var(--color-human); }
+/* reaching a drawn goal (V2-IMPL-121) */
+.lane.goal canvas { cursor: crosshair; outline: 1px dashed color-mix(in oklch, var(--color-human) 60%, transparent); outline-offset: 2px; }
+.goal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: var(--size-text-sm); }
+.goal-bar select { height: 26px; }
+.goal-bar button { height: 26px; padding: 0 10px; }
+.goal-bar .goal-info { margin-left: 4px; }
+.goal-bar .goal-acts { display: inline-flex; gap: 6px; }
+.lane .goal-toggle { height: 22px; padding: 0 8px; font-size: var(--size-text-xs); margin-left: 8px; }

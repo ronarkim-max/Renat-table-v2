@@ -120,7 +120,7 @@ export interface ReachSpec {
   params?: { node: string; param: string }[]; over_time?: number; budget?: number; seed?: number
 }
 export interface ReachInfo {
-  feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number }[]
+  feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean }[]
   over_time: number; evals: number; seconds: number; base_distance: number; distance: number; selection_renders: number
   measured_base: (number | null)[]; measured_best: (number | null)[]; history: ReachStep[]; stopped?: string
 }
@@ -1515,14 +1515,18 @@ export class Session extends EventEmitter {
       // a frequency is searched as it is heard: on a log scale, from 1 Hz up (a range from 0 would make it linear)
       if (ps.unit === 'Hz' && min <= 0 && max > 10) min = Math.min(1, max / 1000)
       if (!(max > min) || !Number.isFinite(cur)) continue
-      params.push({ node: w.node, param: w.param, min, max, from: Math.min(max, Math.max(min, cur)) })
+      params.push({ node: w.node, param: w.param, min, max, from: Math.min(max, Math.max(min, cur)), ...(ps.update && ps.update !== 'live' ? { fixed: true } : {}) })
     }
     if (!params.length) return { ok: false, code: 'nothing-to-do', message: 'no unprotected value to search (protected and pinned ones are left alone)' }
     let scales = params.map(p => scaleOf(p.min, p.max))
+    // a value that only changes on a restart (a phase, a size) takes one value; a live one takes K + 1 knots over time
+    const dimsOf = (p: ReachInfo['params'][number]) => (K && !p.fixed ? K + 1 : 1)
+    const offsetOf = (i: number) => params.slice(0, i).reduce((a, p) => a + dimsOf(p), 0)
     const opsOf = (x: number[]): Op[] => params.flatMap((p, i) => {
       const val = (u: number) => { const v = scales[i]!.from01(u); return Number((Math.round(v * 1e6) / 1e6).toPrecision(8)) }
-      if (!K) return [{ op: 'setParam', node: p.node, param: p.param, value: val(x[i]!) } as Op]
-      const knots = Array.from({ length: K + 1 }, (_, j) => val(x[i * (K + 1) + j]!))
+      const o = offsetOf(i)
+      if (dimsOf(p) === 1) return [{ op: 'setParam', node: p.node, param: p.param, value: val(x[o]!) } as Op]
+      const knots = Array.from({ length: K + 1 }, (_, j) => val(x[o + j]!))
       // a value searched on a log scale (a frequency) ramps exponentially, as it is heard; others linearly
       const exp = p.min > 0 && p.max / p.min > 100
       const regions = Array.from({ length: K }, (_, j) => ({ from_s: (d * j) / K, to_s: (d * (j + 1)) / K, mode: 'ramp' as const, amount: knots[j]!, to: knots[j + 1]!, ...(exp ? { curve: 'exp' as const } : {}) }))
@@ -1560,17 +1564,26 @@ export class Session extends EventEmitter {
       if (!keep.length) return { ok: false, code: 'nothing-to-do', message: `no searchable value changes ${spec.feature} of ${out.id} (tried ${params.length})` }
       params.splice(0, params.length, ...keep)
     }
-    if (params.length * (K + 1) > 24) return { ok: false, code: 'invalid-command', message: `too many dimensions (${params.length * (K + 1)} > 24): pick fewer values or fewer segments` }
+    const dims = params.reduce((a, p) => a + dimsOf(p), 0)
+    if (dims > 24) return { ok: false, code: 'invalid-command', message: `too many dimensions (${dims} > 24): pick fewer values or fewer segments` }
     scales = params.map(p => scaleOf(p.min, p.max))
-    const x0 = params.flatMap((p, i) => Array.from({ length: K ? K + 1 : 1 }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
+    const x0 = params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
     let stopped: string | undefined
     const f = async (x: number[]) => {
       try { return goalDistance(goal, await measure(applyOps(content, opsOf(x), this.store.registry, 'human').next), miss) }
       catch { return miss * 2 }
     }
-    const budget = Math.max(10, Math.min(400, Math.round(Number(spec.budget ?? 120))))
-    const res = await cmaes(f, x0, { budget, seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02,
-      onStep: st => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } } })
+    // not told how many tries: enough for the dimensions (about 40 + 35 per dimension)
+    const budget = Math.max(10, Math.min(400, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
+    const step = (st: ReachStep) => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } }
+    // a wide search with 70% of the tries, then a close one around the best with the rest (a restart with a small step)
+    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, onStep: step })
+    let res = wide
+    if (!stopped && wide.f > 0.02 && budget - wide.evals >= 8) {
+      const close = await cmaes(f, wide.x, { budget: budget - wide.evals, seed: (spec.seed ?? head.revision) + 1, sigma: 0.06, target: 0.02,
+        onStep: st => step({ ...st, evals: st.evals + wide.evals }) })
+      res = { x: close.f < wide.f ? close.x : wide.x, f: Math.min(close.f, wide.f), evals: wide.evals + close.evals, history: [...wide.history, ...close.history.map(h => ({ ...h, evals: h.evals + wide.evals }))] }
+    }
     const bestOps = opsOf(res.x)
     const measuredBest = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => goal.map(() => null))
     const info: ReachInfo = { feature: spec.feature, unit: FEATURE_UNIT[spec.feature].unit, goal, params, over_time: K, evals: res.evals, seconds: (Date.now() - t0) / 1000,

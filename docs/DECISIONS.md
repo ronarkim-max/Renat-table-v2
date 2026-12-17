@@ -2163,3 +2163,35 @@ Table's guide (`GET /api/views/guide`) was given to RENAT AI's model in its prom
 - **Effect.** Stated contract and design knowledge, plus measured observations, increased the share of views that work by hand. Every remaining failure was code the model wrote.
 - **One misreading** of "use Table's tokens" was seen several times: pages redefining them as themselves (`--color-text: var(--color-text)`), which empties the variable. The guide now says that the tokens are already defined in the frame and must not be redefined.
 - **Extraction.** The guide's skeleton ends without `</html>` (valid HTML), and the model followed it. The AI side's page extraction accepts that now (AI repository, `html_of`).
+
+### V2-IMPL-121 (2026-12-17) — Reach a drawn goal: draw how an output should go, Table finds the values
+
+A person draws, on a signal's lane, how it should go over time: its value, level (dB), pitch or brightness (semitones). Table searches the work's own values for a version whose output follows that drawing, then shows the result over the drawing. The person can listen to it and apply it as one edit of their own, or discard it. This is inverse design ("sound matching" in synthesizers, with Synplant's Genopatch as prior art). Table carries it out as a tool that works on any work, through any media chain, with no model.
+
+- **Solver.** CMA-ES (`src/core/reach.ts`), following Hansen's tutorial (arXiv:1604.00772) and purecma (BSD). It is gradient-free, works over the unit box, and is deterministic for a seed. It runs two passes: a wide one with 70% of the tries, then a close one around the best with the rest (sigma 0.06). If no budget is given, it gets 40 + 35 tries per dimension, up to 400.
+- **What is searched.**
+  - Values are searched nearest first, back from the output: numeric, not protected, node not pinned. Protected values and pinned nodes are never touched.
+  - Each candidate is nudged ±0.15 to measure its effect. The 6 that move the goal most are kept, from at most 16, with a cap of 24 dimensions.
+  - Frequencies are searched on a log scale and ramp exponentially.
+  - "Over time" (0–6 segments) searches ramp knots per value. A value that only changes on a restart (a phase, a size) takes one value. Before this fix, every try of such a value failed.
+- **Page.**
+  - A lane's **목표** button opens the goal bar. It holds the feature (sounds default to level), the segments, 찾기 / 멈춤 / 지우기 / 닫기, and progress through SSE `reach` events.
+  - Drawing on the canvas makes the goal; drawing over a part redraws that part.
+  - The overlay shows the goal dashed in the human colour, the work as it was in grey, and the reached curve in the signal colour.
+  - 듣기 plays candidate 1 of the stored sweep, 적용 commits its ops (origin human, one undo), and 버리기 discards it.
+  - `/api/reach` takes one search at a time (409 when busy) and needs a human header. `/api/reach/stop` stops it.
+- **Measured** (this container, 2 cores):
+  - Oscillator pitch ramp: 80 evaluations, 0.2 s, 0.25 semitones off.
+  - Level ramp from −42 to −14 dB on a Faust voice driven by an LFO (`verify-reach-ui.py`, real Chrome): 13.4 → 3.3 dB RMS off, about 390 tries in 1.3 s. Through the API with the same goal: 13.4 → 2.2 dB.
+  - The level goal on Struck Pile, through physics: no improvement in 19 evaluations at 5.7 s per render. Physics goals need the faster renders below, or the PC.
+- **Limits.**
+  - A goal that the work's values cannot reach stays unreached, and Table says by how much.
+  - A level goal can be met by a DC offset, which is correct by the measure but not musical.
+  - Structure (adding nodes) is not searched. That belongs to RENAT AI's open-ended evolution. Table supplies this parametric reach as a tool it can call.
+
+### V2-IMPL-122 (2026-12-17) — Motion: evaluations batched across points (Rust `renat-ir`)
+
+`Observer::step` (non-coupled) now steps point-major-to-step-major. For each step it calls `eval_batch` (V2-IMPL-66/68, bit-identical to `eval`) for acceleration and the solid distance. For points inside the solid it makes six batched evaluations at ±H for the gradient (`collide_at`, `collide_with`). The coupled path precomputes the neighbour term, acceleration, move, distance and gradient before the per-point closure.
+
+- Outputs are bit-identical (hashes `c4b1ec49b8c10745` with spacing, `f32649f35ac0636d` without). All Rust tests pass, and the main-tree check with the new engine passes (390).
+- Pile node without crowd: 1130 → 281 ms (4×). With crowd (spacing 0.25) it is still about 2.06 s, dominated by the neighbour pair loop, which is the next target.

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Reach a drawn goal, in the page (V2-IMPL-121): a person draws how loud a voice should be over time on its lane,
+presses 찾기, and Table finds values (and curves) of the work that make it so; the result is drawn over the goal,
+listened to, applied as one edit, and undone.
+
+Real Chrome, a small work: a slow swing (lfo) drives a voice's level (a Faust hslider, through k1); the speakers.
+The goal: from about -42 dB at the start rising to about -14 dB at the end of the voice's output.
+
+usage: verify-reach-ui.py [checkout] [--chrome PATH]   (checkout: this one by default)
+"""
+import json, re, subprocess, sys, tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else Path(__file__).resolve().parent.parent
+chrome = sys.argv[sys.argv.index("--chrome") + 1] if "--chrome" in sys.argv else "/usr/bin/google-chrome"
+ACT = '''title "Reach"
+clock rate=100 duration=4 audio=16000
+lfo = oscillator(freq=1.5, amp=0.3, offset=0.5) @control
+voice = faust(code="import(\\"stdfaust.lib\\");\\nv = hslider(\\"level\\",0.5,0,1,0.0001) : si.smooth(0.99);\\nprocess = os.osc(220) * v * v * 0.5;")
+spk = audio_out(gain=0.5)
+lfo.out -> voice.k1
+voice.out1 -> spk.left; voice.out1 -> spk.right
+'''
+d = Path(tempfile.mkdtemp(prefix="renat-reach-")); (d / "w.act").write_text(ACT)
+made = subprocess.run(["node", "scripts/act-to-work.ts", str(d / "w.act"), str(d / "w")], cwd=repo, capture_output=True, text=True)
+if made.returncode: print(made.stdout, made.stderr); sys.exit(1)
+srv = subprocess.Popen(["node", "src/host/server.ts", str(d / "w"), "--port", "0"], stdout=subprocess.PIPE, text=True, cwd=repo)
+url = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+checks = []
+def check(name, ok, detail=None): checks.append({"name": name, "ok": bool(ok), **({"detail": detail} if detail is not None else {})})
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 1000}); pg.goto(url); pg.wait_for_selector("#graph g.gnode", timeout=20000); pg.wait_for_timeout(1500)
+        lane = pg.locator('#lanes .lane[data-key="voice:out1"]')
+        lane.locator(".goal-toggle").click(); pg.wait_for_timeout(300)
+        check("the lane offers a goal, as level for a sound", lane.locator(".goal-bar select").first.input_value() == "level")
+        cb = lane.locator("canvas").bounding_box()
+        # level range on the lane: -60 dB (bottom) to 0 dB (top); draw from -42 dB to -14 dB, left to right
+        y = lambda db: cb["y"] + cb["height"] * (0 - db) / 60
+        pg.mouse.move(cb["x"] + 8, y(-42)); pg.mouse.down()
+        for i in range(1, 41): pg.mouse.move(cb["x"] + 8 + (cb["width"] - 16) * i / 40, y(-42 + 28 * i / 40))
+        pg.mouse.up(); pg.wait_for_timeout(300)
+        info = lane.locator(".goal-info").inner_text()
+        check("the drawn goal is taken", "점" in info, info)
+        lane.locator(".goal-go").click()
+        pg.wait_for_function("() => !!document.querySelector('#lanes .lane[data-key=\"voice:out1\"] .goal-acts button')", timeout=120000)
+        info = lane.locator(".goal-info").inner_text()
+        m = re.search(r"차이 ([\d.]+) → ([\d.]+)", info)
+        base, best = (float(m.group(1)), float(m.group(2))) if m else (None, None)
+        check("Table reaches the goal much closer than the work was (level, dB RMS over the goal)", m and best < base * 0.35 and best < 4, info)
+        rev0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
+        lane.locator(".goal-acts button.primary").click(); pg.wait_for_timeout(1500)
+        w = pg.evaluate("async () => (await (await fetch('/api/work')).json())")
+        check("applying makes one edit, by the person", w["head"]["revision"] == rev0 + 1 and w["history"]["undo"][-1].get("origin") == "human", w["history"]["undo"][-1])
+        pg.click("#undo"); pg.wait_for_timeout(1200)
+        check("one undo takes it back", pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision") == rev0 + 2)
+        b.close()
+finally:
+    srv.terminate()
+print(json.dumps({"passed": all(c["ok"] for c in checks), "checks": checks}, ensure_ascii=False, indent=1))
+sys.exit(0 if all(c["ok"] for c in checks) else 1)
