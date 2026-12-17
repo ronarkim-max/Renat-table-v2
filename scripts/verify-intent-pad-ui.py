@@ -50,10 +50,15 @@ try:
             pg.mouse.move(pad["x"] + pad["width"] * fx, pad["y"] + pad["height"] * (1 - fy)); pg.mouse.down(); pg.mouse.up(); pg.wait_for_timeout(1500)
             ts = pg.locator("#blend .blend-row span.quiet").all_inner_texts()
             return [float(re.search(r"차이 ([\d.]+)", t).group(1)) if "차이" in t else -1 for t in ts]
-        a_corner, b_corner, mid = at(2 / 3, 0.02), at(0.02, 2 / 3), at(1 / 3, 1 / 3)
-        check("toward A: close to A, far from B", a_corner[0] < 3 and a_corner[1] > 6, a_corner)
-        check("toward B: close to B, far from A", b_corner[1] < 3 and b_corner[0] > 6, b_corner)
+        a_corner, b_corner, mid = at(0.8, 0.22), at(0.22, 0.8), at(0.5, 0.5)
+        check("near A on the pad: close to A, far from B", a_corner[0] < a_corner[1] / 3, a_corner)
+        check("near B on the pad: close to B, far from A", b_corner[1] < b_corner[0] / 3, b_corner)
         check("between: between", mid[0] < b_corner[0] and mid[1] < a_corner[1], mid)
+        # arranging the pad: dragging B's point next to the ring makes the blend lean to B
+        bx, by = pad["x"] + pad["width"] * 0.15, pad["y"] + pad["height"] * (1 - 0.85)
+        pg.mouse.move(bx, by); pg.mouse.down(); pg.mouse.move(pad["x"] + pad["width"] * 0.56, pad["y"] + pad["height"] * 0.44, steps=6); pg.mouse.up(); pg.wait_for_timeout(1500)
+        moved = [float(re.search(r"차이 ([\d.]+)", t).group(1)) for t in pg.locator("#blend .blend-row span.quiet").all_inner_texts()]
+        check("moving B's point next to the ring leans the blend to B", moved[1] < mid[1] and moved[0] > mid[0], {"mid": mid, "after": moved})
         if shot: pg.locator("#blend").screenshot(path=shot)
         rev0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
         pg.locator("#blend .blend-apply").click(); pg.wait_for_timeout(1500)

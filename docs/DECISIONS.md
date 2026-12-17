@@ -2319,3 +2319,26 @@ Each reach result can be kept on an **의도 패드** (intention pad), up to 4. 
 
   Applying makes one human edit, and one undo reverts it.
 - **Fixed on the way.** The pad's first ids (`intent`) collided with the AI intent line's form and broke the page. They were renamed to `blend` and found by the page-error check before commit.
+
+### V2-IMPL-130 (2026-12-17) — The intention pad as a Metasurface: results placed on a plane, natural-neighbour blending
+
+The pad now works like Ross Bencina's *Metasurface* (NIME 2005), which places parameter snapshots on a plane and blends them by natural-neighbour (Sibson) interpolation. Table takes that idea and applies it to reach results instead of hand-saved snapshots.
+
+- **On the pad.**
+  - The work as it was is a point ("지금"), and each kept result is a point (A–D, placed at free corners).
+  - Dragging the ring gives each result its natural-neighbour weight at that position. The weights are computed discretely (`naturalNeighbour`, 48×48 raster, with a test): each raster cell nearer the ring than to its own site gives one unit to that site.
+  - Pressing within 10 px of a result's point moves that point, so the person lays out the pad for their own hand.
+  - The work's own point stays put.
+  - The quiet regions show where each point alone holds.
+- **Unchanged.** Blending (V2-IMPL-129), listening that follows the hand, applying as one human edit, and the per-result sliders, which still allow extrapolation up to 150%.
+- **Why natural neighbours rather than an XY square.** Any number of results (2–4) can share one surface. On a point, the blend is exactly that result. Between points it is smooth and local: a far point has no say. Moving points reshapes the control without any new search.
+- **Measured** (real Chrome, `verify-intent-pad-ui.py`):
+
+  | Ring position | Distance to A | Distance to B |
+  |---|---|---|
+  | Near A | 1.32 | 9.53 |
+  | Near B | 9.53 | 1.27 |
+  | Centre | 5.58 | 5.54 |
+
+  After B's point was dragged next to the ring: 10.07 and 1.54 (weights A 2%, B 85%). One edit, one undo.
+- Screenshot: `docs/images/11-intent-pad.png`.

@@ -13,7 +13,7 @@ import { hueTint, MeshRenderer, type FieldDraw } from './gpu.ts'
 import { StudioRenderer } from './studio.ts'
 import { TAP_HEADER, tapBufferSize, tapsAt, type RtPlan } from '../core/rtgraph.ts'
 import { applyOverride, motionFlagsOfPin } from '../core/contract.ts'
-import { scaleOf } from '../core/reach.ts'
+import { scaleOf, naturalNeighbour } from '../core/reach.ts'
 import { openPalette, buttonsAsItems, type PaletteItem } from './palette.ts'
 import { startLang, setLang } from './i18n.ts'
 const LANG = startLang()   // Korean by default; English on the person's choice (V2-IMPL-108)
@@ -1680,12 +1680,17 @@ function paintGoal(g: CanvasRenderingContext2D, gs: GoalState, W: number, H: num
 // Reach results kept side by side and blended: a control whose axes are the person's own intentions. Two results
 // make an XY pad (x: toward the first, y: toward the second); up to four have a weight each.
 interface Kept { id: string; label: string; base: string; reach: any; ops: Op[] }
-const intent: { kept: Kept[]; w: number[]; timer: number; last?: { ops: Op[]; goals: { id: string; distance: number }[] } } = { kept: [], w: [], timer: 0 }
+const intent: { kept: Kept[]; w: number[]; timer: number; last?: { ops: Op[]; goals: { id: string; distance: number }[] }; sites: [number, number][]; q: [number, number] } = { kept: [], w: [], timer: 0, sites: [[0.15, 0.15]], q: [0.15, 0.15] }
+// where each result sits on the pad (site 0 is the work as it was); new ones go to the free corners
+const SITE_SPOTS: [number, number][] = [[0.85, 0.15], [0.15, 0.85], [0.85, 0.85], [0.5, 0.92]]
+/** The weights at the pad's point: natural-neighbour coordinates among the sites (V2-IMPL-130). */
+function intentFromPad() { const nn = naturalNeighbour(intent.sites, intent.q, 48); intent.w = intent.kept.map((_, i) => Math.round(nn[i + 1]! * 1000) / 1000) }
 function intentKeep(k: Kept) {
   if (intent.kept.some(x => x.id === k.id)) { toast('이미 담겨 있습니다'); return }
   if (intent.kept.length && intent.kept[0]!.base !== k.base) { toast('다른 버전에서 찾은 결과와는 섞을 수 없습니다. 패드를 비우고 다시 담으세요', true); return }
   if (intent.kept.length >= 4) { toast('패드에는 넷까지 담깁니다'); return }
-  intent.kept.push(k); intent.w.push(intent.kept.length <= 2 ? 0.5 : 0)
+  intent.kept.push(k); intent.sites.push(SITE_SPOTS[intent.kept.length - 1]!)
+  if (intent.kept.length >= 2) { intent.q = [0.5, 0.5]; intentFromPad() } else intent.w = [1]
   intentDraw(); intentFetch()
 }
 function intentDraw() {
@@ -1704,21 +1709,36 @@ function intentDraw() {
     return row
   }))
   const pad = sec.querySelector('.blend-pad') as HTMLCanvasElement
-  pad.hidden = intent.kept.length !== 2
+  pad.hidden = intent.kept.length < 2
   intentPaint()
 }
 function intentPaint() {
   const pad = ($('blend') as HTMLElement).querySelector('.blend-pad') as HTMLCanvasElement
   if (pad.hidden) return
   const g = pad.getContext('2d')!, W = pad.width, H = pad.height
+  const X = (u: number) => u * W, Y = (v: number) => H - v * H
   g.clearRect(0, 0, W, H)
   g.fillStyle = css('--color-raised'); g.fillRect(0, 0, W, H)
-  g.strokeStyle = css('--color-line'); g.lineWidth = 1
-  for (const f of [0, 0.5, 1]) { g.beginPath(); g.moveTo(f * W * (2 / 3), 0); g.lineTo(f * W * (2 / 3), H); g.stroke(); g.beginPath(); g.moveTo(0, H - f * H * (2 / 3)); g.lineTo(W, H - f * H * (2 / 3)); g.stroke() }
-  g.fillStyle = css('--color-text-tertiary'); g.font = '11px sans-serif'
-  g.fillText('A →', W - 30, H - 6); g.fillText('B ↑', 4, 12)
-  const x = (intent.w[0]! / 1.5) * W, y = H - (intent.w[1]! / 1.5) * H
-  g.fillStyle = css('--color-human'); g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fill()
+  // each site's region (its Voronoi cell), quietly: where the pad belongs to that result alone
+  const img = g.createImageData(W, H)
+  for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) {
+    const px = x / W, py = 1 - y / H
+    let best = 0, bd = Infinity
+    intent.sites.forEach((st, i) => { const dd = (st[0] - px) ** 2 + (st[1] - py) ** 2; if (dd < bd) { bd = dd; best = i } })
+    const k = (y * W + x) * 4, on = (best % 2) ? 10 : 0
+    img.data[k] = 255; img.data[k + 1] = 255; img.data[k + 2] = 255; img.data[k + 3] = on
+  }
+  // (putImageData replaces pixels: the regions are drawn through a scratch canvas onto the background)
+  const off = document.createElement('canvas'); off.width = W; off.height = H; off.getContext('2d')!.putImageData(img, 0, 0); g.drawImage(off, 0, 0)
+  g.strokeStyle = css('--color-line'); g.lineWidth = 1; g.strokeRect(0.5, 0.5, W - 1, H - 1)
+  g.font = '11px sans-serif'
+  intent.sites.forEach((st, i) => {
+    g.fillStyle = i === 0 ? css('--color-text-tertiary') : css('--color-signal')
+    g.beginPath(); g.arc(X(st[0]), Y(st[1]), 5, 0, Math.PI * 2); g.fill()
+    g.fillStyle = css('--color-text'); g.fillText(i === 0 ? '지금' : String.fromCharCode(64 + i), X(st[0]) + 7, Y(st[1]) - 6)
+  })
+  g.strokeStyle = css('--color-human'); g.lineWidth = 2
+  g.beginPath(); g.arc(X(intent.q[0]), Y(intent.q[1]), 8, 0, Math.PI * 2); g.stroke()
 }
 /** While the blend is heard, its constant live values move on the audio thread at once (as the goal slider). */
 function intentLive() {
@@ -1754,27 +1774,37 @@ function intentFetch() {
 }
 {
   const sec = $('blend') as HTMLElement, pad = sec.querySelector('.blend-pad') as HTMLCanvasElement
-  const move = (e: PointerEvent) => {
-    const r = pad.getBoundingClientRect()
-    intent.w[0] = Math.round(Math.min(1.5, Math.max(0, ((e.clientX - r.left) / r.width) * 1.5)) * 100) / 100
-    intent.w[1] = Math.round(Math.min(1.5, Math.max(0, (1 - (e.clientY - r.top) / r.height) * 1.5)) * 100) / 100
-    sec.querySelectorAll<HTMLInputElement>('.blend-row input').forEach((inp, i) => { if (i < 2) { inp.value = String(Math.round(intent.w[i]! * 100)); inp.nextElementSibling!.textContent = `${inp.value}%` } })
+  const sync = () => {
+    sec.querySelectorAll<HTMLInputElement>('.blend-row input').forEach((inp, i) => { inp.value = String(Math.round(intent.w[i]! * 100)); inp.nextElementSibling!.textContent = `${inp.value}%` })
     intentPaint(); intentLive(); intentFetch()
   }
-  pad.addEventListener('pointerdown', e => { e.preventDefault(); pad.setPointerCapture(e.pointerId); move(e); pad.addEventListener('pointermove', move) })
-  pad.addEventListener('pointerup', () => pad.removeEventListener('pointermove', move))
+  let dragging = -1   // -1: the point; 1..: a result's site (0, the work as it was, stays put)
+  const posOf = (e: PointerEvent): [number, number] => { const r = pad.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height))] }
+  const move = (e: PointerEvent) => {
+    const at = posOf(e)
+    if (dragging > 0) intent.sites[dragging] = at; else intent.q = at
+    intentFromPad(); sync()
+  }
+  pad.addEventListener('pointerdown', e => {
+    e.preventDefault(); pad.setPointerCapture(e.pointerId)
+    const at = posOf(e), r = pad.getBoundingClientRect()
+    // pressing on a result's site (within 10 px) moves the site: the person arranges the pad
+    dragging = intent.sites.findIndex((st, i) => i > 0 && Math.hypot((st[0] - at[0]) * r.width, (st[1] - at[1]) * r.height) < 10)
+    move(e); pad.addEventListener('pointermove', move)
+  })
+  pad.addEventListener('pointerup', () => { pad.removeEventListener('pointermove', move); dragging = -1 })
   pad.addEventListener('keydown', e => {
-    const d = e.key === 'ArrowRight' ? [0.05, 0] : e.key === 'ArrowLeft' ? [-0.05, 0] : e.key === 'ArrowUp' ? [0, 0.05] : e.key === 'ArrowDown' ? [0, -0.05] : null
+    const d = e.key === 'ArrowRight' ? [0.04, 0] : e.key === 'ArrowLeft' ? [-0.04, 0] : e.key === 'ArrowUp' ? [0, 0.04] : e.key === 'ArrowDown' ? [0, -0.04] : null
     if (!d) return
-    e.preventDefault(); intent.w[0] = Math.min(1.5, Math.max(0, intent.w[0]! + d[0]!)); intent.w[1] = Math.min(1.5, Math.max(0, intent.w[1]! + d[1]!)); intentDraw(); intentLive(); intentFetch()
+    e.preventDefault(); intent.q = [Math.min(1, Math.max(0, intent.q[0] + d[0]!)), Math.min(1, Math.max(0, intent.q[1] + d[1]!))]; intentFromPad(); sync()
   })
   ;(sec.querySelector('.blend-hear') as HTMLButtonElement).onclick = () => listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${intentQuery()}`)
   ;(sec.querySelector('.blend-apply') as HTMLButtonElement).onclick = async () => {
     const r = await api(`/api/reach-blend?${intentQuery()}`)
     if (!r.ok) { toast(refusal(r, '섞지 못했습니다'), true); return }
-    if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.kept = []; intent.w = []; intent.last = undefined; intentDraw() }
+    if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.kept = []; intent.w = []; intent.sites = [[0.15, 0.15]]; intent.last = undefined; intentDraw() }
   }
-  ;(sec.querySelector('.blend-clear') as HTMLButtonElement).onclick = () => { intent.kept = []; intent.w = []; intent.last = undefined; if (hearingVersion?.id === 'intent') $('version-off').click(); intentDraw() }
+  ;(sec.querySelector('.blend-clear') as HTMLButtonElement).onclick = () => { intent.kept = []; intent.w = []; intent.sites = [[0.15, 0.15]]; intent.last = undefined; if (hearingVersion?.id === 'intent') $('version-off').click(); intentDraw() }
 }
 const laneOpen = new Map<string, boolean>()
 function paintLane(el: HTMLElement) {

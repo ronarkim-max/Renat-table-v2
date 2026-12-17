@@ -172,3 +172,25 @@ export function withLiterals(text: string, values: Map<number, number>): string 
 }
 /** The string parameters that hold a law, a motion, a shape, a field or DSP code: their constants can be searched. */
 export const EXPRESSION_PARAMS = new Set(['motion', 'solid', 'law', 'shape', 'field', 'field_start', 'world_field', 'ring_field', 'start', 'colour', 'emission', 'light', 'bump', 'surface', 'code'])
+
+/**
+ * Natural-neighbour (Sibson) coordinates of `q` among `sites` in the unit square, by the discrete method: on a
+ * res × res raster, each cell nearer to q than to its own nearest site gives one unit to that site (the area q's
+ * Voronoi cell would steal from it). Weights sum to 1; on a site, that site has all of it; outside the sites' reach
+ * the nearest site has all. As The Metasurface (Bencina, NIME 2005) places parameter snapshots on a plane and
+ * interpolates them this way (V2-IMPL-130).
+ */
+export function naturalNeighbour(sites: [number, number][], q: [number, number], res = 64): number[] {
+  const w = new Array(sites.length).fill(0)
+  if (!sites.length) return w
+  for (let i = 0; i < sites.length; i++) if (Math.hypot(sites[i]![0] - q[0], sites[i]![1] - q[1]) < 1e-9) { w[i] = 1; return w }
+  let total = 0
+  for (let y = 0; y < res; y++) for (let x = 0; x < res; x++) {
+    const px = (x + 0.5) / res, py = (y + 0.5) / res
+    let best = 0, bd = Infinity
+    for (let i = 0; i < sites.length; i++) { const d = (sites[i]![0] - px) ** 2 + (sites[i]![1] - py) ** 2; if (d < bd) { bd = d; best = i } }
+    if ((q[0] - px) ** 2 + (q[1] - py) ** 2 < bd) { w[best]++; total++ }
+  }
+  if (!total) { let best = 0, bd = Infinity; sites.forEach((s, i) => { const d = Math.hypot(s[0] - q[0], s[1] - q[1]); if (d < bd) { bd = d; best = i } }); w[best] = 1; return w }
+  return w.map(v => v / total)
+}

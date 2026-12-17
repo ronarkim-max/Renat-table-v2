@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cmaes, eigSym, goalDistance, scaleOf, featureAt, literalsOf, withLiterals } from '../src/core/reach.ts'
+import { cmaes, eigSym, goalDistance, scaleOf, featureAt, literalsOf, withLiterals, naturalNeighbour } from '../src/core/reach.ts'
 
 test('eigSym recovers a symmetric matrix', () => {
   const C = [[4, 1, 0.5], [1, 3, 0.2], [0.5, 0.2, 2]]
@@ -56,4 +56,14 @@ test('the constants of a law or code can be found and replaced (V2-IMPL-126)', (
   assert.ok(u.includes('hslider("level",0.7,') && u.includes('s1 * 3.0') && u.includes('-12.25') && u.includes('osc(220)') && u.includes('"stdfaust.lib"'))
   assert.equal(literalsOf(u).length, literalsOf(t).length, 'the same constants, in the same places')
   assert.equal(withLiterals('vec3(0.0, 0.0, -9.8)', new Map()), 'vec3(0.0, 0.0, -9.8)')
+})
+
+test('natural-neighbour weights on a plane (V2-IMPL-130)', () => {
+  const sites: [number, number][] = [[0.5, 0.5], [0.9, 0.5], [0.5, 0.9]]
+  assert.deepEqual(naturalNeighbour(sites, [0.9, 0.5]), [0, 1, 0])   // on a site: all of it
+  const mid = naturalNeighbour(sites, [0.7, 0.5])
+  assert.ok(Math.abs(mid.reduce((a, b) => a + b, 0) - 1) < 1e-9, 'they sum to 1')
+  assert.ok(mid[0]! > 0.2 && mid[1]! > 0.2 && Math.abs(mid[0]! - mid[1]!) < 0.15 && mid[2]! < mid[0]!, `halfway between two: about even, the third less: ${mid}`)
+  const near = naturalNeighbour(sites, [0.55, 0.85])
+  assert.ok(near[2]! > near[1]!, 'nearer the third: more of it')
 })

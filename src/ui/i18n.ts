@@ -277,7 +277,8 @@ const EN: Record<string, string> = {
   '해제': 'Release',
   // reaching a goal (V2-IMPL-121)
   '의도 패드': 'Intention pad',
-  '담아 둔 목표들을 섞습니다. 가운데에서 끌면 소리와 줄이 따라옵니다': 'Blends the kept goals. Drag inside: the sound and the lanes follow',
+  '담아 둔 목표들을 섞습니다. 고리를 끌면 가까운 목표 쪽으로 섞이고, 점(A·B…)을 끌면 자리를 옮깁니다': 'Blends the kept goals. Drag the ring toward a goal to blend it in; drag a point (A, B…) to move it',
+  '지금': 'Now',
   '두 목표 사이의 자리': 'Where between the two goals',
   '비우기': 'Empty',
   '패드에 담기': 'Keep on the pad',
