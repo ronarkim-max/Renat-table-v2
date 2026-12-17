@@ -2195,3 +2195,16 @@ A person draws, on a signal's lane, how it should go over time: its value, level
 
 - Outputs are bit-identical (hashes `c4b1ec49b8c10745` with spacing, `f32649f35ac0636d` without). All Rust tests pass, and the main-tree check with the new engine passes (390).
 - Pile node without crowd: 1130 → 281 ms (4×). With crowd (spacing 0.25) it is still about 2.06 s, dominated by the neighbour pair loop, which is the next target.
+
+### V2-IMPL-123 (2026-12-17) — Crowd (rev 2): candidates read cell by cell from a packed copy
+
+At motion rev 2 the crowd sums its pushes in fixed point (wrapping integer adds), and those sums do not depend on the order of the pairs. So the step no longer builds and sorts a candidate list per cell. It packs the points of the step before in cell order, as position, velocity and rest position together. Each point then reads the 9 runs of 3 cells along x around its cell straight through, and a small cache of the last 16 cells saves the binary searches for neighbouring points. Pairs that are far apart (d² above (1.001 · spacing)²) are skipped before both square roots, and the rest distance is computed only for pairs closer than the spacing. Only pairs that add nothing are skipped, so the bits are the same.
+
+- **Identity.** The rev 2 grid-versus-all-pairs test passes, including NaN, infinite and far-out points (a point too far out falls back to the existing path). Struck Pile's render hash is unchanged (`c4b1ec49b8c10745`). All Rust tests pass, and the main-tree check with the new engine passes (390).
+- **Speed.**
+  - Native, 2904 points × 960 steps (`crowd_bench`, ignored test): 1 thread 3247 → 2652 ms; 2 threads 1916 → 1634 ms.
+  - Struck Pile's pile node in Table: 2016 → 1688 ms.
+- **Tried and dropped.**
+  - Half-spacing cells (5 × 5 × 5): fewer candidates, but nearly one cell per point, so the cell lookups cost more than the candidates saved (5.3 s on 1 thread).
+  - Per-point binary searches without the cache: no gain.
+- **Where the time is now** (callgrind): the pair loop itself, at about 109 candidates and 6.6 pushes per point-step, and `to_fix`. Further gains need SIMD over the packed copy or the GPU path, which mesh_view already has.

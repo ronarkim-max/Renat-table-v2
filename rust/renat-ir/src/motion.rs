@@ -529,8 +529,10 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
     let n = state.len() / STRIDE;
     let spacing = solid.map_or(0.0, |s| s.spacing);
     let rev = solid.map_or(0, |s| s.rev);
+    let far2 = ((spacing as f64 * 1.001).powi(2)) as f32;
     let mut prev = state.to_vec();
     let mut grid = None::<Grid>;
+    let mut packed = Packed::default();
     // the points of a step are independent (each reads the step before): split over threads, each point's sums
     // in the same order as one thread, so the result does not depend on the number of threads
     let threads = match THREADS.with(|t| t.get()) { 0 => if n * sig.len().min(64) >= 1 << 16 { std::thread::available_parallelism().map_or(1, |x| x.get()).min(16) } else { 1 }, f => f };
@@ -542,7 +544,10 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
     let (mut binside, mut bsh, mut bzm, mut bfo): (Vec<usize>, Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (k, s) in sig.iter().enumerate() {
         let t = (from + k as u32) as f32 * dt;
-        if spacing > 0.0 { grid = if use_grid { Grid::build(&prev, n, spacing, grid.take()) } else { None } }
+        // rev ≥ 2 sums in fixed point (order-free): the candidates are read cell by cell from a packed copy, and
+        // the candidate lists' grid is only needed when that copy cannot be made (a point too far out)
+        if spacing > 0.0 && use_grid && rev >= 2 { packed.build(&prev, rest, n, spacing) } else { packed.ok = false }
+        if spacing > 0.0 { grid = if use_grid && !packed.ok { Grid::build(&prev, n, spacing, grid.take()) } else { None } }
         let sp_prev = if k == 0 { solid.map_or([0.0; 4], |sd| sd.prev) } else { sig[k - 1] };
         // the law for every point at once (V2-IMPL-122), from the step before: the same inputs, in the same
         // arithmetic, as each point computed them itself (the neighbour term too), so the same bits
@@ -578,7 +583,7 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
             }
         }
         let (moved_p, moved_v, dist_r, fd_r) = (&bp, &bv, &bdist, &bfd);
-        let (prev_r, grid_r) = (&prev, &grid);
+        let (prev_r, grid_r, packed_r) = (&prev, &grid, &packed);
         let step = |i: usize, cand: &mut NearCache, out: &mut [f32]| -> (Option<f32>, [f32; 3]) {
             let prev = prev_r;
             let p = [prev[i * STRIDE], prev[i * STRIDE + 1], prev[i * STRIDE + 2]];
@@ -592,12 +597,44 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
                 let (mut push, mut dv) = ([0f32; 3], [0f32; 3]);
                 let (mut fpush, mut fdv) = ([0i64; 3], [0i64; 3]);
                 let mut cnt = 0u32;
+                let fast = if rev >= 2 { packed_r.cell_in(&p2) } else { None };
+                if let Some(c) = fast {
+                    // fixed-point sums do not depend on the order: read the runs of the packed copy around p's
+                    // half-spacing cell directly (no candidate list, no sort; the runs once per cell), the same
+                    // pairs that can push as the all-pairs loop, so the same bits (V2-IMPL-123)
+                    let pk = packed_r;
+                    let runs = cand.runs_of(c, pk);
+                    for &(from, to) in runs {
+                        let (from, to) = (from as usize, to as usize);
+                        for (k, qp) in pk.pts[from..to].iter().enumerate() {
+                            let dvec = [p2[0] - qp[0], p2[1] - qp[1], p2[2] - qp[2]];
+                            let d2 = dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2];
+                            if d2 > far2 || pk.idx[from + k] as usize == i { continue }
+                            let d = d2.sqrt();
+                            if !(d < spacing) { continue }
+                            let rq = [r[0] - qp[6], r[1] - qp[7], r[2] - qp[8]];
+                            let goal = f32::min(spacing, (rq[0] * rq[0] + rq[1] * rq[1] + rq[2] * rq[2]).sqrt());
+                            if d < goal && d > 1e-6 {
+                                cnt += 1;
+                                let nn = [dvec[0] / d, dvec[1] / d, dvec[2] / d];
+                                let vr = (v[0] - qp[3]) * nn[0] + (v[1] - qp[4]) * nn[1] + (v[2] - qp[5]) * nn[2];
+                                for c in 0..3 { fpush[c] = fpush[c].wrapping_add(to_fix(nn[c] * ((goal - d) * 0.5))) }
+                                if vr < 0.0 { for c in 0..3 { fdv[c] = fdv[c].wrapping_sub(to_fix(nn[c] * (vr * 0.5))) } }
+                            }
+                        }
+                    }
+                } else {
                 let all: Vec<usize>;
                 let near: &[usize] = match grid_r { Some(g) => g.near_cached(&p2, cand), None => { all = (0..n).collect(); &all } };
                 for &q in near {
                     if q == i { continue }
                     let dvec = [p2[0] - prev[q * STRIDE], p2[1] - prev[q * STRIDE + 1], p2[2] - prev[q * STRIDE + 2]];
-                    let d = (dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2]).sqrt();
+                    let d2 = dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2];
+                    // far apart: d is then above spacing ≥ goal, so the pair adds nothing; skip both square roots
+                    // (only pairs that add nothing are skipped: the same bits, V2-IMPL-123)
+                    if d2 > far2 { continue }
+                    let d = d2.sqrt();
+                    if !(d < spacing) { continue }
                     let rq = [r[0] - rest[q * 3], r[1] - rest[q * 3 + 1], r[2] - rest[q * 3 + 2]];
                     let goal = f32::min(spacing, (rq[0] * rq[0] + rq[1] * rq[1] + rq[2] * rq[2]).sqrt());
                     if d < goal && d > 1e-6 {
@@ -612,6 +649,7 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
                             if vr < 0.0 { for c in 0..3 { dv[c] -= nn[c] * vr * 0.5 } }
                         }
                     }
+                }
                 }
                 if rev >= 2 { for c in 0..3 { push[c] = from_fix(fpush[c]); dv[c] = from_fix(fdv[c]) } }
                 if rev >= 1 && cnt as f32 > CROWD_SHARE { let k = CROWD_SHARE / cnt as f32; for c in 0..3 { push[c] *= k; dv[c] *= k } }
@@ -650,10 +688,65 @@ thread_local! {
 /// add nothing, are skipped. Points that are not finite are in no cell (they push no one, as in the all-pairs
 /// loop where their distance is NaN). When a coordinate is too far out for exact cells the step compares all pairs.
 struct Grid { cs: f64, keys: Vec<([i64; 3], u32)> }
+/// The points of the step before in cell order, with their velocity and rest position, and where each cell's
+/// run starts: read straight through by the rev ≥ 2 crowd (V2-IMPL-123).
+/// Its cells are a bit larger than `spacing`, as [`Grid`]'s: the 3 × 3 × 3 cells around a point hold every
+/// point closer than `spacing`.
+#[derive(Default)]
+struct Packed { ok: bool, cs: f64, keys: Vec<([i64; 3], u32)>, cells: Vec<([i64; 3], u32)>, pts: Vec<[f32; 9]>, idx: Vec<u32> }
+impl Packed {
+    fn build(&mut self, prev: &[f32], rest: &[f32], n: usize, spacing: f32) {
+        self.cs = spacing as f64 * (1.0 + 1e-6);
+        self.keys.clear(); self.cells.clear(); self.pts.clear(); self.idx.clear(); self.ok = true;
+        for i in 0..n {
+            let p = &prev[i * STRIDE..i * STRIDE + 3];
+            // a point that is not finite pushes no one (as in the all-pairs loop); too far out: use the other path
+            if !(p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) { continue }
+            if p.iter().any(|x| (*x as f64 / self.cs).abs() > GRID_REACH) { self.ok = false; return }
+            self.keys.push(([2, 1, 0].map(|c| (p[c] as f64 / self.cs).floor() as i64), i as u32))
+        }
+        self.keys.sort_unstable();
+        for (j, &(k, q)) in self.keys.iter().enumerate() {
+            if self.cells.last().is_none_or(|c| c.0 != k) { self.cells.push((k, j as u32)) }
+            let q = q as usize;
+            self.pts.push([prev[q * STRIDE], prev[q * STRIDE + 1], prev[q * STRIDE + 2], prev[q * STRIDE + 4], prev[q * STRIDE + 5], prev[q * STRIDE + 6], rest[q * 3], rest[q * 3 + 1], rest[q * 3 + 2]]);
+            self.idx.push(q as u32);
+        }
+    }
+    /// The cell of `p` (None: use the candidate lists instead).
+    fn cell_in(&self, p: &[f32; 3]) -> Option<[i64; 3]> {
+        if !self.ok || !(p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) || p.iter().any(|x| (*x as f64 / self.cs).abs() > GRID_REACH) { return None }
+        Some([2, 1, 0].map(|c| (p[c] as f64 / self.cs).floor() as i64))
+    }
+    /// The runs of `pts` in the 9 rows of 3 cells along x around cell `c` (and how many there are).
+    fn runs(&self, c: [i64; 3]) -> ([(u32, u32); 9], u8) {
+        let (mut out, mut m) = ([(0u32, 0u32); 9], 0u8);
+        for dz in -1..=1i64 { for dy in -1..=1i64 {
+            let (lo, hi) = ([c[0] + dz, c[1] + dy, c[2] - 1], [c[0] + dz, c[1] + dy, c[2] + 1]);
+            let a = self.cells.partition_point(|k| k.0 < lo);
+            let b = a + self.cells[a..].partition_point(|k| k.0 <= hi);
+            if a < b { out[m as usize] = (self.cells[a].1, if b < self.cells.len() { self.cells[b].1 } else { self.pts.len() as u32 }); m += 1 }
+        } }
+        (out, m)
+    }
+}
 /// One thread's candidate lists for one step, by cell ([`Grid::near_cached`]). Made new for every step (the grid
 /// changes every step): never kept across steps.
 #[derive(Default)]
-struct NearCache { cells: std::collections::HashMap<[i64; 3], Vec<usize>>, odd: Vec<usize> }
+struct NearCache { cells: std::collections::HashMap<[i64; 3], Vec<usize>>, odd: Vec<usize>, recent: Vec<([i64; 3], [(u32, u32); 9], u8)>, next: usize }
+impl NearCache {
+    /// [`Packed::runs`] for cell `c`, kept for the last 16 cells asked (neighbouring points share cells: a
+    /// point's neighbours by index are mostly in its cell or the one before).
+    fn runs_of(&mut self, c: [i64; 3], pk: &Packed) -> &[(u32, u32)] {
+        let hit = self.recent.iter().position(|e| e.0 == c);
+        let j = match hit { Some(j) => j, None => {
+            let (runs, len) = pk.runs(c);
+            if self.recent.len() < 16 { self.recent.push((c, runs, len)); self.recent.len() - 1 } else { let j = self.next; self.next = (self.next + 1) % 16; self.recent[j] = (c, runs, len); j }
+        } };
+        let e = &self.recent[j];
+        &e.1[..e.2 as usize]
+    }
+}
 /// Beyond this many cells from the origin f64 cell numbers could round across a cell edge.
 const GRID_REACH: f64 = (1u64 << 30) as f64;
 impl Grid {
@@ -1037,6 +1130,31 @@ mod tests {
         let (x_fr, v_fr) = slide(0.05);
         assert!((v_free - 2.0).abs() < 1e-3 && (x_free - 4.0).abs() < 0.02, "no friction: slides on at 2 m/s ({x_free}, {v_free})");
         assert!(v_fr.abs() < 1e-3 && x_fr < 0.2, "with friction it stops soon: x {x_fr} v {v_fr}");
+    }
+
+    /// A Struck Pile-sized crowd (a helical tube of 121 × 24 points onto a floor, spacing 0.25, 960 steps at
+    /// 240 Hz, rev 2): `cargo test --release crowd_bench -- --ignored --nocapture` prints the time and a hash.
+    #[test]
+    #[ignore]
+    fn crowd_bench() {
+        let e = compile_motion("vec3(s1 * 2.0, 0.0, -9.8)").unwrap();
+        let g = crate::compile("p.z + 0.4", crate::Ty::F).unwrap();
+        let mut x0 = Vec::new();
+        for i in 0..=120 { for j in 0..24 {
+            let u = i as f32 / 120.0 * 2.0 * std::f32::consts::TAU * 1.0; let a = j as f32 / 24.0 * std::f32::consts::TAU;
+            let c = [u.cos(), u.sin(), i as f32 / 120.0 * 1.5];
+            x0.extend([c[0] * (1.0 + 0.25 * a.cos()), c[1] * (1.0 + 0.25 * a.cos()), c[2] + 0.25 * a.sin()]);
+        } }
+        let sig: Vec<[f32; 4]> = (0..960).map(|k| [(k as f32 / 240.0 * 0.5 * std::f32::consts::TAU).sin(), 0.0, 0.0, 0.0]).collect();
+        let sd = Solid { e: Some(&g), bounce: 0.0, moving: true, prev: [0.0; 4], friction: 0.08, spacing: 0.25, rev: 2 };
+        let threads: usize = std::env::var("CROWD_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        THREADS.with(|t| t.set(threads));
+        let mut a = start(&x0);
+        let t0 = std::time::Instant::now();
+        run_in(&e, Some(&sd), &mut a, &x0, None, 1.0 / 240.0, 0.5f32.powf(1.0 / 240.0), 0, &sig);
+        let ms = t0.elapsed().as_secs_f64() * 1e3;
+        let mut h = 0xcbf29ce484222325u64; for v in &a { h = (h ^ v.to_bits() as u64).wrapping_mul(0x100000001b3) }
+        println!("crowd_bench points {} steps 960 threads {threads}: {ms:.0} ms hash {h:016x}", x0.len() / 3);
     }
 
     #[test]
