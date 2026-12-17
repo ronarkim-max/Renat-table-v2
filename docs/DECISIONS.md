@@ -2490,3 +2490,7 @@ On the page's level example, leaving the Faust `code` constants out of auto-sele
 | Self-check on a contrived goal | 4.03 dB | 1.72 dB |
 
 The search is more reliable and three times faster without them, at a small cost on this one goal. So auto-selection now takes the constants of laws, motions, shapes and fields (V2-IMPL-126), but not those of DSP code. Code constants are still searched when named (`params: [{node, param: "code", literal: k}]`).
+
+### V2-IMPL-143 (2026-12-17) — Tried and dropped: vectorized squared distances in the crowd step
+
+Laying the packed positions out as separate x, y, z arrays and computing each run's squared distances in a loop the compiler vectorizes did not help: `crowd_bench` on 1 thread went from 2652 to 2678 ms, with the same hash. The pair test is not where the time goes. It goes into the close pairs themselves (about 6.6 per point-step: square roots, a division, fixed-point conversion) and into the run lookups. The change was reverted.
