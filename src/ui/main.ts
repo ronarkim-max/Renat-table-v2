@@ -1550,6 +1550,8 @@ function goalStart(el: HTMLElement) {
     // with goals on other lanes too, this lane's own miss (the search's number combines them)
     const now = gs.morph && gs.morph.t !== 1 ? gs.morph.distance : (r.first?.distance ?? r.distance)
     info.textContent = `목표와의 차이 ${(r.first?.base_distance ?? r.base_distance).toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}${p.literal !== undefined ? ` 상수 ${p.from}` : ''}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
+    // where a range, not the goal, stopped it: say so (more range, or another structure: RENAT AI's part)
+    if (r.at_edge?.length) info.textContent += ` · 범위 끝에 닿음: ${r.at_edge.map((e: any) => `${view?.content.nodes[e.node]?.label ?? e.node}.${e.param}${e.literal !== undefined ? ' 상수' : ''} ${e.end === 'max' ? '최대' : '최소'}`).join(', ')} (범위를 넓히거나 구조를 바꾸면 더 가까워질 수 있음)`
     // the goal made into a control (V2-IMPL-125): one slider takes every found value from the work as it was (0)
     // to what was found (100%) and past it; the lane shows what that gives, listening follows it
     const id = gs.result.id, t = gs.morph?.t ?? 1

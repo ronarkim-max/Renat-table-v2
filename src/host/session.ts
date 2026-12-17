@@ -129,6 +129,8 @@ export interface ReachInfo {
   feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean; literal?: number }[]
   over_time: number; evals: number; seconds: number; base_distance: number; distance: number; selection_renders: number
   measured_base: (number | null)[]; measured_best: (number | null)[]; history: ReachStep[]; stopped?: string
+  /** values the best result pushed to an end of their range: the goal may need more range or another structure */
+  at_edge?: { node: string; param: string; literal?: number; end: 'min' | 'max' }[]
   /** the other goals (V2-IMPL-128); with them base_distance and distance are the first goal's units of the combined miss */
   first?: { base_distance: number; distance: number }
   also?: { output: { node: string; port: string }; feature: GoalFeature; unit: string; goal: [number, number][]; base_distance: number; distance: number; measured_base: (number | null)[]; measured_best: (number | null)[] }[]
@@ -1830,10 +1832,17 @@ export class Session extends EventEmitter {
       res = { x: close.f < wide.f ? close.x : wide.x, f: Math.min(close.f, wide.f), evals: wide.evals + close.evals, history: [...wide.history, ...close.history.map(h => ({ ...h, evals: h.evals + wide.evals }))] }
     }
     const bestOps = opsOf(res.x)
+    // where the search was stopped by a range, not by the goal: a value (any of its knots) at an end of its range
+    const atEdge: NonNullable<ReachInfo['at_edge']> = []
+    params.forEach((p, i) => {
+      const o = offsetOf(i), us = res.x.slice(o, o + dimsOf(p))
+      const end = us.some(u => u <= 0.005) ? 'min' : us.some(u => u >= 0.995) ? 'max' : null
+      if (end && !(end === 'min' && p.min === 0 && p.from === 0)) atEdge.push({ node: p.node, param: p.param, ...(p.literal !== undefined ? { literal: p.literal } : {}), end })
+    })
     const bestAll = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => targets.map(tg => tg.goal.map(() => null)))
     const measuredBest = bestAll[0]!
     const info: ReachInfo = { feature: spec.feature, unit: FEATURE_UNIT[spec.feature].unit, goal, params, over_time: K, evals: res.evals, seconds: (Date.now() - t0) / 1000,
-      base_distance: baseDistance, distance: objective(bestAll), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}),
+      base_distance: baseDistance, distance: objective(bestAll), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}), ...(atEdge.length && res.f > 0.02 ? { at_edge: atEdge } : {}),
       ...(also.length ? { first: { base_distance: each(basesAll)[0]!, distance: each(bestAll)[0]! }, also: targets.slice(1).map((tg, i) => ({ output: { node: tg.node, port: tg.port }, feature: tg.feature, unit: FEATURE_UNIT[tg.feature].unit, goal: tg.goal,
         base_distance: each(basesAll)[i + 1]!, distance: each(bestAll)[i + 1]!, measured_base: basesAll[i + 1]!, measured_best: bestAll[i + 1]! })) } : {}) }
     const sw: Sweep = { id: `r${head.revision}-${Date.now().toString(36)}`, kind: 'reach', reach: info, base_revision: head.revision, base_hash: head.hash, node: params[0]!.node, param: params[0]!.param, current: params[0]!.from, values: [],

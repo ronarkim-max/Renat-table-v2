@@ -2437,3 +2437,10 @@ The ops are committed as one human edit labelled "의도 패드 연주: N초, A 
 - **Why.** The pad was a way to choose one blend. With this it becomes a way to compose time: the person performs between their own reached intentions and the work keeps the gesture as curves, which are editable, undoable and heard as performed.
 - **Measured** (real Chrome, `verify-intent-pad-ui.py`; ring moved from near A to near B while a 4 s piece played): one human edit with 18 ramp regions on `synth.freq`, ended at the loop (a 1.6 s performance). One undo reverts it.
 - **Limit.** The recording follows the playhead, so a performance cannot be longer than the piece. Continuing over a loop is not supported yet.
+
+### V2-IMPL-138 (2026-12-17) — When a range, not the goal, stopped the search, Reach says so
+
+`at_edge` lists the values that the best result pushed to an end of their range (min or max), whenever the goal was not met. A value whose range starts at 0 and that already sat at 0 is not listed. The page adds to the result line: "범위 끝에 닿음: synth.amp 최대 (범위를 넓히거나 구조를 바꾸면 더 가까워질 수 있음)" (at the end of its range: more range or another structure may come closer).
+
+- **Why.** An unmet goal is information. "Reached 2.2 dB" does not say whether more tries would help, whether a range is too narrow, or whether the structure cannot do it. A value at its end points to the latter two. Changing the range is the person's decision, and new structure is RENAT AI's part (the coordination note in the AI repository proposes reading `at_edge` as the cue).
+- **Test** (`test/reach-session.test.ts`): a level goal 10 dB louder than an oscillator's amplitude range allows gives `at_edge: [{synth, amp, max}]`. The same file tests determinism, protection, that nothing is committed by a search, that morph is exact at 0 and 1, blends, that a performance path becomes 4 regions held outside the path, and the pad.

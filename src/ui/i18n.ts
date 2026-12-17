@@ -354,6 +354,7 @@ const PATTERNS: [RegExp, string][] = [
   [/^차이 ([\d.]+)(.*)$/, 'off by $1$2'],
   [/^(.+) 쪽으로$/, 'Toward $1'],
   [/^의도 패드: (.+)$/, 'Intention pad: $1'],
+  [/^(.*) · 범위 끝에 닿음: (.+) \(범위를 넓히거나 구조를 바꾸면 더 가까워질 수 있음\)$/, '$1 · at the end of its range: $2 (more range or another structure may come closer)'],
   [/^의도 패드 연주: ([\d.]+)초, (.+)$/, 'Intention pad performance: $1 s, $2'],
   [/^([A-D]) (.+) · AI 제안$/, '$1 $2 · proposed by AI'],
   [/^함께 찾음: 목표와의 차이 (.+) · 듣기와 적용은 (.+) 줄에서$/, 'Found together: off by $1 · listen and apply on the $2 lane'],

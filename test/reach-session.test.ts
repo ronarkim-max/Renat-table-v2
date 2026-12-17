@@ -49,3 +49,11 @@ test('morph, blend and a performance path', async t => {
   assert.deepEqual(s.pad().map(e => [e.label, e.by]), [['up', 'human'], ['down', 'ai:test']])
   assert.ok(s.editPad({ clear: true }, 'human').ok && s.pad().length === 0)
 })
+
+test('a goal beyond a range says which value hit its end', async t => {
+  const s = await work(t)
+  // louder than the oscillator's amplitude range allows ([0, 4 × 0.3]: about -2 dB at most)
+  const r: any = await s.reach({ output: { node: 'synth' }, feature: 'level', goal: [[0.2, 10], [1.8, 10]], budget: 40, params: [{ node: 'synth', param: 'amp' }] }, 'human')
+  assert.ok(r.ok)
+  assert.deepEqual(r.sweep.reach.at_edge, [{ node: 'synth', param: 'amp', end: 'max' }])
+})
