@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cmaes, eigSym, goalDistance, scaleOf, featureAt } from '../src/core/reach.ts'
+import { cmaes, eigSym, goalDistance, scaleOf, featureAt, literalsOf, withLiterals } from '../src/core/reach.ts'
 
 test('eigSym recovers a symmetric matrix', () => {
   const C = [[4, 1, 0.5], [1, 3, 0.2], [0.5, 0.2, 2]]
@@ -46,4 +46,14 @@ test('features, distances and scales', () => {
   assert.ok(Math.abs(o.from01(0)) < 1e-12 && Math.abs(o.from01(1) - 100) < 1e-9 && Math.abs(o.from01(o.to01(0.5)) - 0.5) < 1e-9)
   assert.ok(o.to01(0.5) > 0.2 && o.to01(0.5) < 0.3, `sits near 0.24: ${o.to01(0.5)}`)
   assert.equal(scaleOf(0, 1, 0.5).from01(0.25), 0.25)   // not small within its range: linear
+})
+
+test('the constants of a law or code can be found and replaced (V2-IMPL-126)', () => {
+  const t = 'import("stdfaust.lib");\nv = hslider("level",0.5,0,1,0.0001) : si.smooth(0.99);\nprocess = os.osc(220) * vec3(s1 * 2.0, 0.0, -9.8) * 1e3;'
+  // decimals only (integers and zeros are structure); quoted text skipped; the sign stays in the text
+  assert.deepEqual(literalsOf(t).map(l => l.value), [0.5, 0.0001, 0.99, 2, 9.8])
+  const u = withLiterals(t, new Map([[0, 0.7], [3, 3], [4, 12.25]]))
+  assert.ok(u.includes('hslider("level",0.7,') && u.includes('s1 * 3.0') && u.includes('-12.25') && u.includes('osc(220)') && u.includes('"stdfaust.lib"'))
+  assert.equal(literalsOf(u).length, literalsOf(t).length, 'the same constants, in the same places')
+  assert.equal(withLiterals('vec3(0.0, 0.0, -9.8)', new Map()), 'vec3(0.0, 0.0, -9.8)')
 })

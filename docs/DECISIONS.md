@@ -2238,3 +2238,18 @@ A reach result is no longer only "take it or leave it". Its **목표 쪽으로**
   - The waveform is dimmed under a goal, so the goal (dashed, human colour), the work as it was (grey) and the result (signal colour) can be read apart. Checked by screenshot (`docs/images/08-goal-reach.png`, GUIDE §5).
 - **Measured** (`verify-reach-ui.py`, real Chrome): distance 13.42 dB at 0% (the work), 10.09 dB at 50%, 0.89 dB at 100%. The plan at 50% is served. Applying at 60% gives one human edit labelled "60%", and one undo reverts it.
 - **Listening while dragging.** While the morph is heard, the found constant values that are live and native move on the audio thread at each slider position (param messages with the host's interpolation, no new plan), so the sound follows the hand. The plan is also re-fetched per settled position (120 ms debounce), and that is how ramps (regions) and restart-only values follow. Checked in real Chrome: 3 slider positions gave live `lfo.*` param messages.
+
+### V2-IMPL-126 (2026-12-17) — Reach tunes the constants of laws and code, not only values
+
+The decimal constants written in a node's laws and code are now searchable dimensions of Reach, beside its numeric values. This covers motion, solid, law, shape, fields, surfaces and Faust `code`. A goal can therefore find, for example, the gravity of an invented motion law: `literalsOf` and `withLiterals` in `src/core/reach.ts`, with a test.
+
+- **What counts as a constant.**
+  - Decimals only: `2.0` and `9.8` in `vec3(s1 * 2.0, 0.0, -9.8)`.
+  - Zeros and integers are left alone, because they are structure, indices or a type.
+  - Text in quotes is skipped, and a sign stays in the text.
+  - Each constant is searched from 0 to 4 times its size, as one value (text has no ramps).
+- **Ops.** All constants found in one text become a single `setParam` of that text, with only those constants replaced. Morphing (V2-IMPL-125) moves each constant on its own scale. Protected text parameters and pinned nodes are left alone, as for values.
+- **Measured.**
+  - Struck Pile, the gravity constant of the pile's motion law named as the only dimension, goal: the pile's centre falling slowly from 0.6 to 0.0 over 4 s. Distance 0.435 → 0.079 in 9 tries, 14 s. The law found is `vec3(s1 * 2.0, 0.0, -0.400298)`.
+  - Level goal in the page with auto-selection: the Faust voice's constants (the slider default and the smoothing pole) were among the 6 kept. Distance 13.4 → 1.1 dB. It took 8.4 s instead of 2.6 s, because changing Faust code recompiles it.
+- **Why it matters.** A drawn outcome now reaches into the laws themselves, not only into the knobs a module declares. This is the first step from "set the law by hand" to "the law's constants are found from what the person wants to see or hear". Structure (the form of the law) stays with RENAT AI's law invention, and Table tunes the constants of whatever law is present.

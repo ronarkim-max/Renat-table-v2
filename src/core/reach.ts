@@ -142,3 +142,33 @@ export function scaleOf(min: number, max: number, at?: number) {
     ? { to01: (v: number) => (Math.log(v) - Math.log(min)) / (Math.log(max) - Math.log(min)), from01: (u: number) => Math.exp(Math.log(min) + u * (Math.log(max) - Math.log(min))) }
     : { to01: (v: number) => (v - min) / (max - min || 1), from01: (u: number) => min + u * (max - min) }
 }
+
+/**
+ * The decimal constants written in a law, a motion, a shape or DSP code (`vec3(s1 * 2.0, 0.0, -9.8)` → 2.0 and 9.8;
+ * zeros and integers are left: they are structure, an index or a type), so a search can tune the constants of an
+ * invented law as it tunes values (V2-IMPL-126). Text in quotes is skipped. A sign before a literal stays in the text.
+ */
+export function literalsOf(text: string): { start: number; end: number; value: number }[] {
+  const out: { start: number; end: number; value: number }[] = []
+  const re = /"(?:[^"\\]|\\.)*"|(?<![\w.])(\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?(?![\w.])/g
+  for (let m; (m = re.exec(text));) {
+    if (m[0].startsWith('"')) continue
+    const value = Number(m[0])
+    if (Number.isFinite(value) && value !== 0) out.push({ start: m.index, end: m.index + m[0].length, value })
+  }
+  return out
+}
+/** `text` with its k-th literal (as [`literalsOf`] counts them) replaced by `values[k]` (a decimal point kept). */
+export function withLiterals(text: string, values: Map<number, number>): string {
+  const lits = literalsOf(text)
+  let out = '', at = 0
+  lits.forEach((l, k) => {
+    if (!values.has(k)) return
+    let v = Number(values.get(k)!.toPrecision(7)).toString()
+    if (!/[.eE]/.test(v)) v += '.0'
+    out += text.slice(at, l.start) + v; at = l.end
+  })
+  return out + text.slice(at)
+}
+/** The string parameters that hold a law, a motion, a shape, a field or DSP code: their constants can be searched. */
+export const EXPRESSION_PARAMS = new Set(['motion', 'solid', 'law', 'shape', 'field', 'field_start', 'world_field', 'ring_field', 'start', 'colour', 'emission', 'light', 'bump', 'surface', 'code'])

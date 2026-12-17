@@ -1533,7 +1533,7 @@ function goalStart(el: HTMLElement) {
     if (!gs.result) { info.textContent = gs.pts.length < 2 ? '이 줄 위에 원하는 모양을 그리세요' : `점 ${gs.pts.length}개 · 찾기를 누르세요`; return }
     const r = gs.result.reach, u = GOAL_FEATURES[gs.feature].unit
     const now = gs.morph && gs.morph.t !== 1 ? gs.morph.distance : r.distance
-    info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
+    info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}${p.literal !== undefined ? ` 상수 ${p.from}` : ''}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
     // the goal made into a control (V2-IMPL-125): one slider takes every found value from the work as it was (0)
     // to what was found (100%) and past it; the lane shows what that gives, listening follows it
     const id = gs.result.id, t = gs.morph?.t ?? 1

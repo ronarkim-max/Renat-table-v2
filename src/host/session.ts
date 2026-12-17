@@ -4,7 +4,7 @@ import { resolveDeps } from './deps.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, pitchAt, powerDb, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
-import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, type GoalFeature, type ReachStep } from '../core/reach.ts'
+import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, literalsOf, withLiterals, EXPRESSION_PARAMS, type GoalFeature, type ReachStep } from '../core/reach.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { motionPicture, sensePicture } from './sense-picture.ts'
@@ -117,10 +117,10 @@ export interface Sweep {
 
 export interface ReachSpec {
   output: { node: string; port?: string }; feature: GoalFeature; goal: [number, number][]
-  params?: { node: string; param: string }[]; over_time?: number; budget?: number; seed?: number
+  params?: { node: string; param: string; literal?: number }[]; over_time?: number; budget?: number; seed?: number
 }
 export interface ReachInfo {
-  feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean }[]
+  feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean; literal?: number }[]
   over_time: number; evals: number; seconds: number; base_distance: number; distance: number; selection_renders: number
   measured_base: (number | null)[]; measured_best: (number | null)[]; history: ReachStep[]; stopped?: string
 }
@@ -1494,6 +1494,18 @@ export class Session extends EventEmitter {
     if (!Number.isFinite(t)) return { ok: false, code: 'invalid-command', message: 't must be a number (0 = as it was, 1 = found)' }
     const info = sw.reach, best = sw.candidates[1]!.ops, tt = Math.max(-1, Math.min(2, t))
     const ops: Op[] = best.map(op => {
+      // a text whose constants were searched: each constant moved on its own (V2-IMPL-126)
+      const lits = info.params.filter(x => x.node === (op as any).node && x.param === (op as any).param && x.literal !== undefined)
+      if (lits.length && op.op === 'setParam' && typeof op.value === 'string') {
+        const found = literalsOf(op.value), values = new Map<number, number>()
+        for (const p of lits) {
+          const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from), v = found[p.literal!]?.value
+          if (v === undefined) continue
+          values.set(p.literal!, sc.from01(Math.min(1, Math.max(0, u0 + tt * (sc.to01(v) - u0)))))
+        }
+        const base = this.store.load(sw.base_hash).nodes[op.node]?.params[op.param]
+        return { ...op, value: withLiterals(typeof base === 'string' ? base : op.value, values) } as Op
+      }
       const p = info.params.find(x => x.node === (op as any).node && x.param === (op as any).param)
       if (!p) return op
       const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from)
@@ -1535,12 +1547,24 @@ export class Session extends EventEmitter {
     for (let i = 0; i < deps.length; i++) for (const e of Object.values(content.edges)) if (e.to.node === deps[i] && !deps.includes(e.from.node)) deps.push(e.from.node)
     const wanted = spec.params?.length ? spec.params : deps.flatMap(id => {
       const n = content.nodes[id]!, e = this.store.registry.get(n.module)
-      return e ? effectiveManifest(e.manifest, n).parameters.filter(p => p.type === 'number' || p.type === 'integer').map(p => ({ node: id, param: p.id })) : []
+      if (!e) return []
+      const ps = effectiveManifest(e.manifest, n).parameters
+      // the constants written in its laws, motions, shapes and code (V2-IMPL-126) come after its values
+      const lits = ps.filter(p => p.type === 'string' && EXPRESSION_PARAMS.has(p.id)).flatMap(p => literalsOf(String(n.params[p.id] ?? p.default ?? '')).map((_, k) => ({ node: id, param: p.id, literal: k })))
+      return [...ps.filter(p => p.type === 'number' || p.type === 'integer').map(p => ({ node: id, param: p.id } as { node: string; param: string; literal?: number })), ...lits]
     })
     const params: ReachInfo['params'] = []
     for (const w of wanted) {
       const n = content.nodes[w.node], e = n && this.store.registry.get(n.module)
       const ps = e ? paramSpec(effectiveManifest(e.manifest, n), w.param) : undefined
+      if (w.literal !== undefined) {
+        // a constant in a law or code: searched from 0 to 4× its size, with its sign kept; one value (text has no ramps)
+        if (!n || !ps || ps.type !== 'string' || n.protected.includes(w.param) || n.pinned) continue
+        const lit = literalsOf(String(n.params[w.param] ?? ps.default ?? ''))[w.literal]
+        if (!lit) continue
+        params.push({ node: w.node, param: w.param, literal: w.literal, min: 0, max: 4 * lit.value, from: lit.value, fixed: true })
+        continue
+      }
       if (!n || !ps || (ps.type !== 'number' && ps.type !== 'integer') || n.protected.includes(w.param) || n.pinned) continue
       const cur = Number(n.params[w.param] ?? ps.default ?? 0)
       // a value with no declared range is searched around where it is: [0, 4×] for a positive one, ±(1 + 4|v|) else
@@ -1554,19 +1578,37 @@ export class Session extends EventEmitter {
     }
     if (!params.length) return { ok: false, code: 'nothing-to-do', message: 'no unprotected value to search (protected and pinned ones are left alone)' }
     let scales = params.map(p => scaleOf(p.min, p.max, p.from))
+    // constants of one text (law, code) become one setParam of the text with those constants replaced
+    const literalOps = (ops: Op[]): Op[] => {
+      const texts = new Map<string, { node: string; param: string; values: Map<number, number> }>()
+      const rest: Op[] = []
+      for (const op of ops as any[]) {
+        if (op.literal === undefined) { rest.push(op); continue }
+        const key = `${op.node}\u0000${op.param}`
+        if (!texts.has(key)) texts.set(key, { node: op.node, param: op.param, values: new Map() })
+        texts.get(key)!.values.set(op.literal, op.value)
+      }
+      for (const t of texts.values()) {
+        const n = content.nodes[t.node]!, e = this.store.registry.get(n.module)!
+        const text = String(n.params[t.param] ?? paramSpec(effectiveManifest(e.manifest, n), t.param)?.default ?? '')
+        rest.push({ op: 'setParam', node: t.node, param: t.param, value: withLiterals(text, t.values) } as Op)
+      }
+      return rest
+    }
     // a value that only changes on a restart (a phase, a size) takes one value; a live one takes K + 1 knots over time
     const dimsOf = (p: ReachInfo['params'][number]) => (K && !p.fixed ? K + 1 : 1)
     const offsetOf = (i: number) => params.slice(0, i).reduce((a, p) => a + dimsOf(p), 0)
-    const opsOf = (x: number[]): Op[] => params.flatMap((p, i) => {
+    const opsOf = (x: number[]): Op[] => literalOps(params.flatMap((p, i) => {
       const val = (u: number) => { const v = scales[i]!.from01(u); return Number((Math.round(v * 1e6) / 1e6).toPrecision(8)) }
       const o = offsetOf(i)
+      if (p.literal !== undefined) return [{ op: 'setParam', node: p.node, param: p.param, value: val(x[o]!), literal: p.literal } as unknown as Op]
       if (dimsOf(p) === 1) return [{ op: 'setParam', node: p.node, param: p.param, value: val(x[o]!) } as Op]
       const knots = Array.from({ length: K + 1 }, (_, j) => val(x[o + j]!))
       // a value searched on a log scale (a frequency) ramps exponentially, as it is heard; others linearly
       const exp = p.min > 0 && p.max / p.min > 100
       const regions = Array.from({ length: K }, (_, j) => ({ from_s: (d * j) / K, to_s: (d * (j + 1)) / K, mode: 'ramp' as const, amount: knots[j]!, to: knots[j + 1]!, ...(exp ? { curve: 'exp' as const } : {}) }))
       return [{ op: 'setRegions', node: p.node, param: p.param, regions } as Op]
-    })
+    }))
     const miss = FEATURE_UNIT[spec.feature].miss
     const measure = async (c: WorkContent): Promise<(number | null)[]> => {
       const r = await this.measuredRender(c, out.id)
@@ -1592,7 +1634,7 @@ export class Session extends EventEmitter {
         for (const du of [-0.15, 0.15]) {
           const uu = Math.min(1, Math.max(0, u + du)), v = sc.from01(uu)
           try {
-            const dist = goalDistance(goal, await measure(applyOps(content, [{ op: 'setParam', node: p.node, param: p.param, value: v } as Op], this.store.registry, 'human').next), miss)
+            const dist = goalDistance(goal, await measure(applyOps(content, literalOps([{ op: 'setParam', node: p.node, param: p.param, value: v, ...(p.literal !== undefined ? { literal: p.literal } : {}) } as unknown as Op]), this.store.registry, 'human').next), miss)
             move = Math.max(move, Math.abs(dist - baseDistance))
             // a probe that already comes closer is where the search starts for this value
             if (dist < (probe.get(p)?.dist ?? baseDistance)) probe.set(p, { u: uu, dist })
