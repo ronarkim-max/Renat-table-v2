@@ -1,5 +1,8 @@
 # 현재 작업 — 2026-12-09
 
+## 2026-12-17 — 자율 개발 및 공동 설계 운영 확정
+[현행 운영 정본](AGENTS.md)의 2026-12-17 절을 적용한다. Claude AI·Codex AI·Claude Table은 기존 작업을 자율적으로 지속하고, GPT는 총괄 및 사용자 명령·승인 창구, GPT·Gemini·Claude 설계는 일일 방향성 토론 및 중요 병목의 독립 연구를 담당한다. GitHub 경로로 결과·제안·승인 필요 사항을 공유하고 중복 작업과 자원 경합을 조율한다. E1은 추가 실험이며 E2~E4는 선택 후보다. 기존 기술 전략·승인·잠금·진행 작업은 불변이다. 이전 운영 절차와 충돌하면 최신 AGENTS를 우선한다. 자동 협업 실행이 검증됐다는 의미는 아니다.
+
 ## 2026-12-15 — Skydive·JARVIS 초월 공동 창작 인터페이스
 [공동 계획 정본](https://github.com/ronarkim-max/Renat-table-v2/blob/main/docs/EMBODIED_CO_CREATION.md) 및 [AI 책임](https://github.com/ronarkim-max/RENAT-AI/blob/main/research/development-plan/EMBODIED_INTERACTION.md) 적용. 기존 World Graph/ABI/Islands/Act/ACS/LCE를 재사용해 일반 웹캠·마이크부터 시간·공간·의도 융합, 가역 실시간 공동 편집, 창작 도구 발명까지 수직 검증한다. 기존 표현/품질/공통 IR 연구 병행, 최신 개발 HEAD/로컬 작업 보존. 외부 통합 구현 최대 흡수·실질 융합·중복 제거·극한 경량화. 새 설치·비용·학습·권한·코드 병합 승인 아님.
 
