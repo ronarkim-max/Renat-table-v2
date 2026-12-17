@@ -1518,7 +1518,7 @@ export class Session extends EventEmitter {
       params.push({ node: w.node, param: w.param, min, max, from: Math.min(max, Math.max(min, cur)), ...(ps.update && ps.update !== 'live' ? { fixed: true } : {}) })
     }
     if (!params.length) return { ok: false, code: 'nothing-to-do', message: 'no unprotected value to search (protected and pinned ones are left alone)' }
-    let scales = params.map(p => scaleOf(p.min, p.max))
+    let scales = params.map(p => scaleOf(p.min, p.max, p.from))
     // a value that only changes on a restart (a phase, a size) takes one value; a live one takes K + 1 knots over time
     const dimsOf = (p: ReachInfo['params'][number]) => (K && !p.fixed ? K + 1 : 1)
     const offsetOf = (i: number) => params.slice(0, i).reduce((a, p) => a + dimsOf(p), 0)
@@ -1547,15 +1547,21 @@ export class Session extends EventEmitter {
     const baseDistance = goalDistance(goal, measuredBase, miss)
     // not told which values: keep those that move the goal at all (each nudged both ways), the 6 that move it most
     let tried = 0
+    const probe = new Map<ReachInfo['params'][number], { u: number; dist: number }>()
     if (!spec.params?.length && params.length > 1) {
       params.splice(16)   // (the 16 nearest the output are tried; name others to search them)
       const effect: number[] = []
       for (const p of params) {
-        const sc = scaleOf(p.min, p.max), u = sc.to01(p.from)
+        const sc = scaleOf(p.min, p.max, p.from), u = sc.to01(p.from)
         let move = 0
         for (const du of [-0.15, 0.15]) {
-          const v = sc.from01(Math.min(1, Math.max(0, u + du)))
-          try { move = Math.max(move, Math.abs(goalDistance(goal, await measure(applyOps(content, [{ op: 'setParam', node: p.node, param: p.param, value: v } as Op], this.store.registry, 'human').next), miss) - baseDistance)) } catch { /* that value does not apply */ }
+          const uu = Math.min(1, Math.max(0, u + du)), v = sc.from01(uu)
+          try {
+            const dist = goalDistance(goal, await measure(applyOps(content, [{ op: 'setParam', node: p.node, param: p.param, value: v } as Op], this.store.registry, 'human').next), miss)
+            move = Math.max(move, Math.abs(dist - baseDistance))
+            // a probe that already comes closer is where the search starts for this value
+            if (dist < (probe.get(p)?.dist ?? baseDistance)) probe.set(p, { u: uu, dist })
+          } catch { /* that value does not apply */ }
           tried++
         }
         effect.push(move)
@@ -1566,12 +1572,24 @@ export class Session extends EventEmitter {
     }
     const dims = params.reduce((a, p) => a + dimsOf(p), 0)
     if (dims > 24) return { ok: false, code: 'invalid-command', message: `too many dimensions (${dims} > 24): pick fewer values or fewer segments` }
-    scales = params.map(p => scaleOf(p.min, p.max))
-    const x0 = params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
+    scales = params.map(p => scaleOf(p.min, p.max, p.from))
+    const from = params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
     let stopped: string | undefined
     const f = async (x: number[]) => {
       try { return goalDistance(goal, await measure(applyOps(content, opsOf(x), this.store.registry, 'human').next), miss) }
       catch { return miss * 2 }
+    }
+    // the start: where the work is, moved by every probe that came closer; if those together do worse than the
+    // best single probe, from that probe alone (V2-IMPL-124)
+    let x0 = from
+    if (probe.size) {
+      const moved = (ps: ReachInfo['params']) => params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, (_, j) => ps.includes(p) ? probe.get(p)!.u : from[params.slice(0, i).reduce((a, q) => a + dimsOf(q), 0) + j]!))
+      const all = moved(params.filter(p => probe.has(p)))
+      const top = [...probe.entries()].filter(([p]) => params.includes(p)).sort((a, b) => a[1].dist - b[1].dist)[0]
+      if (top) {
+        const fAll = await f(all); tried++
+        x0 = fAll <= top[1].dist ? all : moved([top[0]])
+      }
     }
     // not told how many tries: enough for the dimensions (about 40 + 35 per dimension)
     const budget = Math.max(10, Math.min(400, Math.round(Number(spec.budget ?? 40 + 35 * dims))))

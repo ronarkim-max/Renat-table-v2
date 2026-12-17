@@ -2208,3 +2208,17 @@ At motion rev 2 the crowd sums its pushes in fixed point (wrapping integer adds)
   - Half-spacing cells (5 × 5 × 5): fewer candidates, but nearly one cell per point, so the cell lookups cost more than the candidates saved (5.3 s on 1 thread).
   - Per-point binary searches without the cache: no gain.
 - **Where the time is now** (callgrind): the pair loop itself, at about 109 candidates and 6.6 pushes per point-step, and `to_fix`. Further gains need SIMD over the packed copy or the GPU path, which mesh_view already has.
+
+### V2-IMPL-124 (2026-12-17) — Reach: start from the probes that came closer; small values searched on an offset log scale
+
+Two changes to Reach (V2-IMPL-121), found by trying it on the Struck Pile, a work with physics:
+
+- **Where the search starts.** The selection already renders each candidate value nudged both ways. A nudge that already comes closer to the goal is now kept, and the search starts there.
+  - The start combines every such nudge.
+  - If the combination does worse than the best single nudge, the search starts from that nudge alone, which costs one more render.
+  - Before this change, the 6-dimensional search on the pile started where the work was, and 38 tries found nothing better.
+- **Small values in wide ranges.** A value that sits low in a wide range from 0, such as a damping of 0.5 in [0, 100], was searched linearly, so a step of 0.15 jumped by 15. It is now searched on an offset log scale, v = min + c(e^{uL} − 1). This keeps both ends of the range, makes steps near the current value fine, and puts the current value near u ≈ 0.24 (`scaleOf(min, max, at)`, with a test).
+- **Measured.**
+  - Struck Pile, goal on the pile's centre height (falling from 0.6 to 0.0 over 4 s), auto-selected values, budget 40: before, 0.435 → 0.435 (no change); now, 0.435 → 0.106 in 123 s on the container's 2 cores. With only the damping named: 0.435 → 0.060 in 9 tries, 8.8 s.
+  - Level goal in the page (`verify-reach-ui.py`): 13.4 → 0.89 dB, where V2-IMPL-121 reached 3.3 dB, in about 390 tries and 1.4 s.
+- **Still open.** A value with a large effect but no single improving nudge, such as the pile's damping when other values move more, can be left out of the 6 kept values. Naming the values (`params`) is the way around this for now.

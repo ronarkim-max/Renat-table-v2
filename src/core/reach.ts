@@ -130,8 +130,14 @@ export const FEATURE_UNIT: Record<GoalFeature, { unit: string; miss: number }> =
 }
 
 /** A value's place in [0, 1] and back: logarithmic for a positive range wider than 100×, linear otherwise. */
-export function scaleOf(min: number, max: number) {
+export function scaleOf(min: number, max: number, at?: number) {
   const log = min > 0 && max / min > 100
+  // a value small within a wide range from 0 (a damping of 0.5 in [0, 100]): searched on an offset log scale,
+  // v = min + c(e^{uL} − 1), so steps near where it is are as fine as steps far from it are coarse; it sits near u ≈ 0.24
+  if (!log && at !== undefined && min >= 0 && at > min && (max - min) / (at - min) > 50) {
+    const c = Math.max(at - min, (max - min) / 1e4) / 4, L = Math.log((max - min) / c + 1)
+    return { to01: (v: number) => Math.log(Math.max(0, v - min) / c + 1) / L, from01: (u: number) => Math.min(max, min + c * (Math.exp(u * L) - 1)) }
+  }
   return log
     ? { to01: (v: number) => (Math.log(v) - Math.log(min)) / (Math.log(max) - Math.log(min)), from01: (u: number) => Math.exp(Math.log(min) + u * (Math.log(max) - Math.log(min))) }
     : { to01: (v: number) => (v - min) / (max - min || 1), from01: (u: number) => min + u * (max - min) }

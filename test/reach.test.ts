@@ -41,4 +41,9 @@ test('features, distances and scales', () => {
   const s = scaleOf(20, 20000)
   assert.ok(Math.abs(s.from01(s.to01(440)) - 440) < 1e-9 && Math.abs(s.to01(632.4555) - 0.5) < 1e-3)
   const l = scaleOf(0, 1); assert.equal(l.from01(0.25), 0.25)
+  // a small value in a wide range from 0 (damping 0.5 in [0, 100]): offset log, ends kept, fine steps near it
+  const o = scaleOf(0, 100, 0.5)
+  assert.ok(Math.abs(o.from01(0)) < 1e-12 && Math.abs(o.from01(1) - 100) < 1e-9 && Math.abs(o.from01(o.to01(0.5)) - 0.5) < 1e-9)
+  assert.ok(o.to01(0.5) > 0.2 && o.to01(0.5) < 0.3, `sits near 0.24: ${o.to01(0.5)}`)
+  assert.equal(scaleOf(0, 1, 0.5).from01(0.25), 0.25)   // not small within its range: linear
 })
