@@ -1490,7 +1490,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
 
 // ------------------------------------------------- reaching a drawn goal (V2-IMPL-121)
 type GoalFeatureUI = 'value' | 'level' | 'pitch' | 'brightness'
-interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; follow?: { node: string; port: string }; alsoIndex?: number; partnerOf?: string; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
+interface GoalState { selfCheck?: string; feature: GoalFeatureUI; pts: [number, number][]; segs: number; follow?: { node: string; port: string }; alsoIndex?: number; partnerOf?: string; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
 const GOAL_FEATURES: Record<GoalFeatureUI, { label: string; unit: string; range?: [number, number] }> = {
   value: { label: '값', unit: '' }, level: { label: '크기', unit: 'dB', range: [-60, 0] },
   pitch: { label: '음높이', unit: '반음', range: [12, 96] }, brightness: { label: '밝기', unit: '반음', range: [24, 120] },
@@ -1595,7 +1595,22 @@ function goalStart(el: HTMLElement) {
     const keep = document.createElement('button'); keep.type = 'button'; keep.className = 'ghost goal-keep'; keep.textContent = '패드에 담기'
     keep.title = '이 결과를 의도 패드에 담습니다. 둘 이상 담으면 그 사이를 끌어 섞을 수 있습니다'
     keep.onclick = () => intentKeep({ id, label: `${view?.content.nodes[(el as any).__data.node]?.label ?? (el as any).__data.node} ${GOAL_FEATURES[gs.feature].label}`, base: gs.result.base_hash, reach: r, ops: gs.result.candidates[1].ops })
-    acts.append(amt, hear, apply, keep)
+    // is the miss the search's or the work's? a self-check on a goal the work can reach by construction (V2-IMPL-140)
+    const check = document.createElement('button'); check.type = 'button'; check.className = 'ghost goal-check'; check.textContent = '탐색 시험'
+    check.title = '같은 값들을 숨은 설정으로 바꿔 만든, 닿을 수 있는 목표로 탐색을 시험합니다. 탐색이 충분한지, 작품의 한계인지 알려 줍니다'
+    check.onclick = async () => {
+      check.disabled = true; check.textContent = '시험 중…'
+      const w = (el as any).__data
+      const t: any = await api('/api/reach', { output: { node: w.node, port: w.port }, feature: gs.feature, goal: r.goal, over_time: r.over_time, params: r.params.map((p: any) => ({ node: p.node, param: p.param, ...(p.literal !== undefined ? { literal: p.literal } : {}) })), contrived: {} })
+      check.disabled = false; check.textContent = '탐색 시험'
+      if (!t.ok) { toast(refusal(t, '시험하지 못했습니다'), true); return }
+      // the search is the limit when it misses a reachable goal by as much as it missed this one (Renney et al.'s contrived targets)
+      const x = t.sweep.reach, u = GOAL_FEATURES[gs.feature].unit, ok = x.distance < 0.5 * (r.first?.distance ?? r.distance)
+      gs.selfCheck = `시험: 닿을 수 있는 목표에서 차이 ${x.base_distance.toFixed(2)} → ${x.distance.toFixed(2)}${u ? ' ' + u : ''} · ${ok ? '탐색은 충분합니다. 원래 목표에 남은 차이는 이 작품(값·범위·구조)의 한계에 가깝습니다' : '탐색이 부족합니다. 다시 찾거나 값을 직접 고르면 더 가까워질 수 있습니다'}`
+      say()
+    }
+    acts.append(amt, hear, apply, keep, check)
+    if (gs.selfCheck) { const n = document.createElement('div'); n.className = 'goal-selfcheck quiet'; n.textContent = gs.selfCheck; acts.append(n) }
   }
   go.onclick = async () => {
     const gs = (el as any).__goal as GoalState
@@ -1609,7 +1624,7 @@ function goalStart(el: HTMLElement) {
     const also = partners.map(o => { const og = (o as any).__goal as GoalState, od = (o as any).__data, st = Math.max(1, Math.floor(og.pts.length / 48)); return { output: { node: od.node, port: od.port }, feature: og.feature, goal: og.pts.filter((_, i) => i % st === 0) } })
     for (const o of partners) { const og = (o as any).__goal as GoalState; og.result = undefined; og.alsoIndex = undefined; og.morph = undefined; paintLane(o); (o as any).__goalSay?.() }
     gs.alsoIndex = undefined
-    gs.running = true; gs.progress = '찾는 중…'; gs.result = undefined; gs.morph = undefined; say()
+    gs.running = true; gs.progress = '찾는 중…'; gs.result = undefined; gs.morph = undefined; gs.selfCheck = undefined; say()
     const onStep = (ev: Event) => { const st = JSON.parse((ev as MessageEvent).data); gs.progress = `찾는 중 · 시도 ${st.evals}번 · 차이 ${Number(st.best).toFixed(2)}`; say() }
     es.addEventListener('reach', onStep)
     try {

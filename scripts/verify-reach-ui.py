@@ -53,6 +53,12 @@ try:
         m = re.search(r"차이 ([\d.]+) → ([\d.]+)", info)
         base, best = (float(m.group(1)), float(m.group(2))) if m else (None, None)
         check("Table reaches the goal much closer than the work was (level, dB RMS over the goal)", m and best < base * 0.35 and best < 4, info)
+        # is the miss the search's or the work's? a self-check on a goal the work can reach (V2-IMPL-140)
+        lane.locator(".goal-check").click()
+        pg.wait_for_selector('#lanes .lane[data-key="voice:out1"] .goal-selfcheck', timeout=180000)
+        sc = lane.locator(".goal-selfcheck").inner_text()
+        m3 = re.search(r"차이 ([\d.]+) → ([\d.]+)", sc)
+        check("the self-check runs on a goal the work can reach, and says whose the miss is", m3 and float(m3.group(2)) < float(m3.group(1)) and ("탐색은 충분" in sc or "탐색이 부족" in sc), sc)
         # the goal as a control (V2-IMPL-125): 0% = the work as it was, 50% between, 100% = found
         def amount(v):
             lane.locator(".goal-amount input").evaluate("(e, v) => { e.value = String(v); e.dispatchEvent(new Event('input')) }", v)

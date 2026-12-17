@@ -4,7 +4,7 @@ import { resolveDeps } from './deps.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, pitchAt, powerDb, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
-import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, literalsOf, withLiterals, EXPRESSION_PARAMS, centroidHz, type GoalFeature, type ReachStep } from '../core/reach.ts'
+import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, literalsOf, withLiterals, EXPRESSION_PARAMS, centroidHz, rng, type GoalFeature, type ReachStep } from '../core/reach.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { motionPicture, sensePicture } from './sense-picture.ts'
@@ -121,6 +121,8 @@ export interface ReachSpec {
   params?: { node: string; param: string; literal?: number }[]; over_time?: number; budget?: number; seed?: number
   /** the goal taken from another output instead of drawn: its feature (the same by default) at 48 times, plus `offset` (V2-IMPL-127) */
   goal_from?: { node: string; port?: string; feature?: GoalFeature; offset?: number; from_s?: number; to_s?: number }
+  /** a self-check (V2-IMPL-140): the goals' values are replaced by what the work gives at a random setting of the searched values (known reachable), so the distance found measures the search, not the work */
+  contrived?: { seed?: number }
   /** more goals met together, on other outputs and features (V2-IMPL-128): one search for all */
   also?: { output: { node: string; port?: string }; feature: GoalFeature; goal: [number, number][] }[]
 }
@@ -131,6 +133,8 @@ export interface ReachInfo {
   measured_base: (number | null)[]; measured_best: (number | null)[]; history: ReachStep[]; stopped?: string
   /** values the best result pushed to an end of their range: the goal may need more range or another structure */
   at_edge?: { node: string; param: string; literal?: number; end: 'min' | 'max' }[]
+  /** a self-check's hidden setting (the ops that make the contrived goal) */
+  contrived?: { seed: number; ops: Op[] }
   /** the other goals (V2-IMPL-128); with them base_distance and distance are the first goal's units of the combined miss */
   first?: { base_distance: number; distance: number }
   also?: { output: { node: string; port: string }; feature: GoalFeature; unit: string; goal: [number, number][]; base_distance: number; distance: number; measured_base: (number | null)[]; measured_best: (number | null)[] }[]
@@ -1764,8 +1768,8 @@ export class Session extends EventEmitter {
       : measure(c)
     try {
     { const ds = each(basesAll); scale = ds.map((x, i) => ds[0]! > 0 ? Math.max(ds[0]!, 1e-9) / Math.max(x, 0.05 * FEATURE_UNIT[targets[i]!.feature].miss) : 1) }
-    const measuredBase = basesAll[0]!
-    const baseDistance = objective(basesAll)
+    let measuredBase = basesAll[0]!
+    let baseDistance = objective(basesAll)
     // not told which values: keep those that move the goal at all (each nudged both ways), the 6 that move it most
     let tried = 0
     const probe = new Map<ReachInfo['params'][number], { u: number; dist: number }>()
@@ -1801,6 +1805,21 @@ export class Session extends EventEmitter {
     if (dims > 24) return { ok: false, code: 'invalid-command', message: `too many dimensions (${dims} > 24): pick fewer values or fewer segments` }
     scales = params.map(p => scaleOf(p.min, p.max, p.from))
     const from = params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
+    // a self-check: a hidden random setting of the same values makes the goal (so it is reachable by construction)
+    let contrived: ReachInfo['contrived']
+    if (spec.contrived) {
+      const seed = Number(spec.contrived.seed ?? head.revision + 7), R = rng(seed)
+      const hidden = from.map(() => 0.1 + 0.8 * R.u()), ops = opsOf(hidden)
+      let ms: (number | null)[][]
+      try { ms = await measure(applyOps(content, ops, this.store.registry, 'human').next) } catch (e) { return { ok: false, code: 'render-failed', message: (e as Error).message } }
+      targets.forEach((tg, i) => { for (let k = tg.goal.length - 1; k >= 0; k--) { const v = ms[i]![k]; if (v === null || v === undefined || !Number.isFinite(v)) tg.goal.splice(k, 1); else tg.goal[k] = [tg.goal[k]![0], v] } })
+      if (targets.some(tg => tg.goal.length < 2)) return { ok: false, code: 'nothing-to-do', message: 'the hidden setting gives no measurable goal (silent, or no pitch)' }
+      basesAll = await measure(content)
+      { const ds = each(basesAll); scale = ds.map((x, i) => ds[0]! > 0 ? Math.max(ds[0]!, 1e-9) / Math.max(x, 0.05 * FEATURE_UNIT[targets[i]!.feature].miss) : 1) }
+      baseDistance = objective(basesAll); measuredBase = basesAll[0]!
+      probe.clear()   // the probes measured the drawn goal, not this one
+      contrived = { seed, ops }
+    }
     let stopped: string | undefined
     const f = async (x: number[]) => {
       try { return objective(await measureAny(applyOps(content, opsOf(x), this.store.registry, 'human').next)) }
@@ -1842,7 +1861,7 @@ export class Session extends EventEmitter {
     const bestAll = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => targets.map(tg => tg.goal.map(() => null)))
     const measuredBest = bestAll[0]!
     const info: ReachInfo = { feature: spec.feature, unit: FEATURE_UNIT[spec.feature].unit, goal, params, over_time: K, evals: res.evals, seconds: (Date.now() - t0) / 1000,
-      base_distance: baseDistance, distance: objective(bestAll), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}), ...(atEdge.length && res.f > 0.02 ? { at_edge: atEdge } : {}),
+      base_distance: baseDistance, distance: objective(bestAll), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}), ...(contrived ? { contrived } : {}), ...(atEdge.length && res.f > 0.02 ? { at_edge: atEdge } : {}),
       ...(also.length ? { first: { base_distance: each(basesAll)[0]!, distance: each(bestAll)[0]! }, also: targets.slice(1).map((tg, i) => ({ output: { node: tg.node, port: tg.port }, feature: tg.feature, unit: FEATURE_UNIT[tg.feature].unit, goal: tg.goal,
         base_distance: each(basesAll)[i + 1]!, distance: each(bestAll)[i + 1]!, measured_base: basesAll[i + 1]!, measured_best: bestAll[i + 1]! })) } : {}) }
     const sw: Sweep = { id: `r${head.revision}-${Date.now().toString(36)}`, kind: 'reach', reach: info, base_revision: head.revision, base_hash: head.hash, node: params[0]!.node, param: params[0]!.param, current: params[0]!.from, values: [],

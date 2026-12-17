@@ -57,3 +57,10 @@ test('a goal beyond a range says which value hit its end', async t => {
   assert.ok(r.ok)
   assert.deepEqual(r.sweep.reach.at_edge, [{ node: 'synth', param: 'amp', end: 'max' }])
 })
+
+test('a self-check on a contrived goal: the search reaches what the work can do', async t => {
+  const s = await work(t)
+  const r: any = await s.reach({ output: { node: 'synth' }, feature: 'pitch', goal: [[0.2, 45], [1, 47], [1.8, 50]], over_time: 1, budget: 120, contrived: { seed: 5 } }, 'human')
+  assert.ok(r.ok && r.sweep.reach.contrived?.ops.length, 'the hidden setting is kept')
+  assert.ok(r.sweep.reach.distance < 1 && r.sweep.reach.distance < r.sweep.reach.base_distance * 0.1, `reachable by construction: ${r.sweep.reach.base_distance} -> ${r.sweep.reach.distance}`)
+})
