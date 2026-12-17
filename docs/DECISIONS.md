@@ -2351,3 +2351,22 @@ This is a co-creation channel that keeps sovereignty: **RENAT AI (or any agent w
 
 - **Real Chrome** (`verify-intent-pad-ui.py`). After two of the person's results, an agent ran its own reach ("steady pitch") and added it to the pad through the API. The page showed it within 2 s as the third row, "C steady pitch · AI 제안", with no reload. The blend of all three applied as one human edit, and one undo reverted it.
 - **Also.** The page's list reads use `fetch` directly, because `api()` spreads its answer into an object, which broke arrays. The pad rows have a fixed name column. Documented in AGENT_API.
+
+### V2-IMPL-132 (2026-12-17) — A seventh example: "Shaped by Goals", opened with its pad ready
+
+The start page now has seven examples. The seventh, **Shaped by Goals** (`scripts/trials/shaped-by-goals.ts`), is a gliding voice (the "hum") and a saw synth through a lowpass filter into the speakers. When the example is made, Table really reaches three intentions and puts them on the work's intention pad:
+
+| Pad point | Intention | Distance before → after |
+|---|---|---|
+| A | Follow the hum's pitch (goal taken from the hum's lane, 4 ramp segments) | 7.65 → 2.00 semitones |
+| B | Fall a fifth and brighten (two goals in one search) | Pitch 4.40 → 1.69 semitones, brightness 17.4 → 6.7 semitones |
+| C | Swell from quiet to loud | 14.25 → 1.02 dB |
+
+A newcomer opens it, drags the ring, and hears the blend at once.
+
+- **Not blocking the start page.** Making the example takes about 25 s on 2 cores, because the searches are real.
+  - Gallery pieces marked `slow` are made after the page is up.
+  - Trials run as awaited child processes, not `spawnSync`, which had blocked the page for 25 s.
+  - A trial is made in a sibling folder and moved into place, so a half-made work is never listed.
+  - Meanwhile the page shows a quiet "만드는 중" card (`/api/works` → `making`) and asks again every 3 s.
+- **Measured** (real Chrome, `verify-home-ui.py`): the page was up after 6.1 s with the seventh card shown as being made. It became a real card when ready. It opens with 3 rows on the pad, and every example renders with no failed node.

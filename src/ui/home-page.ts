@@ -59,6 +59,13 @@ function art(folder: string): string {
       g = `<path d="${p}" fill="none" stroke="${A}" stroke-width="1.6"/><line x1="20" y1="56" x2="300" y2="56" stroke="${D}" stroke-dasharray="2 5"/>`
       break
     }
+    case 'Shaped by Goals': { // a drawn goal (dashed) and the line that reached it, beside three points on a pad
+      let goal = 'M20 86', got = 'M20 92'
+      for (let x = 0; x <= 200; x += 4) { const t = x / 200; goal += ` L${20 + x} ${(86 - 56 * t * t).toFixed(1)}`; got += ` L${20 + x} ${(90 - 56 * t * t + 5 * Math.sin(t * 9) * (1 - t)).toFixed(1)}` }
+      g = `<path d="${goal}" fill="none" stroke="${H}" stroke-width="1.6" stroke-dasharray="5 4"/><path d="${got}" fill="none" stroke="${S}" stroke-width="1.6"/>
+        <rect x="236" y="20" width="72" height="72" rx="4" fill="none" stroke="${D}"/><circle cx="246" cy="82" r="3.5" fill="${D}"/><circle cx="298" cy="82" r="3.5" fill="${S}"/><circle cx="246" cy="30" r="3.5" fill="${S}"/><circle cx="298" cy="30" r="3.5" fill="${A}"/><circle cx="276" cy="50" r="6" fill="none" stroke="${H}" stroke-width="1.6"/>`
+      break
+    }
     default:
       g = `<circle cx="160" cy="56" r="18" fill="none" stroke="${D}"/>`
   }
@@ -89,7 +96,7 @@ function text() {
 
 async function draw() {
   text()
-  const { root, works } = await api('/api/works') as { root: string; works: Entry[] }
+  const { root, works, making } = await api('/api/works') as { root: string; works: Entry[]; making?: { folder: string; kind?: { ko: string; en: string } }[] }
   const t = T[lang]
   $('where').textContent = `${t.where}: ${root}`; $('where').title = root
   const ex = $('ex'), mine = $('mine')
@@ -104,6 +111,16 @@ async function draw() {
     c.onclick = () => void open(w.rel)
     ex.append(c)
   }
+  // an example still being made: a quiet card, and the list is asked again until it is there
+  for (const m of making ?? []) {
+    const c = document.createElement('div'); c.className = 'card making'; c.setAttribute('aria-busy', 'true')
+    c.innerHTML = `<span class="art">${art(m.folder)}</span><span class="body"><span class="kind"></span><span class="title"></span><span class="about"></span></span>`
+    c.querySelector('.kind')!.textContent = m.kind?.[lang] ?? ''
+    c.querySelector('.title')!.textContent = m.folder
+    c.querySelector('.about')!.textContent = lang === 'ko' ? '만드는 중입니다. 준비되면 여기서 열 수 있습니다.' : 'Being made. It opens here when ready.'
+    ex.append(c)
+  }
+  if (making?.length) { clearTimeout((draw as any).again); (draw as any).again = setTimeout(() => void draw(), 3000) }
   const own = works.filter(x => !x.example)
   const sec = $('mine-sec'); sec.hidden = false
   if (!own.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = t.none; mine.append(e); mine.className = '' }

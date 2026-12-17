@@ -57,6 +57,14 @@ export function listWorks(root: string, open: Set<string>): WorkEntry[] {
   return [...out, ...mine.sort((a, b) => b.changed - a.changed)]
 }
 
+/** Examples the gallery lists that are not made yet (a slow one is made after the page is up). */
+export function examplesMaking(root: string): { folder: string; kind?: WorkEntry['kind'] }[] {
+  const ex = join(root, EXAMPLES)
+  let meta: { folder: string; kind: WorkEntry['kind'] }[] = []
+  try { meta = JSON.parse(readFileSync(join(ex, 'gallery.json'), 'utf8')) } catch { return [] }
+  return meta.filter(m => !isWork(join(ex, m.folder))).map(m => ({ folder: m.folder, kind: m.kind }))
+}
+
 /** A folder name a person typed, made safe: no separators, no dots in front, not empty, at most 80 characters. */
 export function safeFolder(name: string): string | null {
   // (no separators or control characters; no leading dots or spaces, which would hide it or climb out)
@@ -136,7 +144,7 @@ export function startHome(root: string, port = 4869, host = '127.0.0.1') {
         res.writeHead(200, { 'content-type': type, 'cache-control': p.startsWith('/fonts/') ? 'max-age=31536000' : 'no-store' })
         return res.end(readFileSync(f))
       }
-      if (req.method === 'GET' && p === '/api/works') return json(200, { root, works: listWorks(root, new Set(running.keys())) })
+      if (req.method === 'GET' && p === '/api/works') return json(200, { root, works: listWorks(root, new Set(running.keys())), making: examplesMaking(root) })
       if (req.method === 'POST' && (p === '/api/open' || p === '/api/new')) {
         if (req.headers['x-renat-human'] !== '1') return json(403, { error: 'missing x-renat-human header' })
         let body = ''
@@ -182,10 +190,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined }
   const root = args[0] && !args[0].startsWith('--') ? resolve(args[0]) : defaultRoot()
   mkdirSync(root, { recursive: true })
-  const g = await makeGallery(join(root, EXAMPLES))
+  const g = await makeGallery(join(root, EXAMPLES), { slow: false })
   if (g.made.length) console.log(`examples made: ${g.made.join(', ')}`)
   const { ready, stopAll } = startHome(root, Number(opt('--port') ?? 4869))
-  ready.then(({ launch }) => console.log(`RENAT — open ${launch}  (works: ${root})`))
+  ready.then(({ launch }) => {
+    console.log(`RENAT — open ${launch}  (works: ${root})`)
+    // the slow examples are made after the page is up (they appear when ready; the page asks again)
+    makeGallery(join(root, EXAMPLES)).then(s => { if (s.made.length) console.log(`examples made: ${s.made.join(', ')}`) }).catch(e => console.error(`example not made: ${(e as Error).message}`))
+  })
   const stop = () => { stopAll(); process.exit(0) }
   // closing the console window is SIGHUP on Windows: the hosts this page started go with it
   process.on('SIGINT', stop); process.on('SIGTERM', stop); process.on('SIGHUP', stop); process.on('exit', stopAll)

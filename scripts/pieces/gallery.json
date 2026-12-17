@@ -1,20 +1,94 @@
 [
- {"folder": "Pulse Lattice", "title": "Pulse Lattice", "act": "pulse-lattice.act",
-  "kind": {"ko": "전자 음악", "en": "Electronic music"},
-  "about": {"ko": "킥, 에코를 건 하이햇, 필터가 천천히 열리는 베이스. Faust 코드 세 개가 하나의 믹스로 모입니다.", "en": "A kick, a hi-hat through an echo, and a bass whose filter slowly opens: three Faust voices into one mix."}},
- {"folder": "Lumen Drift", "title": "Lumen Drift", "act": "lumen-drift.act",
-  "kind": {"ko": "빛과 재질", "en": "Light and material"},
-  "about": {"ko": "숨 쉬듯 부풀었다 가라앉는 유리 형태 위로 해가 지나갑니다. 낮은 화음이 함께 흐릅니다.", "en": "A glass form that swells and settles like breath, with the sun passing over it and a low chord beneath."}},
- {"folder": "Struck Pile", "title": "Struck Pile", "act": "struck-pile.act",
-  "kind": {"ko": "물리와 소리", "en": "Physics and sound"},
-  "about": {"ko": "밀려 무너지는 더미. 부딪히는 수만큼, 그 세기만큼 소리가 납니다. 보이는 것과 들리는 것이 같은 계산입니다.", "en": "A pile pushed until it falls. Each contact strikes as hard as it hits: what you see and what you hear are one computation."}},
- {"folder": "Murmur", "title": "Murmur", "act": "murmur.act",
-  "kind": {"ko": "복합 매체", "en": "Mixed media"},
-  "about": {"ko": "바람에 밀리는 조약돌들이 판 위에서 구르며 돌 소리를 냅니다. 드론이 그 아래를 받칩니다.", "en": "Pebbles pushed by the wind roll across a slate and sound like stone, over a drone."}},
- {"folder": "Listening Glass", "title": "Listening Glass", "act": "listening-glass.act",
-  "kind": {"ko": "관객과 상호작용", "en": "Interactive"},
-  "about": {"ko": "방의 소리를 들으면 유리가 부풉니다. 예제 관객 소리가 들어 있고, '실시간 입력'을 켜면 마이크가 그 자리를 대신합니다.", "en": "The glass swells when it hears the room. A sample audience is inside; turn on Live input and the microphone takes its place."}},
- {"folder": "Shown Material", "title": "Shown Material", "trial": "scripts/trials/shown-material.ts",
-  "kind": {"ko": "새로운 법칙", "en": "A new law"},
-  "about": {"ko": "손으로 보여 준 움직임에서 찾은 법칙 하나를 유리 몸체, 빛, 소리가 함께 따릅니다. 법칙의 글은 검사기에서 고칠 수 있습니다.", "en": "One law, found from a motion shown by hand, followed by a glass body, its light and its sound. The law's text is editable in the inspector."}}
+ {
+  "folder": "Pulse Lattice",
+  "title": "Pulse Lattice",
+  "act": "pulse-lattice.act",
+  "kind": {
+   "ko": "전자 음악",
+   "en": "Electronic music"
+  },
+  "about": {
+   "ko": "킥, 에코를 건 하이햇, 필터가 천천히 열리는 베이스. Faust 코드 세 개가 하나의 믹스로 모입니다.",
+   "en": "A kick, a hi-hat through an echo, and a bass whose filter slowly opens: three Faust voices into one mix."
+  }
+ },
+ {
+  "folder": "Lumen Drift",
+  "title": "Lumen Drift",
+  "act": "lumen-drift.act",
+  "kind": {
+   "ko": "빛과 재질",
+   "en": "Light and material"
+  },
+  "about": {
+   "ko": "숨 쉬듯 부풀었다 가라앉는 유리 형태 위로 해가 지나갑니다. 낮은 화음이 함께 흐릅니다.",
+   "en": "A glass form that swells and settles like breath, with the sun passing over it and a low chord beneath."
+  }
+ },
+ {
+  "folder": "Struck Pile",
+  "title": "Struck Pile",
+  "act": "struck-pile.act",
+  "kind": {
+   "ko": "물리와 소리",
+   "en": "Physics and sound"
+  },
+  "about": {
+   "ko": "밀려 무너지는 더미. 부딪히는 수만큼, 그 세기만큼 소리가 납니다. 보이는 것과 들리는 것이 같은 계산입니다.",
+   "en": "A pile pushed until it falls. Each contact strikes as hard as it hits: what you see and what you hear are one computation."
+  }
+ },
+ {
+  "folder": "Murmur",
+  "title": "Murmur",
+  "act": "murmur.act",
+  "kind": {
+   "ko": "복합 매체",
+   "en": "Mixed media"
+  },
+  "about": {
+   "ko": "바람에 밀리는 조약돌들이 판 위에서 구르며 돌 소리를 냅니다. 드론이 그 아래를 받칩니다.",
+   "en": "Pebbles pushed by the wind roll across a slate and sound like stone, over a drone."
+  }
+ },
+ {
+  "folder": "Listening Glass",
+  "title": "Listening Glass",
+  "act": "listening-glass.act",
+  "kind": {
+   "ko": "관객과 상호작용",
+   "en": "Interactive"
+  },
+  "about": {
+   "ko": "방의 소리를 들으면 유리가 부풉니다. 예제 관객 소리가 들어 있고, '실시간 입력'을 켜면 마이크가 그 자리를 대신합니다.",
+   "en": "The glass swells when it hears the room. A sample audience is inside; turn on Live input and the microphone takes its place."
+  }
+ },
+ {
+  "folder": "Shown Material",
+  "title": "Shown Material",
+  "trial": "scripts/trials/shown-material.ts",
+  "kind": {
+   "ko": "새로운 법칙",
+   "en": "A new law"
+  },
+  "about": {
+   "ko": "손으로 보여 준 움직임에서 찾은 법칙 하나를 유리 몸체, 빛, 소리가 함께 따릅니다. 법칙의 글은 검사기에서 고칠 수 있습니다.",
+   "en": "One law, found from a motion shown by hand, followed by a glass body, its light and its sound. The law's text is editable in the inspector."
+  }
+ },
+ {
+  "folder": "Shaped by Goals",
+  "title": "Shaped by Goals",
+  "trial": "scripts/trials/shaped-by-goals.ts",
+  "kind": {
+   "ko": "목표로 빚기",
+   "en": "Shaped by goals"
+  },
+  "about": {
+   "ko": "허밍을 따라가기, 내려가며 밝아지기, 부풀기: Table이 목표에 맞춰 찾은 세 결과가 의도 패드에 담겨 있습니다. 고리를 끌어 섞으며 들어 보세요.",
+   "en": "Follow the hum, fall and brighten, swell: three results Table reached from goals are on the intention pad. Drag the ring to blend them as you listen."
+  },
+  "slow": true
+ }
 ]
