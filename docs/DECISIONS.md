@@ -2380,3 +2380,19 @@ Before this, hearing a pad blend changed only the sound. The lanes still showed 
 - **Leaving the preview.** "지금 작품으로", or listening to anything else, ends the preview and the work's own render returns.
 - **Limit.** Views computed on the GPU from the work's own parameters (mesh_view motion) still draw the work's parameters. The lanes, and the meshes and signals they carry, show the blend.
 - **Measured** (real Chrome, `verify-intent-pad-ui.py`): the synth lane's pixels changed while the blend was heard, and the page was marked. After "지금 작품으로" the mark was gone and the work's own render info returned.
+
+### V2-IMPL-134 (2026-12-17) — Reach measures candidates on parallel workers for slow renders
+
+When the work's own render takes more than 80 ms (physics, long pieces), Reach measures its candidates side by side on worker threads (`src/host/reach-pool.ts`, `reach-worker.ts`). Each worker has its own engine and its own Rust motion process, and reads the work's modules and takes without writing.
+
+- **Same numbers either way.** CMA-ES now draws a whole generation first and then measures it, either one by one or all at once (`fBatch`). The selection probes are measured together and read in order. So the result does not depend on the number of workers. Checked: the same law and distance (0.0788) with 1 and 2 workers here, and the same distance (0.0723) with 1 and 4 workers on the PC. The page check still reaches the same 1.14 dB as before the change.
+- **How many workers.** `RENAT_REACH_WORKERS`, else half the cores, at most 4. `RENAT_MOTION_THREADS` caps one motion run's threads, and each worker's Rust process gets cores/workers. The result never depends on it.
+- **Measured on the PC** (12 cores, Struck Pile, auto-selected, budget 40):
+
+  | Commit | 1 worker | 4 workers |
+  |---|---|---|
+  | 7562292 | 99.8 s | 73.0 s |
+  | 6508224, with the thread cap | 108.1 s | 85.5 s |
+
+  The two runs differ from each other by about 10%, presumably other load on the PC. That is a speed-up of about 1.3×, not the 3–4× hoped for. On the container (2 cores) there is no gain, because the crowd step already uses both cores.
+- **Where the time is.** Each pile render's crowd step already runs threaded, so workers compete for the same cores. The next gains need a lighter render per try (shorter or coarser trial renders while searching, then a full one), not more parallelism. **Open for an independent look.**
