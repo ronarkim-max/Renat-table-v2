@@ -2285,3 +2285,9 @@ This turns a recorded gesture into an instruction: a hummed or sung take's pitch
 - **Limits.**
   - Morphing (V2-IMPL-125) measures the first goal only.
   - Goals followed from another lane (V2-IMPL-127) are not yet sent along as `also`.
+
+### V2-IMPL-126a (2026-12-17) — Physics reach measured on the PC (12 cores, `scripts/trials/reach-bench.ts` at 5392feb)
+
+- **The pile's gravity constant named.** 9 tries in 8.6 s on the PC, against 14.1 s on the container. The same law was found on both machines (`-0.400298`) at the same distance, 0.0788. The search and the render are deterministic across machines.
+- **Auto-selected, budget 40.** 33 selection renders plus 38 tries in 99.7 s. Distance 0.435 → 0.072. The 6 values kept included two law constants: the floor height in `solid`, and the gravity in `motion`.
+- **What is left.** Each try is one render, and the slowest part of the render is the motion probe, which is synchronous. Running a generation's tries in parallel (separate engine processes) is the next step for physics goals. It is not done: the motion probe is a synchronous call that serializes them.
