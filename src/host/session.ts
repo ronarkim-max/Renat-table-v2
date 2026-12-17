@@ -1842,16 +1842,23 @@ export class Session extends EventEmitter {
     const cap = 400 + 200 * also.length   // (several goals: more dimensions, more tries)
     const budget = Math.max(10, Math.min(cap, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
     const step = (st: ReachStep) => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } }
-    // a wide search with 70% of the tries, then a close one around the best with the rest. The population stays
-    // CMA-ES's default: twice it helped at 14 dimensions but not at 10 or 22 (contrived goals, V2-IMPL-141/146);
-    // RENAT_REACH_POP sets a factor for measuring
+    // two wide searches with 35% of the tries each, then a close one around the best with the rest. The population
+    // stays CMA-ES's default (V2-IMPL-146); RENAT_REACH_POP / _SPLIT / _SIGMA / _CLOSE / _TWICE=0 for measuring
     const lam0 = 4 + Math.floor(3 * Math.log(x0.length))
-    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, lambda: (Number(process.env.RENAT_REACH_POP) || 1) * lam0, onStep: step, ...(fBatch ? { fBatch } : {}) })
+    const twice = process.env.RENAT_REACH_TWICE !== '0' && budget >= 300,   // (each run needs enough tries of its own)
+      split = Number(process.env.RENAT_REACH_SPLIT) || (twice ? 0.35 : 0.7), sigW = Number(process.env.RENAT_REACH_SIGMA) || 0.25, sigC = Number(process.env.RENAT_REACH_CLOSE) || 0.06
+    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * split)), seed: spec.seed ?? head.revision, sigma: sigW, target: 0.02, lambda: (Number(process.env.RENAT_REACH_POP) || 1) * lam0, onStep: step, ...(fBatch ? { fBatch } : {}) })
     let res = wide
-    if (!stopped && wide.f > 0.02 && budget - wide.evals >= 8) {
-      const close = await cmaes(f, wide.x, { budget: budget - wide.evals, seed: (spec.seed ?? head.revision) + 1, sigma: 0.06, target: 0.02, ...(fBatch ? { fBatch } : {}),
-        onStep: st => step({ ...st, evals: st.evals + wide.evals }) })
-      res = { x: close.f < wide.f ? close.x : wide.x, f: Math.min(close.f, wide.f), evals: wide.evals + close.evals, history: [...wide.history, ...close.history.map(h => ({ ...h, evals: h.evals + wide.evals }))] }
+    // a second wide run from the same start with another seed, the better one kept: fewer searches stuck in a
+    // poor basin (contrived goals, V2-IMPL-147: median miss 0.39/1.24/2.21 → 0.30/0.99/1.38 semitones at 10/14/22 dims)
+    if (twice && !stopped && wide.f > 0.02) {
+      const w2 = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * split)), seed: (spec.seed ?? head.revision) + 17, sigma: sigW, target: 0.02, onStep: st => step({ ...st, evals: st.evals + wide.evals }), ...(fBatch ? { fBatch } : {}) })
+      res = w2.f < wide.f ? { ...w2, evals: wide.evals + w2.evals } : { ...wide, evals: wide.evals + w2.evals }
+    }
+    if (!stopped && res.f > 0.02 && budget - res.evals >= 8) {
+      const close = await cmaes(f, res.x, { budget: budget - res.evals, seed: (spec.seed ?? head.revision) + 1, sigma: sigC, target: 0.02, ...(fBatch ? { fBatch } : {}),
+        onStep: st => step({ ...st, evals: st.evals + res.evals }) })
+      res = { x: close.f < res.f ? close.x : res.x, f: Math.min(close.f, res.f), evals: res.evals + close.evals, history: [...res.history, ...close.history.map(h => ({ ...h, evals: h.evals + res.evals }))] }
     }
     const bestOps = opsOf(res.x)
     // where the search was stopped by a range, not by the goal: a value (any of its knots) at an end of its range

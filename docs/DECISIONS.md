@@ -2517,3 +2517,21 @@ The full browser suite caught a regression. The follow check (22 dimensions: 4 v
 | 22 (9 settings) | **1.86** | 2.05 |
 
 The gain at 14 dimensions was mostly the removal of one outlier, and it does not carry over to other sizes. The default population is back (`RENAT_REACH_POP` still sets a factor, for measuring). The follow check is back to 1.40. V2-IMPL-141's other change (`at_edge` skips values switched off) stands. Better levers for the search, such as budget, restarts that keep the best, or a better start, remain open, with the contrived goals as their measure.
+
+### V2-IMPL-147 (2026-12-17) — Two independent wide searches, measured on contrived goals
+
+The schedule was swept on contrived goals at 10, 14 and 22 dimensions (10 hidden settings each): the split, the wide and close step sizes, and two independent wide runs.
+
+- **Most settings did not win across all sizes.** The means are dominated by single outliers, a basin the search does not leave.
+- **Two wide runs did.** Each gets 35% of the tries and starts from the same place with its own seed, then a close search runs from the better of the two. Its effect on the median miss:
+
+  | Dimensions | Before | After |
+  |---|---|---|
+  | 10 | 0.39 | 0.30 |
+  | 14 | 1.24 | 0.99 |
+  | 22 | 2.21 | 1.38 |
+
+  The means improved at 14 and 22 dimensions; at 10 one setting got worse.
+- **Adopted only when there are 300 tries or more,** because each run needs enough tries of its own. At 120 tries the session's self-check goal got worse (0.61 → 4.68) and keeps the old schedule.
+- **Page checks after the change.** Level goal 1.34 dB (self-check 1.66), follow 1.40, two goals 2.38 semitones and 8.3 dB, pad unchanged. The 14-dimension outlier (17 semitones) remains with every schedule. It looks like a pitch the measure cannot see as the goal, perhaps an octave confusion, rather than a search failure. **Open for an independent look.**
+- `RENAT_REACH_TWICE=0`, `_SPLIT`, `_SIGMA` and `_CLOSE` keep the experiments repeatable.
