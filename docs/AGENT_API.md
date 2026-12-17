@@ -27,6 +27,7 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 | `GET /api/pitch`, `GET /api/motion-signals`, `GET /api/field`, `GET /api/field-mesh` | 음높이 분석, 움직임 입력 신호, 형상 식의 컴파일(틀린 곳), 거리 식에서 만든 메시 |
 | `POST /api/preview` | 명령을 적용하면 무엇이 바뀌는지(커밋하지 않음) |
 | `POST /api/sweep`, `POST /api/sensitivity` | 값 하나(또는 둘의 격자)를 바꿔 가며 렌더하고 특징을 잰다(커밋하지 않음) |
+| `POST /api/reach`, `POST /api/reach/stop` | 출력 하나가 시간에 따라 따라야 할 목표(`goal: [[t_s, v], …]`, `feature`: value·level dB·pitch·brightness 반음)를 주면, 보호되지 않은 값과 시간 곡선을 CMA-ES로 찾아 후보 하나를 스윕으로 남긴다(커밋하지 않음; 한 번에 하나, 진행은 SSE `reach`). 적용은 보통의 커밋이다(V2-IMPL-121/124) |
 | `GET /api/export.wav` | 스피커 출력 WAV |
 | `GET /api/loudness?target=-16` | 스피커 출력의 BS.1770 음량(LUFS), 표본 사이 최댓값(dBTP), 좌우 상관, 목표 음량으로 가는 출력 이득 제안(최댓값 −1 dBTP 안) |
 | `GET /api/world-events?node=&from=&to=&min_speed=&kind=strike\|slide&thing=&limit=` | 물체로 움직이는 세계(`mesh_view`의 `with1..4`, `bodies`)의 접촉 하나하나: 시각(초, 움직임 시계), 두 물체(세계의 부분 번호: 0 = 그 보기의 형상, 이어서 붙은 것 순서, −1 = 바닥·고정 고체), 부딪힘/미끄러짐, 속력(m/s), 위치(m), 물체별 움직임 방식·재질(`sound`). 같은 단계가 그려지고 울린다. 요청한 것만 돌려준다(시간·속력·종류·물체; `limit`을 넘으면 가장 센 것부터, 시간순). `raw`는 합치기 전 수, `total`은 거른 뒤 수. 응답의 `hash`·`revision`에 귀속(V2-IMPL-46). |
