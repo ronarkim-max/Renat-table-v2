@@ -25,7 +25,7 @@ export class ReachPool {
   constructor(dir: string, size: number) {
     this.dir = dir; this.size = size
     for (let i = 0; i < size; i++) {
-      const w = new Worker(new URL('./reach-worker.ts', import.meta.url), { workerData: { dir } })
+      const w = new Worker(new URL('./reach-worker.ts', import.meta.url), { workerData: { dir, threads: Math.max(1, Math.floor(cpus().length / size)) } })
       w.unref()
       w.on('message', (m: { id: number; measured?: (number | null)[][]; error?: string }) => {
         const p = this.pending.get(m.id); this.pending.delete(m.id)

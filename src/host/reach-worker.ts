@@ -16,7 +16,9 @@ import { featureAt, centroidHz, type GoalFeature } from '../core/reach.ts'
 import type { WorkContent } from '../core/types.ts'
 
 installFaust()
-const { dir } = workerData as { dir: string }
+const { dir, threads } = workerData as { dir: string; threads?: number }
+// this worker's Rust process uses its share of the cores (the workers run side by side): set before it starts
+if (threads) process.env.RENAT_MOTION_THREADS = String(threads)
 const registry = new Registry(join(dir, 'modules'))
 const engine = new Engine(registry)
 engine.assetDir = join(dir, 'assets')

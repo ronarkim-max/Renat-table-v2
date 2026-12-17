@@ -535,7 +535,10 @@ fn run_coupled_with(e: &Expr, solid: Option<&Solid>, state: &mut [f32], rest: &[
     let mut packed = Packed::default();
     // the points of a step are independent (each reads the step before): split over threads, each point's sums
     // in the same order as one thread, so the result does not depend on the number of threads
-    let threads = match THREADS.with(|t| t.get()) { 0 => if n * sig.len().min(64) >= 1 << 16 { std::thread::available_parallelism().map_or(1, |x| x.get()).min(16) } else { 1 }, f => f };
+    // RENAT_MOTION_THREADS caps the cores one run uses (a host running several engines side by side, V2-IMPL-134);
+    // the result never depends on it (each point's sums in the same order)
+    let cap = std::env::var("RENAT_MOTION_THREADS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v >= 1).unwrap_or(16);
+    let threads = match THREADS.with(|t| t.get()) { 0 => if n * sig.len().min(64) >= 1 << 16 { std::thread::available_parallelism().map_or(1, |x| x.get()).min(16).min(cap) } else { 1 }, f => f };
     let per = n.div_ceil(threads.max(1)).max(1);
     let mut hits: Vec<(Option<f32>, [f32; 3])> = vec![(None, [0.0; 3]); n];
     let (mut bp, mut bv, mut bl, mut bacc) = (vec![[0f32; 3]; n], vec![[0f32; 3]; n], vec![[0f32; 3]; n], vec![[0f32; 3]; n]);
