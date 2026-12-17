@@ -2396,3 +2396,13 @@ When the work's own render takes more than 80 ms (physics, long pieces), Reach m
 
   The two runs differ from each other by about 10%, presumably other load on the PC. That is a speed-up of about 1.3×, not the 3–4× hoped for. On the container (2 cores) there is no gain, because the crowd step already uses both cores.
 - **Where the time is.** Each pile render's crowd step already runs threaded, so workers compete for the same cores. The next gains need a lighter render per try (shorter or coarser trial renders while searching, then a full one), not more parallelism. **Open for an independent look.**
+
+### V2-IMPL-135 (2026-12-17) — Reach through a module that LCE made from open source never seen before (generality check)
+
+The flock work from V2-IMPL-97 is built from Mesa 3.5.4 (Apache-2.0), which LCE found, adapted and ran in an isolated Python worker. Reach was run on it with no change to either side, so the search goes through a module Table did not have.
+
+- **Goal.** The flock's `together` output, drawn as rising from 0.3 to 0.95 over the 8 s piece ("become one body").
+- **What was searched.** Auto-selection kept `flock.cohesion` and `flock.speed`, the Python module's own parameters, together with the wind that pushes the flock.
+- **Measured** (container, budget 40): distance 0.519 → 0.225 in 23 selection renders plus 38 tries, 8.7 s.
+- **Why it matters.** Reach needs nothing from a module beyond its declared numeric parameters and a signal output. Whatever LCE brings in can therefore be steered by drawing the outcome, from the first time it is seen.
+- **Limit.** This is one run, and the goal was met only partly with budget 40.
