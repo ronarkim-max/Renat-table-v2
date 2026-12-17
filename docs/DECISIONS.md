@@ -2406,3 +2406,18 @@ The flock work from V2-IMPL-97 is built from Mesa 3.5.4 (Apache-2.0), which LCE 
 - **Measured** (container, budget 40): distance 0.519 → 0.225 in 23 selection renders plus 38 tries, 8.7 s.
 - **Why it matters.** Reach needs nothing from a module beyond its declared numeric parameters and a signal output. Whatever LCE brings in can therefore be steered by drawing the outcome, from the first time it is seen.
 - **Limit.** This is one run, and the goal was met only partly with budget 40.
+
+### V2-IMPL-136 (2026-12-17) — The intention pad played by a hand
+
+With **손으로** on and the camera running, the hand that is seen moves the pad's ring. The right hand is used first, then the left. Across the picture is across the pad, and up is up. It uses the same tracker that already feeds the views (`HandWorker` off the page's thread, V2-IMPL-79).
+
+- Each new hand frame updates the natural-neighbour weights. The found live values move on the audio thread at once, and the plan and the lanes follow once the hand settles (140 ms). Movements under 1% of the pad are ignored.
+- The person's intentions, each reached by Table, become a space the body plays.
+- **Measured** (real Chrome, `verify-intent-pad-ui.py`, hand frames fed as the tracker gives them through `__renatPadHand`):
+
+  | Hand position | Distance to A | Distance to B |
+  |---|---|---|
+  | Toward A | 1.32 | 9.53 |
+  | Toward B | 9.53 | 1.27 |
+
+- **User check.** A real camera and hand on the PC are still to be tried by a person. HANDOFF lists this as unmeasured.

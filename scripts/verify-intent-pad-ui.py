@@ -54,6 +54,15 @@ try:
         check("near A on the pad: close to A, far from B", a_corner[0] < a_corner[1] / 3, a_corner)
         check("near B on the pad: close to B, far from A", b_corner[1] < b_corner[0] / 3, b_corner)
         check("between: between", mid[0] < b_corner[0] and mid[1] < a_corner[1], mid)
+        # played by a hand: with 손으로 on, a seen hand moves the ring (fed as the camera's tracker would)
+        pg.locator("#blend .blend-hand").click()
+        def hand(x, y):
+            pg.evaluate("h => window.__renatPadHand(h)", {"r.present": 1, "r.x": x, "r.y": y}); pg.wait_for_timeout(1500)
+            return [float(re.search(r"차이 ([\d.]+)", t).group(1)) for t in pg.locator("#blend .blend-row span.quiet").all_inner_texts()]
+        by_a, by_b = hand(0.8, 0.78), hand(0.22, 0.2)
+        check("a hand moves the ring: toward A, then toward B", by_a[0] < by_a[1] / 3 and by_b[1] < by_b[0] / 3, {"hand at A": by_a, "hand at B": by_b})
+        pg.locator("#blend .blend-hand").click()
+        at(0.5, 0.5)
         # arranging the pad: dragging B's point next to the ring makes the blend lean to B
         bx, by = pad["x"] + pad["width"] * 0.15, pad["y"] + pad["height"] * (1 - 0.85)
         pg.mouse.move(bx, by); pg.mouse.down(); pg.mouse.move(pad["x"] + pad["width"] * 0.56, pad["y"] + pad["height"] * 0.44, steps=6); pg.mouse.up(); pg.wait_for_timeout(1500)

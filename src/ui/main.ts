@@ -1785,6 +1785,21 @@ async function intentPreview(q: string) {
   render = r; document.body.classList.add('previewing')
   drawStage(); $('render-info').textContent = '의도 패드의 섞음을 보는 중 · 지금 작품으로 돌아가면 원래대로'
 }
+/** The pad played by a hand (V2-IMPL-136): with 손으로 on and the camera running, the hand that is seen (the right
+ * one first) moves the ring: across the picture is across the pad, up is up. The blend follows on the audio
+ * thread at once (live values) and the plan and lanes after it settles, as with the mouse. */
+let padHand = false
+function padByHand(hs: HandSample | null) {
+  if (!padHand || !hs || intent.kept.length < 2) return
+  const side = hs['r.present'] ? 'r' : hs['l.present'] ? 'l' : null
+  if (!side) return
+  const x = Math.min(1, Math.max(0, hs[`${side}.x`] ?? 0.5)), y = Math.min(1, Math.max(0, 1 - (hs[`${side}.y`] ?? 0.5)))
+  if (Math.hypot(x - intent.q[0], y - intent.q[1]) < 0.01) return
+  intent.q = [x, y]; intentFromPad()
+  ;($('blend') as HTMLElement).querySelectorAll<HTMLInputElement>('.blend-row input').forEach((inp, i) => { inp.value = String(Math.round(intent.w[i]! * 100)); inp.nextElementSibling!.textContent = `${inp.value}%` })
+  intentPaint(); intentLive(); intentFetch()
+}
+;(window as any).__renatPadHand = (hs: HandSample) => padByHand(hs)
 function previewEnd() { if (!previewing) return; previewing = ''; document.body.classList.remove('previewing'); refresh() }
 const intentQuery = () => `ids=${intent.kept.map(k => encodeURIComponent(k.id)).join(',')}&w=${intent.w.map(w => w.toFixed(3)).join(',')}`
 function intentFetch() {
@@ -1833,6 +1848,10 @@ function intentFetch() {
     const r = await api(`/api/reach-blend?${intentQuery()}`)
     if (!r.ok) { toast(refusal(r, '섞지 못했습니다'), true); return }
     if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.last = undefined; await api('/api/pad', { clear: true }); await intentLoad() }
+  }
+  ;(sec.querySelector('.blend-hand') as HTMLButtonElement).onclick = ev => {
+    padHand = !padHand; (ev.currentTarget as HTMLElement).setAttribute('aria-pressed', String(padHand))
+    if (padHand && !cam) toast('카메라를 켜면 손의 위치로 고리를 움직입니다')
   }
   ;(sec.querySelector('.blend-clear') as HTMLButtonElement).onclick = async () => { if (hearingVersion?.id === 'intent') $('version-off').click(); intent.last = undefined; await api('/api/pad', { clear: true }); await intentLoad() }
 }
@@ -4374,6 +4393,7 @@ async function startCamera() {
     for (const [k] of BODY_CHANNELS) c.ch[k].push(b[k])
     for (const n of HAND_CHANNELS) c.hand[n]!.push(hs?.[n] ?? 0)
     pushBody(c, b, hs, now)
+    padByHand(hs)
     // the point carried forward over how old these hands are now, plus one display frame (V2-IMPL-86)
     // (only on new hands: the same reading fed twice would read as a hand standing still)
     if (seenAt !== lastSeenAt) { lastSeenAt = seenAt; handPoints(hs, seenAt, (performance.now() - seenAt) / 1000 + 1 / 60) }
