@@ -329,6 +329,7 @@ const PATTERNS: [RegExp, string][] = [
   [/^바뀜: (.*)$/s, 'Changed: $1'],
   [/^점 (\d+)개 · 찾기를 누르세요$/, '$1 points · press Find'],
   [/^(.+) 따라가기$/, 'Follow $1'],
+  [/^함께 찾음: 목표와의 차이 (.+) · 듣기와 적용은 (.+) 줄에서$/, 'Found together: off by $1 · listen and apply on the $2 lane'],
   [/^목표 쪽으로 (\d+)% 듣는 중 · 지금 작품으로$/, 'Hearing $1% toward the goal · back to the work'],
   [/^찾는 중 · 시도 (\d+)번 · 차이 (.+)$/, 'Searching · $1 tries · off by $2'],
   [/^(\d+)행: (.*)$/s, 'Line $1: $2'],

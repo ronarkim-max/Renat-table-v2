@@ -1490,7 +1490,7 @@ function studioLookOf(node: string): { studio: boolean; roughness: number; metal
 
 // ------------------------------------------------- reaching a drawn goal (V2-IMPL-121)
 type GoalFeatureUI = 'value' | 'level' | 'pitch' | 'brightness'
-interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; follow?: { node: string; port: string }; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
+interface GoalState { feature: GoalFeatureUI; pts: [number, number][]; segs: number; follow?: { node: string; port: string }; alsoIndex?: number; partnerOf?: string; running?: boolean; progress?: string; result?: any; lo: number; hi: number; morph?: { t: number; measured: (number | null)[]; distance: number; ops: Op[] } }
 const GOAL_FEATURES: Record<GoalFeatureUI, { label: string; unit: string; range?: [number, number] }> = {
   value: { label: '값', unit: '' }, level: { label: '크기', unit: 'dB', range: [-60, 0] },
   pitch: { label: '음높이', unit: '반음', range: [12, 96] }, brightness: { label: '밝기', unit: '반음', range: [24, 120] },
@@ -1504,7 +1504,7 @@ function goalRange(el: HTMLElement, f: GoalFeatureUI): [number, number] {
   return [lo - pad, hi + pad]
 }
 function goalStart(el: HTMLElement) {
-  if (goalLane && goalLane !== el) goalEnd(goalLane)
+  // several lanes can hold goals at once: one search meets them together (V2-IMPL-128)
   const w = (el as any).__data
   if ((el as any).__goal) { goalEnd(el); return }
   const isSound = view && render ? (render.nodes[w.node]?.outputs[w.port] as any)?.length === Math.round(view.content.clock.duration_s * (view.content.clock.audio_hz ?? 48000)) : false
@@ -1540,10 +1540,16 @@ function goalStart(el: HTMLElement) {
     acts.replaceChildren()
     if (gs.running) { info.textContent = gs.progress ?? '찾는 중…'; go.textContent = '멈춤'; return }
     go.textContent = '찾기'
+    if (gs.result && gs.alsoIndex !== undefined) {
+      const a = gs.result.reach.also[gs.alsoIndex], u = GOAL_FEATURES[gs.feature].unit
+      info.textContent = `함께 찾음: 목표와의 차이 ${a.base_distance.toFixed(2)} → ${a.distance.toFixed(2)}${u ? ' ' + u : ''} · 듣기와 적용은 ${gs.partnerOf} 줄에서`
+      return
+    }
     if (!gs.result) { info.textContent = gs.follow ? '고른 줄을 따라가도록 찾기를 누르세요' : gs.pts.length < 2 ? '이 줄 위에 원하는 모양을 그리세요' : `점 ${gs.pts.length}개 · 찾기를 누르세요`; return }
     const r = gs.result.reach, u = GOAL_FEATURES[gs.feature].unit
-    const now = gs.morph && gs.morph.t !== 1 ? gs.morph.distance : r.distance
-    info.textContent = `목표와의 차이 ${r.base_distance.toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}${p.literal !== undefined ? ` 상수 ${p.from}` : ''}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
+    // with goals on other lanes too, this lane's own miss (the search's number combines them)
+    const now = gs.morph && gs.morph.t !== 1 ? gs.morph.distance : (r.first?.distance ?? r.distance)
+    info.textContent = `목표와의 차이 ${(r.first?.base_distance ?? r.base_distance).toFixed(2)} → ${now.toFixed(2)}${u ? ' ' + u : ''} · ${r.params.map((p: any) => `${view?.content.nodes[p.node]?.label ?? p.node}.${p.param}${p.literal !== undefined ? ` 상수 ${p.from}` : ''}`).join(', ')} · 시도 ${r.evals + r.selection_renders}번, ${r.seconds.toFixed(1)} s${r.stopped ? ' · 멈춤' : ''}`
     // the goal made into a control (V2-IMPL-125): one slider takes every found value from the work as it was (0)
     // to what was found (100%) and past it; the lane shows what that gives, listening follows it
     const id = gs.result.id, t = gs.morph?.t ?? 1
@@ -1593,13 +1599,19 @@ function goalStart(el: HTMLElement) {
     const w = (el as any).__data
     // at most 48 goal points, spread over the drawing
     const step = Math.max(1, Math.floor(gs.pts.length / 48)), goal = gs.pts.filter((_, i) => i % step === 0)
+    // goals drawn on other lanes are met by the same search
+    const partners = [...document.querySelectorAll<HTMLElement>('#lanes .lane.goal')].filter(o => o !== el && ((o as any).__goal as GoalState | undefined)?.pts.length! >= 2 && !((o as any).__goal as GoalState).follow).slice(0, 4)
+    const also = partners.map(o => { const og = (o as any).__goal as GoalState, od = (o as any).__data, st = Math.max(1, Math.floor(og.pts.length / 48)); return { output: { node: od.node, port: od.port }, feature: og.feature, goal: og.pts.filter((_, i) => i % st === 0) } })
+    for (const o of partners) { const og = (o as any).__goal as GoalState; og.result = undefined; og.alsoIndex = undefined; og.morph = undefined; paintLane(o); (o as any).__goalSay?.() }
+    gs.alsoIndex = undefined
     gs.running = true; gs.progress = '찾는 중…'; gs.result = undefined; gs.morph = undefined; say()
     const onStep = (ev: Event) => { const st = JSON.parse((ev as MessageEvent).data); gs.progress = `찾는 중 · 시도 ${st.evals}번 · 차이 ${Number(st.best).toFixed(2)}`; say() }
     es.addEventListener('reach', onStep)
     try {
-      const r = await api('/api/reach', { output: { node: w.node, port: w.port }, feature: gs.feature, goal, over_time: gs.segs, ...(gs.follow ? { goal_from: gs.follow } : {}) })
+      const r = await api('/api/reach', { output: { node: w.node, port: w.port }, feature: gs.feature, goal, over_time: gs.segs, ...(gs.follow ? { goal_from: gs.follow } : {}), ...(also.length ? { also } : {}) })
       if (r.ok) {
         gs.result = r.sweep
+        partners.forEach((o, i) => { const og = (o as any).__goal as GoalState; og.result = r.sweep; og.alsoIndex = i; og.partnerOf = view?.content.nodes[w.node]?.label ?? w.node; paintLane(o); (o as any).__goalSay?.() })
         if (gs.follow) {
           // a followed goal is shown at its own scale (at least an octave / 12 dB tall), not the drawing range
           gs.pts = r.sweep.reach.goal
@@ -1611,6 +1623,7 @@ function goalStart(el: HTMLElement) {
     } finally { es.removeEventListener('reach', onStep); gs.running = false; say(); paintLane(el) }
   }
   bar.append(sel, follow, segs, go, clear, close, info, acts)
+  ;(el as any).__goalSay = say
   el.querySelector('header')!.after(bar)
   say()
   // drawing: press and drag on the lane draws the goal (time across, the feature up)
@@ -1653,9 +1666,9 @@ function paintGoal(g: CanvasRenderingContext2D, gs: GoalState, W: number, H: num
   // the feature's grid: a quiet line at each 12 dB / octave
   if (gs.feature !== 'value') { const st = gs.feature === 'level' ? 12 : 12; for (let v = Math.ceil(gs.lo / st) * st; v <= gs.hi; v += st) line([[0, v], [d, v]], withAlpha(css('--color-line'), 0.6), [2, 4], 1) }
   if (gs.result?.reach) {
-    const r = gs.result.reach
+    const r = gs.alsoIndex !== undefined ? gs.result.reach.also[gs.alsoIndex] : gs.result.reach
     line(r.goal.map((p: [number, number], i: number) => [p[0], r.measured_base[i]]), withAlpha(css('--color-text-tertiary'), 0.9), [], 1.5)
-    const now = gs.morph && gs.morph.t !== 1 ? gs.morph.measured : r.measured_best
+    const now = gs.morph && gs.morph.t !== 1 && gs.alsoIndex === undefined ? gs.morph.measured : r.measured_best
     line(r.goal.map((p: [number, number], i: number) => [p[0], now[i] ?? null]), css('--color-signal'), [], 2)
   }
   line(gs.pts, css('--color-human'), [5, 4], 2.5)

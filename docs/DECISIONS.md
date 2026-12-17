@@ -2266,3 +2266,22 @@ This turns a recorded gesture into an instruction: a hummed or sung take's pitch
   - With constant values only: 9.32 → 4.64, because a glide needs ramps.
   - Real Chrome (`verify-follow-ui.py`): the hum lane is offered, the distance falls to 1.40, and 48 goal points are drawn on the synth's lane. Screenshot: `docs/images/09-follow-lane.png`.
 - **Limit.** The followed output is measured once, from the current work. If it depends on the values being searched, the goal does not move with them.
+
+### V2-IMPL-128 (2026-12-17) — Several goals, on several outputs and media, met by one search
+
+`also: [{output, feature, goal}]` (up to 4) adds goals on other outputs to a reach, so a single search meets all of them together. Each goal can use its own feature: one sound's pitch and another's level, or a motion's height with a sound's brightness.
+
+- **The search's number.** Each goal's miss is divided by where the work started on that goal, scaled to the first goal's units, and the results are combined by RMS. With one goal this is exactly the old distance. `first` reports the first goal's own distance, and `also[i]` reports each other goal's base, reached distance and measured curves.
+- **Search size.**
+  - One render serves all goals (`measuredRenderOf`, which renders what any of the outputs depends on).
+  - Selection tries 16 + 8 values per extra goal and keeps 6 + 3 per extra goal (at most 12). The least moving values are dropped when the kept ones would exceed 24 dimensions, where before the reach was refused.
+  - The try budget cap is 400 + 200 per extra goal.
+- **Page.**
+  - Several lanes can hold goals at once.
+  - **찾기** on one lane sends the drawn goals of the others along.
+  - Each other lane shows "함께 찾음", its own distance and its curves, and says that listening and applying happen on the lane where 찾기 was pressed.
+  - GUIDE §5, with a screenshot (`docs/images/10-two-goals.png`).
+- **Measured** (real Chrome, `verify-two-goals-ui.py`): a rising pitch on a synth (40 → 52 semitones) and a fade-in on another voice (−40 → −12 dB), together. Synth pitch went from 12.2 to 2.65 semitones and voice level from 15.1 to 7.8 dB, in 641 tries and 7.9 s. The pitch goal alone reaches 1.58 semitones, so meeting both costs some precision on each. This is the trade-off that the per-goal slider and listening make visible to the person.
+- **Limits.**
+  - Morphing (V2-IMPL-125) measures the first goal only.
+  - Goals followed from another lane (V2-IMPL-127) are not yet sent along as `also`.

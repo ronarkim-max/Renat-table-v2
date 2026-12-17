@@ -120,11 +120,16 @@ export interface ReachSpec {
   params?: { node: string; param: string; literal?: number }[]; over_time?: number; budget?: number; seed?: number
   /** the goal taken from another output instead of drawn: its feature (the same by default) at 48 times, plus `offset` (V2-IMPL-127) */
   goal_from?: { node: string; port?: string; feature?: GoalFeature; offset?: number; from_s?: number; to_s?: number }
+  /** more goals met together, on other outputs and features (V2-IMPL-128): one search for all */
+  also?: { output: { node: string; port?: string }; feature: GoalFeature; goal: [number, number][] }[]
 }
 export interface ReachInfo {
   feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean; literal?: number }[]
   over_time: number; evals: number; seconds: number; base_distance: number; distance: number; selection_renders: number
   measured_base: (number | null)[]; measured_best: (number | null)[]; history: ReachStep[]; stopped?: string
+  /** the other goals (V2-IMPL-128); with them base_distance and distance are the first goal's units of the combined miss */
+  first?: { base_distance: number; distance: number }
+  also?: { output: { node: string; port: string }; feature: GoalFeature; unit: string; goal: [number, number][]; base_distance: number; distance: number; measured_base: (number | null)[]; measured_best: (number | null)[] }[]
 }
 
 /** Spectral centroid (Hz) of samples [a, a + n), Hann-windowed, over the bins above -90 dB. */
@@ -1181,6 +1186,14 @@ export class Session extends EventEmitter {
 
   /** The interactive renderer may keep a last-good audition while code is incomplete.
    * A probe or comparison must never attribute that audition to the new code. */
+  /** [`measuredRender`] for several outputs at once (what any of them depends on). */
+  private async measuredRenderOf(content: WorkContent, outputs: string[]): Promise<RenderResult> {
+    const needed = this.observedDependencies(content, outputs)
+    this.sweepEngine ??= this.makeEngine()
+    const result = await this.sweepEngine.render(content, { only: needed })
+    this.checkMeasuredRender(result, needed)
+    return result
+  }
   private async measuredRender(content: WorkContent, output: string): Promise<RenderResult> {
     const needed = this.observedDependencies(content, [output])
     this.sweepEngine ??= this.makeEngine()
@@ -1563,7 +1576,14 @@ export class Session extends EventEmitter {
     const K = Math.max(0, Math.min(6, Math.round(Number(spec.over_time ?? 0))))
     // the values to search: given, or the numeric, unprotected values with a range of every node the output depends on
     // (nearest first: the output itself, then what feeds it, and so on back)
-    const deps: string[] = [out.id]
+    // the other goals, checked like the first (drawn points within the work)
+    const also = (spec.also ?? []).slice(0, 4).map(a => ({ node: content.nodes[a?.output?.node ?? '']?.id, port: a?.output?.port ?? '', feature: a?.feature, goal: (a?.goal ?? []).map(p => [Number(p[0]), Number(p[1])] as [number, number]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] >= 0 && p[0] <= d).slice(0, 64) }))
+    for (const a of also) {
+      if (!a.node) return { ok: false, code: 'unknown-node', message: 'a goal in also names no node of the work' }
+      if (!(['value', 'level', 'pitch', 'brightness'] as const).includes(a.feature)) return { ok: false, code: 'invalid-command', message: 'feature is value, level, pitch or brightness' }
+      if (a.goal.length < 2) return { ok: false, code: 'invalid-command', message: `the goal on ${a.node} takes at least 2 points within the work` }
+    }
+    const deps: string[] = [out.id, ...also.map(a => a.node!).filter((x, i, xs) => x !== out.id && xs.indexOf(x) === i)]
     for (let i = 0; i < deps.length; i++) for (const e of Object.values(content.edges)) if (e.to.node === deps[i] && !deps.includes(e.from.node)) deps.push(e.from.node)
     const wanted = spec.params?.length ? spec.params : deps.flatMap(id => {
       const n = content.nodes[id]!, e = this.store.registry.get(n.module)
@@ -1630,23 +1650,35 @@ export class Session extends EventEmitter {
       return [{ op: 'setRegions', node: p.node, param: p.param, regions } as Op]
     }))
     const miss = FEATURE_UNIT[spec.feature].miss
-    const measure = async (c: WorkContent): Promise<(number | null)[]> => {
-      const r = await this.measuredRender(c, out.id)
-      const res = r.nodes[out.id], port = spec.output.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
-      const v = res?.outputs[port]
-      if (!(v instanceof Float64Array)) throw new Error(res?.error ?? `${out.id} gives no signal`)
-      const rate = v.length / d
-      return goal.map(([t]) => featureAt(v, rate, t, spec.feature, (vv, rr, a, n) => pitchAt(vv, rr, a, n)?.hz ?? null, centroidHz))
+    const targets = [{ node: out.id, port: spec.output.port ?? '', feature: spec.feature, goal }, ...also.map(a => ({ node: a.node!, port: a.port, feature: a.feature, goal: a.goal }))]
+    // every goal's output measured from one render of what they depend on
+    const measureAll = async (c: WorkContent): Promise<(number | null)[][]> => {
+      const r = targets.length > 1 ? await this.measuredRenderOf(c, targets.map(t => t.node)) : await this.measuredRender(c, out.id)
+      return targets.map(tg => {
+        const res = r.nodes[tg.node], port = tg.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+        const v = res?.outputs[port]
+        if (!(v instanceof Float64Array)) throw new Error(res?.error ?? `${tg.node} gives no signal`)
+        const rate = v.length / d
+        return tg.goal.map(([t]) => featureAt(v, rate, t, tg.feature, (vv, rr, a, n) => pitchAt(vv, rr, a, n)?.hz ?? null, centroidHz))
+      })
     }
+    const each = (ms: (number | null)[][]) => targets.map((tg, i) => goalDistance(tg.goal, ms[i]!, FEATURE_UNIT[tg.feature].miss))
+    // one number for the search: each goal's miss relative to where the work was, in the first goal's units
+    // (with one goal it is that goal's distance, as before)
+    let scale: number[] = targets.map(() => 1)
+    const objective = (ms: (number | null)[][]) => { const ds = each(ms); return ds.length === 1 ? ds[0]! : Math.sqrt(ds.reduce((a, x, i) => a + (x * scale[i]!) ** 2, 0) / ds.length) }
+    const measure = async (c: WorkContent) => measureAll(c)
     const t0 = Date.now()
-    let measuredBase: (number | null)[]
-    try { measuredBase = await measure(content) } catch (e) { return { ok: false, code: 'render-failed', message: (e as Error).message } }
-    const baseDistance = goalDistance(goal, measuredBase, miss)
+    let basesAll: (number | null)[][]
+    try { basesAll = await measure(content) } catch (e) { return { ok: false, code: 'render-failed', message: (e as Error).message } }
+    { const ds = each(basesAll); scale = ds.map((x, i) => ds[0]! > 0 ? Math.max(ds[0]!, 1e-9) / Math.max(x, 0.05 * FEATURE_UNIT[targets[i]!.feature].miss) : 1) }
+    const measuredBase = basesAll[0]!
+    const baseDistance = objective(basesAll)
     // not told which values: keep those that move the goal at all (each nudged both ways), the 6 that move it most
     let tried = 0
     const probe = new Map<ReachInfo['params'][number], { u: number; dist: number }>()
     if (!spec.params?.length && params.length > 1) {
-      params.splice(16)   // (the 16 nearest the output are tried; name others to search them)
+      params.splice(16 + 8 * also.length)   // (the 16 nearest the output (8 more per other goal) are tried; name others to search them)
       const effect: number[] = []
       for (const p of params) {
         const sc = scaleOf(p.min, p.max, p.from), u = sc.to01(p.from)
@@ -1654,7 +1686,7 @@ export class Session extends EventEmitter {
         for (const du of [-0.15, 0.15]) {
           const uu = Math.min(1, Math.max(0, u + du)), v = sc.from01(uu)
           try {
-            const dist = goalDistance(goal, await measure(applyOps(content, literalOps([{ op: 'setParam', node: p.node, param: p.param, value: v, ...(p.literal !== undefined ? { literal: p.literal } : {}) } as unknown as Op]), this.store.registry, 'human').next), miss)
+            const dist = objective(await measure(applyOps(content, literalOps([{ op: 'setParam', node: p.node, param: p.param, value: v, ...(p.literal !== undefined ? { literal: p.literal } : {}) } as unknown as Op]), this.store.registry, 'human').next))
             move = Math.max(move, Math.abs(dist - baseDistance))
             // a probe that already comes closer is where the search starts for this value
             if (dist < (probe.get(p)?.dist ?? baseDistance)) probe.set(p, { u: uu, dist })
@@ -1663,9 +1695,11 @@ export class Session extends EventEmitter {
         }
         effect.push(move)
       }
-      const keep = params.map((p, i) => ({ p, e: effect[i]! })).filter(x => x.e > 1e-6).sort((a, b) => b.e - a.e).slice(0, 6).map(x => x.p)
+      const keep = params.map((p, i) => ({ p, e: effect[i]! })).filter(x => x.e > 1e-6).sort((a, b) => b.e - a.e).slice(0, Math.min(12, 6 + 3 * also.length)).map(x => x.p)
       if (!keep.length) return { ok: false, code: 'nothing-to-do', message: `no searchable value changes ${spec.feature} of ${out.id} (tried ${params.length})` }
       params.splice(0, params.length, ...keep)
+      // the least moving ones go first when the kept ones would make too many dimensions
+      while (params.length > 1 && params.reduce((a, p) => a + dimsOf(p), 0) > 24) params.pop()
     }
     const dims = params.reduce((a, p) => a + dimsOf(p), 0)
     if (dims > 24) return { ok: false, code: 'invalid-command', message: `too many dimensions (${dims} > 24): pick fewer values or fewer segments` }
@@ -1673,7 +1707,7 @@ export class Session extends EventEmitter {
     const from = params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
     let stopped: string | undefined
     const f = async (x: number[]) => {
-      try { return goalDistance(goal, await measure(applyOps(content, opsOf(x), this.store.registry, 'human').next), miss) }
+      try { return objective(await measure(applyOps(content, opsOf(x), this.store.registry, 'human').next)) }
       catch { return miss * 2 }
     }
     // the start: where the work is, moved by every probe that came closer; if those together do worse than the
@@ -1689,7 +1723,8 @@ export class Session extends EventEmitter {
       }
     }
     // not told how many tries: enough for the dimensions (about 40 + 35 per dimension)
-    const budget = Math.max(10, Math.min(400, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
+    const cap = 400 + 200 * also.length   // (several goals: more dimensions, more tries)
+    const budget = Math.max(10, Math.min(cap, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
     const step = (st: ReachStep) => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } }
     // a wide search with 70% of the tries, then a close one around the best with the rest (a restart with a small step)
     const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, onStep: step })
@@ -1700,9 +1735,12 @@ export class Session extends EventEmitter {
       res = { x: close.f < wide.f ? close.x : wide.x, f: Math.min(close.f, wide.f), evals: wide.evals + close.evals, history: [...wide.history, ...close.history.map(h => ({ ...h, evals: h.evals + wide.evals }))] }
     }
     const bestOps = opsOf(res.x)
-    const measuredBest = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => goal.map(() => null))
+    const bestAll = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => targets.map(tg => tg.goal.map(() => null)))
+    const measuredBest = bestAll[0]!
     const info: ReachInfo = { feature: spec.feature, unit: FEATURE_UNIT[spec.feature].unit, goal, params, over_time: K, evals: res.evals, seconds: (Date.now() - t0) / 1000,
-      base_distance: baseDistance, distance: goalDistance(goal, measuredBest, miss), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}) }
+      base_distance: baseDistance, distance: objective(bestAll), selection_renders: tried, measured_base: measuredBase, measured_best: measuredBest, history: res.history, ...(stopped ? { stopped } : {}),
+      ...(also.length ? { first: { base_distance: each(basesAll)[0]!, distance: each(bestAll)[0]! }, also: targets.slice(1).map((tg, i) => ({ output: { node: tg.node, port: tg.port }, feature: tg.feature, unit: FEATURE_UNIT[tg.feature].unit, goal: tg.goal,
+        base_distance: each(basesAll)[i + 1]!, distance: each(bestAll)[i + 1]!, measured_base: basesAll[i + 1]!, measured_best: bestAll[i + 1]! })) } : {}) }
     const sw: Sweep = { id: `r${head.revision}-${Date.now().toString(36)}`, kind: 'reach', reach: info, base_revision: head.revision, base_hash: head.hash, node: params[0]!.node, param: params[0]!.param, current: params[0]!.from, values: [],
       output: { node: out.id, port: spec.output.port ?? '' }, from_s: 0, to_s: d, by, at: new Date().toISOString(),
       candidates: [{ value: 0, ops: [] }, { value: 1, ops: bestOps }] }
