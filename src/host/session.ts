@@ -1842,8 +1842,11 @@ export class Session extends EventEmitter {
     const cap = 400 + 200 * also.length   // (several goals: more dimensions, more tries)
     const budget = Math.max(10, Math.min(cap, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
     const step = (st: ReachStep) => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } }
-    // a wide search with 70% of the tries, then a close one around the best with the rest (a restart with a small step)
-    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, onStep: step, ...(fBatch ? { fBatch } : {}) })
+    // a wide search with 70% of the tries, then a close one around the best with the rest. From 12 dimensions up
+    // the wide one has twice CMA-ES's default population (measured on contrived goals, V2-IMPL-141: at 14
+    // dimensions mean miss 2.9 → 0.9 semitones, no outliers; at 10 dimensions the default was better, 0.48 vs 0.72)
+    const lam0 = 4 + Math.floor(3 * Math.log(x0.length))
+    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, lambda: (Number(process.env.RENAT_REACH_POP) || (x0.length >= 12 ? 2 : 1)) * lam0, onStep: step, ...(fBatch ? { fBatch } : {}) })
     let res = wide
     if (!stopped && wide.f > 0.02 && budget - wide.evals >= 8) {
       const close = await cmaes(f, wide.x, { budget: budget - wide.evals, seed: (spec.seed ?? head.revision) + 1, sigma: 0.06, target: 0.02, ...(fBatch ? { fBatch } : {}),
@@ -1856,7 +1859,8 @@ export class Session extends EventEmitter {
     params.forEach((p, i) => {
       const o = offsetOf(i), us = res.x.slice(o, o + dimsOf(p))
       const end = us.some(u => u <= 0.005) ? 'min' : us.some(u => u >= 0.995) ? 'max' : null
-      if (end && !(end === 'min' && p.min === 0 && p.from === 0)) atEdge.push({ node: p.node, param: p.param, ...(p.literal !== undefined ? { literal: p.literal } : {}), end })
+      // (a value taken down to 0 is switched off, a natural end: not reported as a limiting range)
+      if (end && !(end === 'min' && p.min === 0)) atEdge.push({ node: p.node, param: p.param, ...(p.literal !== undefined ? { literal: p.literal } : {}), end })
     })
     const bestAll = await measure(applyOps(content, bestOps, this.store.registry, 'human').next).catch(() => targets.map(tg => tg.goal.map(() => null)))
     const measuredBest = bestAll[0]!

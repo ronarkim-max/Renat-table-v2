@@ -2463,3 +2463,18 @@ This takes the contrived-target method of Renney, Gaster and Mitchell (V2-IMPL-1
   - Session test: an oscillator pitch goal, 1 ramp, budget 120. On the contrived goal: 25.9 → 0.61 semitones.
   - Real Chrome (`verify-reach-ui.py`), the level goal with 4 values and 2 ramps plus 2 Faust constants. The person's goal was reached to 1.14 dB, but a reachable goal only to 3.65 dB. The page says the search fell short. That is honest: on this work the search, not the work, is the first limit, and more tries or a better start would help.
 - **Why it matters.** Unmet goals now come with a diagnosis rather than a number alone, and RENAT AI can read the same signal (`contrived`, `at_edge`) to decide between trying again and proposing new structure.
+
+### V2-IMPL-141 (2026-12-17) — The search, measured on contrived goals and improved where it was weak
+
+With the self-check (V2-IMPL-140) Table can measure its own search. The test: a saw synth with a wobble, a pitch goal, Reach on 12–14 hidden settings per configuration, from 1 to 2 ramp segments. The mean miss is in semitones, and a hidden setting with no measurable pitch is left out.
+
+| Search | 10 dimensions (1 ramp) | 14 dimensions (2 ramps) |
+|---|---|---|
+| Default population | **0.48** | 2.90 (one outlier at 17.0) |
+| Twice the population | 0.72 | **0.99** (no outlier) |
+| IPOP restarts (doubling population) | — | 2.18 (the same outlier) |
+| Larger first step (σ 0.35) | — | 2.16 (over 6 settings) |
+
+- **Adopted.** Twice CMA-ES's default population in the wide phase from 12 dimensions up, the default below. `RENAT_REACH_POP` overrides it, for measurement.
+- **Also fixed.** `at_edge` no longer reports a value taken down to 0 (an amplitude switched off). That is a natural end, not a limiting range, and the page's level example had been reporting `lfo.amp` and `lfo.offset` at their minimum.
+- **Still open.** On the page's level example (14 dimensions including Faust constants), the self-check reaches a contrived goal only to about 4 dB. Searches with code constants, where each try recompiles, remain the weakest. **Open for an independent look.**

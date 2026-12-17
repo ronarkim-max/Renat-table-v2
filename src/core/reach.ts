@@ -51,9 +51,9 @@ export interface ReachStep { evals: number; best: number; sigma: number }
  * projection with a penalty for the distance (so the search learns to stay inside). Stops at `budget` evaluations,
  * when f ≤ `target`, or when the step size collapses. `onStep` hears every generation (for progress and stopping).
  */
-export async function cmaes(f: (x: number[]) => Promise<number>, x0: number[], opts: { sigma?: number; budget?: number; seed?: number; target?: number; onStep?: (s: ReachStep) => boolean | void; fBatch?: (xs: number[][]) => Promise<number[]> } = {}): Promise<{ x: number[]; f: number; evals: number; history: ReachStep[] }> {
+export async function cmaes(f: (x: number[]) => Promise<number>, x0: number[], opts: { sigma?: number; budget?: number; seed?: number; target?: number; onStep?: (s: ReachStep) => boolean | void; fBatch?: (xs: number[][]) => Promise<number[]>; lambda?: number } = {}): Promise<{ x: number[]; f: number; evals: number; history: ReachStep[] }> {
   const n = x0.length, R = rng(opts.seed ?? 1), budget = opts.budget ?? 120
-  const lambda = 4 + Math.floor(3 * Math.log(n)), mu = Math.floor(lambda / 2)
+  const lambda = Math.max(4, Math.round(opts.lambda ?? 4 + Math.floor(3 * Math.log(n)))), mu = Math.floor(lambda / 2)
   const wRaw = Array.from({ length: mu }, (_, i) => Math.log(mu + 0.5) - Math.log(i + 1)), wSum = wRaw.reduce((a, b) => a + b, 0)
   const w = wRaw.map(x => x / wSum), mueff = 1 / w.reduce((a, b) => a + b * b, 0)
   const cc = (4 + mueff / n) / (n + 4 + 2 * mueff / n), cs = (mueff + 2) / (n + mueff + 5)
