@@ -35,7 +35,11 @@ writeFileSync(new URL('tokens.css', out), (await import('../src/ui/tokens.ts')).
   cpSync(new URL('../assets/fonts/TableViewSans-latin.woff2', import.meta.url), new URL('fonts/TableViewSans-latin.woff2', out))
   cpSync(new URL('../assets/fonts/LICENSE-TableViewSans.txt', import.meta.url), new URL('fonts/LICENSE-TableViewSans.txt', out))
 }
-for (const f of ['index.html', 'style.css', 'gpu-bench.html', 'home.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
+for (const f of ['index.html', 'style.css', 'gpu-bench.html']) cpSync(new URL(`../src/ui/${f}`, import.meta.url), new URL(f, out))
+// Original Table frame, bundled locally. The home host serves no new paths.
+const cover = readFileSync(new URL('../evidence/usable-2026-12-16/lumen-drift-traced-6s.jpg', import.meta.url))
+writeFileSync(new URL('home.html', out), readFileSync(new URL('../src/ui/home.html', import.meta.url), 'utf8')
+  .replace('LUMEN_FRAME', cover.toString('base64')))
 // hand tracking (MediaPipe, Apache-2.0): its WASM runtime from the pinned package and the model from assets/mediapipe
 // (sha256 checked), served with the page — nothing is fetched from elsewhere while working
 mkdirSync(new URL('mediapipe/', out), { recursive: true })

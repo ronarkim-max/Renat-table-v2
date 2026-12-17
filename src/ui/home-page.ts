@@ -94,11 +94,29 @@ function text() {
   $('lang').textContent = t.other
 }
 
+const search = $('search') as HTMLInputElement
+function filterWorks() {
+  const term = search.value.trim().toLocaleLowerCase()
+  let n = 0
+  for (const r of document.querySelectorAll<HTMLElement>('.card, .row')) {
+    r.hidden = !(r.textContent ?? '').toLocaleLowerCase().includes(term)
+    if (!r.hidden) n++
+  }
+  $('no-results').hidden = !term || n > 0
+  $('no-results').textContent = lang === 'ko' ? '일치하는 작품이 없습니다.' : 'No matching works.'
+  for (const id of ['mine-sec', 'ex-sec']) {
+    const el = $(id)
+    el.hidden = !!term && !el.querySelector('.row:not([hidden]),.card:not([hidden])')
+  }
+}
+search.oninput = filterWorks
 async function draw() {
+  search.placeholder = lang === 'ko' ? '작품 검색' : 'Search works'
+  search.setAttribute('aria-label', search.placeholder)
   text()
   const { root, works, making } = await api('/api/works') as { root: string; works: Entry[]; making?: { folder: string; kind?: { ko: string; en: string } }[] }
   const t = T[lang]
-  $('where').textContent = `${t.where}: ${root}`; $('where').title = root
+  $('where').textContent = t.where; $('where').title = root
   const ex = $('ex'), mine = $('mine')
   ex.replaceChildren(); mine.replaceChildren()
   for (const w of works.filter(x => x.example)) {
@@ -108,6 +126,11 @@ async function draw() {
     c.querySelector('.title')!.textContent = w.title
     c.querySelector('.about')!.textContent = w.about?.[lang] ?? ''
     c.querySelector('.n')!.textContent = t.nodes(w.nodes)
+    if (w.folder === 'Lumen Drift') {
+      c.classList.add('feature')
+      c.querySelector('.art')!.replaceChildren()
+    }
+    c.title = w.about?.[lang] ?? ''
     c.onclick = () => void open(w.rel)
     ex.append(c)
   }
@@ -139,6 +162,7 @@ async function draw() {
   // what you made comes first once you have made something; before that, the examples lead
   const wrap = sec.parentElement!
   if (own.length) wrap.insertBefore(sec, $('ex-sec')); else wrap.append(sec)
+  filterWorks()
 }
 
 $('new').addEventListener('submit', async e => {

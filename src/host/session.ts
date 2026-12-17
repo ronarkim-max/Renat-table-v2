@@ -165,6 +165,8 @@ export function viewVerdict(v: ViewUse): string {
   return 'shown; not used by hand yet'
 }
 
+type MotionFrames = { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; field?: { height: number; normals: Float32Array; state: Float32Array }; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }
+
 export class Session extends EventEmitter {
   readonly store: WorkStore | RustWorkStore
   readonly engine: Engine
@@ -775,32 +777,46 @@ export class Session extends EventEmitter {
    * (bodies=field) gives `field` instead of poses: its state per frame (3 per vertex), height and rest normals. Per
    * render; null without pieces.
    */
-  async motionPoses(nodeId: string): Promise<{ hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; field?: { height: number; normals: Float32Array; state: Float32Array }; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] } | null> {
-    const rust = this.rustEngine()
-    if (!rust) return null
-    const r = await this.render(), { content } = this.store.current
-    const key = `${r.hash}\u0000${nodeId}`, have = this.posesMemo.get(key)
-    if (have) return have
+  async motionPoses(nodeId: string): Promise<MotionFrames | null> {
+    if (!RustEngine.locate()) return null
+    const { head, content } = this.store.current
+    const r = await this.render()
+    const current = () => {
+      const h = this.store.current.head
+      if (h.revision !== head.revision || h.hash !== head.hash || r.hash !== head.hash) throw new Error('stale motion observation')
+    }
+    current()
     const node = content.nodes[nodeId], e = node ? this.store.registry.get(node.module) : undefined
     if (!node || !e || !e.manifest.capabilities.includes('motion.collisions')) return null
+    const result = r.nodes[nodeId]
+    if (!result || result.stale || !['ok', 'cached'].includes(result.status)) throw new Error('incomplete motion render at ' + nodeId)
     const man = effectiveManifest(e.manifest, node)
     const edge = Object.values(content.edges).find(x => x.to.node === nodeId && x.to.port === 'mesh')
-    // (the view's world, 0.1.35: its own form and the views joined to it; without others, its form)
-    const mesh = (r.nodes[nodeId]?.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
+    const mesh = (result.outputs['shown'] ?? (edge ? r.nodes[edge.from.node]?.outputs[edge.from.port] : undefined)) as { vertices?: number[][]; faces?: number[][] } | undefined
     const req = motionRequest(man, node, mesh)
     if (!req || (!req['rigid'] && !req['soft'] && !req['soft_world'] && !req['grow'])) return null
     const { hz, ...base } = req, rate = content.clock.rate_hz, n = Math.round(content.clock.duration_s * rate)
-    const sig = motionSignals(r.nodes[nodeId]?.outputs ?? {}, n, rate, hz, motionFlagsOf(man).moving)
-    const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig: Array.from(sig), poses: true })
+    const sig = Array.from(motionSignals(result.outputs, n, rate, hz, motionFlagsOf(man).moving))
+    // Full simulation inputs including mesh, clocks, laws, solved signals and the pinned module.
+    // A lighting or layout edit can change the revision without changing any of these.
+    const key = node.module + ':' + worldEventsKey({ cmd: 'motion_probe', ...req, from: 0, sig })
+    const have = this.posesMemo.get(key)
+    if (have) {
+      this.posesMemo.delete(key)
+      this.posesMemo.set(key, have)
+      return { ...structuredClone(have), hash: r.hash }
+    }
+    const rust = this.rustEngine()
+    if (!rust) return null
+    const a = await rust.request({ cmd: 'motion_probe', ...base, from: 0, sig, poses: true })
+    current()
     const f32 = (b64: string) => { const b = Buffer.from(b64, 'base64'), u = new Uint8Array(b.byteLength); u.set(b); return new Float32Array(u.buffer) }
     if (req['grow']) {
       // a field living on the form: its state per frame (3 per vertex, a 30th of a second), sent as it is — the view
       // makes the form from it (rest + normal·height·r.x) and its surface and emission laws read it (no poses)
       const state = f32(a.field_state_b64 as string), rest = req['positions'] as number[], nv = rest.length / 3
       const out = { hash: r.hash, hz: hz / Number(a.every), bodies: nv, steps: Math.floor(state.length / (nv * 3)), owner: [], origin: rest, poses: new Float32Array(0), field: { height: Number(a.height), normals: Float32Array.from(a.normals as number[]), state } }
-      this.posesMemo.set(key, out)
-      while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
-      return out
+      return this.keepFrames(key, out)
     }
     if (req['soft']) {
       // a soft form drawn as the rigid pieces are: each vertex a 'piece' of its own (origin at rest, not turned), its
@@ -810,16 +826,33 @@ export class Session extends EventEmitter {
       const steps = Math.floor(fr.length / (nv * 3)), poses = new Float32Array(steps * nv * 7)
       for (let k = 0; k < steps; k++) for (let i = 0; i < nv; i++) { const o = (k * nv + i) * 7, q = (k * nv + i) * 3; poses[o] = fr[q]!; poses[o + 1] = fr[q + 1]!; poses[o + 2] = fr[q + 2]!; poses[o + 6] = 1 }
       const soft = { hash: r.hash, hz: hz / every, bodies: nv, steps, owner: Array.from({ length: nv }, (_, i) => i), origin: rest, poses, ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
-      this.posesMemo.set(key, soft)
-      while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
-      return soft
+      return this.keepFrames(key, soft)
     }
     // (a world with soft things, 0.1.36: its poses every `every` steps, a 30th of a second)
     const every = req['soft_world'] ? Math.max(1, Number(a.every)) : 1
     const origin = a.origin as number[], out = { hash: r.hash, hz: hz / every, bodies: origin.length / 3, steps: Math.floor(sig.length / 4 / every), owner: a.owner as number[], origin, poses: Float32Array.from(a.poses as number[]), ...(Array.isArray(a.planes) ? { planes: a.planes as number[] } : {}), ...(Array.isArray(a.solid_poses) ? { solid_poses: a.solid_poses as number[] } : {}), ...(a.solid_mesh ? { solid_mesh: a.solid_mesh as { vertices: number[]; faces: number[] } } : {}), ...(Array.isArray(a.floor) ? { floor: a.floor as number[] } : {}) }
-    this.posesMemo.set(key, out)
-    while (this.posesMemo.size > 4) this.posesMemo.delete(this.posesMemo.keys().next().value!)
-    return out
+    return this.keepFrames(key, out)
+  }
+  /** Cache derived frames, never an array handed out to callers. Bound both entry count and
+   * numeric payload. A large film can still be read without keeping it for an edit. */
+  private keepFrames(key: string, value: MotionFrames): MotionFrames {
+    const bytes = (v: MotionFrames) => v.poses.byteLength + (v.field ? v.field.normals.byteLength + v.field.state.byteLength : 0)
+      + 8 * (v.owner.length + v.origin.length + (v.planes?.length ?? 0) + (v.solid_poses?.length ?? 0)
+        + (v.floor?.length ?? 0) + (v.solid_mesh ? v.solid_mesh.vertices.length + v.solid_mesh.faces.length : 0))
+    const budget = 64 * 1024 * 1024
+    const size = bytes(value)
+    if (size <= budget) {
+      this.posesMemo.delete(key)
+      let total = size
+      for (const old of this.posesMemo.values()) total += bytes(old)
+      while (this.posesMemo.size >= 4 || total > budget) {
+        const oldest = this.posesMemo.keys().next().value!
+        total -= bytes(this.posesMemo.get(oldest)!)
+        this.posesMemo.delete(oldest)
+      }
+      this.posesMemo.set(key, structuredClone(value))
+    }
+    return value
   }
   /**
    * A world's contacts, each as it happened (mesh_view ≥ 0.1.35, a view whose world moves as bodies): when (s), the
@@ -871,7 +904,7 @@ export class Session extends EventEmitter {
     return { hash: r.hash, revision: this.store.current.head.revision, hz, total, raw: a.raw, kept_strike_energy: +a.keptEnergy.toFixed(4), reused, things, events: ev }
   }
   private eventsMemo = new Map<string, { flat: Float32Array; bodyThing: number[]; raw: number; keptEnergy: number }>()
-  private posesMemo = new Map<string, { hash: string; hz: number; bodies: number; steps: number; owner: number[]; origin: number[]; poses: Float32Array; field?: { height: number; normals: Float32Array; state: Float32Array }; planes?: number[]; solid_poses?: number[]; solid_mesh?: { vertices: number[]; faces: number[] }; floor?: number[] }>()
+  private posesMemo = new Map<string, MotionFrames>()
   /** The times (s) a plan's jump checkpoints are kept at. */
   checkpointsOf(planId: string): number[] { return [...(this.seekPoints.get(planId)?.keys() ?? [])].sort((a, b) => a - b) }
   /**

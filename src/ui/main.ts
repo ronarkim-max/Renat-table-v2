@@ -498,6 +498,8 @@ function drawStage() {
   const lanes = $('lanes')
   if (!view) return
   const clock = view.content.clock
+  if (strikeHash && strikeHash !== view.head.hash) clearStrikes()
+  if (clock.duration_s !== markedDuration) drawMarks(clock.duration_s)
   $('clock').textContent = `${(t01 * clock.duration_s).toFixed(2)} / ${clock.duration_s} s`
   if (render) $('render-info').textContent = `${render.order.length}개 노드 · ${render.ms} ms`
   if (!Object.keys(view.content.nodes).length) {
@@ -536,12 +538,27 @@ function drawStage() {
       lanes.append(el)
     }
     lanes.append(el) // order
+    el.classList.toggle('presentation', rank(w) === 0)
+    el.classList.toggle('auxiliary', (rank(w) === 1 && feedsView(w.node, w.port)) ||
+      (w.out?.kind === 'signal' && (isMeshView(w.node) || view.content.nodes[w.node]?.domain === 'control')))
     const label = view.content.nodes[w.node]?.label ?? w.node
     el.querySelector('.n')!.innerHTML = `<b></b> ${w.port}`
     el.querySelector('.n b')!.textContent = label
     el.classList.toggle('mesh', w.out?.kind === 'mesh')
     el.classList.toggle('sel', !!selected && w.node === selected)
     // also folded: an output nothing uses, on a node whose other outputs are used (a faust voice's spare out2)
+    const model = view.content.nodes[w.node]?.params['bodies']
+    const physical = w.out?.kind === 'mesh' && isMeshView(w.node) &&
+      (['whole', 'pieces', 'soft'].includes(String(model)) || w.out.parts?.length > 1)
+    let scan = el.querySelector<HTMLButtonElement>('.strike-list')
+    if (physical && !scan) {
+      scan = document.createElement('button')
+      scan.className = 'strike-list'
+      scan.textContent = LANG === 'ko' ? '충돌 시점' : 'Impacts'
+      scan.onclick = ev => { ev.stopPropagation(); void strikes(w.node, el!) }
+      el.querySelector('header')!.append(scan)
+    }
+    if (!physical) scan?.remove()
     const used = (port: string) => Object.values(view!.content.edges).some(e => e.from.node === w.node && e.from.port === port)
     const spare = w.out?.kind === 'signal' && !used(w.port) && Object.keys(render!.nodes[w.node]?.outputs ?? {}).some(p => p !== w.port && used(p))
     const foldable = (w.out?.kind === 'mesh' && !isMeshView(w.node) && feedsView(w.node, w.port)) || spare
@@ -828,6 +845,7 @@ function seekAudio(u: number, plan = soundingPlan()) {
 
 function setTime(u: number) {
   t01 = Math.max(0, Math.min(1, u))
+  $('time-wrap').style.setProperty('--playhead', (100 * t01) + '%')
   ;($('time') as HTMLInputElement).value = String(Math.round(t01 * 1000))
   if (view) $('clock').textContent = `${(t01 * view.content.clock.duration_s).toFixed(2)} / ${view.content.clock.duration_s} s`
   for (const el of document.querySelectorAll<HTMLElement>('.lane')) if ((el as any).__data?.out?.kind === 'signal') paintLane(el)
@@ -2005,6 +2023,7 @@ function markLanes() {
   first?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 }
 function setFocusMode(on: boolean) {
+  if (document.body.classList.contains('screening')) { screening(false); return }
   document.body.classList.toggle('focus-mode', on)
   try { localStorage.setItem('renat.focus', on ? '1' : '0') } catch { /* this visit only */ }
   $('graph-said').textContent = on ? '집중 보기: 옆 패널을 접었습니다(\\ 로 다시 폅니다)' : '옆 패널을 다시 폈습니다'
@@ -4436,8 +4455,138 @@ $('record').onclick = () => (rec ? stopRecording() : startRecording()).catch(e =
 $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(`오디오를 시작하지 못했습니다: ${e.message}`, true)))
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
 $('time').onchange = e => seekAudio(Number((e.target as HTMLInputElement).value) / 1000)
+// Viewing state only. Switching desks never rebuilds the work, starts audio or clears selection.
+function screening(on: boolean) {
+  document.body.classList.toggle('screening', on)
+  $('screen').setAttribute('aria-pressed', String(on))
+  $('edit-work').setAttribute('aria-pressed', String(!on))
+  if (!on && document.body.classList.contains('focus-mode')) setFocusMode(false)
+  requestAnimationFrame(() => { drawStage(); if (!on && view) drawGraph() })
+}
+$('screen').onclick = () => screening(true)
+$('edit-work').onclick = () => screening(false)
+
+const jump = $('jump-sec') as HTMLInputElement
+function goSeconds(sec: number) {
+  if (!view || !Number.isFinite(sec)) return
+  if (playing) $('play').click()
+  setTime(sec / view.content.clock.duration_s)
+  seekAudio(t01)
+}
+function stepFrame(dir: number) {
+  if (!view) return
+  const { duration_s, frame_hz } = view.content.clock
+  const fps = frame_hz ?? 30
+  const frame = t01 * duration_s * fps
+  goSeconds((dir > 0 ? Math.floor(frame + 1e-7) + 1 : Math.ceil(frame - 1e-7) - 1) / fps)
+}
+$('prev-step').onclick = () => stepFrame(-1)
+$('next-step').onclick = () => stepFrame(1)
+$('jump').onclick = () => {
+  if (!view) return
+  jump.max = String(view.content.clock.duration_s)
+  jump.value = (t01 * view.content.clock.duration_s).toFixed(4)
+  $('jump').hidden = true
+  jump.hidden = false
+  jump.focus()
+  jump.select()
+}
+jump.onblur = () => { jump.hidden = true; $('jump').hidden = false }
+jump.onkeydown = e => {
+  if (e.key !== 'Escape' && e.key !== 'Enter') return
+  e.preventDefault()
+  if (e.key === 'Enter') {
+    if (!jump.value || !jump.reportValidity()) return
+    goSeconds(jump.valueAsNumber)
+  }
+  jump.blur()
+  $('jump').focus()
+}
+// Absolute seconds, local to this open work. Never rebind a mark beyond a shortened work.
+let strikeHash = '', strikeNode = '', strikeRead = 0
+function clearStrikes() {
+  strikeRead++
+  strikeHash = strikeNode = ''
+  $('strikes').replaceChildren()
+  $('strikes').hidden = true
+  $('time-wrap').querySelectorAll('.hit-tick').forEach(el => el.remove())
+  document.querySelectorAll('.strike-list').forEach(el => el.setAttribute('aria-pressed', 'false'))
+}
+async function strikes(node: string, lane: HTMLElement) {
+  const close = strikeNode === node
+  clearStrikes()
+  if (close || !view || render?.hash !== view.head.hash || render.nodes[node]?.stale) return
+  const serial = strikeRead
+  strikeNode = node
+  strikeHash = view.head.hash
+  const duration = view.content.clock.duration_s
+  const row = $('strikes')
+  row.hidden = false
+  lane.querySelector('.strike-list')?.setAttribute('aria-pressed','true')
+  row.textContent = LANG === 'ko' ? '충돌 시점 확인 중…' : 'Reading impacts…'
+  const result = await api('/api/world-events?kind=strike&limit=96&node=' + encodeURIComponent(node))
+  if (serial !== strikeRead) return
+  if (result.status !== 200 || view.head.hash !== strikeHash || result.hash !== strikeHash ||
+      result.revision !== view.head.revision || !Array.isArray(result.events)) {
+    clearStrikes()
+    toast(LANG === 'ko' ? '현재 버전의 충돌 기록을 읽을 수 없습니다.' : 'Impact data unavailable for this revision.', true)
+    return
+  }
+  const count = result.events.length
+  row.textContent = LANG === 'ko' ? '충돌 ' + count + ' / ' + result.total : 'Impacts ' + count + ' / ' + result.total
+  for (const hit of result.events) {
+    const tick = document.createElement('span')
+    tick.className = 'hit-tick'
+    tick.style.left = Math.min(100, 100 * hit.t / duration) + '%'
+    $('time-wrap').append(tick)
+    const go = document.createElement('button')
+    go.textContent = hit.t.toFixed(3) + ' s · ' + hit.speed.toFixed(2) + ' m/s'
+    go.title = hit.a + ' ↔ ' + hit.b + ' · (' + hit.at.join(', ') + ') m'
+    go.onclick = () => {
+      if (!view || view.head.hash !== result.hash || view.head.revision !== result.revision) return clearStrikes()
+      goSeconds(hit.t)
+      lane.scrollIntoView({ block: 'nearest' })
+      for (const b of row.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === go))
+    }
+    row.append(go)
+  }
+}
+const marks = new Set<number>()
+let markedDuration = -1
+function drawMarks(duration: number) {
+  const row = $('cues')
+  markedDuration = duration
+  row.replaceChildren()
+  row.hidden = marks.size === 0
+  $('time-wrap').querySelectorAll('.mark-tick').forEach(el => el.remove())
+  for (const sec of [...marks].sort((a,b) => a-b)) {
+    if (sec <= duration && duration > 0) {
+      const tick = document.createElement('span')
+      tick.className = 'mark-tick'
+      tick.style.left = (100 * sec / duration) + '%'
+      $('time-wrap').append(tick)
+    }
+    const pair = document.createElement('span')
+    const go = document.createElement('button'), remove = document.createElement('button')
+    go.textContent = sec.toFixed(3) + ' s'
+    go.disabled = sec > duration
+    go.onclick = () => goSeconds(sec)
+    remove.textContent = '×'
+    remove.setAttribute('aria-label', (LANG === 'ko' ? '표시 삭제 ' : 'Remove mark ') + go.textContent)
+    remove.onclick = () => { marks.delete(sec); drawMarks(markedDuration); $('cue').focus() }
+    pair.append(go, remove)
+    row.append(pair)
+  }
+}
+$('cue').onclick = () => {
+  if (!view) return
+  const duration = view.content.clock.duration_s
+  marks.add(Math.min(duration, Math.round(t01 * duration * 1e6) / 1e6))
+  drawMarks(duration)
+}
 let playing = 0
 $('play').onclick = () => {
+  $('play').toggleAttribute('data-playing', !playing)
   if (playing) { cancelAnimationFrame(playing); playing = 0; $('play').textContent = '재생'; return }
   $('play').textContent = '정지'
   let last = performance.now()
@@ -4559,10 +4708,14 @@ void fetch('/api/home').then(r => r.json()).then((h: { url: string | null }) => 
   if (!h.url) return
   const a = $('home') as HTMLAnchorElement; a.href = h.url; a.hidden = false
 }).catch(() => { /* opened on its own: no start page */ })
-$('find').onclick = () => openPalette(paletteItems)
+function openDeskPalette() {
+  if (document.body.classList.contains('screening')) screening(false)
+  openPalette(paletteItems)
+}
+$('find').onclick = () => openDeskPalette()
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('find').querySelector('kbd')!.textContent = '⌘K'
 window.addEventListener('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(paletteItems); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openDeskPalette(); return }
   const typing = (e.target as HTMLElement).matches('input, select, textarea')
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click() }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); $('redo').click() }
@@ -4576,7 +4729,7 @@ window.addEventListener('keydown', e => {
   if (e.key === '\\' && !typing && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setFocusMode(!document.body.classList.contains('focus-mode')) }
   // Space: sound on / off (not while typing, and not on a focused button, which Space presses itself)
   if (e.key === ' ' && !typing && !(e.target as HTMLElement).matches('button, a, [role=button]') && !e.repeat) { e.preventDefault(); $('sound').click() }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !document.body.classList.contains('screening')) {
     if (selectedEdge) commit('연결 삭제', [{ op: 'disconnect', id: selectedEdge }]).then(() => (selectedEdge = null))
     else if (selected) commit(`${view?.content.nodes[selected]?.label} 삭제`, [{ op: 'removeNode', id: selected }]).then(ok => ok && select(null))
   }
@@ -4699,7 +4852,7 @@ function startersEl(): HTMLElement {
     const d = document.createElement('span'); d.className = 'st-d'; d.textContent = st.hint
     b.append(t, d)
     b.onclick = async () => {
-      if (st.run) return st.run()
+      if (st.run) { screening(false); return st.run() }
       await actLoad(true)
       actText.value = st.act!
       await actApply()

@@ -11,6 +11,8 @@
 export type Lang = 'ko' | 'en'
 
 const EN: Record<string, string> = {
+  '작업 화면': 'Workspace mode', '감상': 'Stage', '한 프레임 전': 'Previous frame', '한 프레임 뒤': 'Next frame',
+  '재생 위치 입력': 'Go to time', '이동할 시간(초)': 'Jump to seconds', '현재 위치 표시': 'Mark current time',
   // transport and groups
   '재생': 'Play', '소리 켜기': 'Sound on', '입력': 'Input', '녹음': 'Record', '카메라': 'Camera', '말로': 'Talk',
   '실시간 입력': 'Live input', '듣기': 'Listen', '구간 반복': 'Loop', '남기기': 'Keep', '붙잡기': 'Catch', '음량': 'Loudness',

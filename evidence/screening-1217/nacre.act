@@ -1,0 +1,8 @@
+title "Nacre"
+clock rate=60 duration=12 audio=48000
+shell = field_mesh(field="length(p) - 0.31 + 0.052 * sin(13.0 * p.x + 4.0 * p.z) * cos(10.0 * p.y) + 0.034 * sin(14.0 * p.z - 6.0 * p.y) + 0.009 * cos(65.0 * (p.y + p.z * p.x * 2.0))", size=0.48, res=96)
+nacre = mesh_view(render="studio", environment=room, bloom=0.20, vignette=0.35, exposure=1.2, transmission=0.85, ior=1.43, thickness=0.4, roughness=0.09, iridescence=0.85, clearcoat=0.8, tilt=25)
+shell -> nacre.mesh
+spin = oscillator(freq=0.04, amp=1, offset=0) @control
+breath = oscillator(freq=0.083, amp=0.11, offset=0) @control
+spin.out -> nacre.turn; breath.out -> nacre.swell
