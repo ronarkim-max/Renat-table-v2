@@ -30,7 +30,7 @@ checks = []
 def check(name, ok, detail=None): checks.append({"name": name, "ok": bool(ok), **({"detail": detail} if detail is not None else {})})
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
         pg = b.new_page(viewport={"width": 1500, "height": 1100}); pg.goto(url); pg.wait_for_selector("#graph g.gnode", timeout=20000); pg.wait_for_timeout(1500)
         lane = pg.locator('#lanes .lane[data-key="synth:out"]')
         lane.locator(".goal-toggle").click(); pg.wait_for_timeout(200)
@@ -59,6 +59,16 @@ try:
         pg.mouse.move(bx, by); pg.mouse.down(); pg.mouse.move(pad["x"] + pad["width"] * 0.56, pad["y"] + pad["height"] * 0.44, steps=6); pg.mouse.up(); pg.wait_for_timeout(1500)
         moved = [float(re.search(r"차이 ([\d.]+)", t).group(1)) for t in pg.locator("#blend .blend-row span.quiet").all_inner_texts()]
         check("moving B's point next to the ring leans the blend to B", moved[1] < mid[1] and moved[0] > mid[0], {"mid": mid, "after": moved})
+        # hearing the blend, the lanes show it too; back to the work, they show the work again
+        lane_px = lambda: pg.evaluate("() => { const c = document.querySelector('#lanes .lane[data-key=\"synth:out\"] canvas'); return c.toDataURL().length + ':' + c.toDataURL().slice(-64) }")
+        before = lane_px()
+        pg.click("#sound"); pg.wait_for_timeout(1500)
+        pg.locator("#blend .blend-hear").click(); pg.wait_for_timeout(3000)
+        during, info = lane_px(), pg.inner_text("#render-info")
+        check("while the blend is heard, the lanes show the blend (marked)", during != before and pg.evaluate("document.body.classList.contains('previewing')") and "의도 패드" in info, info)
+        pg.click("#version-off"); pg.wait_for_timeout(3000)
+        info2 = pg.inner_text("#render-info")
+        check("back to the work, the lanes show the work again", not pg.evaluate("document.body.classList.contains('previewing')") and "의도 패드" not in info2, info2)
         # an agent proposes a third intention onto the same pad (its own reach, its token); the page shows it at once
         import urllib.request
         token = json.loads((d / "w" / ".table-session.json").read_text())["token"]

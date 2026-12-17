@@ -1772,6 +1772,20 @@ function intentLive() {
     audio.node.port.postMessage({ type: 'param', node, id: param, value: usedValue(node, c, v) })
   }
 }
+/** While the blend is heard, the lanes show it too (V2-IMPL-133): the blended work rendered whole, in place of the
+ * work's own render until listening returns to the work. What is heard and what is seen stay one thing. */
+let previewing = ''
+async function intentPreview(q: string) {
+  if (hearingVersion?.id !== 'intent') return
+  previewing = q
+  let r: any
+  try { r = await (await fetch(`/api/reach-blend-render?${q}`)).json() } catch { return }
+  if (previewing !== q || hearingVersion?.id !== 'intent' || !r?.nodes) return
+  for (const n of Object.values<any>(r.nodes ?? {})) for (const [k, o] of Object.entries<any>(n.outputs ?? {})) if (o?.kind === 'mesh' && o.ref !== undefined) n.outputs[k] = { kind: 'mesh', ...r.meshes[o.ref] }
+  render = r; document.body.classList.add('previewing')
+  drawStage(); $('render-info').textContent = '의도 패드의 섞음을 보는 중 · 지금 작품으로 돌아가면 원래대로'
+}
+function previewEnd() { if (!previewing) return; previewing = ''; document.body.classList.remove('previewing'); refresh() }
 const intentQuery = () => `ids=${intent.kept.map(k => encodeURIComponent(k.id)).join(',')}&w=${intent.w.map(w => w.toFixed(3)).join(',')}`
 function intentFetch() {
   clearTimeout(intent.timer)
@@ -1781,7 +1795,7 @@ function intentFetch() {
     if (!r.ok) { ($('blend') as HTMLElement).querySelector('.blend-info')!.textContent = refusal(r, '섞지 못했습니다'); return }
     intent.last = { ops: r.ops, goals: r.goals }
     ;($('blend') as HTMLElement).querySelectorAll('.blend-row').forEach((row, i) => { const d = r.goals[i]; const sp = row.querySelector('span.quiet'); if (sp && d) sp.textContent = `차이 ${d.distance.toFixed(2)}${GOAL_FEATURES[intent.kept[i]!.reach.feature as GoalFeatureUI]?.unit ? ' ' + GOAL_FEATURES[intent.kept[i]!.reach.feature as GoalFeatureUI].unit : ''}` })
-    if (hearingVersion?.id === 'intent') listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${q}`)
+    if (hearingVersion?.id === 'intent') { listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${q}`); void intentPreview(q) }
   }, 140)
 }
 {
@@ -1814,7 +1828,7 @@ function intentFetch() {
     if (!d) return
     e.preventDefault(); intent.q = [Math.min(1, Math.max(0, intent.q[0] + d[0]!)), Math.min(1, Math.max(0, intent.q[1] + d[1]!))]; intentFromPad(); sync()
   })
-  ;(sec.querySelector('.blend-hear') as HTMLButtonElement).onclick = () => listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${intentQuery()}`)
+  ;(sec.querySelector('.blend-hear') as HTMLButtonElement).onclick = async () => { await listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${intentQuery()}`); void intentPreview(intentQuery()) }
   ;(sec.querySelector('.blend-apply') as HTMLButtonElement).onclick = async () => {
     const r = await api(`/api/reach-blend?${intentQuery()}`)
     if (!r.ok) { toast(refusal(r, '섞지 못했습니다'), true); return }
@@ -4083,12 +4097,13 @@ async function listenAlternative(id: string, label: string, url: string) {
   seekAudio(t01, plan)
 }
 function setHearing(h: typeof hearingVersion) {
+  if (h?.id !== 'intent') previewEnd()
   hearingVersion = h
   const b = $('version-off') as HTMLButtonElement
   b.hidden = !h
   b.textContent = h ? `${h.label} 듣는 중 · 지금 작품으로` : ''
 }
-$('version-off').onclick = () => { if (!hearingVersion) return; setHearing(null); seekAudio(t01, playingPlan ?? lastPlan) }
+$('version-off').onclick = () => { if (!hearingVersion) return; setHearing(null); seekAudio(t01, playingPlan ?? lastPlan); previewEnd() }
 $('save-version').onclick = async () => {
   const label = prompt('버전 이름', `r${view?.head.revision ?? ''}`)
   if (label === null) return

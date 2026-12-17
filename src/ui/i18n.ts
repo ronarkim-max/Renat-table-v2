@@ -279,6 +279,7 @@ const EN: Record<string, string> = {
   '의도 패드': 'Intention pad',
   '담아 둔 목표들을 섞습니다. 고리를 끌면 가까운 목표 쪽으로 섞이고, 점(A·B…)을 끌면 자리를 옮깁니다': 'Blends the kept goals. Drag the ring toward a goal to blend it in; drag a point (A, B…) to move it',
   '지금': 'Now',
+  '의도 패드의 섞음을 보는 중 · 지금 작품으로 돌아가면 원래대로': 'Showing the pad blend · back to the work restores it',
   '담지 못했습니다': 'Could not keep it',
   '두 목표 사이의 자리': 'Where between the two goals',
   '비우기': 'Empty',

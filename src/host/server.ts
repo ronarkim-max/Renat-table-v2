@@ -436,11 +436,13 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
         return json(200, servePlan(plan))
       }
       // several reach results blended (V2-IMPL-129): ?ids=a,b&w=0.3,0.7 — ops and each goal measured, or a plan
-      if (req.method === 'GET' && (p === '/api/reach-blend' || p === '/api/reach-blend-plan')) {
+      if (req.method === 'GET' && (p === '/api/reach-blend' || p === '/api/reach-blend-plan' || p === '/api/reach-blend-render')) {
         const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean), ws = (url.searchParams.get('w') ?? '').split(',').map(Number)
         if (!ids.length || ids.length > 4 || ws.length !== ids.length) return json(400, { ok: false, code: 'invalid-command', message: 'ids=a,b (up to 4) and w= one weight each' })
         const r = await session.reachBlend(ids.map((id, i) => ({ id, w: ws[i]! })), p === '/api/reach-blend')
         if (!r.ok) return json(r.code === 'not-found' ? 404 : 409, r)
+        // the whole blended work rendered, as /api/render gives the work's own: the lanes can show the blend
+        if (p === '/api/reach-blend-render') { const t = await renderViewJson(await session.renderOther(r.content)); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(t) }
         if (p === '/api/reach-blend') return json(200, { ok: true, ops: r.ops, goals: r.goals })
         const rt = await session.contentForRealtime(r.content)
         return json(200, servePlan(buildRtPlan(rt.content, session.store.registry, rt.render, true)))

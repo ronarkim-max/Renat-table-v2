@@ -41,7 +41,7 @@ import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
 import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
-import { applyOps, OpError, validate } from '../core/document.ts'
+import { applyOps, contentHash, OpError, validate } from '../core/document.ts'
 import { canonical } from '../core/jcs.ts'
 import { resolveParams } from '../core/contract.ts'
 import { nodeSurface, validatePanels, type NodeSurface, type Panel } from '../core/ui-spec.ts'
@@ -1887,6 +1887,11 @@ export class Session extends EventEmitter {
     return { ok: true, ranked: L.ranked, best: b, front: L.front, act }
   }
 
+  /** A content that is not the work's (a blend being previewed) rendered whole, after the work's own render. */
+  async renderOther(content: WorkContent): Promise<RenderResult> {
+    if (this.rendering) await this.rendering.catch(() => undefined)
+    return { ...(await this.engine.render(content)), hash: contentHash(content) } as RenderResult
+  }
   async render(): Promise<RenderResult> {
     const { head, content } = this.store.current
     if (this.lastRender?.hash === head.hash) return this.lastRender.result

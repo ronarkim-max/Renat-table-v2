@@ -438,3 +438,6 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 .blend-row output { min-width: 3.2em; font-variant-numeric: tabular-nums; }
 .blend-acts { display: flex; gap: 6px; margin-top: var(--size-space-2); }
 .blend-row .blend-name { min-width: 13em; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the lanes show a heard pad blend (V2-IMPL-133) */
+body.previewing #lanes { outline: 2px dashed color-mix(in oklch, var(--color-human) 70%, transparent); outline-offset: 4px; border-radius: var(--size-radius-sm); }
+body.previewing #render-info { color: var(--color-human); }

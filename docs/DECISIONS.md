@@ -2370,3 +2370,13 @@ A newcomer opens it, drags the ring, and hears the blend at once.
   - A trial is made in a sibling folder and moved into place, so a half-made work is never listed.
   - Meanwhile the page shows a quiet "만드는 중" card (`/api/works` → `making`) and asks again every 3 s.
 - **Measured** (real Chrome, `verify-home-ui.py`): the page was up after 6.1 s with the seventh card shown as being made. It became a real card when ready. It opens with 3 rows on the pad, and every example renders with no failed node.
+
+### V2-IMPL-133 (2026-12-17) — What is heard is what is seen: the lanes show a heard pad blend
+
+Before this, hearing a pad blend changed only the sound. The lanes still showed the work as it was, so for a work of motion or form, the ear and the eye disagreed.
+
+- **While the blend is heard,** the page fetches the blended work rendered whole (`GET /api/reach-blend-render?ids=&w=`, `Session.renderOther`, which runs after the work's own render) and shows it in the lanes. The lanes are marked as a preview: a dashed outline in the human colour, and the line "의도 패드의 섞음을 보는 중".
+- **It follows the hand.** Every settled position of the ring re-renders, on the same 140 ms debounce as the plan.
+- **Leaving the preview.** "지금 작품으로", or listening to anything else, ends the preview and the work's own render returns.
+- **Limit.** Views computed on the GPU from the work's own parameters (mesh_view motion) still draw the work's parameters. The lanes, and the meshes and signals they carry, show the blend.
+- **Measured** (real Chrome, `verify-intent-pad-ui.py`): the synth lane's pixels changed while the blend was heard, and the page was marked. After "지금 작품으로" the mark was gone and the work's own render info returned.
