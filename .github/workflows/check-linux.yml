@@ -39,6 +39,11 @@ jobs:
         with:
           workspaces: rust
 
+      - name: OS 격리(unshare) 허용 확인 (Table의 모듈 격리가 쓴다; Ubuntu 24.04 러너는 기본 제한)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare --user --map-root-user --net --pid --mount --fork --kill-child true && echo "unshare ok"
+
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run build:ui
