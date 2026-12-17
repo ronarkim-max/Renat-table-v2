@@ -79,6 +79,10 @@
       <h2>흐름 <span class="quiet">시간 구간이 있는 값 전부. 줄을 누르면 그 위치로 가고 그 곡선을 엽니다</span></h2>
       <div class="arc-rows"></div>
     </section>
+    <section id="blend" class="blend" hidden aria-label="의도 패드">
+      <h2>의도 패드 <span class="quiet">담아 둔 목표들을 섞습니다. 가운데에서 끌면 소리와 줄이 따라옵니다</span></h2>
+      <div class="blend-body"><canvas class="blend-pad" width="180" height="180" tabindex="0" aria-label="두 목표 사이의 자리"></canvas><div class="blend-side"><div class="blend-rows"></div><div class="blend-acts"><button type="button" class="blend-hear">듣기</button><button type="button" class="blend-apply primary">적용</button><button type="button" class="blend-clear ghost">비우기</button></div><p class="blend-info quiet" aria-live="polite"></p></div></div>
+    </section>
     <div id="lanes" class="lanes"></div>
   </section>
   <aside class="inspector" id="inspector" aria-label="편집"></aside>

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""The intention pad (V2-IMPL-129), in the page: two reach results kept and blended by dragging on a pad.
+
+Real Chrome. The work: a saw synth with a wobble. On its lane the person draws a rising pitch (A: 36 → 54 semitones),
+finds it and keeps it on the pad; then a falling one (B: 54 → 36), finds it and keeps it. The pad appears. Dragging to
+the A corner brings the synth close to A and far from B, the B corner the other way round; the middle lies between.
+Applying makes one human edit; one undo takes it back.
+
+usage: verify-intent-pad-ui.py [checkout] [--chrome PATH] [--shot page.png]
+"""
+import json, re, subprocess, sys, tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else Path(__file__).resolve().parent.parent
+chrome = sys.argv[sys.argv.index("--chrome") + 1] if "--chrome" in sys.argv else "/usr/bin/google-chrome"
+shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
+ACT = '''title "Pad"
+clock rate=100 duration=4 audio=16000
+wob = oscillator(freq=3, amp=10, offset=0) @audio
+synth = oscillator(freq=200, amp=0.3, shape="saw") @audio
+wob.out -> synth.freq_mod
+'''
+d = Path(tempfile.mkdtemp(prefix="renat-pad-")); (d / "w.act").write_text(ACT)
+made = subprocess.run(["node", "scripts/act-to-work.ts", str(d / "w.act"), str(d / "w")], cwd=repo, capture_output=True, text=True)
+if made.returncode: print(made.stdout, made.stderr); sys.exit(1)
+srv = subprocess.Popen(["node", "src/host/server.ts", str(d / "w"), "--port", "0"], stdout=subprocess.PIPE, text=True, cwd=repo)
+url = re.search(r"(http://\S+/\?k=[\w-]+)", srv.stdout.readline()).group(1)
+checks = []
+def check(name, ok, detail=None): checks.append({"name": name, "ok": bool(ok), **({"detail": detail} if detail is not None else {})})
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1500, "height": 1100}); pg.goto(url); pg.wait_for_selector("#graph g.gnode", timeout=20000); pg.wait_for_timeout(1500)
+        lane = pg.locator('#lanes .lane[data-key="synth:out"]')
+        lane.locator(".goal-toggle").click(); pg.wait_for_timeout(200)
+        lane.locator(".goal-bar select").first.select_option("pitch"); lane.locator(".goal-segs").select_option("1")
+        def reach(a, z):
+            lane.locator(".goal-bar button", has_text="지우기").click()
+            cb = lane.locator("canvas").bounding_box(); y = lambda v: cb["y"] + cb["height"] * (96 - v) / 84
+            pg.mouse.move(cb["x"] + 8, y(a)); pg.mouse.down()
+            for i in range(1, 31): pg.mouse.move(cb["x"] + 8 + (cb["width"] - 16) * i / 30, y(a + (z - a) * i / 30))
+            pg.mouse.up(); lane.locator(".goal-go").click()
+            pg.wait_for_function("() => !!document.querySelector('#lanes .lane[data-key=\"synth:out\"] .goal-keep')", timeout=180000)
+            lane.locator(".goal-keep").click(); pg.wait_for_timeout(300)
+        reach(36, 54); reach(54, 36)
+        check("two kept results make a pad", pg.locator("#blend").is_visible() and pg.locator("#blend .blend-pad").is_visible() and pg.locator("#blend .blend-row").count() == 2)
+        pad = pg.locator("#blend .blend-pad").bounding_box()
+        def at(fx, fy):
+            pg.mouse.move(pad["x"] + pad["width"] * fx, pad["y"] + pad["height"] * (1 - fy)); pg.mouse.down(); pg.mouse.up(); pg.wait_for_timeout(1500)
+            ts = pg.locator("#blend .blend-row span.quiet").all_inner_texts()
+            return [float(re.search(r"차이 ([\d.]+)", t).group(1)) if "차이" in t else -1 for t in ts]
+        a_corner, b_corner, mid = at(2 / 3, 0.02), at(0.02, 2 / 3), at(1 / 3, 1 / 3)
+        check("toward A: close to A, far from B", a_corner[0] < 3 and a_corner[1] > 6, a_corner)
+        check("toward B: close to B, far from A", b_corner[1] < 3 and b_corner[0] > 6, b_corner)
+        check("between: between", mid[0] < b_corner[0] and mid[1] < a_corner[1], mid)
+        if shot: pg.locator("#blend").screenshot(path=shot)
+        rev0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
+        pg.locator("#blend .blend-apply").click(); pg.wait_for_timeout(1500)
+        w = pg.evaluate("async () => (await (await fetch('/api/work')).json())")
+        check("applying the blend makes one human edit", w["head"]["revision"] == rev0 + 1 and w["history"]["undo"][-1].get("origin") == "human" and "의도 패드" in w["history"]["undo"][-1].get("label", ""), w["history"]["undo"][-1].get("label"))
+        pg.click("#undo"); pg.wait_for_timeout(1200)
+        check("one undo takes it back", pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision") == rev0 + 2)
+        b.close()
+finally:
+    srv.terminate()
+print(json.dumps({"passed": all(c["ok"] for c in checks), "checks": checks}, ensure_ascii=False, indent=1))
+sys.exit(0 if all(c["ok"] for c in checks) else 1)

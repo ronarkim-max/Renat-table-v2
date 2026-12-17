@@ -2291,3 +2291,31 @@ This turns a recorded gesture into an instruction: a hummed or sung take's pitch
 - **The pile's gravity constant named.** 9 tries in 8.6 s on the PC, against 14.1 s on the container. The same law was found on both machines (`-0.400298`) at the same distance, 0.0788. The search and the render are deterministic across machines.
 - **Auto-selected, budget 40.** 33 selection renders plus 38 tries in 99.7 s. Distance 0.435 → 0.072. The 6 values kept included two law constants: the floor height in `solid`, and the gravity in `motion`.
 - **What is left.** Each try is one render, and the slowest part of the render is the motion probe, which is synchronous. Running a generation's tries in parallel (separate engine processes) is the next step for physics goals. It is not done: the motion probe is a synchronous call that serializes them.
+
+### V2-IMPL-129 (2026-12-17) — The intention pad: reach results kept and blended as a performable control
+
+Each reach result can be kept on an **의도 패드** (intention pad), up to 4. Two kept results make an XY pad: x goes toward A, y toward B, up to 150%. Three or four have one weight slider each. Every searched value sits at u0 + Σ wᵢ(uᵢ − u0) on the scale it was searched on, where u0 is where the work was, clamped to its range (`Session.reachBlend`; `reachMorph` is now a blend of one).
+
+- **How values combine.**
+  - A value that one result left alone moves only by the others.
+  - Ramps of different lengths are resampled in time.
+  - Each constant of a law or code moves on its own.
+  - Results found from different versions of the work are refused: the person should reach them again from here.
+- **Server.** `GET /api/reach-blend?ids=a,b&w=0.3,0.7` returns the ops and each result's first goal measured in the blend, with its distance. `/api/reach-blend-plan` returns a realtime plan to listen to.
+- **Page.**
+  - The pad shows each result's distance at the current position.
+  - While the blend is heard, constant live values move on the audio thread as the hand moves, and the plan follows after 140 ms.
+  - **적용** commits the blend as one human edit, labelled with the weights.
+  - The keyboard works too: arrows in steps of 5%.
+  - GUIDE §5, screenshot `docs/images/11-intent-pad.png`.
+- **Why.** The person does not set up the axes of this control. Each axis is one of their intentions, drawn or followed, then found by Table. The pad lets them perform between intentions, hearing the result, and the commit records what they chose. It is a control invented for this work from what the person said they wanted, with Table doing the search and the person choosing.
+- **Measured** (real Chrome, `verify-intent-pad-ui.py`; A: pitch rising 36 → 54 semitones; B: falling 54 → 36):
+
+  | Pad position | Distance to A | Distance to B |
+  |---|---|---|
+  | A corner | 0.77 | 10.37 |
+  | B corner | 10.79 | 0.41 |
+  | Middle | 5.51 | 5.23 |
+
+  Applying makes one human edit, and one undo reverts it.
+- **Fixed on the way.** The pad's first ids (`intent`) collided with the AI intent line's form and broke the page. They were renamed to `blend` and found by the page-error check before commit.

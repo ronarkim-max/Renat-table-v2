@@ -1504,41 +1504,76 @@ export class Session extends EventEmitter {
    * measured at the goal's times and the distance — a control made from the goal: one slider for all found values.
    */
   async reachMorph(id: string, t: number, measure = true): Promise<{ ok: true; ops: Op[]; measured?: (number | null)[]; distance?: number; content: WorkContent } | { ok: false; code: string; message: string }> {
-    const sw = this.sweeps().find(x => x.id === id)
-    if (!sw || sw.kind !== 'reach' || !sw.reach) return { ok: false, code: 'not-found', message: `no reach ${id}` }
     if (!Number.isFinite(t)) return { ok: false, code: 'invalid-command', message: 't must be a number (0 = as it was, 1 = found)' }
-    const info = sw.reach, best = sw.candidates[1]!.ops, tt = Math.max(-1, Math.min(2, t))
-    const ops: Op[] = best.map(op => {
-      // a text whose constants were searched: each constant moved on its own (V2-IMPL-126)
-      const lits = info.params.filter(x => x.node === (op as any).node && x.param === (op as any).param && x.literal !== undefined)
-      if (lits.length && op.op === 'setParam' && typeof op.value === 'string') {
-        const found = literalsOf(op.value), values = new Map<number, number>()
-        for (const p of lits) {
-          const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from), v = found[p.literal!]?.value
-          if (v === undefined) continue
-          values.set(p.literal!, sc.from01(Math.min(1, Math.max(0, u0 + tt * (sc.to01(v) - u0)))))
-        }
-        const base = this.store.load(sw.base_hash).nodes[op.node]?.params[op.param]
-        return { ...op, value: withLiterals(typeof base === 'string' ? base : op.value, values) } as Op
+    const r = await this.reachBlend([{ id, w: t }], measure)
+    if (!r.ok) return r
+    return { ok: true, ops: r.ops, content: r.content, ...(r.goals ? { measured: r.goals[0]!.measured, distance: r.goals[0]!.distance } : {}) }
+  }
+  /**
+   * Several reach results of the same work blended (V2-IMPL-129): every searched value at u0 + Σ wᵢ(uᵢ − u0) on the
+   * scale it was searched on (u0: where the work was), clamped to its range. A value one result left alone moves
+   * only by the others; ramps of different lengths are resampled in time; the constants of a text each on their own.
+   * Weights 0..1 each (−1..2 allowed): two results and a pad make a control whose axes are the person's intentions.
+   * With `measure`, each result's first goal measured at its times in the blend, and its distance.
+   */
+  async reachBlend(entries: { id: string; w: number }[], measure = true): Promise<{ ok: true; ops: Op[]; content: WorkContent; goals?: { id: string; measured: (number | null)[]; distance: number }[] } | { ok: false; code: string; message: string }> {
+    const sws = entries.map(e => ({ sw: this.sweeps().find(x => x.id === e.id), w: Math.max(-1, Math.min(2, Number(e.w))) }))
+    const miss = sws.find(x => !x.sw || x.sw.kind !== 'reach' || !x.sw.reach)
+    if (miss || !sws.length) return { ok: false, code: 'not-found', message: `no reach ${entries.find((_, i) => !sws[i]!.sw)?.id ?? ''}` }
+    if (sws.some(x => !Number.isFinite(x.w))) return { ok: false, code: 'invalid-command', message: 'weights are numbers (0 = as it was, 1 = that result)' }
+    const baseHash = sws[0]!.sw!.base_hash
+    if (sws.some(x => x.sw!.base_hash !== baseHash)) return { ok: false, code: 'invalid-command', message: 'results to blend must start from the same version of the work (reach them again from here)' }
+    const base = this.store.load(baseHash)
+    type Dim = { node: string; param: string; literal?: number; min: number; max: number; from: number }
+    // per value: its scale, and per result the knots it found (in the unit space), with the region layout
+    const dims = new Map<string, { p: Dim; per: { w: number; knots: number[]; layout?: any[] }[] }>()
+    for (const { sw, w } of sws) {
+      const info = sw!.reach!, ops = sw!.candidates[1]!.ops as any[]
+      for (const p of info.params) {
+        const key = `${p.node}\u0000${p.param}\u0000${p.literal ?? ''}`, sc = scaleOf(p.min, p.max, p.from)
+        const op = ops.find(o => o.node === p.node && o.param === p.param)
+        let knots: number[] = [], layout: any[] | undefined
+        if (!op) continue
+        if (p.literal !== undefined) { const v = typeof op.value === 'string' ? literalsOf(op.value)[p.literal]?.value : undefined; if (v === undefined) continue; knots = [sc.to01(v)] }
+        else if (op.op === 'setParam') knots = [sc.to01(Number(op.value))]
+        else if (op.op === 'setRegions') { layout = op.regions; knots = [...op.regions.map((r: any) => sc.to01(Number(r.amount))), sc.to01(Number(op.regions[op.regions.length - 1].to ?? op.regions[op.regions.length - 1].amount))] }
+        if (!dims.has(key)) dims.set(key, { p, per: [] })
+        dims.get(key)!.per.push({ w, knots, ...(layout ? { layout } : {}) })
       }
-      const p = info.params.find(x => x.node === (op as any).node && x.param === (op as any).param)
-      if (!p) return op
+    }
+    const round = (v: number) => Number((Math.round(v * 1e6) / 1e6).toPrecision(8))
+    const ops: Op[] = [], texts = new Map<string, { node: string; param: string; values: Map<number, number> }>()
+    for (const { p, per } of dims.values()) {
       const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from)
-      const at = (v: number) => { const u = Math.min(1, Math.max(0, u0 + tt * (sc.to01(v) - u0))); return Number((Math.round(sc.from01(u) * 1e6) / 1e6).toPrecision(8)) }
-      if (op.op === 'setParam') return { ...op, value: at(Number(op.value)) } as Op
-      if (op.op === 'setRegions') return { ...op, regions: op.regions.map((r: any) => ({ ...r, amount: at(Number(r.amount)), ...(r.to !== undefined ? { to: at(Number(r.to)) } : {}) })) } as Op
-      return op
-    })
+      const tmpl = per.filter(x => x.layout).sort((a, b) => b.knots.length - a.knots.length)[0]
+      const n = tmpl ? tmpl.knots.length : 1
+      // a result's knot j of n, in time (a constant is the same at every time; other lengths are resampled)
+      const at = (x: { knots: number[] }, j: number) => { if (x.knots.length === 1 || n === 1) return x.knots[0]!; const f = (j / (n - 1)) * (x.knots.length - 1), a = Math.floor(f), b = Math.min(x.knots.length - 1, a + 1); return x.knots[a]! + (f - a) * (x.knots[b]! - x.knots[a]!) }
+      const knot = (j: number) => round(sc.from01(Math.min(1, Math.max(0, u0 + per.reduce((acc, x) => acc + x.w * (at(x, j) - u0), 0)))))
+      if (p.literal !== undefined) {
+        const k = `${p.node}\u0000${p.param}`
+        if (!texts.has(k)) texts.set(k, { node: p.node, param: p.param, values: new Map() })
+        texts.get(k)!.values.set(p.literal, knot(0))
+      } else if (!tmpl) ops.push({ op: 'setParam', node: p.node, param: p.param, value: knot(0) } as Op)
+      else ops.push({ op: 'setRegions', node: p.node, param: p.param, regions: tmpl.layout!.map((r: any, j: number) => ({ ...r, amount: knot(j), ...(r.to !== undefined ? { to: knot(j + 1) } : {}) })) } as Op)
+    }
+    for (const t of texts.values()) {
+      const nd = base.nodes[t.node], e = nd && this.store.registry.get(nd.module)
+      const text = String(nd?.params[t.param] ?? (e ? paramSpec(effectiveManifest(e.manifest, nd!), t.param)?.default : '') ?? '')
+      ops.push({ op: 'setParam', node: t.node, param: t.param, value: withLiterals(text, t.values) } as Op)
+    }
     let next: WorkContent
-    try { next = applyOps(this.store.load(sw.base_hash), ops, this.store.registry, 'human').next } catch (e) { return { ok: false, code: 'stale', message: (e as Error).message } }
+    try { next = applyOps(base, ops, this.store.registry, 'human').next } catch (e) { return { ok: false, code: 'stale', message: (e as Error).message } }
     if (!measure) return { ok: true, ops, content: next }
-    const r = await this.measuredRender(next, sw.output.node)
-    const res = r.nodes[sw.output.node], port = sw.output.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
-    const v = res?.outputs[port]
-    if (!(v instanceof Float64Array)) return { ok: false, code: 'render-failed', message: res?.error ?? 'no signal' }
-    const rate = v.length / next.clock.duration_s
-    const measured = info.goal.map(([gt]) => featureAt(v, rate, gt, info.feature, (vv, rr, a, n) => pitchAt(vv, rr, a, n)?.hz ?? null, centroidHz))
-    return { ok: true, ops, measured, distance: goalDistance(info.goal, measured, FEATURE_UNIT[info.feature].miss), content: next }
+    const outs = [...new Set(sws.map(x => x.sw!.output.node))]
+    const r = await this.measuredRenderOf(next, outs)
+    const goals = sws.map(({ sw }) => {
+      const info = sw!.reach!, res = r.nodes[sw!.output.node], port = sw!.output.port || Object.keys(res?.outputs ?? {}).find(k => res!.outputs[k] instanceof Float64Array) || ''
+      const v = res?.outputs[port]
+      const measured = v instanceof Float64Array ? info.goal.map(([gt]) => featureAt(v, v.length / next.clock.duration_s, gt, info.feature, (vv, rr, a, nn) => pitchAt(vv, rr, a, nn)?.hz ?? null, centroidHz)) : info.goal.map(() => null)
+      return { id: sw!.id, measured, distance: goalDistance(info.goal, measured, FEATURE_UNIT[info.feature].miss) }
+    })
+    return { ok: true, ops, content: next, goals }
   }
   /**
    * Reach a drawn goal (V2-IMPL-121): search values of the work (constant, or as ramps over `over_time` segments)

@@ -426,3 +426,14 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 .goal-bar .goal-amount { display: inline-flex; align-items: center; gap: 6px; }
 .goal-bar .goal-amount input { width: 140px; }
 .goal-bar .goal-amount output { min-width: 3.2em; font-variant-numeric: tabular-nums; }
+/* the intention pad (V2-IMPL-129) */
+.blend { margin: 0 0 var(--size-space-4); padding: var(--size-space-3) var(--size-space-4); border: 1px solid var(--color-line); border-radius: var(--size-radius-sm); background: var(--color-surface); }
+.blend h2 { font-size: var(--size-text-sm); margin: 0 0 var(--size-space-3); }
+.blend-body { display: flex; gap: var(--size-space-5); align-items: flex-start; }
+.blend-pad { width: 180px; height: 180px; border-radius: var(--size-radius-sm); cursor: crosshair; touch-action: none; flex: none; }
+.blend-pad:focus-visible { outline: 2px solid var(--color-human); outline-offset: 2px; }
+.blend-side { display: flex; flex-direction: column; gap: var(--size-space-2); min-width: 0; }
+.blend-row { display: flex; align-items: center; gap: 8px; font-size: var(--size-text-sm); }
+.blend-row input { width: 140px; }
+.blend-row output { min-width: 3.2em; font-variant-numeric: tabular-nums; }
+.blend-acts { display: flex; gap: 6px; margin-top: var(--size-space-2); }

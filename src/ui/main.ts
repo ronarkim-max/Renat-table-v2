@@ -1590,7 +1590,10 @@ function goalStart(el: HTMLElement) {
       const ops = gs.morph && gs.morph.t === tt ? gs.morph.ops : tt === 1 ? gs.result.candidates[1].ops : (await api(`/api/reach/${encodeURIComponent(id)}/morph?t=${tt}`)).ops
       if (ops && await commit(`목표에 맞춤${tt === 1 ? '' : ` ${range.value}%`}: ${(el as any).__data.node}`, ops)) { gs.result = undefined; gs.morph = undefined; gs.pts = []; goalEnd(el) }
     }
-    acts.append(amt, hear, apply)
+    const keep = document.createElement('button'); keep.type = 'button'; keep.className = 'ghost goal-keep'; keep.textContent = '패드에 담기'
+    keep.title = '이 결과를 의도 패드에 담습니다. 둘 이상 담으면 그 사이를 끌어 섞을 수 있습니다'
+    keep.onclick = () => intentKeep({ id, label: `${view?.content.nodes[(el as any).__data.node]?.label ?? (el as any).__data.node} ${GOAL_FEATURES[gs.feature].label}`, base: gs.result.base_hash, reach: r, ops: gs.result.candidates[1].ops })
+    acts.append(amt, hear, apply, keep)
   }
   go.onclick = async () => {
     const gs = (el as any).__goal as GoalState
@@ -1672,6 +1675,106 @@ function paintGoal(g: CanvasRenderingContext2D, gs: GoalState, W: number, H: num
     line(r.goal.map((p: [number, number], i: number) => [p[0], now[i] ?? null]), css('--color-signal'), [], 2)
   }
   line(gs.pts, css('--color-human'), [5, 4], 2.5)
+}
+// ------------------------------------------------- the intention pad (V2-IMPL-129)
+// Reach results kept side by side and blended: a control whose axes are the person's own intentions. Two results
+// make an XY pad (x: toward the first, y: toward the second); up to four have a weight each.
+interface Kept { id: string; label: string; base: string; reach: any; ops: Op[] }
+const intent: { kept: Kept[]; w: number[]; timer: number; last?: { ops: Op[]; goals: { id: string; distance: number }[] } } = { kept: [], w: [], timer: 0 }
+function intentKeep(k: Kept) {
+  if (intent.kept.some(x => x.id === k.id)) { toast('이미 담겨 있습니다'); return }
+  if (intent.kept.length && intent.kept[0]!.base !== k.base) { toast('다른 버전에서 찾은 결과와는 섞을 수 없습니다. 패드를 비우고 다시 담으세요', true); return }
+  if (intent.kept.length >= 4) { toast('패드에는 넷까지 담깁니다'); return }
+  intent.kept.push(k); intent.w.push(intent.kept.length <= 2 ? 0.5 : 0)
+  intentDraw(); intentFetch()
+}
+function intentDraw() {
+  const sec = $('blend') as HTMLElement
+  sec.hidden = intent.kept.length === 0
+  if (sec.hidden) return
+  const rows = sec.querySelector('.blend-rows')!
+  rows.replaceChildren(...intent.kept.map((k, i) => {
+    const row = document.createElement('label'); row.className = 'blend-row'
+    const r = document.createElement('input'); r.type = 'range'; r.min = '0'; r.max = '150'; r.value = String(Math.round(intent.w[i]! * 100)); r.setAttribute('aria-label', `${k.label} 쪽으로`)
+    const o = document.createElement('output'); o.textContent = `${r.value}%`
+    const d = intent.last?.goals.find(g => g.id === k.id)
+    const dist = document.createElement('span'); dist.className = 'quiet'; dist.textContent = d ? `차이 ${d.distance.toFixed(2)}${GOAL_FEATURES[k.reach.feature as GoalFeatureUI]?.unit ? ' ' + GOAL_FEATURES[k.reach.feature as GoalFeatureUI].unit : ''}` : ''
+    r.oninput = () => { intent.w[i] = Number(r.value) / 100; o.textContent = `${r.value}%`; intentPaint(); intentLive(); intentFetch() }
+    row.append(`${String.fromCharCode(65 + i)} ${k.label} `, r, o, dist)
+    return row
+  }))
+  const pad = sec.querySelector('.blend-pad') as HTMLCanvasElement
+  pad.hidden = intent.kept.length !== 2
+  intentPaint()
+}
+function intentPaint() {
+  const pad = ($('blend') as HTMLElement).querySelector('.blend-pad') as HTMLCanvasElement
+  if (pad.hidden) return
+  const g = pad.getContext('2d')!, W = pad.width, H = pad.height
+  g.clearRect(0, 0, W, H)
+  g.fillStyle = css('--color-raised'); g.fillRect(0, 0, W, H)
+  g.strokeStyle = css('--color-line'); g.lineWidth = 1
+  for (const f of [0, 0.5, 1]) { g.beginPath(); g.moveTo(f * W * (2 / 3), 0); g.lineTo(f * W * (2 / 3), H); g.stroke(); g.beginPath(); g.moveTo(0, H - f * H * (2 / 3)); g.lineTo(W, H - f * H * (2 / 3)); g.stroke() }
+  g.fillStyle = css('--color-text-tertiary'); g.font = '11px sans-serif'
+  g.fillText('A →', W - 30, H - 6); g.fillText('B ↑', 4, 12)
+  const x = (intent.w[0]! / 1.5) * W, y = H - (intent.w[1]! / 1.5) * H
+  g.fillStyle = css('--color-human'); g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fill()
+}
+/** While the blend is heard, its constant live values move on the audio thread at once (as the goal slider). */
+function intentLive() {
+  if (!audio || hearingVersion?.id !== 'intent' || !view) return
+  const vals = new Map<string, { p: any; acc: number; c: ControlSpec }>()
+  intent.kept.forEach((k, i) => {
+    for (const op of k.ops) {
+      if (op.op !== 'setParam' || typeof op.value !== 'number') continue
+      const p = k.reach.params.find((x: any) => x.node === op.node && x.param === op.param && x.literal === undefined), c = view!.surfaces[op.node]?.controls.find(x => x.id === op.param)
+      if (!p || !c || c.update !== 'live' || view!.surfaces[op.node]?.module.runtime !== 'native') continue
+      const sc = scaleOf(p.min, p.max, p.from), u0 = sc.to01(p.from), key = `${op.node}.${op.param}`
+      if (!vals.has(key)) vals.set(key, { p, acc: u0, c })
+      vals.get(key)!.acc += intent.w[i]! * (sc.to01(op.value) - u0)
+    }
+  })
+  for (const [key, { p, acc, c }] of vals) {
+    const [node, param] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)]
+    const v = scaleOf(p.min, p.max, p.from).from01(Math.min(1, Math.max(0, acc)))
+    audio.node.port.postMessage({ type: 'param', node, id: param, value: usedValue(node, c, v) })
+  }
+}
+const intentQuery = () => `ids=${intent.kept.map(k => encodeURIComponent(k.id)).join(',')}&w=${intent.w.map(w => w.toFixed(3)).join(',')}`
+function intentFetch() {
+  clearTimeout(intent.timer)
+  intent.timer = window.setTimeout(async () => {
+    if (!intent.kept.length) return
+    const q = intentQuery(), r = await api(`/api/reach-blend?${q}`)
+    if (!r.ok) { ($('blend') as HTMLElement).querySelector('.blend-info')!.textContent = refusal(r, '섞지 못했습니다'); return }
+    intent.last = { ops: r.ops, goals: r.goals }
+    ;($('blend') as HTMLElement).querySelectorAll('.blend-row').forEach((row, i) => { const d = r.goals[i]; const sp = row.querySelector('span.quiet'); if (sp && d) sp.textContent = `차이 ${d.distance.toFixed(2)}${GOAL_FEATURES[intent.kept[i]!.reach.feature as GoalFeatureUI]?.unit ? ' ' + GOAL_FEATURES[intent.kept[i]!.reach.feature as GoalFeatureUI].unit : ''}` })
+    if (hearingVersion?.id === 'intent') listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${q}`)
+  }, 140)
+}
+{
+  const sec = $('blend') as HTMLElement, pad = sec.querySelector('.blend-pad') as HTMLCanvasElement
+  const move = (e: PointerEvent) => {
+    const r = pad.getBoundingClientRect()
+    intent.w[0] = Math.round(Math.min(1.5, Math.max(0, ((e.clientX - r.left) / r.width) * 1.5)) * 100) / 100
+    intent.w[1] = Math.round(Math.min(1.5, Math.max(0, (1 - (e.clientY - r.top) / r.height) * 1.5)) * 100) / 100
+    sec.querySelectorAll<HTMLInputElement>('.blend-row input').forEach((inp, i) => { if (i < 2) { inp.value = String(Math.round(intent.w[i]! * 100)); inp.nextElementSibling!.textContent = `${inp.value}%` } })
+    intentPaint(); intentLive(); intentFetch()
+  }
+  pad.addEventListener('pointerdown', e => { e.preventDefault(); pad.setPointerCapture(e.pointerId); move(e); pad.addEventListener('pointermove', move) })
+  pad.addEventListener('pointerup', () => pad.removeEventListener('pointermove', move))
+  pad.addEventListener('keydown', e => {
+    const d = e.key === 'ArrowRight' ? [0.05, 0] : e.key === 'ArrowLeft' ? [-0.05, 0] : e.key === 'ArrowUp' ? [0, 0.05] : e.key === 'ArrowDown' ? [0, -0.05] : null
+    if (!d) return
+    e.preventDefault(); intent.w[0] = Math.min(1.5, Math.max(0, intent.w[0]! + d[0]!)); intent.w[1] = Math.min(1.5, Math.max(0, intent.w[1]! + d[1]!)); intentDraw(); intentLive(); intentFetch()
+  })
+  ;(sec.querySelector('.blend-hear') as HTMLButtonElement).onclick = () => listenAlternative('intent', '의도 패드', `/api/reach-blend-plan?${intentQuery()}`)
+  ;(sec.querySelector('.blend-apply') as HTMLButtonElement).onclick = async () => {
+    const r = await api(`/api/reach-blend?${intentQuery()}`)
+    if (!r.ok) { toast(refusal(r, '섞지 못했습니다'), true); return }
+    if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.kept = []; intent.w = []; intent.last = undefined; intentDraw() }
+  }
+  ;(sec.querySelector('.blend-clear') as HTMLButtonElement).onclick = () => { intent.kept = []; intent.w = []; intent.last = undefined; if (hearingVersion?.id === 'intent') $('version-off').click(); intentDraw() }
 }
 const laneOpen = new Map<string, boolean>()
 function paintLane(el: HTMLElement) {
