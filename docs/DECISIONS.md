@@ -2505,3 +2505,15 @@ Laying the packed positions out as separate x, y, z arrays and computing each ru
 The views draw from the work's surfaces: GPU motion, shape, colour, light, and the view's own controls such as turn, scale, swell and hue. While a pad blend is heard, the page now gives them a patched copy of the surfaces carrying the blend's constant values. Ending the preview restores the work's surfaces, and any refresh also replaces them. Values the blend turns into ramps keep the work's regions in the views. Together with V2-IMPL-133 (the lanes), what is heard, what the lanes show and what the views draw are now one blend.
 
 - **Measured** (real Chrome, `verify-preview-views-ui.py`; a mesh_view with turn 0.1; two goals reached on its own `turn_now`, 0.9 and 0.5; ring near the first at weights 0.86 / 0.09): while the blend was heard the view's line read turn 0.76, against the blend's own value of 0.7625. Back to the work it read 0.10.
+
+### V2-IMPL-146 (2026-12-17) — Correction to V2-IMPL-141: the doubled population is withdrawn
+
+The full browser suite caught a regression. The follow check (22 dimensions: 4 values × 5 knots plus 2 constants) reached 2.87 semitones with the doubled population, against 1.40 before. A wider contrived-goal benchmark does not support the rule adopted in V2-IMPL-141. Mean miss in semitones, a setting with no measurable pitch left out:
+
+| Dimensions | Default population | Twice the population |
+|---|---|---|
+| 10 | **0.48** | 0.72 |
+| 14 | 2.90, or 1.40 without its one outlier | **0.99** |
+| 22 (9 settings) | **1.86** | 2.05 |
+
+The gain at 14 dimensions was mostly the removal of one outlier, and it does not carry over to other sizes. The default population is back (`RENAT_REACH_POP` still sets a factor, for measuring). The follow check is back to 1.40. V2-IMPL-141's other change (`at_edge` skips values switched off) stands. Better levers for the search, such as budget, restarts that keep the best, or a better start, remain open, with the contrived goals as their measure.

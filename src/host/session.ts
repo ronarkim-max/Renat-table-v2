@@ -1842,11 +1842,11 @@ export class Session extends EventEmitter {
     const cap = 400 + 200 * also.length   // (several goals: more dimensions, more tries)
     const budget = Math.max(10, Math.min(cap, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
     const step = (st: ReachStep) => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } }
-    // a wide search with 70% of the tries, then a close one around the best with the rest. From 12 dimensions up
-    // the wide one has twice CMA-ES's default population (measured on contrived goals, V2-IMPL-141: at 14
-    // dimensions mean miss 2.9 → 0.9 semitones, no outliers; at 10 dimensions the default was better, 0.48 vs 0.72)
+    // a wide search with 70% of the tries, then a close one around the best with the rest. The population stays
+    // CMA-ES's default: twice it helped at 14 dimensions but not at 10 or 22 (contrived goals, V2-IMPL-141/146);
+    // RENAT_REACH_POP sets a factor for measuring
     const lam0 = 4 + Math.floor(3 * Math.log(x0.length))
-    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, lambda: (Number(process.env.RENAT_REACH_POP) || (x0.length >= 12 ? 2 : 1)) * lam0, onStep: step, ...(fBatch ? { fBatch } : {}) })
+    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, lambda: (Number(process.env.RENAT_REACH_POP) || 1) * lam0, onStep: step, ...(fBatch ? { fBatch } : {}) })
     let res = wide
     if (!stopped && wide.f > 0.02 && budget - wide.evals >= 8) {
       const close = await cmaes(f, wide.x, { budget: budget - wide.evals, seed: (spec.seed ?? head.revision) + 1, sigma: 0.06, target: 0.02, ...(fBatch ? { fBatch } : {}),
