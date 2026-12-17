@@ -4,7 +4,7 @@ import { resolveDeps } from './deps.ts'
 import { installFaust } from './faust.ts'
 import { autoLayout } from '../core/layout.ts'
 import { meshFeatures, meshPreview, partials, pitchAt, powerDb, preview, signalFeatures, type MeshFeatures, type SignalFeatures } from '../core/features.ts'
-import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, literalsOf, withLiterals, EXPRESSION_PARAMS, type GoalFeature, type ReachStep } from '../core/reach.ts'
+import { cmaes, featureAt, FEATURE_UNIT, goalDistance, scaleOf, literalsOf, withLiterals, EXPRESSION_PARAMS, centroidHz, type GoalFeature, type ReachStep } from '../core/reach.ts'
 import { paramSpec, effectiveManifest, motionFlags as motionFlagsOf } from '../core/contract.ts'
 import { encodeWav } from '../core/wav.ts'
 import { motionPicture, sensePicture } from './sense-picture.ts'
@@ -39,6 +39,7 @@ import { instantiate, recordTool, selfBinding, type Tool } from '../core/tools.t
 import { buildRtPlan, realtimeBatchNodes } from '../core/rtplan.ts'
 import { RustEngine } from './rust-engine.ts'
 import { RustSync } from './rust-sync.ts'
+import { ReachPool, reachWorkers } from './reach-pool.ts'
 import { RtGraph, type RtPlan } from '../core/rtgraph.ts'
 import { closure, FragmentLibrary, insertOps, type Fragment } from '../core/fragments.ts'
 import { applyOps, contentHash, OpError, validate } from '../core/document.ts'
@@ -134,13 +135,6 @@ export interface ReachInfo {
 }
 
 /** Spectral centroid (Hz) of samples [a, a + n), Hann-windowed, over the bins above -90 dB. */
-function centroidHz(v: Float64Array, rate: number, a: number, n: number): number | null {
-  let N = 1; while (N < n && N < 8192) N <<= 1
-  const db = powerDb(v, a, N)
-  let num = 0, den = 0
-  for (let k = 1; k < db.length; k++) { if (db[k]! < -90) continue; const p = 10 ** (db[k]! / 10); num += p * (k * rate / N); den += p }
-  return den > 0 ? num / den : null
-}
 
 /** Pieces at least this long get their jump checkpoints filled in the background (Session.warmSeek). */
 export const WARM_MIN_S = 30
@@ -1733,7 +1727,16 @@ export class Session extends EventEmitter {
     const measure = async (c: WorkContent) => measureAll(c)
     const t0 = Date.now()
     let basesAll: (number | null)[][]
+    const tb = Date.now()
     try { basesAll = await measure(content) } catch (e) { return { ok: false, code: 'render-failed', message: (e as Error).message } }
+    // a slow render (physics, long pieces): candidates measured side by side on workers (V2-IMPL-134); the same
+    // numbers as one by one, in the same order, so the result does not depend on it
+    const workers = Date.now() - tb > 80 ? reachWorkers() : 1
+    const pool = workers > 1 ? new ReachPool(this.store.dir, workers) : null
+    const measureAny = (c: WorkContent): Promise<(number | null)[][]> => pool
+      ? pool.measure({ content: c, only: [...this.observedDependencies(c, targets.map(t => t.node))], targets: targets.map(t => ({ node: t.node, port: t.port, feature: t.feature, times: t.goal.map(g => g[0]) })) })
+      : measure(c)
+    try {
     { const ds = each(basesAll); scale = ds.map((x, i) => ds[0]! > 0 ? Math.max(ds[0]!, 1e-9) / Math.max(x, 0.05 * FEATURE_UNIT[targets[i]!.feature].miss) : 1) }
     const measuredBase = basesAll[0]!
     const baseDistance = objective(basesAll)
@@ -1743,19 +1746,23 @@ export class Session extends EventEmitter {
     if (!spec.params?.length && params.length > 1) {
       params.splice(16 + 8 * also.length)   // (the 16 nearest the output (8 more per other goal) are tried; name others to search them)
       const effect: number[] = []
+      // every probe measured (side by side when there are workers), then read in order
+      const jobs = params.flatMap(p => { const sc = scaleOf(p.min, p.max, p.from), u = sc.to01(p.from); return [-0.15, 0.15].map(du => { const uu = Math.min(1, Math.max(0, u + du)); return { p, uu, v: sc.from01(uu) } }) })
+      const dists = await Promise.all(jobs.map(async j => {
+        try { return objective(await measureAny(applyOps(content, literalOps([{ op: 'setParam', node: j.p.node, param: j.p.param, value: j.v, ...(j.p.literal !== undefined ? { literal: j.p.literal } : {}) } as unknown as Op]), this.store.registry, 'human').next)) }
+        catch { return null }   // that value does not apply
+      }))
       for (const p of params) {
-        const sc = scaleOf(p.min, p.max, p.from), u = sc.to01(p.from)
         let move = 0
-        for (const du of [-0.15, 0.15]) {
-          const uu = Math.min(1, Math.max(0, u + du)), v = sc.from01(uu)
-          try {
-            const dist = objective(await measure(applyOps(content, literalOps([{ op: 'setParam', node: p.node, param: p.param, value: v, ...(p.literal !== undefined ? { literal: p.literal } : {}) } as unknown as Op]), this.store.registry, 'human').next))
-            move = Math.max(move, Math.abs(dist - baseDistance))
-            // a probe that already comes closer is where the search starts for this value
-            if (dist < (probe.get(p)?.dist ?? baseDistance)) probe.set(p, { u: uu, dist })
-          } catch { /* that value does not apply */ }
+        jobs.forEach((j, k) => {
+          if (j.p !== p) return
           tried++
-        }
+          const dist = dists[k]
+          if (dist === null || dist === undefined) return
+          move = Math.max(move, Math.abs(dist - baseDistance))
+          // a probe that already comes closer is where the search starts for this value
+          if (dist < (probe.get(p)?.dist ?? baseDistance)) probe.set(p, { u: j.uu, dist })
+        })
         effect.push(move)
       }
       const keep = params.map((p, i) => ({ p, e: effect[i]! })).filter(x => x.e > 1e-6).sort((a, b) => b.e - a.e).slice(0, Math.min(12, 6 + 3 * also.length)).map(x => x.p)
@@ -1770,9 +1777,10 @@ export class Session extends EventEmitter {
     const from = params.flatMap((p, i) => Array.from({ length: dimsOf(p) }, () => Math.min(1, Math.max(0, scales[i]!.to01(p.from)))))
     let stopped: string | undefined
     const f = async (x: number[]) => {
-      try { return objective(await measure(applyOps(content, opsOf(x), this.store.registry, 'human').next)) }
+      try { return objective(await measureAny(applyOps(content, opsOf(x), this.store.registry, 'human').next)) }
       catch { return miss * 2 }
     }
+    const fBatch = pool ? (xs: number[][]) => Promise.all(xs.map(f)) : undefined
     // the start: where the work is, moved by every probe that came closer; if those together do worse than the
     // best single probe, from that probe alone (V2-IMPL-124)
     let x0 = from
@@ -1790,10 +1798,10 @@ export class Session extends EventEmitter {
     const budget = Math.max(10, Math.min(cap, Math.round(Number(spec.budget ?? 40 + 35 * dims))))
     const step = (st: ReachStep) => { onStep?.(st); if (stop?.()) { stopped = 'stopped by the person'; return false } }
     // a wide search with 70% of the tries, then a close one around the best with the rest (a restart with a small step)
-    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, onStep: step })
+    const wide = await cmaes(f, x0, { budget: Math.max(10, Math.round(budget * 0.7)), seed: spec.seed ?? head.revision, sigma: 0.25, target: 0.02, onStep: step, ...(fBatch ? { fBatch } : {}) })
     let res = wide
     if (!stopped && wide.f > 0.02 && budget - wide.evals >= 8) {
-      const close = await cmaes(f, wide.x, { budget: budget - wide.evals, seed: (spec.seed ?? head.revision) + 1, sigma: 0.06, target: 0.02,
+      const close = await cmaes(f, wide.x, { budget: budget - wide.evals, seed: (spec.seed ?? head.revision) + 1, sigma: 0.06, target: 0.02, ...(fBatch ? { fBatch } : {}),
         onStep: st => step({ ...st, evals: st.evals + wide.evals }) })
       res = { x: close.f < wide.f ? close.x : wide.x, f: Math.min(close.f, wide.f), evals: wide.evals + close.evals, history: [...wide.history, ...close.history.map(h => ({ ...h, evals: h.evals + wide.evals }))] }
     }
@@ -1809,6 +1817,7 @@ export class Session extends EventEmitter {
       candidates: [{ value: 0, ops: [] }, { value: 1, ops: bestOps }] }
     appendLine(this.sweepLog, sw)
     return { ok: true, sweep: sw }
+    } finally { pool?.close() }
   }
 
   sweeps(): Sweep[] {

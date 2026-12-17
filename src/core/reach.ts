@@ -15,6 +15,8 @@
  *
  * Pure: no I/O, no rendering. The session gives an evaluator; this file proposes points and keeps the best.
  */
+import { powerDb } from './features.ts'
+
 
 /** A deterministic random source (mulberry32), so a reach with the same seed proposes the same points. */
 export function rng(seed: number) {
@@ -49,7 +51,7 @@ export interface ReachStep { evals: number; best: number; sigma: number }
  * projection with a penalty for the distance (so the search learns to stay inside). Stops at `budget` evaluations,
  * when f ≤ `target`, or when the step size collapses. `onStep` hears every generation (for progress and stopping).
  */
-export async function cmaes(f: (x: number[]) => Promise<number>, x0: number[], opts: { sigma?: number; budget?: number; seed?: number; target?: number; onStep?: (s: ReachStep) => boolean | void } = {}): Promise<{ x: number[]; f: number; evals: number; history: ReachStep[] }> {
+export async function cmaes(f: (x: number[]) => Promise<number>, x0: number[], opts: { sigma?: number; budget?: number; seed?: number; target?: number; onStep?: (s: ReachStep) => boolean | void; fBatch?: (xs: number[][]) => Promise<number[]> } = {}): Promise<{ x: number[]; f: number; evals: number; history: ReachStep[] }> {
   const n = x0.length, R = rng(opts.seed ?? 1), budget = opts.budget ?? 120
   const lambda = 4 + Math.floor(3 * Math.log(n)), mu = Math.floor(lambda / 2)
   const wRaw = Array.from({ length: mu }, (_, i) => Math.log(mu + 0.5) - Math.log(i + 1)), wSum = wRaw.reduce((a, b) => a + b, 0)
@@ -62,19 +64,26 @@ export async function cmaes(f: (x: number[]) => Promise<number>, x0: number[], o
   let pc = new Array(n).fill(0), ps = new Array(n).fill(0)
   let { d, B } = eigSym(C)
   const clip = (x: number[]) => x.map(v => Math.min(1, Math.max(0, v)))
-  const evalAt = async (x: number[]) => { const y = clip(x); const pen = x.reduce((a, v, i) => a + (v - y[i]!) ** 2, 0); return { y, fx: (await f(y)) + 10 * pen } }
   let best = { x: m, f: (await f(m)) }, evals = 1
   const history: ReachStep[] = [{ evals, best: best.f, sigma }]
   let gen = 0
   while (evals + lambda <= budget && best.f > (opts.target ?? -Infinity)) {
     gen++
     const pop: { z: number[]; x: number[]; y: number[]; fx: number }[] = []
+    // the generation is drawn first, then measured (one by one, or all at once on parallel workers: the same
+    // numbers either way, so the result does not depend on how it was measured)
+    const drawn: { z: number[]; x: number[] }[] = []
     for (let k = 0; k < lambda; k++) {
       const z = Array.from({ length: n }, () => R.normal())
       const dz = d.map((di, i) => Math.sqrt(di) * z[i]!)
       const yv = B.map(row => row.reduce((a, b, j) => a + b * dz[j]!, 0))
-      const x = m.map((mi, i) => mi + sigma * yv[i]!)
-      const { y, fx } = await evalAt(x); evals++
+      drawn.push({ z, x: m.map((mi, i) => mi + sigma * yv[i]!) })
+    }
+    const inBox = drawn.map(({ x }) => clip(x))
+    const raw = opts.fBatch ? await opts.fBatch(inBox) : await (async () => { const out: number[] = []; for (const y of inBox) out.push(await f(y)); return out })()
+    for (let k = 0; k < lambda; k++) {
+      const { z, x } = drawn[k]!, y = inBox[k]!, pen = x.reduce((a, v, i) => a + (v - y[i]!) ** 2, 0), fx = raw[k]! + 10 * pen
+      evals++
       pop.push({ z, x, y, fx })
       if (fx < best.f) best = { x: y, f: fx }
     }
@@ -193,4 +202,13 @@ export function naturalNeighbour(sites: [number, number][], q: [number, number],
   }
   if (!total) { let best = 0, bd = Infinity; sites.forEach((s, i) => { const d = Math.hypot(s[0] - q[0], s[1] - q[1]); if (d < bd) { bd = d; best = i } }); w[best] = 1; return w }
   return w.map(v => v / total)
+}
+
+/** Spectral centroid (Hz) of samples [a, a + n), Hann-windowed, over the bins above -90 dB. */
+export function centroidHz(v: Float64Array, rate: number, a: number, n: number): number | null {
+  let N = 1; while (N < n && N < 8192) N <<= 1
+  const db = powerDb(v, a, N)
+  let num = 0, den = 0
+  for (let k = 1; k < db.length; k++) { if (db[k]! < -90) continue; const p = 10 ** (db[k]! / 10); num += p * (k * rate / N); den += p }
+  return den > 0 ? num / den : null
 }
