@@ -1538,7 +1538,15 @@ export class Session extends EventEmitter {
    * Weights 0..1 each (−1..2 allowed): two results and a pad make a control whose axes are the person's intentions.
    * With `measure`, each result's first goal measured at its times in the blend, and its distance.
    */
-  async reachBlend(entries: { id: string; w: number }[], measure = true): Promise<{ ok: true; ops: Op[]; content: WorkContent; goals?: { id: string; measured: (number | null)[]; distance: number }[] } | { ok: false; code: string; message: string }> {
+  async reachBlend(entries: { id: string; w: number }[], measure = true, path?: { t: number; w: number[] }[]): Promise<{ ok: true; ops: Op[]; content: WorkContent; goals?: { id: string; measured: (number | null)[]; distance: number }[] } | { ok: false; code: string; message: string }> {
+    // a performance: at most 30 segments (a value takes 32 regions), the path's points evenly in time; its mean
+    // weights stand for the values that cannot change within the timeline
+    if (path?.length) {
+      path = path.filter(pt => Number.isFinite(pt.t) && Array.isArray(pt.w) && pt.w.length === entries.length).map(pt => ({ t: pt.t, w: pt.w.map(x => Math.max(-1, Math.min(2, Number(x) || 0))) })).sort((a, b) => a.t - b.t)
+      if (path.length > 31) { const step = (path.length - 1) / 30; path = Array.from({ length: 31 }, (_, i) => path![Math.round(i * step)]!) }
+      path = path.filter((pt, i) => i === 0 || pt.t > path![i - 1]!.t + 1e-6)
+      entries = entries.map((e, i) => ({ id: e.id, w: path!.reduce((a, pt) => a + pt.w[i]!, 0) / Math.max(1, path!.length) }))
+    }
     const sws = entries.map(e => ({ sw: this.sweeps().find(x => x.id === e.id), w: Math.max(-1, Math.min(2, Number(e.w))) }))
     const miss = sws.find(x => !x.sw || x.sw.kind !== 'reach' || !x.sw.reach)
     if (miss || !sws.length) return { ok: false, code: 'not-found', message: `no reach ${entries.find((_, i) => !sws[i]!.sw)?.id ?? ''}` }
@@ -1546,7 +1554,7 @@ export class Session extends EventEmitter {
     const baseHash = sws[0]!.sw!.base_hash
     if (sws.some(x => x.sw!.base_hash !== baseHash)) return { ok: false, code: 'invalid-command', message: 'results to blend must start from the same version of the work (reach them again from here)' }
     const base = this.store.load(baseHash)
-    type Dim = { node: string; param: string; literal?: number; min: number; max: number; from: number }
+    type Dim = { node: string; param: string; literal?: number; min: number; max: number; from: number; fixed?: boolean }
     // per value: its scale, and per result the knots it found (in the unit space), with the region layout
     const dims = new Map<string, { p: Dim; per: { w: number; knots: number[]; layout?: any[] }[] }>()
     for (const { sw, w } of sws) {
@@ -1560,7 +1568,7 @@ export class Session extends EventEmitter {
         else if (op.op === 'setParam') knots = [sc.to01(Number(op.value))]
         else if (op.op === 'setRegions') { layout = op.regions; knots = [...op.regions.map((r: any) => sc.to01(Number(r.amount))), sc.to01(Number(op.regions[op.regions.length - 1].to ?? op.regions[op.regions.length - 1].amount))] }
         if (!dims.has(key)) dims.set(key, { p, per: [] })
-        dims.get(key)!.per.push({ w, knots, ...(layout ? { layout } : {}) })
+        dims.get(key)!.per.push({ w, knots, id: sw!.id, ...(layout ? { layout } : {}) } as any)
       }
     }
     const round = (v: number) => Number((Math.round(v * 1e6) / 1e6).toPrecision(8))
@@ -1572,6 +1580,22 @@ export class Session extends EventEmitter {
       // a result's knot j of n, in time (a constant is the same at every time; other lengths are resampled)
       const at = (x: { knots: number[] }, j: number) => { if (x.knots.length === 1 || n === 1) return x.knots[0]!; const f = (j / (n - 1)) * (x.knots.length - 1), a = Math.floor(f), b = Math.min(x.knots.length - 1, a + 1); return x.knots[a]! + (f - a) * (x.knots[b]! - x.knots[a]!) }
       const knot = (j: number) => round(sc.from01(Math.min(1, Math.max(0, u0 + per.reduce((acc, x) => acc + x.w * (at(x, j) - u0), 0)))))
+      // a performance on the pad (V2-IMPL-137): the weights over time become ramps of this value along the piece
+      // (each result's own curve read at that time); a value that cannot change within the timeline (text, restart)
+      // takes the performance's mean weights
+      if (path?.length && p.literal === undefined && !p.fixed) {
+        const dur = base.clock.duration_s, idx = new Map(sws.map((x, i) => [x.sw!.id, i]))
+        const curve = (x: { knots: number[] }, tf: number) => { if (x.knots.length === 1) return x.knots[0]!; const f = Math.min(1, Math.max(0, tf)) * (x.knots.length - 1), a = Math.floor(f), b = Math.min(x.knots.length - 1, a + 1); return x.knots[a]! + (f - a) * (x.knots[b]! - x.knots[a]!) }
+        const val = (pt: { t: number; w: number[] }) => round(sc.from01(Math.min(1, Math.max(0, u0 + per.reduce((acc, x) => acc + (pt.w[idx.get((x as any).id)!] ?? 0) * (curve(x, pt.t / dur) - u0), 0)))))
+        const pts = path
+        const regions: any[] = []
+        if (pts[0]!.t > 0) regions.push({ from_s: 0, to_s: pts[0]!.t, mode: 'ramp', amount: val(pts[0]!), to: val(pts[0]!) })
+        for (let i = 0; i + 1 < pts.length; i++) regions.push({ from_s: pts[i]!.t, to_s: pts[i + 1]!.t, mode: 'ramp', amount: val(pts[i]!), to: val(pts[i + 1]!) })
+        const last = pts[pts.length - 1]!
+        if (last.t < dur) regions.push({ from_s: last.t, to_s: dur, mode: 'ramp', amount: val(last), to: val(last) })
+        ops.push({ op: 'setRegions', node: p.node, param: p.param, regions } as Op)
+        continue
+      }
       if (p.literal !== undefined) {
         const k = `${p.node}\u0000${p.param}`
         if (!texts.has(k)) texts.set(k, { node: p.node, param: p.param, values: new Map() })

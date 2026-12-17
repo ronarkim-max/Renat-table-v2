@@ -90,6 +90,18 @@ try:
         rows = pg.locator("#blend .blend-row").all_inner_texts()
         check("an agent's proposal lands on the person's pad, marked as the AI's", len(rows) == 3 and "AI 제안" in rows[2], {"rows": rows, "pad": [(e["label"], e["by"]) for e in added.get("pad", [])]})
         if shot: pg.locator("#blend").screenshot(path=shot)
+        # a performance kept as automation: while the sound plays, the ring goes A → B; it ends when the playhead comes
+        # round (one pass) or on stop, and is kept over time
+        r0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
+        pg.evaluate("() => window.__renatPadRec.start()")
+        at(0.8, 0.22); pg.wait_for_timeout(800); at(0.22, 0.8); pg.wait_for_timeout(800)
+        n_pts = pg.evaluate("() => window.__renatPadRec.path()")
+        pg.evaluate("() => window.__renatPadRec.stop()"); pg.wait_for_timeout(2500)
+        w = pg.evaluate("async () => (await (await fetch('/api/work')).json())")
+        regs = w["content"]["nodes"]["synth"].get("regions", {}) if isinstance(w["content"]["nodes"]["synth"].get("regions"), dict) else {}
+        last = w["history"]["undo"][-1]
+        check("a performance on the pad becomes the work's curves over time, as one human edit", w["head"]["revision"] == r0 + 1 and last.get("origin") == "human" and "연주" in last.get("label", "") and len(regs.get("freq", [])) >= 5, {"points while recording": n_pts, "label": last.get("label"), "regions": {k: len(v) for k, v in regs.items()}})
+        pg.click("#undo"); pg.wait_for_timeout(1200)
         rev0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
         pg.locator("#blend .blend-apply").click(); pg.wait_for_timeout(1500)
         w = pg.evaluate("async () => (await (await fetch('/api/work')).json())")

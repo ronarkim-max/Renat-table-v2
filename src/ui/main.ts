@@ -1849,6 +1849,35 @@ function intentFetch() {
     if (!r.ok) { toast(refusal(r, '섞지 못했습니다'), true); return }
     if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.last = undefined; await api('/api/pad', { clear: true }); await intentLoad() }
   }
+  // a performance on the pad kept as automation (V2-IMPL-137): while sound plays, the weights are sampled along the
+  // playhead; stopping makes every blended value follow them over the piece, as one human edit
+  let rec: { path: { t: number; w: number[] }[]; timer: number; last: number } | null = null
+  const recBtn = sec.querySelector('.blend-rec') as HTMLButtonElement
+  const recStop = async () => {
+    if (!rec) return
+    clearInterval(rec.timer); const path = rec.path; rec = null
+    recBtn.setAttribute('aria-pressed', 'false'); recBtn.textContent = '연주 기록'
+    if (path.length < 2) { toast('기록된 연주가 너무 짧습니다'); return }
+    const r = await api('/api/reach-blend-path', { ids: intent.kept.map(k => k.id), path })
+    if (!r.ok) { toast(refusal(r, '연주를 남기지 못했습니다'), true); return }
+    const span = path[path.length - 1]!.t - path[0]!.t
+    if (await commit(`의도 패드 연주: ${span.toFixed(1)}초, ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label}`).join(' · ')}`, r.ops)) toast('연주를 작품의 시간 곡선으로 남겼습니다')
+  }
+  recBtn.onclick = () => {
+    if (rec) { void recStop(); return }
+    if (!audio || !view) { toast('먼저 "소리 켜기"로 재생하세요'); return }
+    if (intent.kept.length < 2) return
+    const dur = view.content.clock.duration_s
+    rec = { path: [], last: -1, timer: window.setInterval(() => {
+      if (!rec) return
+      const t = t01 * dur
+      // one pass: when the playhead comes round again, the performance ends there
+      if (rec.last >= 0 && t < rec.last - 0.05) { void recStop(); return }
+      if (t > rec.last + 0.02) { rec.path.push({ t: Math.round(t * 1000) / 1000, w: intent.w.slice() }); rec.last = t }
+    }, 100) }
+    recBtn.setAttribute('aria-pressed', 'true'); recBtn.textContent = '기록 멈춤'
+  }
+  ;(window as any).__renatPadRec = { start: () => recBtn.click(), stop: () => recStop(), path: () => rec?.path.length ?? 0 }
   ;(sec.querySelector('.blend-hand') as HTMLButtonElement).onclick = ev => {
     padHand = !padHand; (ev.currentTarget as HTMLElement).setAttribute('aria-pressed', String(padHand))
     if (padHand && !cam) toast('카메라를 켜면 손의 위치로 고리를 움직입니다')

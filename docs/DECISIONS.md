@@ -2421,3 +2421,19 @@ With **손으로** on and the camera running, the hand that is seen moves the pa
   | Toward B | 9.53 | 1.27 |
 
 - **User check.** A real camera and hand on the PC are still to be tried by a person. HANDOFF lists this as unmeasured.
+
+### V2-IMPL-137 (2026-12-17) — A performance on the pad kept as the work's automation
+
+**연주 기록** on the pad samples the blend weights along the playhead while the sound plays, every 100 ms. Playing between the intentions with mouse, keys or hand is recorded. The recording ends on a second press, or when the playhead comes round again, so one pass makes one performance.
+
+`POST /api/reach-blend-path {ids, path: [{t, w: [...]}]}` (`Session.reachBlend(…, path)`) then turns it into ops:
+
+- Each blended value that can change within the timeline becomes ramps along the piece. At each path time, every result's own curve (its ramps, if it had any) is read at that time and blended with that moment's weights.
+- The path is reduced to at most 30 evenly spaced segments, because a value takes at most 32 regions. It is held constant before the first point and after the last.
+- Values that cannot change within the timeline (law or code constants, restart-only values) take the performance's mean weights.
+
+The ops are committed as one human edit labelled "의도 패드 연주: N초, A … · B …".
+
+- **Why.** The pad was a way to choose one blend. With this it becomes a way to compose time: the person performs between their own reached intentions and the work keeps the gesture as curves, which are editable, undoable and heard as performed.
+- **Measured** (real Chrome, `verify-intent-pad-ui.py`; ring moved from near A to near B while a 4 s piece played): one human edit with 18 ramp regions on `synth.freq`, ended at the loop (a 1.6 s performance). One undo reverts it.
+- **Limit.** The recording follows the playhead, so a performance cannot be longer than the piece. Continuing over a loop is not supported yet.

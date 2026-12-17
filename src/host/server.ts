@@ -676,6 +676,13 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
           return json(r.ok ? 200 : 409, r)
         } finally { reaching = null }
       }
+      // a performance on the pad kept as the work's automation (V2-IMPL-137): POST {ids, path: [{t, w: [...]}]} → ops
+      if (p === '/api/reach-blend-path') {
+        const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 4) : [], path = Array.isArray(b.path) ? b.path.slice(0, 4000) : []
+        if (!ids.length || path.length < 2) return json(400, { ok: false, code: 'invalid-command', message: 'ids and a path of at least 2 points [{t, w}]' })
+        const r = await session.reachBlend(ids.map((id: string) => ({ id, w: 0 })), false, path)
+        return json(r.ok ? 200 : (r.code === 'not-found' ? 404 : 409), r.ok ? { ok: true, ops: r.ops } : r)
+      }
       // the shared intention pad (V2-IMPL-131): the person and agents put reach results on it; only the person applies
       if (p === '/api/pad') {
         const r = session.editPad({ ...(b.add ? { add: b.add } : {}), ...(b.move ? { move: b.move } : {}), ...(typeof b.remove === 'string' ? { remove: b.remove } : {}), ...(b.clear === true ? { clear: true } : {}) }, principal === 'human' ? 'human' : originOf(b.origin))
