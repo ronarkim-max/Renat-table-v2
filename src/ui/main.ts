@@ -542,8 +542,9 @@ function drawStage() {
     el.classList.toggle('auxiliary', (rank(w) === 1 && feedsView(w.node, w.port)) ||
       (w.out?.kind === 'signal' && (isMeshView(w.node) || view.content.nodes[w.node]?.domain === 'control')))
     const label = view.content.nodes[w.node]?.label ?? w.node
-    el.querySelector('.n')!.innerHTML = `<b></b> ${w.port}`
-    el.querySelector('.n b')!.textContent = label
+    const name = document.createElement('b')
+    name.textContent = label
+    el.querySelector('.n')!.replaceChildren(name, w.port === 'shown' ? '' : ' ' + w.port)
     el.classList.toggle('mesh', w.out?.kind === 'mesh')
     el.classList.toggle('sel', !!selected && w.node === selected)
     // also folded: an output nothing uses, on a node whose other outputs are used (a faust voice's spare out2)
@@ -3963,7 +3964,13 @@ async function loadProposals() {
 function drawProposals() {
   const root = $('proposals')
   root.innerHTML = ''
-  if (!proposals.length) { root.innerHTML = '<p class="quiet">아직 제안이 없습니다. 입력줄에 아이디어를 적으면 RENAT AI가 연구해 새 모듈로 제안합니다.</p>'; return }
+  if (!proposals.length) {
+    const empty = document.createElement('p')
+    empty.className = 'quiet'
+    empty.textContent = (view as any)?.ai ? '아직 제안이 없습니다. 입력줄에 아이디어를 적으면 RENAT AI가 연구해 새 모듈로 제안합니다.' : 'RENAT AI 연결 안 됨'
+    root.append(empty)
+    return
+  }
   for (const p of [...proposals].reverse()) {
     const d = document.createElement('div')
     d.className = `prop ${p.status}`
@@ -4456,11 +4463,30 @@ $('sound').onclick = () => (audio ? stopAudio() : startAudio().catch(e => toast(
 $('time').oninput = e => setTime(Number((e.target as HTMLInputElement).value) / 1000)
 $('time').onchange = e => seekAudio(Number((e.target as HTMLInputElement).value) / 1000)
 // Viewing state only. Switching desks never rebuilds the work, starts audio or clears selection.
+for (const [id, cls] of [['tool-toggle','tools-open'], ['signal-toggle','signals-open']] as const) {
+  $(id).onclick = () => {
+    const open = document.body.classList.toggle(cls)
+    $(id).setAttribute('aria-expanded', String(open))
+    requestAnimationFrame(drawStage)
+  }
+}
+for (const b of $('desk-nav').querySelectorAll<HTMLButtonElement>('button')) {
+  b.onclick = () => {
+    if (document.body.classList.contains('focus-mode')) setFocusMode(false)
+    const section = document.querySelector<HTMLElement>(b.dataset.go!)!
+    section.tabIndex = -1
+    section.focus({ preventScroll: true })
+    section.scrollIntoView({ block: 'start' })
+  }
+}
 function screening(on: boolean) {
   document.body.classList.toggle('screening', on)
   $('screen').setAttribute('aria-pressed', String(on))
   $('edit-work').setAttribute('aria-pressed', String(!on))
   if (!on && document.body.classList.contains('focus-mode')) setFocusMode(false)
+  document.querySelector('.stage')!.scrollTop = 0
+  $('lanes').scrollTop = 0
+  window.scrollTo(0, 0)
   requestAnimationFrame(() => { drawStage(); if (!on && view) drawGraph() })
 }
 $('screen').onclick = () => screening(true)
@@ -4614,9 +4640,16 @@ function paletteItems(): PaletteItem[] {
     ?? (b.closest('#inspector') ? (view?.content.nodes[selected ?? '']?.label ?? '노드') : b.closest('.side') ? '작품' : b.closest('.structure') ? '구조' : b.closest('.deck') ? '재생' : '작업')
   const items = buttonsAsItems(document, groupOf)
   const pal = $('palette') as HTMLSelectElement
-  const where = selected && view?.content.nodes[selected] ? `고른 노드(${view.content.nodes[selected]!.label || selected}) 뒤 신호 길에 이어 넣습니다` : '구조에 새 노드로 넣습니다'
-  for (const o of [...pal.options]) if (o.value) items.push({ id: `add:${o.value}`, group: '노드 추가', label: o.textContent ?? o.value, hint: where,
-    run: () => { pal.value = o.value; ($('add') as HTMLButtonElement).click() } })
+  const modules = new Map(view?.palette.map(m => [m.hash, m]))
+  for (const o of [...pal.options]) {
+    const m = modules.get(o.value)
+    if (!m) continue
+    const name = m.id.split('.').at(-1)!
+    const after = selected && view?.surfaces[selected]?.outputs.find(p => m.ins?.some(i => i.type === p.type))
+    const where = after ? `${selected} · ${after.id} → ${m.title}` : (LANG === 'ko' ? '새 노드' : 'New node')
+    items.push({ id: `add:${name}:${o.value}`, group: '노드 추가', label: o.textContent ?? o.value, hint: where + ' · ' + name,
+      run: () => { if (o.parentElement === pal) { pal.value = o.value; ($('add') as HTMLButtonElement).click() } } })
+  }
   // wires from the selected node to every input of the others, and into it from every output: making connections
   // by keyboard, and by name, without aiming at dots (a refused one says why, as a drag would)
   if (view && selected && view.surfaces[selected]) {
@@ -4709,12 +4742,19 @@ void fetch('/api/home').then(r => r.json()).then((h: { url: string | null }) => 
   const a = $('home') as HTMLAnchorElement; a.href = h.url; a.hidden = false
 }).catch(() => { /* opened on its own: no start page */ })
 function openDeskPalette() {
-  if (document.body.classList.contains('screening')) screening(false)
-  openPalette(paletteItems)
+  const wasScreening = document.body.classList.contains('screening')
+  openPalette(() => paletteItems().map(item => ({
+    ...item, run: () => {
+      if (wasScreening && !['play', 'sound', 'cue', 'jump', 'next-step', 'prev-step', 'screen'].includes(item.id)) screening(false)
+      if (item.id.startsWith('act-')) ($('source-panel') as HTMLDetailsElement).open = true
+      item.run()
+    },
+  })))
 }
 $('find').onclick = () => openDeskPalette()
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('find').querySelector('kbd')!.textContent = '⌘K'
 window.addEventListener('keydown', e => {
+  if (e.isComposing || e.defaultPrevented || document.getElementById('cmdk')) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openDeskPalette(); return }
   const typing = (e.target as HTMLElement).matches('input, select, textarea')
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click() }
@@ -4728,7 +4768,7 @@ window.addEventListener('keydown', e => {
   // selection brings the inspector back while it lasts (Figma's Minimize UI, Shift+\, works the same way)
   if (e.key === '\\' && !typing && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setFocusMode(!document.body.classList.contains('focus-mode')) }
   // Space: sound on / off (not while typing, and not on a focused button, which Space presses itself)
-  if (e.key === ' ' && !typing && !(e.target as HTMLElement).matches('button, a, [role=button]') && !e.repeat) { e.preventDefault(); $('sound').click() }
+  if (e.key === ' ' && !typing && !(e.target as HTMLElement).closest('button, a, summary, [contenteditable], [role=button]') && !e.repeat) { e.preventDefault(); $('sound').click() }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !document.body.classList.contains('screening')) {
     if (selectedEdge) commit('연결 삭제', [{ op: 'disconnect', id: selectedEdge }]).then(() => (selectedEdge = null))
     else if (selected) commit(`${view?.content.nodes[selected]?.label} 삭제`, [{ op: 'removeNode', id: selected }]).then(ok => ok && select(null))
@@ -4779,11 +4819,15 @@ const actResult = $('act-result')
 let actDraft: { around: string[]; expected: Pick<WorkHead, 'revision' | 'hash'>; original: string } | null = null
 
 function actBusy(busy: boolean) {
+  $('source-panel').classList.toggle('draft', !!actDraft && actText.value !== actDraft.original)
   actText.readOnly = busy || !actDraft
   actLoadButton.disabled = busy
   actApplyButton.disabled = busy || !actDraft
 }
 
+actText.addEventListener('input', () => {
+  $('source-panel').classList.toggle('draft', !!actDraft && actText.value !== actDraft.original)
+})
 async function actLoad(keepResult = false) {
   if (!keepResult && actDraft && actText.value !== actDraft.original && !confirm('편집한 글을 버리고 작품을 다시 읽을까요?')) return
   const around = selected ? [selected] : []

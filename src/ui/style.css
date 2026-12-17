@@ -560,3 +560,74 @@ body.screening .table { height: 100%; }
  .screening .modes { gap:0; }
  .screening .deck #play:before { margin-right:4px; }
 }
+/* Editing: keep the stage and transport available while secondary controls rest. */
+#desk-nav, .screening .desk-actions { display:none; }
+.desk-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.desk-actions button { background:none; border-color:var(--line); color:var(--color-text-secondary); }
+.desk-actions button::after { content:""; display:inline-block; margin:0 0 3px 10px; width:5px; height:5px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg); }
+.desk-actions button[aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:0; }
+.desk-actions button[aria-expanded=true] { color:var(--signal); }
+body:not(.screening):not(.tools-open) .tools > :not(:has([aria-pressed=true], #monitor-off:not([hidden]), #fire:not([hidden]), #agent-presence:not([hidden]), :focus)):not(#zoom-info),
+body:not(.screening):not(.tools-open) .tools:not(:has([aria-pressed=true],#monitor-off:not([hidden]),#fire:not([hidden]),#agent-presence:not([hidden]),#zoom-info:not([hidden]),:focus)),
+body:not(.signals-open) .lanes:has(.presentation) .auxiliary:not(:has(.why:not(:empty))),
+body:not(:has(.presentation ~ .auxiliary)) #signal-toggle { display:none; }
+body:not(.screening) .stage { display:flex; flex-direction:column; overflow:auto; }
+body:not(.screening) .stage > * { flex:none; }
+body:not(.screening) .stage .lanes { flex:1 0 180px; overflow:auto; align-content:start; }
+body:not(.screening) .lanes:has(.presentation) { container-type:size; }
+body:not(.screening) .presentation.mesh canvas { height:clamp(155px,calc(100cqh - 40px),100cqw); }
+body:not(.screening) .presentation.mesh header .v { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
+body:not(.screening) .presentation.mesh header button { flex:none; }
+.intent.offline { display:none; }
+body:not(.screening):has(#intent:not(.offline)) #desk-tools,
+body:not(.screening):has(#intent:not(.offline)) #desk-tools [data-group=ai] { display:flex; }
+body:not(.screening):not(.signals-open) .presentation.mesh header .v { visibility:hidden; }
+body:not(.screening) .presentation.mesh header .n b { font-size:12px; letter-spacing:.09em; text-transform:uppercase; }
+body:not(.screening) .presentation.mesh header .n { margin-right:auto; }
+body:not(.screening) .presentation.mesh header .v { color:var(--color-text-secondary); }
+body:not(.screening) .head { margin-left:auto; }
+#source-panel summary { cursor:pointer; padding:10px 0; border-bottom:1px solid var(--line); font-weight:600; }
+#source-panel[open] summary { margin-bottom:10px; }
+#source-panel.draft summary { color:var(--human); }
+#source-panel.draft summary::after { content:" •"; }
+.graph-scroll { background:radial-gradient(circle, #ffffff16 .8px, transparent 1px) 0 0 / 20px 20px; }
+.cmdk-list .cmdk-none { display:block; padding:18px 12px; cursor:default; }
+.cmdk-list .cmdk-hint { min-width:0; }
+.cmdk-list li[aria-disabled=true] { cursor:not-allowed; }
+.cmdk-filters button:hover, .desk-actions button:hover { background:var(--raise); color:var(--text); }
+dialog.cmdk-back { margin:0; width:100%; height:100dvh; max-width:none; max-height:none; padding:10dvh 0 0; border:none; color:var(--text); }
+.cmdk-filters { display:flex; gap:4px; padding:8px; border-bottom:1px solid var(--line); }
+.cmdk-filters button { font-size:13px; padding:0 10px; background:none; border-color:transparent; color:var(--color-text-secondary); }
+.cmdk-filters button:last-child { margin-left:auto; }
+.cmdk-filters button[aria-pressed=true] { background:var(--raise); color:var(--signal); }
+.cmdk-list li { grid-template-columns:7em minmax(0,1fr) auto; }
+.cmdk-label { overflow-wrap:anywhere; }
+@media(min-width:861px) {
+ body:not(.screening) { display:grid; grid-template-rows:auto minmax(0,1fr); height:100dvh; }
+ body:not(.screening) .table { height:100%; min-height:0; overflow:auto; }
+ body:not(.screening) .structure-tools .quiet { display:none; }
+ body:not(.screening) .bar { flex-wrap:wrap; }
+ body:not(.screening) .transport { gap:9px; margin-bottom:10px; }
+}
+@media(max-width:860px) {
+ body:not(.screening) { height:auto; min-height:100dvh; }
+ body:not(.screening) #desk-nav { display:grid; grid-template-columns:repeat(4,1fr); position:sticky; top:0; z-index:10; background:var(--ground); border-bottom:1px solid var(--line); }
+ #desk-nav button { height:44px; border:0; border-radius:0; background:transparent; }
+ #desk-nav button:hover, #desk-nav button:focus-visible { color:var(--signal); background:var(--surface); }
+ body:not(.screening) .table > * { scroll-margin-top:46px; }
+ body:not(.screening) .stage .lanes { flex:auto; max-height:65dvh; }
+ body:not(.screening) .lanes:has(.presentation) { container-type:inline-size; }
+ body:not(.screening) .presentation.mesh canvas { height:min(100cqw,47dvh); }
+ body:not(.screening) .stage { padding:12px; }
+ body:not(.screening) .transport { gap:10px; margin-bottom:12px; }
+ body:not(.screening) .head { flex:1 0 100%; justify-content:flex-end; }
+ body:not(.screening) .modes { margin-left:auto; }
+ body:not(.screening) .head #find { margin-right:auto; }
+ .desk-actions button { min-height:40px; }
+ dialog.cmdk-back { padding-top:3dvh; }
+ .cmdk-filters { flex-wrap:wrap; gap:0; }
+ .cmdk-filters button { min-height:40px; padding:0 7px; }
+ .cmdk-list li { grid-template-columns:5em minmax(0,1fr) auto; min-height:44px; }
+ .cmdk-input { font-size:16px; }
+}
+@media(prefers-reduced-motion:reduce) { .cmdk-back { animation:none; } }

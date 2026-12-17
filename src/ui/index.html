@@ -28,6 +28,10 @@
     <span id="rev" class="rev"></span>
   </div>
 </header>
+<nav id="desk-nav" aria-label="편집 영역">
+  <button data-go=".stage">작품</button><button data-go=".structure">구조</button>
+  <button data-go=".inspector">속성</button><button data-go=".side">기록</button>
+</nav>
 <main class="table">
   <section class="stage" aria-label="결과">
     <div class="transport">
@@ -44,7 +48,11 @@
       </div>
       <div id="strikes" hidden></div>
       <div id="cues" hidden></div>
-      <div class="tools">
+      <div class="desk-actions">
+        <button id="tool-toggle" aria-expanded="false" aria-controls="desk-tools">입력 · 반복 · 내보내기</button>
+        <button id="signal-toggle" aria-expanded="false" aria-controls="lanes">신호 보기</button>
+      </div>
+      <div class="tools" id="desk-tools">
       <div class="tgroup" role="group" aria-label="입력" data-group="input">
         <button id="record" aria-pressed="false" title="마이크를 녹음해 작품에 넣습니다. 다시 누르면 멈추고, 녹음은 작품 폴더(assets)에 저장되어 '녹음' 노드가 됩니다">녹음</button>
         <button id="camera" aria-pressed="false" title="카메라의 밝기와 움직임을 초당 60번 기록해 작품에 넣습니다(영상은 저장하지 않음). 다시 누르면 멈추고, 제어 신호 노드 두 개가 됩니다">카메라</button>
@@ -113,13 +121,14 @@
       <p class="quiet">아직 적용하지 않은 변경입니다(AI 변경이 보호된 값·최신 편집과 겹쳤거나, 버전을 되가져오려는 경우). 고른 항목만 채택하거나 거절하세요.</p>
       <div id="pending"></div>
     </section>
-    <h2>글로 보기</h2>
+    <details id="source-panel"><summary>글로 보기</summary>
     <div id="act">
       <p class="quiet" id="act-scope">작품 전체</p>
       <textarea id="act-text" readonly spellcheck="false" rows="10" aria-label="작품의 글 표기"></textarea>
       <div class="acts"><button id="act-load" title="지금 작품(선택한 노드가 있으면 그 노드와 이웃)을 글로 다시 읽습니다">다시 읽기</button><button id="act-apply" disabled class="primary" title="글이 말하는 대로 바꿉니다. 한 번의 되돌리기로 취소할 수 있습니다">글대로 바꾸기</button></div>
       <p class="quiet" id="act-result" role="status"></p>
     </div>
+    </details>
     <h2>새 기능 제안</h2>
     <div id="proposals"><p class="quiet">아직 제안이 없습니다.</p></div>
     <h2>버전</h2>

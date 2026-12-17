@@ -11,6 +11,8 @@
 export type Lang = 'ko' | 'en'
 
 const EN: Record<string, string> = {
+  '전체': 'All',
+  '편집 영역': 'Editing sections', '입력 · 반복 · 내보내기': 'Input · Loop · Export', '신호 보기': 'Signals', '속성': 'Properties',
   '작업 화면': 'Workspace mode', '감상': 'Stage', '한 프레임 전': 'Previous frame', '한 프레임 뒤': 'Next frame',
   '재생 위치 입력': 'Go to time', '이동할 시간(초)': 'Jump to seconds', '현재 위치 표시': 'Mark current time',
   // transport and groups

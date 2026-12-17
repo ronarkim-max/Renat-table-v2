@@ -52,20 +52,45 @@ export function score(query: string, label: string, hint = ''): number {
 export function openPalette(collect: () => PaletteItem[]): void {
   if (document.getElementById('cmdk')) return
   const items = collect()
-  const back = document.createElement('div'); back.id = 'cmdk'; back.className = 'cmdk-back'
-  const box = document.createElement('div'); box.className = 'cmdk'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', '명령 찾기')
+  const back = document.createElement('dialog'); back.id = 'cmdk'; back.className = 'cmdk-back'
+  back.setAttribute('aria-label', '명령 찾기')
+  const box = document.createElement('div'); box.className = 'cmdk'
   const input = document.createElement('input'); input.className = 'cmdk-input'; input.placeholder = '무엇을 할까요? (예: 녹음, ㄴㅇ, wav, 노드 추가 필터)'
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', 'cmdk-list'); input.setAttribute('aria-autocomplete', 'list')
   const list = document.createElement('ul'); list.id = 'cmdk-list'; list.className = 'cmdk-list'; list.setAttribute('role', 'listbox')
   const foot = document.createElement('div'); foot.className = 'cmdk-foot'; foot.textContent = '↑↓ 고르기 · Enter 실행 · Esc 닫기'
-  box.append(input, list, foot); back.append(box); document.body.append(back)
+  input.setAttribute('aria-label', '명령 찾기')
+  const filters = document.createElement('div'); filters.className = 'cmdk-filters'
+  let scope = ''
+  const scopes = [['', '전체'], ['add:', '노드 추가'], ['node:', '노드 고르기'], ['wire:', '잇기']] as const
+  for (const [key, label] of scopes) {
+    if (key && !items.some(it => it.id.startsWith(key))) continue
+    const b = document.createElement('button')
+    b.textContent = label
+    b.setAttribute('aria-pressed', String(!key))
+    b.onclick = () => {
+      scope = key
+      for (const t of filters.querySelectorAll('[aria-pressed]')) t.setAttribute('aria-pressed', String(t === b))
+      at = 0; draw(); input.focus()
+    }
+    filters.append(b)
+  }
+  const dismiss = document.createElement('button')
+  dismiss.textContent = '닫기'
+  dismiss.onclick = () => close()
+  filters.append(dismiss)
+  box.append(input, filters, list, foot); back.append(box); document.body.append(back)
   const before = document.activeElement as HTMLElement | null
   let shown: PaletteItem[] = [], at = 0
-  const close = () => { back.remove(); before?.focus?.() }
+  const close = () => {
+    back.close(); back.remove()
+    before?.focus?.({ preventScroll: true })
+  }
+  back.oncancel = e => { e.preventDefault(); close() }
   const run = (it: PaletteItem | undefined) => { if (!it || (it.enabled && !it.enabled())) return; close(); it.run() }
   const draw = () => {
     const q = input.value
-    shown = items.map(it => ({ it, s: score(q, it.label, `${it.group} ${it.hint ?? ''} ${alsoFor(it.label + ' ' + it.id)}`) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 60).map(x => x.it)
+    shown = items.filter(it => it.id.startsWith(scope)).map(it => ({ it, s: score(q, it.label, `${it.group} ${it.hint ?? ''} ${alsoFor(it.label + ' ' + it.id)}`) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 60).map(x => x.it)
     at = Math.min(at, Math.max(0, shown.length - 1))
     list.replaceChildren(...shown.map((it, i) => {
       const li = document.createElement('li'); li.id = `cmdk-${i}`; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', String(i === at))
@@ -90,12 +115,14 @@ export function openPalette(collect: () => PaletteItem[]): void {
   }
   input.oninput = () => { at = 0; draw() }
   input.onkeydown = e => {
+    if (e.isComposing) return
     if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(shown.length - 1, at + 1); mark() }
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); mark() }
     else if (e.key === 'Enter') { e.preventDefault(); run(shown[at]) }
     else if (e.key === 'Escape') { e.preventDefault(); close() }
   }
   back.onmousedown = e => { if (e.target === back) close() }
+  back.showModal()
   draw(); input.focus()
 }
 

@@ -106,10 +106,16 @@ function filterWorks() {
   $('no-results').textContent = lang === 'ko' ? '일치하는 작품이 없습니다.' : 'No matching works.'
   for (const id of ['mine-sec', 'ex-sec']) {
     const el = $(id)
-    el.hidden = !!term && !el.querySelector('.row:not([hidden]),.card:not([hidden])')
+    el.hidden = (!!term || id === 'ex-sec') && !el.querySelector('.row:not([hidden]),.card:not([hidden])')
   }
 }
 search.oninput = filterWorks
+search.onkeydown = e => {
+  if (e.isComposing || e.key !== 'Enter' || !search.value.trim()) return
+  const hits = document.querySelectorAll<HTMLButtonElement>('button.row:not([hidden]),button.card:not([hidden])')
+  if (hits.length === 1) hits[0]!.click()
+  else hits[0]?.focus()
+}
 async function draw() {
   search.placeholder = lang === 'ko' ? '작품 검색' : 'Search works'
   search.setAttribute('aria-label', search.placeholder)
