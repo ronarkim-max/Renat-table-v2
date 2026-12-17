@@ -1,5 +1,8 @@
 # Renat Table V2 — 작업 원칙
 
+## 2026-12-18 — 사용자 확정: AI 집중 기간의 Table 운영
+[RENAT AI 최신 정책](https://github.com/ronarkim-max/RENAT-AI/blob/main/AGENTS.md)에 따라 당분간 Table 일반 개발을 보류한다. 기존 지시 UI/UX 및 한국어·영어 지원을 완료하고 AI 연구에 필요한 연결과 중대한 결함 수정만 유지한다. 유효 진행 작업은 안전한 경계에서 정리하고 기록·독립 실행/편집/저장/복구·World Graph/Revision·Typed Capability ABI·Execution Islands 계약을 보존한다. 장기 목표 폐기나 재작성 지시가 아니며 기존 승인 및 main 구현 병합 경계는 유지한다.
+
 ## 2026-12-17 — 사용자 확정: 연구·개발 운영 개편 (운영 규칙 최우선)
 
 이번 개편은 기술 전략 교체가 아니다. 기존 목표, 기술 계약, 연구 기록, 승인 및 진행 작업을 보존한다. ICP를 운영에도 적용한다.
