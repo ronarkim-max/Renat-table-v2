@@ -26,12 +26,8 @@ jobs:
           node-version: "22.x"   # package.json engines: >=22.18
           cache: npm
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Python 시험 도구
-        run: python -m pip install pytest numpy jsonschema
+      - name: "Python 시험 도구 (시스템 python3 하나만 사용; 모듈 격리가 chroot 안의 /usr/bin/python3를 씀)"
+        run: sudo /usr/bin/python3 -m pip install --break-system-packages pytest numpy jsonschema
 
       - uses: dtolnay/rust-toolchain@stable
 
