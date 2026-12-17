@@ -2378,7 +2378,7 @@ Before this, hearing a pad blend changed only the sound. The lanes still showed 
 - **While the blend is heard,** the page fetches the blended work rendered whole (`GET /api/reach-blend-render?ids=&w=`, `Session.renderOther`, which runs after the work's own render) and shows it in the lanes. The lanes are marked as a preview: a dashed outline in the human colour, and the line "의도 패드의 섞음을 보는 중".
 - **It follows the hand.** Every settled position of the ring re-renders, on the same 140 ms debounce as the plan.
 - **Leaving the preview.** "지금 작품으로", or listening to anything else, ends the preview and the work's own render returns.
-- **Limit.** Views computed on the GPU from the work's own parameters (mesh_view motion) still draw the work's parameters. The lanes, and the meshes and signals they carry, show the blend.
+- **Limit.** Views computed on the GPU from the work's own parameters (mesh_view motion) still draw the work's parameters. The lanes, and the meshes and signals they carry, show the blend. (V2-IMPL-145 lifts this for constant values.)
 - **Measured** (real Chrome, `verify-intent-pad-ui.py`): the synth lane's pixels changed while the blend was heard, and the page was marked. After "지금 작품으로" the mark was gone and the work's own render info returned.
 
 ### V2-IMPL-134 (2026-12-17) — Reach measures candidates on parallel workers for slow renders
@@ -2499,3 +2499,9 @@ Laying the packed positions out as separate x, y, z arrays and computing each ru
 
 - **Removing one row.** Each pad row has **빼기** (remove), which takes that one result off the pad (`POST /api/pad {remove}`); the result itself stays in the sweep log. This is how the person turns down one AI proposal without emptying the pad. Checked in real Chrome: the AI's row went and the two rows of the person's own stayed.
 - **Recording.** If the playhead comes round less than a second after **연주 기록** is pressed, the take starts over from the top instead of ending with almost nothing. This was found by the check itself: a 0.1 s take with 3 regions, when the press landed just before the loop. Now a full 3.9 s pass is kept (32 regions).
+
+### V2-IMPL-145 (2026-12-17) — Views draw the heard blend too
+
+The views draw from the work's surfaces: GPU motion, shape, colour, light, and the view's own controls such as turn, scale, swell and hue. While a pad blend is heard, the page now gives them a patched copy of the surfaces carrying the blend's constant values. Ending the preview restores the work's surfaces, and any refresh also replaces them. Values the blend turns into ramps keep the work's regions in the views. Together with V2-IMPL-133 (the lanes), what is heard, what the lanes show and what the views draw are now one blend.
+
+- **Measured** (real Chrome, `verify-preview-views-ui.py`; a mesh_view with turn 0.1; two goals reached on its own `turn_now`, 0.9 and 0.5; ring near the first at weights 0.86 / 0.09): while the blend was heard the view's line read turn 0.76, against the blend's own value of 0.7625. Back to the work it read 0.10.

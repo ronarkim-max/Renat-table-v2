@@ -1802,6 +1802,18 @@ async function intentPreview(q: string) {
   if (previewing !== q || hearingVersion?.id !== 'intent' || !r?.nodes) return
   for (const n of Object.values<any>(r.nodes ?? {})) for (const [k, o] of Object.entries<any>(n.outputs ?? {})) if (o?.kind === 'mesh' && o.ref !== undefined) n.outputs[k] = { kind: 'mesh', ...r.meshes[o.ref] }
   render = r; document.body.classList.add('previewing')
+  // the views (GPU motion, shape, light, the view's own controls) read their values from the surfaces: while the
+  // blend is heard they read the blend's (constant values; ramps stay the work's), and get the work's back after
+  const ops = intent.last?.ops ?? []
+  if (view) {
+    previewSaved ??= view.surfaces
+    const patched: typeof view.surfaces = { ...previewSaved }
+    for (const op of ops as any[]) {
+      if (op.op !== 'setParam' || !patched[op.node]) continue
+      patched[op.node] = { ...patched[op.node]!, controls: patched[op.node]!.controls.map(c => c.id === op.param ? { ...c, value: op.value } : c) }
+    }
+    view = { ...view, surfaces: patched }
+  }
   drawStage(); $('render-info').textContent = '의도 패드의 섞음을 보는 중 · 지금 작품으로 돌아가면 원래대로'
 }
 /** The pad played by a hand (V2-IMPL-136): with 손으로 on and the camera running, the hand that is seen (the right
@@ -1819,7 +1831,8 @@ function padByHand(hs: HandSample | null) {
   intentPaint(); intentLive(); intentFetch()
 }
 ;(window as any).__renatPadHand = (hs: HandSample) => padByHand(hs)
-function previewEnd() { if (!previewing) return; previewing = ''; document.body.classList.remove('previewing'); refresh() }
+let previewSaved: Record<string, NodeSurface> | null = null
+function previewEnd() { if (!previewing) return; previewing = ''; document.body.classList.remove('previewing'); if (previewSaved && view) view = { ...view, surfaces: previewSaved }; previewSaved = null; refresh() }
 const intentQuery = () => `ids=${intent.kept.map(k => encodeURIComponent(k.id)).join(',')}&w=${intent.w.map(w => w.toFixed(3)).join(',')}`
 function intentFetch() {
   clearTimeout(intent.timer)
