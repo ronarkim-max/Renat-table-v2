@@ -45,3 +45,27 @@ jobs:
       - run: npm run build:ui
       - run: npm run build:rust
       - run: npm test
+
+  # Windows는 정보용(실패해도 PR을 막지 않는다). 모듈 격리는 WSL2가 필요하고 러너에는 없으므로
+  # 격리가 필요한 시험은 실패할 수 있다. 첫 실행에서 어떤 시험이 왜 실패하는지 본 뒤 범위를 정한다.
+  check-windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build:ui
+      - run: npm run build:rust
+      - run: node --test --test-concurrency=1 "test/**/*.test.ts"
