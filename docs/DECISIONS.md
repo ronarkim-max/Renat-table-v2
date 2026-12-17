@@ -2478,3 +2478,15 @@ With the self-check (V2-IMPL-140) Table can measure its own search. The test: a 
 - **Adopted.** Twice CMA-ES's default population in the wide phase from 12 dimensions up, the default below. `RENAT_REACH_POP` overrides it, for measurement.
 - **Also fixed.** `at_edge` no longer reports a value taken down to 0 (an amplitude switched off). That is a natural end, not a limiting range, and the page's level example had been reporting `lfo.amp` and `lfo.offset` at their minimum.
 - **Still open.** On the page's level example (14 dimensions including Faust constants), the self-check reaches a contrived goal only to about 4 dB. Searches with code constants, where each try recompiles, remain the weakest. **Open for an independent look.**
+
+### V2-IMPL-142 (2026-12-17) — Faust code constants are searched only when named
+
+On the page's level example, leaving the Faust `code` constants out of auto-selection gave:
+
+| Measure | With code constants | Without |
+|---|---|---|
+| Time | 8.3 s (each try recompiles the code) | 2.5 s |
+| Distance to the person's goal | 1.25 dB | 1.68 dB |
+| Self-check on a contrived goal | 4.03 dB | 1.72 dB |
+
+The search is more reliable and three times faster without them, at a small cost on this one goal. So auto-selection now takes the constants of laws, motions, shapes and fields (V2-IMPL-126), but not those of DSP code. Code constants are still searched when named (`params: [{node, param: "code", literal: k}]`).

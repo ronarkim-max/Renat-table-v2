@@ -179,8 +179,10 @@ export function withLiterals(text: string, values: Map<number, number>): string 
   })
   return out + text.slice(at)
 }
-/** The string parameters that hold a law, a motion, a shape, a field or DSP code: their constants can be searched. */
-export const EXPRESSION_PARAMS = new Set(['motion', 'solid', 'law', 'shape', 'field', 'field_start', 'world_field', 'ring_field', 'start', 'colour', 'emission', 'light', 'bump', 'surface', 'code'])
+/** The string parameters that hold a law, a motion, a shape or a field: their constants are searched when not told
+ * which values. DSP code (Faust `code`) is left out of that (each try recompiles it: 3× slower, V2-IMPL-142) but
+ * its constants are searched when named (`params: [{node, param: 'code', literal: k}]`). */
+export const EXPRESSION_PARAMS = new Set(['motion', 'solid', 'law', 'shape', 'field', 'field_start', 'world_field', 'ring_field', 'start', 'colour', 'emission', 'light', 'bump', 'surface'])
 
 /**
  * Natural-neighbour (Sibson) coordinates of `q` among `sites` in the unit square, by the discrete method: on a
