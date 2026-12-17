@@ -123,6 +123,7 @@ export interface ReachSpec {
   /** more goals met together, on other outputs and features (V2-IMPL-128): one search for all */
   also?: { output: { node: string; port?: string }; feature: GoalFeature; goal: [number, number][] }[]
 }
+export interface PadEntry { id: string; label: string; site: [number, number]; by: string; at: string }
 export interface ReachInfo {
   feature: GoalFeature; unit: string; goal: [number, number][]; params: { node: string; param: string; min: number; max: number; from: number; fixed?: boolean; literal?: number }[]
   over_time: number; evals: number; seconds: number; base_distance: number; distance: number; selection_renders: number
@@ -1324,6 +1325,33 @@ export class Session extends EventEmitter {
   // ------------------------------------------------- exploration: sweep one value (ACS S1; <work>/sweeps.jsonl)
   private sweepEngine: Engine | null = null
   private get sweepLog(): string { return join(this.store.dir, 'sweeps.jsonl') }
+  // ------------------------------------------------- the shared intention pad (V2-IMPL-131)
+  /** The reach results on the pad, where they sit, and who put them there: the person's or an agent's proposals. */
+  private get padFile(): string { return join(this.store.dir, 'pad.json') }
+  pad(): PadEntry[] {
+    try { const v = JSON.parse(readFileSync(this.padFile, 'utf8')); return Array.isArray(v) ? v : [] } catch { return [] }
+  }
+  /** Change the pad: add a reach result (up to 4, all from the same version), move one, remove one, or empty it. */
+  editPad(edit: { add?: { id: string; label?: string; site?: [number, number] }; move?: { id: string; site: [number, number] }; remove?: string; clear?: boolean }, by: string): { ok: true; pad: PadEntry[] } | { ok: false; code: string; message: string } {
+    let pad = this.pad()
+    const site = (s: unknown): [number, number] | undefined => Array.isArray(s) && s.length === 2 && s.every(x => Number.isFinite(Number(x))) ? [Math.min(1, Math.max(0, Number(s[0]))), Math.min(1, Math.max(0, Number(s[1])))] : undefined
+    if (edit.clear) pad = []
+    if (edit.remove) pad = pad.filter(e => e.id !== edit.remove)
+    if (edit.move) { const e = pad.find(x => x.id === edit.move!.id), st = site(edit.move.site); if (!e || !st) return { ok: false, code: 'not-found', message: 'no such result on the pad, or no site [x, y]' }; e.site = st }
+    if (edit.add) {
+      const sw = this.sweeps().find(x => x.id === edit.add!.id)
+      if (!sw || sw.kind !== 'reach') return { ok: false, code: 'not-found', message: `no reach ${edit.add.id}` }
+      if (pad.some(e => e.id === sw.id)) return { ok: true, pad }
+      if (pad.length >= 4) return { ok: false, code: 'full', message: 'the pad holds up to four results' }
+      const first = pad[0] && this.sweeps().find(x => x.id === pad[0]!.id)
+      if (first && first.base_hash !== sw.base_hash) return { ok: false, code: 'other-version', message: 'results found from another version cannot be blended; empty the pad first' }
+      const spots: [number, number][] = [[0.85, 0.15], [0.15, 0.85], [0.85, 0.85], [0.5, 0.92]]
+      pad.push({ id: sw.id, label: String(edit.add.label ?? `${sw.output.node} ${sw.reach?.feature ?? ''}`).slice(0, 80), site: site(edit.add.site) ?? spots.find(sp => !pad.some(e => e.site[0] === sp[0] && e.site[1] === sp[1])) ?? [0.5, 0.5], by, at: new Date().toISOString() })
+    }
+    writeFileSync(this.padFile, JSON.stringify(pad, null, 1))
+    this.emit('pad', pad)
+    return { ok: true, pad }
+  }
   /**
    * Render the work with one numeric value set to each of a few candidates (nothing is committed) and
    * measure one output for each: the same engine as the work, deterministic, so a sweep can be run again

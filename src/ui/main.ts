@@ -1679,18 +1679,29 @@ function paintGoal(g: CanvasRenderingContext2D, gs: GoalState, W: number, H: num
 // ------------------------------------------------- the intention pad (V2-IMPL-129)
 // Reach results kept side by side and blended: a control whose axes are the person's own intentions. Two results
 // make an XY pad (x: toward the first, y: toward the second); up to four have a weight each.
-interface Kept { id: string; label: string; base: string; reach: any; ops: Op[] }
+interface Kept { id: string; label: string; base: string; reach: any; ops: Op[]; by?: string }
 const intent: { kept: Kept[]; w: number[]; timer: number; last?: { ops: Op[]; goals: { id: string; distance: number }[] }; sites: [number, number][]; q: [number, number] } = { kept: [], w: [], timer: 0, sites: [[0.15, 0.15]], q: [0.15, 0.15] }
 // where each result sits on the pad (site 0 is the work as it was); new ones go to the free corners
 const SITE_SPOTS: [number, number][] = [[0.85, 0.15], [0.15, 0.85], [0.85, 0.85], [0.5, 0.92]]
 /** The weights at the pad's point: natural-neighbour coordinates among the sites (V2-IMPL-130). */
 function intentFromPad() { const nn = naturalNeighbour(intent.sites, intent.q, 48); intent.w = intent.kept.map((_, i) => Math.round(nn[i + 1]! * 1000) / 1000) }
-function intentKeep(k: Kept) {
+async function intentKeep(k: Kept) {
   if (intent.kept.some(x => x.id === k.id)) { toast('이미 담겨 있습니다'); return }
-  if (intent.kept.length && intent.kept[0]!.base !== k.base) { toast('다른 버전에서 찾은 결과와는 섞을 수 없습니다. 패드를 비우고 다시 담으세요', true); return }
-  if (intent.kept.length >= 4) { toast('패드에는 넷까지 담깁니다'); return }
-  intent.kept.push(k); intent.sites.push(SITE_SPOTS[intent.kept.length - 1]!)
-  if (intent.kept.length >= 2) { intent.q = [0.5, 0.5]; intentFromPad() } else intent.w = [1]
+  // the pad lives with the work (V2-IMPL-131): an agent's proposals land on it too; the page follows its events
+  const r = await api('/api/pad', { add: { id: k.id, label: k.label } })
+  if (!r.ok) toast(r.code === 'other-version' ? '다른 버전에서 찾은 결과와는 섞을 수 없습니다. 패드를 비우고 다시 담으세요' : r.code === 'full' ? '패드에는 넷까지 담깁니다' : refusal(r, '담지 못했습니다'), true)
+  else await intentLoad()
+}
+/** The pad as the host keeps it: its results (with what each found) and where they sit. */
+async function intentLoad() {
+  // (lists: fetched as they are; api() spreads an answer into an object)
+  const list = async (u: string) => { try { return await (await fetch(u)).json() } catch { return null } }
+  const [pad, sweeps] = await Promise.all([list('/api/pad'), list('/api/sweeps')])
+  if (!Array.isArray(pad) || !Array.isArray(sweeps)) return
+  const before = intent.kept.length
+  intent.kept = pad.flatMap((e: any) => { const sw = sweeps.find((x: any) => x.id === e.id); return sw?.reach ? [{ id: e.id, label: e.label, base: sw.base_hash, reach: sw.reach, ops: sw.candidates[1].ops, by: e.by }] : [] })
+  intent.sites = [[0.15, 0.15], ...pad.filter((e: any) => intent.kept.some(k => k.id === e.id)).map((e: any) => e.site as [number, number])]
+  if (intent.kept.length >= 2) { if (before < 2) intent.q = [0.5, 0.5]; intentFromPad() } else intent.w = intent.kept.map(() => 1)
   intentDraw(); intentFetch()
 }
 function intentDraw() {
@@ -1705,7 +1716,8 @@ function intentDraw() {
     const d = intent.last?.goals.find(g => g.id === k.id)
     const dist = document.createElement('span'); dist.className = 'quiet'; dist.textContent = d ? `차이 ${d.distance.toFixed(2)}${GOAL_FEATURES[k.reach.feature as GoalFeatureUI]?.unit ? ' ' + GOAL_FEATURES[k.reach.feature as GoalFeatureUI].unit : ''}` : ''
     r.oninput = () => { intent.w[i] = Number(r.value) / 100; o.textContent = `${r.value}%`; intentPaint(); intentLive(); intentFetch() }
-    row.append(`${String.fromCharCode(65 + i)} ${k.label} `, r, o, dist)
+    const name = document.createElement('span'); name.className = 'blend-name'; name.textContent = `${String.fromCharCode(65 + i)} ${k.label}${k.by && k.by !== 'human' ? ' · AI 제안' : ''}`
+    row.append(name, r, o, dist)
     return row
   }))
   const pad = sec.querySelector('.blend-pad') as HTMLCanvasElement
@@ -1792,7 +1804,11 @@ function intentFetch() {
     dragging = intent.sites.findIndex((st, i) => i > 0 && Math.hypot((st[0] - at[0]) * r.width, (st[1] - at[1]) * r.height) < 10)
     move(e); pad.addEventListener('pointermove', move)
   })
-  pad.addEventListener('pointerup', () => { pad.removeEventListener('pointermove', move); dragging = -1 })
+  pad.addEventListener('pointerup', () => {
+    pad.removeEventListener('pointermove', move)
+    if (dragging > 0 && intent.kept[dragging - 1]) void api('/api/pad', { move: { id: intent.kept[dragging - 1]!.id, site: intent.sites[dragging] } })
+    dragging = -1
+  })
   pad.addEventListener('keydown', e => {
     const d = e.key === 'ArrowRight' ? [0.04, 0] : e.key === 'ArrowLeft' ? [-0.04, 0] : e.key === 'ArrowUp' ? [0, 0.04] : e.key === 'ArrowDown' ? [0, -0.04] : null
     if (!d) return
@@ -1802,9 +1818,9 @@ function intentFetch() {
   ;(sec.querySelector('.blend-apply') as HTMLButtonElement).onclick = async () => {
     const r = await api(`/api/reach-blend?${intentQuery()}`)
     if (!r.ok) { toast(refusal(r, '섞지 못했습니다'), true); return }
-    if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.kept = []; intent.w = []; intent.sites = [[0.15, 0.15]]; intent.last = undefined; intentDraw() }
+    if (await commit(`의도 패드: ${intent.kept.map((k, i) => `${String.fromCharCode(65 + i)} ${k.label} ${Math.round(intent.w[i]! * 100)}%`).join(' · ')}`, r.ops)) { intent.last = undefined; await api('/api/pad', { clear: true }); await intentLoad() }
   }
-  ;(sec.querySelector('.blend-clear') as HTMLButtonElement).onclick = () => { intent.kept = []; intent.w = []; intent.sites = [[0.15, 0.15]]; intent.last = undefined; if (hearingVersion?.id === 'intent') $('version-off').click(); intentDraw() }
+  ;(sec.querySelector('.blend-clear') as HTMLButtonElement).onclick = async () => { if (hearingVersion?.id === 'intent') $('version-off').click(); intent.last = undefined; await api('/api/pad', { clear: true }); await intentLoad() }
 }
 const laneOpen = new Map<string, boolean>()
 function paintLane(el: HTMLElement) {
@@ -4555,6 +4571,8 @@ window.addEventListener('resize', () => drawStage())
 const es = new EventSource('/api/events')
 es.addEventListener('change', () => scheduleRefresh())
 es.addEventListener('proposal', () => loadProposals())
+es.addEventListener('pad', () => void intentLoad())
+void intentLoad()
 es.addEventListener('pending', () => scheduleRefresh())
 es.addEventListener('presence', ev => { const p = JSON.parse((ev as MessageEvent).data); if (p.who === 'agent') { agentAt = p; showAgent() } })
 es.addEventListener('interrupt', () => { agentAt = null; showAgent(); voice?.hush('interrupt') })

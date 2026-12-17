@@ -2342,3 +2342,12 @@ The pad now works like Ross Bencina's *Metasurface* (NIME 2005), which places pa
 
   After B's point was dragged next to the ring: 10.07 and 1.54 (weights A 2%, B 85%). One edit, one undo.
 - Screenshot: `docs/images/11-intent-pad.png`.
+
+### V2-IMPL-131 (2026-12-17) — The pad lives with the work: an agent can propose intentions onto the person's pad
+
+The intention pad was state in the page. It is now kept by the host with the work, in `pad.json`: which reach results are on it, where each sits, and who put it there. `GET /api/pad` reads it, and `POST /api/pad` edits it (`add`, `move`, `remove`, `clear`; up to four, all found from the same version). Every edit is broadcast as an SSE `pad` event, and the page rebuilds the pad from the host on each one.
+
+This is a co-creation channel that keeps sovereignty: **RENAT AI (or any agent with the session token and an `ai:` origin) can put its own reach results onto the person's pad**. Each one is marked "AI 제안" and placed at a free point. The person then hears, blends, rearranges, applies or removes it. The agent cannot apply anything: commits from the pad are the person's.
+
+- **Real Chrome** (`verify-intent-pad-ui.py`). After two of the person's results, an agent ran its own reach ("steady pitch") and added it to the pad through the API. The page showed it within 2 s as the third row, "C steady pitch · AI 제안", with no reload. The blend of all three applied as one human edit, and one undo reverted it.
+- **Also.** The page's list reads use `fetch` directly, because `api()` spreads its answer into an object, which broke arrays. The pad rows have a fixed name column. Documented in AGENT_API.

@@ -27,6 +27,7 @@ RENAT AI 같은 에이전트가 작품을 읽고, 실험하고, 고치는 길이
 | `GET /api/pitch`, `GET /api/motion-signals`, `GET /api/field`, `GET /api/field-mesh` | 음높이 분석, 움직임 입력 신호, 형상 식의 컴파일(틀린 곳), 거리 식에서 만든 메시 |
 | `POST /api/preview` | 명령을 적용하면 무엇이 바뀌는지(커밋하지 않음) |
 | `POST /api/sweep`, `POST /api/sensitivity` | 값 하나(또는 둘의 격자)를 바꿔 가며 렌더하고 특징을 잰다(커밋하지 않음) |
+| `GET /api/pad`, `POST /api/pad` | 의도 패드(V2-IMPL-131): 도달 결과를 사람의 패드에 올린다(`{add: {id, label}}`, `{move: {id, site}}`, `{remove}`, `{clear}`; 넷까지, 같은 버전에서 찾은 것만). 에이전트가 올린 것은 "AI 제안"으로 표시되고, 섞고 듣고 적용하는 것은 사람이다. `GET /api/reach-blend?ids=&w=`로 섞은 결과를 잴 수 있다(커밋하지 않음) |
 | `POST /api/reach`, `POST /api/reach/stop` | 출력 하나가 시간에 따라 따라야 할 목표(`goal: [[t_s, v], …]`, `feature`: value·level dB·pitch·brightness 반음)를 주면, 보호되지 않은 값과 시간 곡선을 CMA-ES로 찾아 후보 하나를 스윕으로 남긴다(커밋하지 않음; 한 번에 하나, 진행은 SSE `reach`). 적용은 보통의 커밋이다(V2-IMPL-121/124) |
 | `GET /api/export.wav` | 스피커 출력 WAV |
 | `GET /api/loudness?target=-16` | 스피커 출력의 BS.1770 음량(LUFS), 표본 사이 최댓값(dBTP), 좌우 상관, 목표 음량으로 가는 출력 이득 제안(최댓값 −1 dBTP 안) |

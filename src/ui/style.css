@@ -437,3 +437,4 @@ table.ports td:last-child { color: var(--color-text); overflow-wrap: anywhere; }
 .blend-row input { width: 140px; }
 .blend-row output { min-width: 3.2em; font-variant-numeric: tabular-nums; }
 .blend-acts { display: flex; gap: 6px; margin-top: var(--size-space-2); }
+.blend-row .blend-name { min-width: 13em; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

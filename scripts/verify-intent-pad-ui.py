@@ -59,6 +59,17 @@ try:
         pg.mouse.move(bx, by); pg.mouse.down(); pg.mouse.move(pad["x"] + pad["width"] * 0.56, pad["y"] + pad["height"] * 0.44, steps=6); pg.mouse.up(); pg.wait_for_timeout(1500)
         moved = [float(re.search(r"차이 ([\d.]+)", t).group(1)) for t in pg.locator("#blend .blend-row span.quiet").all_inner_texts()]
         check("moving B's point next to the ring leans the blend to B", moved[1] < mid[1] and moved[0] > mid[0], {"mid": mid, "after": moved})
+        # an agent proposes a third intention onto the same pad (its own reach, its token); the page shows it at once
+        import urllib.request
+        token = json.loads((d / "w" / ".table-session.json").read_text())["token"]
+        def agent(path, body):
+            rq = urllib.request.Request(url.split("/?")[0] + path, data=json.dumps(body).encode(), headers={"x-renat-token": token, "content-type": "application/json"}, method="POST")
+            return json.load(urllib.request.urlopen(rq, timeout=300))
+        ar = agent("/api/reach", {"output": {"node": "synth"}, "feature": "pitch", "goal": [[0.2, 45], [3.8, 45]], "over_time": 0, "origin": "ai:renat-ai"})
+        added = agent("/api/pad", {"add": {"id": ar["sweep"]["id"], "label": "steady pitch"}, "origin": "ai:renat-ai"})
+        pg.wait_for_timeout(2000)
+        rows = pg.locator("#blend .blend-row").all_inner_texts()
+        check("an agent's proposal lands on the person's pad, marked as the AI's", len(rows) == 3 and "AI 제안" in rows[2], {"rows": rows, "pad": [(e["label"], e["by"]) for e in added.get("pad", [])]})
         if shot: pg.locator("#blend").screenshot(path=shot)
         rev0 = pg.evaluate("async () => (await (await fetch('/api/work')).json()).head.revision")
         pg.locator("#blend .blend-apply").click(); pg.wait_for_timeout(1500)

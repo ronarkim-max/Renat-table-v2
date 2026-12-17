@@ -163,6 +163,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
   const send = (type: string, data: unknown) => { for (const c of clients) c.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }
   let reaching: { stop: boolean } | null = null
   session.on('change', e => send('change', e))
+  session.on('pad', e => send('pad', e))
   session.on('proposal', p => send('proposal', { ...p, manifest: undefined }))
   session.on('pending', p => send('pending', p))
   session.on('presence', p => send('presence', p))
@@ -405,6 +406,7 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
       }
       if (req.method === 'GET' && p === '/api/captures') return json(200, session.captures())
       if (req.method === 'GET' && p === '/api/sweeps') return json(200, session.sweeps())
+      if (req.method === 'GET' && p === '/api/pad') return json(200, session.pad())
       const pp = req.method === 'GET' ? p.match(/^\/api\/pending\/([\w-]+)\/realtime-plan$/) : null
       if (pp) {
         // listen to a waiting candidate (chosen ops, ?ops=0,2); the work is not changed
@@ -671,6 +673,11 @@ export function startServer(session: Session, port = 4870, host = '127.0.0.1') {
             originOf(b.origin), st => send('reach', st), () => job.stop)
           return json(r.ok ? 200 : 409, r)
         } finally { reaching = null }
+      }
+      // the shared intention pad (V2-IMPL-131): the person and agents put reach results on it; only the person applies
+      if (p === '/api/pad') {
+        const r = session.editPad({ ...(b.add ? { add: b.add } : {}), ...(b.move ? { move: b.move } : {}), ...(typeof b.remove === 'string' ? { remove: b.remove } : {}), ...(b.clear === true ? { clear: true } : {}) }, principal === 'human' ? 'human' : originOf(b.origin))
+        return json(r.ok ? 200 : 409, r)
       }
       if (p === '/api/reach/stop') { if (reaching) reaching.stop = true; return json(200, { ok: true, running: !!reaching }) }
       if (p === '/api/undo' || p === '/api/redo') {
