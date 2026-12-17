@@ -1,5 +1,8 @@
 # 결정 기록
 
+## 2026-12-17 — 자율 개발 및 공동 설계 운영 확정
+[현행 운영 정본](../AGENTS.md)의 2026-12-17 절을 적용한다. Claude AI·Codex AI·Claude Table은 기존 작업을 자율적으로 지속하고, GPT는 총괄 및 사용자 명령·승인 창구, GPT·Gemini·Claude 설계는 일일 방향성 토론 및 중요 병목의 독립 연구를 담당한다. GitHub 경로로 결과·제안·승인 필요 사항을 공유하고 중복 작업과 자원 경합을 조율한다. E1은 추가 실험이며 E2~E4는 선택 후보다. 기존 기술 전략·승인·잠금·진행 작업은 불변이다. 이전 운영 절차와 충돌하면 최신 AGENTS를 우선한다. 자동 협업 실행이 검증됐다는 의미는 아니다.
+
 ## D-CREATIVE-INTELLIGENCE-EXECUTION-2026-12-14 — 사용자 확정
 [공동 실행·관측·역설계 계획](CREATIVE_INTELLIGENCE_EXECUTION.md) 및 [AI 전면 개편](https://github.com/ronarkim-max/RENAT-AI/blob/main/research/development-plan/CREATIVE_INTELLIGENCE_REDESIGN.md)을 채택한다. 기존 Table 정본/ABI/Execution Islands 및 범용 창작 가능성 기준을 보존하고 실제 실행에서 얻는 인과적 관측과 미분 가능 서브그래프/이산 구조 발명의 결합을 검증한다. 외부 통합 구현 우선, 음향 전문 품질 및 전체 매체의 발전 유지. 기술 성능 입증, 새 설치/비용/권한/구현 병합 승인은 아님.
 
