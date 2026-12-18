@@ -2535,3 +2535,17 @@ The schedule was swept on contrived goals at 10, 14 and 22 dimensions (10 hidden
 - **Adopted only when there are 300 tries or more,** because each run needs enough tries of its own. At 120 tries the session's self-check goal got worse (0.61 → 4.68) and keeps the old schedule.
 - **Page checks after the change.** Level goal 1.34 dB (self-check 1.66), follow 1.40, two goals 2.38 semitones and 8.3 dB, pad unchanged. The 14-dimension outlier (17 semitones) remains with every schedule. It looks like a pitch the measure cannot see as the goal, perhaps an octave confusion, rather than a search failure. **Open for an independent look.**
 - `RENAT_REACH_TWICE=0`, `_SPLIT`, `_SIGMA` and `_CLOSE` keep the experiments repeatable.
+
+### V2-IMPL-148 (2026-12-18) — An installed program on the PC: RENAT Table V2
+
+The person asked for a program to install and use directly. `scripts/windows/install-table.ps1` installs, and later updates, a self-contained copy for the current user:
+
+- **Where.** `%LOCALAPPDATA%\Programs\RENAT Table V2\app`. No admin rights are needed, and RENAT Table V1 ("Renat Table", the Electron app) is left exactly as it is.
+- **What the copy holds.**
+  - The source at one commit (`git archive`).
+  - Its own `node.exe`, so a later change of PATH cannot break it.
+  - The packages (`npm ci`), the built page, and the Rust engine. The engine is built where cargo already keeps its work, and only `renat-engine.exe` is copied in.
+  - A `.installed` marker. With it, `start-table.ps1` starts at once and builds nothing; without it, its source-folder behaviour is unchanged.
+- **Check before switching.** The new copy must answer its page on a new empty work in `%TEMP%` before it replaces the old one. The old copy is moved aside, not deleted.
+- **Shortcuts.** The desktop shortcut "RENAT Table V2" starts with its console minimized; closing the console stops Table. The Start-menu folder "RENAT Table V2" has the program, "RENAT 작품 폴더" (the works folder), "업데이트" (update: re-runs the installer from the same source) and "지우기" (remove: asks, removes the program and shortcuts, keeps the works). All use a new icon (`assets/icons/renat-table.ico`: a drawn goal, dashed, and the line that reached it).
+- **Works.** Works are kept in `Documents\RENAT Works`. Installing, updating or removing never touches them.
