@@ -81,6 +81,8 @@ Link (Join-Path ([Environment]::GetFolderPath('Desktop')) 'RENAT Table V2.lnk') 
 Link (Join-Path $menu 'RENAT Table V2.lnk') $cmd $start $app 'RENAT Table V2: 작품 목록과 예제를 엽니다' 7
 Link (Join-Path $menu 'RENAT 작품 폴더.lnk') (Join-Path $env:SystemRoot 'explorer.exe') "`"$works`"" $works 'RENAT Table V2의 작품이 저장되는 폴더'
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-Link (Join-Path $menu 'RENAT Table V2 업데이트.lnk') $ps "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Dest 'install-table.ps1')`" -Source `"$Source`" -Ref `"$Ref`"$(if ($CargoTarget) { " -CargoTarget `"$CargoTarget`"" })" $Dest '최신 RENAT Table V2로 바꿉니다(작품은 그대로)'
+$upd = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $Dest 'install-table.ps1') + '" -Source "' + $Source + '" -Ref "' + $Ref + '"'
+if ($CargoTarget) { $upd += ' -CargoTarget "' + $CargoTarget + '"' }
+Link (Join-Path $menu 'RENAT Table V2 업데이트.lnk') $ps $upd $Dest '최신 RENAT Table V2로 바꿉니다(작품은 그대로)'
 Link (Join-Path $menu 'RENAT Table V2 지우기.lnk') $ps "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Dest 'uninstall-table.ps1')`"" $Dest 'RENAT Table V2 프로그램을 지웁니다(작품은 그대로)'
 Say "done: $sha"
