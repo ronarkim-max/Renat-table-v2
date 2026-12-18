@@ -2549,3 +2549,7 @@ The person asked for a program to install and use directly. `scripts/windows/ins
 - **Check before switching.** The new copy must answer its page on a new empty work in `%TEMP%` before it replaces the old one. The old copy is moved aside, not deleted.
 - **Shortcuts.** The desktop shortcut "RENAT Table V2" starts with its console minimized; closing the console stops Table. The Start-menu folder "RENAT Table V2" has the program, "RENAT 작품 폴더" (the works folder), "업데이트" (update: re-runs the installer from the same source) and "지우기" (remove: asks, removes the program and shortcuts, keeps the works). All use a new icon (`assets/icons/renat-table.ico`: a drawn goal, dashed, and the line that reached it).
 - **Works.** Works are kept in `Documents\RENAT Works`. Installing, updating or removing never touches them.
+
+## V2-IMPL-149 — the installed window must paint (2026-12-18)
+
+On the test PC the installed Table opened an Edge app window that stayed blank. The page had loaded (7 cards, no errors, read over DevTools), but `document.visibilityState` was `hidden`: Edge judged the window covered and never painted it. With `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` the same page paints at once. Both flags are now in `scripts/workspace-browser.json`; they change nothing about network or profile.
